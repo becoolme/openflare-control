@@ -773,6 +773,18 @@ curl -fsSLO https://github.com/becoolme/openflare-control/releases/latest/downlo
 bash install.sh --repair-updater
 ```
 
+That download-then-run form is trust-on-first-use for `install.sh` itself
+unless it is verified first. For a pinned release, download `install.sh`,
+`install.sh.sha256` and `install.sh.sigstore.json` from
+`https://github.com/becoolme/openflare-control/releases/download/<tag>/`,
+run `sha256sum -c install.sh.sha256` and `cosign verify-blob --bundle
+install.sh.sigstore.json --certificate-identity
+https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main
+--certificate-oidc-issuer https://token.actions.githubusercontent.com
+install.sh` with an independently obtained cosign, and only then run
+`bash install.sh --repair-updater`. See the verified bootstrap flow in
+[operations](operations.md#operator-cli-ofctl).
+
 The repair mode reads the existing external env, infers the Containers and
 Standalone Containers overlays, refuses to run while an updater job is active
 or interrupted, downloads the release digest evidence, verifies the pulled

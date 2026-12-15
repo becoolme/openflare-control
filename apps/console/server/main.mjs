@@ -24,12 +24,19 @@ import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { createBearerTokenMatcher } from './adminToken.mjs'
 import { createStaticFiles } from './staticFiles.mjs'
+import {
+  STRICT_TRANSPORT_SECURITY,
+  collectInlineScriptHashes,
+  contentSecurityPolicy,
+} from './securityHeaders.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
@@ -74,13 +81,22 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
 const publicDir = process.env.CONSOLE_PUBLIC_DIR ?? (existsSync(built) ? built : generated)
-/** Applied to every response (SPA shell, static assets and proxied plane
- *  API) so another origin cannot frame the console for UI redress and the
- *  browser never sniffs a static file into an active content type. The
- *  console has no cross-origin embedding requirement. */
+/** Applied to every response (SPA shell, static assets, proxied plane and
+ *  updater APIs, and console-generated errors) so another origin cannot
+ *  frame the console for UI redress, the browser never sniffs a static
+ *  file into an active content type, and even a script-execution flaw in
+ *  the SPA is contained by the policy (see ./securityHeaders.mjs). The
+ *  console has no cross-origin embedding requirement. The policy hashes
+ *  the inline scripts of the built SPA in `publicDir` as it stands at
+ *  startup — replacing the built files without restarting the console
+ *  leaves their hashes stale and the shell's inline scripts blocked.
+ *  Proxied JSON/download responses are unaffected by the policy (it only
+ *  governs documents), and a proxied document that sets its own policy
+ *  (the plane's authorize page) keeps it: the proxy's `writeHead` headers
+ *  win over this preset. */
 const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
-  'content-security-policy': "frame-ancestors 'none'",
+  'content-security-policy': contentSecurityPolicy(collectInlineScriptHashes(publicDir)),
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
 }
@@ -98,6 +114,7 @@ const secret = (name) => {
 }
 const adminToken = secret('PLANE_ADMIN_TOKEN')
 if (!adminToken) throw new Error('PLANE_ADMIN_TOKEN is required')
+const matchesAdminBearer = createBearerTokenMatcher(adminToken)
 // Optional updater sidecar credential. Unlike the required console secrets,
 // an empty/missing updater secret must not stop the console: deployments that
 // did not opt into the `update` compose profile simply show in-panel update
@@ -803,10 +820,16 @@ async function handleSessionRequest(req, res, url) {
 }
 
 const server = createServer(async (req, res) => {
-  // Set once here so every response path (sendJson, sendFile, redirects and
-  // both proxy instances) carries the same hardening headers.
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
   try {
+    // Set once here so every response path (sendJson, sendFile, redirects and
+    // both proxy instances) carries the same hardening headers.
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+    // HSTS only where the browser-facing transport is TLS: exactly the
+    // secure-cookie classification (a TLS socket, a trusted proxy's
+    // `X-Forwarded-Proto: https`, or an `https:` Origin behind external TLS
+    // termination). Plain-HTTP loopback development gets no pin.
+    if (cookieMode(req, trustProxy) === 'secure')
+      res.setHeader('strict-transport-security', STRICT_TRANSPORT_SECURITY)
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
@@ -845,7 +868,7 @@ const server = createServer(async (req, res) => {
     const bearerTarget =
       !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
-      authorization !== 'Bearer ' + adminToken
+      !matchesAdminBearer(authorization)
         ? proxyTarget(url)
         : null
     if (bearerTarget) {
@@ -933,6 +956,11 @@ const server = createServer(async (req, res) => {
     else res.end()
   }
 })
+
+// Keep the Cloudflare edge ranges used by clientIp() fresh in the
+// background; the cache serves the built-in fallback until the first
+// sync lands, and keeps the last good snapshot on fetch failures.
+startCloudflareRangeSync()
 
 server.listen(port, () => {
   const bound = server.address()?.port ?? port

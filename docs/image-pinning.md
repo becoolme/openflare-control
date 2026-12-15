@@ -271,8 +271,17 @@ implemented end to end:
    binary never executes before the pin comparison passes), and verifies
    the bundle requiring certificate issuer
    `https://token.actions.githubusercontent.com` and the exact identity
-   `https://github.com/<repo>/.github/workflows/release-images.yml@refs/heads/main`
-   for the repository slug the bootstrap downloads from. A missing bundle,
+   `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main`.
+   The identity is pinned to the canonical repository: `OPENFLARE_RELEASE_REPO`
+   retargets the download slug only when it names the canonical repository,
+   or when a deliberate mirror operator sets
+   `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` explicitly (only then does the
+   identity follow the mirror slug). Any other value is refused before any
+   download, so a leaked CI/sudo environment cannot re-trust a fork's
+   signer while the checks still pass. The same early validation enforces
+   the installer/updater cosign rules: `OPENFLARE_COSIGN_SHA256` is valid
+   only together with `OPENFLARE_COSIGN_URL` or `OPENFLARE_COSIGN_BIN`, and
+   URL/BIN are mutually exclusive. A missing bundle,
    an undownloadable or pin-mismatched verifier, or a failed verification
    is fatal before anything is installed or executed; the explicit
    `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` hatch (below) is the only
@@ -286,6 +295,25 @@ implemented end to end:
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
      ofctl
+   ```
+
+   The documented one-liner `curl -fsSL .../releases/latest/download/install | sh`
+   is trust-on-first-use for the bootstrap script itself: it executes over
+   TLS before the checks above can run, because the verification logic is
+   part of the payload being executed, and `latest` moves at publish time.
+   The verified path pins a tag and verifies the `install` asset before
+   execution, exactly like `install.sh`:
+
+   ```sh
+   tag=vX.Y.Z
+   base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+   curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+   sha256sum -c install.sha256
+   cosign verify-blob --bundle install.sigstore.json \
+     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     install
+   OPENFLARE_VERSION=$tag sh install
    ```
 
    The workflow signs only when dispatched from the default branch after
@@ -404,9 +432,17 @@ as a strict boolean. It must never appear in a stock installation.
 
 Air-gap and mirror operators can stage verification offline:
 
+- `OPENFLARE_RELEASE_REPO` + `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` —
+  deliberate mirror mode for the bootstrap only: the download slug and the
+  sigstore identity both follow the named mirror repository (its release
+  workflow becomes the trusted signer). Without the explicit opt-in, any
+  non-canonical `OPENFLARE_RELEASE_REPO` is refused.
 - `OPENFLARE_COSIGN_BIN` — pre-staged verifier binary (sha256-pin-verified
   before execution regardless of provenance), or `OPENFLARE_COSIGN_URL` /
   `OPENFLARE_COSIGN_SHA256` for a mirror download with an adjusted pin.
+  The sha is valid only together with URL or BIN, and URL/BIN are mutually
+  exclusive — the bootstrap enforces the same pairing as the installer
+  and updater, including under the unsigned-assets hatch.
 - `OPENFLARE_SIGSTORE_TRUSTED_ROOT` — a sigstore trusted-root JSON file for
   fully offline bundle verification without TUF network access. On the host
   it must live under the config root so the updater container sees it at the

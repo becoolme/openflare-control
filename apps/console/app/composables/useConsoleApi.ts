@@ -775,16 +775,64 @@ export function useCellCapabilities() {
   return { caps, has: (key: string) => caps.value?.[key] === true }
 }
 
-/** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops). */
-export async function waitForOp(cellId: string, opId: string, timeoutMs = 15_000): Promise<OpInfo> {
-  const started = Date.now()
+/** The op was accepted but polling it failed until the wait deadline, so
+ *  its outcome is unknown. Carries the op id so callers can surface a
+ *  "submitted — do not resend" state instead of discarding the only
+ *  confirmation handle and inviting a duplicate non-idempotent retry. */
+export class OpOutcomeUnknownError extends Error {
+  constructor(
+    readonly cellId: string,
+    readonly opId: string,
+    readonly pollError?: unknown
+  ) {
+    super(`operation submitted but its outcome is unknown (op ${opId}) — do not resend`)
+    this.name = 'OpOutcomeUnknownError'
+  }
+}
+
+/** Transient poll failures are worth retrying until the deadline: the poll
+ *  is a read-only GET, and one plane 500 or network blip after the submit
+ *  was accepted must not destroy the op id. A 404 is not retried but is
+ *  still outcome-unknown (the op may have been reaped); auth and other
+ *  client errors propagate unchanged. */
+function isTransientOpPollError(error: unknown): boolean {
+  if (error instanceof ConsoleApiError)
+    return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500
+  return true
+}
+
+interface WaitForOpDeps {
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+/** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops).
+ *  Returns the op while still PENDING once `timeoutMs` elapses; throws
+ *  {@link OpOutcomeUnknownError} when polls keep failing past the deadline
+ *  (or the op is gone), so the submitter keeps the op id. */
+export async function waitForOp(
+  cellId: string,
+  opId: string,
+  timeoutMs = 15_000,
+  deps: WaitForOpDeps = {}
+): Promise<OpInfo> {
+  const now = deps.now ?? Date.now
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const started = now()
   for (;;) {
-    const found = await consoleApi<{ channel: string; op: OpInfo }>(
-      `/api/v1/cells/${encodeURIComponent(cellId)}/ops/${encodeURIComponent(opId)}?waitMs=500`
-    )
-    if (found.op.status !== 'PENDING') return found.op
-    if (Date.now() - started > timeoutMs) return found.op
-    await new Promise((r) => setTimeout(r, 250))
+    try {
+      const found = await consoleApi<{ channel: string; op: OpInfo }>(
+        `/api/v1/cells/${encodeURIComponent(cellId)}/ops/${encodeURIComponent(opId)}?waitMs=500`
+      )
+      if (found.op.status !== 'PENDING') return found.op
+      if (now() - started > timeoutMs) return found.op
+    } catch (error) {
+      if (error instanceof ConsoleApiError && error.status === 404)
+        throw new OpOutcomeUnknownError(cellId, opId, error)
+      if (!isTransientOpPollError(error)) throw error
+      if (now() - started > timeoutMs) throw new OpOutcomeUnknownError(cellId, opId, error)
+    }
+    await sleep(250)
   }
 }
 
@@ -1447,10 +1495,19 @@ export function apiDeleteD1(cell: string, databaseId: string) {
   })
 }
 
-export function apiD1Query(cell: string, databaseId: string, sql: string, params: unknown[] = []) {
+export function apiD1Query(
+  cell: string,
+  databaseId: string,
+  sql: string,
+  params: unknown[] = [],
+  idempotencyKey?: string
+) {
   return consoleApi<{ op: OpInfo }>(
     `/api/v1/cells/${enc(cell)}/d1/databases/${enc(databaseId)}/query`,
-    { method: 'POST', body: { sql, params } }
+    {
+      method: 'POST',
+      body: { sql, params, ...(idempotencyKey ? { idempotencyKey } : {}) },
+    }
   )
 }
 

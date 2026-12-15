@@ -3,7 +3,8 @@
  *  multi-row grid with CSV/JSON paste. Writes are parameterized statements
  *  through the same audited query path as the SQL console; client validation
  *  and SQLite errors stay inline so the entered values survive a failure. */
-import { opFailure, runD1Query } from '../utils/d1'
+import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
+import type { D1OpResult } from '../utils/d1'
 import {
   buildInsertStatements,
   clearInsertValues,
@@ -61,11 +62,40 @@ const gridTouched = ref<Record<number, boolean>>({})
 const formError = ref<string | null>(null)
 const success = ref<string | null>(null)
 const busy = ref(false)
+/** A statement was accepted but is still running on the cell: shown instead
+ *  of an error so the operator does not resend the same rows. */
+const pendingNotice = ref<string | null>(null)
+/** Per-statement idempotency keys for the in-flight submission intent. They
+ *  survive an unknown-outcome exit (so a retry replays instead of
+ *  duplicating) and are dropped once every statement is known-terminal. */
+const insertKeys = ref<string[]>([])
+/** Per-statement sql+params prints the keys were minted for: a key is only
+ *  reused when its statement is unchanged, so editing one row cannot turn
+ *  an already-committed prefix into duplicate inserts on retry. */
+const insertKeyPrints = ref<string[]>([])
+interface PendingInsert {
+  statements: ReturnType<typeof buildInsertStatements>
+  index: number
+  committed: number
+  opId: string
+  expiresAt?: string | null
+}
+const pendingInsert = ref<PendingInsert | null>(null)
+let insertGen = 0
+onBeforeUnmount(() => {
+  insertGen += 1
+})
 const expanded = ref<Record<string, boolean>>({})
 
 const GRID_ROWS = 3
 const makeGrid = () => Array.from({ length: GRID_ROWS }, () => initialInsertFields(props.columns))
 function resetForms() {
+  insertGen += 1
+  pendingInsert.value = null
+  pendingNotice.value = null
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  busy.value = false
   single.value = initialInsertFields(props.columns)
   grid.value = makeGrid()
   fieldErrors.value = {}
@@ -75,7 +105,7 @@ function resetForms() {
   success.value = null
   expanded.value = {}
 }
-watch(() => props.table, resetForms, { immediate: true })
+watch(() => [props.table, props.cell, props.database], resetForms, { immediate: true })
 
 const columnFor = (name: string) => props.columns.find((c) => c.name === name)
 const foreignKeyFor = (name: string) => props.foreignKeys.find((fk) => fk.from === name)
@@ -162,39 +192,134 @@ function validateGrid() {
 }
 
 /* ---------- submit ---------- */
+type InsertStatements = ReturnType<typeof buildInsertStatements>
+
+function failInsert(op: D1OpResult, committed: number) {
+  formError.value = `${opFailure(op)}${
+    committed
+      ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
+      : ' No rows were committed.'
+  }`
+  if (committed) emit('inserted', committed)
+}
+
+async function followPendingInsert(gen: number) {
+  const pending = pendingInsert.value
+  if (!pending) return
+  const latest = await followD1Op(props.cell, pending.opId, {
+    isAborted: () => gen !== insertGen,
+    expiresAt: pending.expiresAt ?? null,
+  })
+  if (latest === null || gen !== insertGen) return
+  if (latest.status === 'DONE') {
+    const committed = pending.committed + pending.statements[pending.index]!.rows
+    pendingInsert.value = null
+    pendingNotice.value = null
+    await runStatements(pending.statements, pending.index + 1, committed, gen)
+    return
+  }
+  if (latest.status === 'PENDING') {
+    // Follow bound passed with the ack still missing: keep the submitted
+    // state (and busy) rather than inviting a duplicate resend.
+    pendingNotice.value = `Submitted — still running (op ${pending.opId}); do not resend.`
+    return
+  }
+  const committed = pending.committed
+  pendingInsert.value = null
+  pendingNotice.value = null
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  busy.value = false
+  failInsert(latest, committed)
+}
+
+async function runStatements(
+  statements: InsertStatements,
+  startIndex: number,
+  committedStart: number,
+  gen: number
+) {
+  let committed = committedStart
+  for (let i = startIndex; i < statements.length; i++) {
+    const statement = statements[i]!
+    const op = await runD1Query(props.cell, props.database, statement.sql, {
+      params: statement.params,
+      idempotencyKey: insertKeys.value[i],
+    })
+    if (gen !== insertGen) return
+    if (op.status === 'DONE') {
+      committed += statement.rows
+      continue
+    }
+    if (op.id && (op.status === 'PENDING' || op.outcomeUnknown)) {
+      // Accepted but not finished: never report this as "no rows
+      // committed". Follow it in the background and resume the remaining
+      // statements when it lands; busy stays set so no resend is possible.
+      pendingInsert.value = {
+        statements,
+        index: i,
+        committed,
+        opId: op.id,
+        expiresAt: op.expiresAt ?? null,
+      }
+      pendingNotice.value = op.outcomeUnknown
+        ? opFailure(op)
+        : `Submitted — still running (op ${op.id}); do not resend. Remaining rows follow when it finishes.`
+      void followPendingInsert(gen)
+      return
+    }
+    if (!op.id) {
+      // The submit itself failed without an op id: the plane may still
+      // have accepted it. Keep the keys (tied to these exact statements)
+      // so pressing Insert again replays instead of duplicating, and say
+      // so instead of claiming nothing was committed.
+      busy.value = false
+      formError.value = `${opFailure(op)} Submission outcome unknown — press Insert again with the same rows to replay safely${
+        committed ? `; ${committed} row${committed === 1 ? '' : 's'} already committed` : ''
+      }.`
+      if (committed) emit('inserted', committed)
+      return
+    }
+    // Terminal FAILED/EXPIRED op: known-finished, next submit is a new intent.
+    insertKeys.value = []
+    insertKeyPrints.value = []
+    busy.value = false
+    failInsert(op, committed)
+    return
+  }
+  if (gen !== insertGen) return
+  busy.value = false
+  insertKeys.value = []
+  insertKeyPrints.value = []
+  success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
+  emit('inserted', committed)
+  single.value = clearInsertValues(single.value)
+  grid.value = grid.value.map(clearInsertValues)
+  gridTouched.value = {}
+  fieldErrors.value = {}
+  gridErrors.value = {}
+}
+
 async function insertRows(rows: InsertField[][]) {
   formError.value = null
   success.value = null
+  pendingNotice.value = null
   busy.value = true
-  let committed = 0
+  const gen = ++insertGen
   try {
     const statements = buildInsertStatements(props.table, props.columns, rows)
-    for (const statement of statements) {
-      const op = await runD1Query(props.cell, props.database, statement.sql, {
-        params: statement.params,
-      })
-      if (op.status !== 'DONE') {
-        formError.value = `${opFailure(op)}${
-          committed
-            ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
-            : ' No rows were committed.'
-        }`
-        if (committed) emit('inserted', committed)
-        return
-      }
-      committed += statement.rows
-    }
-    success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
-    emit('inserted', committed)
-    single.value = clearInsertValues(single.value)
-    grid.value = grid.value.map(clearInsertValues)
-    gridTouched.value = {}
-    fieldErrors.value = {}
-    gridErrors.value = {}
+    const prints = statements.map((s) => JSON.stringify([s.sql, s.params]))
+    insertKeys.value = statements.map((_, i) =>
+      insertKeyPrints.value[i] === prints[i] && insertKeys.value[i]
+        ? insertKeys.value[i]!
+        : newD1SubmissionKey()
+    )
+    insertKeyPrints.value = prints
+    await runStatements(statements, 0, 0, gen)
   } catch (e) {
-    formError.value = e instanceof Error ? e.message : String(e)
-  } finally {
+    if (gen !== insertGen) return
     busy.value = false
+    formError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -312,6 +437,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
       {{ success }}
       <a class="lnk" href="#" @click.prevent="emit('viewRows')">View rows</a>
     </div>
+    <div v-if="pendingNotice" class="muted d1i-note" role="status">{{ pendingNotice }}</div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
     <label v-if="manualSql" class="control-field"
       >Generated SQL — copy it manually

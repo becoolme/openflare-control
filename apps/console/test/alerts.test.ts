@@ -1,5 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+} from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AlertsPage from '~/pages/alerts.vue'
 import UiBadge from '~/components/ui/Badge.vue'
@@ -251,6 +261,109 @@ describe('alerts page edit', () => {
     expect(w.text()).toContain('Edit alert rule')
   })
 
+  it('scrolls the form into view and focuses its first field on edit', async () => {
+    const proto = Element.prototype as unknown as Record<string, unknown>
+    const originalScroll = proto.scrollIntoView
+    const scrollSpy = vi.fn()
+    proto.scrollIntoView = scrollSpy
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    try {
+      const w = mountPage(ruleFixture())
+      await flushPromises()
+      await openEdit(w)
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(focusSpy).toHaveBeenCalled()
+    } finally {
+      proto.scrollIntoView = originalScroll
+      focusSpy.mockRestore()
+    }
+  })
+
+  it('disables submit and cancel and shows a busy label while a save is in flight', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+    await w.get('input[aria-label="Threshold"]').setValue(0.75)
+
+    let resolvePatch!: () => void
+    api.mockImplementation(
+      async (path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+        if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'PATCH')
+          return new Promise((resolve) => {
+            resolvePatch = () => {
+              Object.assign(rule, opts.body)
+              resolve({ rule })
+            }
+          })
+        if (path === '/api/v1/metrics/alert-rules') return { rules: [rule] }
+        throw new Error(`unexpected api call ${path}`)
+      }
+    )
+
+    const submitting = w.get('form').trigger('submit')
+    await nextTick()
+    await flushPromises()
+    const saveButton = w.findAll('button').find((b) => b.text().includes('Saving'))!
+    expect(saveButton).toBeDefined()
+    expect(saveButton.attributes('disabled')).toBeDefined()
+    const cancelButton = w.findAll('button').find((b) => b.text() === 'Cancel')!
+    expect(cancelButton.attributes('disabled')).toBeDefined()
+
+    // A second submit while pending (double-Enter) is a no-op: still one PATCH.
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(
+      api.mock.calls.filter(
+        ([path, opts]) =>
+          String(path).startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'PATCH'
+      )
+    ).toHaveLength(1)
+
+    resolvePatch()
+    await submitting
+    await flushPromises()
+    expect(w.find('form').exists()).toBe(false)
+    expect(rule.threshold).toBe(0.75)
+  })
+
+  it('does not relabel submit as saving while a row toggle is in flight', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+
+    let resolvePatch!: () => void
+    api.mockImplementation(
+      async (path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+        if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'PATCH')
+          return new Promise((resolve) => {
+            resolvePatch = () => {
+              Object.assign(rule, opts.body)
+              resolve({ rule })
+            }
+          })
+        if (path === '/api/v1/metrics/alert-rules') return { rules: [rule] }
+        throw new Error(`unexpected api call ${path}`)
+      }
+    )
+
+    const toggling = w
+      .findAll('button')
+      .find((b) => b.text() === 'Disable')!
+      .trigger('click')
+    await nextTick()
+    await flushPromises()
+    const saveButton = w.findAll('button').find((b) => b.text() === 'Save changes')!
+    expect(saveButton.attributes('disabled')).toBeDefined()
+    expect(saveButton.find('.btn-spin').exists()).toBe(false)
+
+    resolvePatch()
+    await toggling
+    await flushPromises()
+    expect(rule.enabled).toBe(false)
+  })
+
   it('still creates a rule through the same form', async () => {
     const rule = ruleFixture()
     const w = mountPage(rule)
@@ -273,5 +386,58 @@ describe('alerts page edit', () => {
       threshold: 0.9,
       forMs: 600_000,
     })
+  })
+
+  it('attaches validation errors to every invalid field and focuses the first one', async () => {
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+
+    await w.get('input[aria-label="Metric"]').setValue('MemoryBytes')
+    await w.get('input[aria-label="Denominator metric"]').setValue('Bad-Metric')
+    await w.get('input[aria-label="Threshold"]').setValue('')
+    await w.get('input[aria-label="Duration minutes"]').setValue(0)
+    await w.get('input[aria-label="Match"]').setValue('not-a-pair')
+    expect(w.find('#alert-name-error').exists()).toBe(false)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const name = w.get('input[aria-label="Rule name"]')
+    const metric = w.get('input[aria-label="Metric"]')
+    const denominator = w.get('input[aria-label="Denominator metric"]')
+    const threshold = w.get('input[aria-label="Threshold"]')
+    const duration = w.get('input[aria-label="Duration minutes"]')
+    const match = w.get('input[aria-label="Match"]')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(name.attributes('aria-describedby')).toBe('alert-name-error')
+    expect(w.get('#alert-name-error').text()).toContain('Name is required')
+    expect(metric.attributes('aria-invalid')).toBe('true')
+    expect(metric.attributes('aria-describedby')).toBe('alert-metric-error')
+    expect(w.get('#alert-metric-error').text()).toContain('snake_case')
+    expect(denominator.attributes('aria-invalid')).toBe('true')
+    expect(denominator.attributes('aria-describedby')).toBe('alert-denominator-error')
+    expect(w.get('#alert-denominator-error').text()).toContain('snake_case')
+    expect(threshold.attributes('aria-invalid')).toBe('true')
+    expect(threshold.attributes('aria-describedby')).toBe('alert-threshold-error')
+    expect(w.get('#alert-threshold-error').text()).toContain('must be a number')
+    expect(duration.attributes('aria-invalid')).toBe('true')
+    expect(duration.attributes('aria-describedby')).toBe('alert-duration-error')
+    expect(w.get('#alert-duration-error').text()).toContain('between 1 minute and 24 hours')
+    expect(match.attributes('aria-invalid')).toBe('true')
+    expect(match.attributes('aria-describedby')).toBe('alert-match-error')
+    expect(w.get('#alert-match-error').text()).toContain('key=value')
+    expect(focused[0]).toBe(name.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'POST')).toBe(false)
+    focusSpy.mockRestore()
   })
 })

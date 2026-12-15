@@ -164,8 +164,7 @@ function remove(key: string) {
         }}</UiButton>
         <UiButton type="button" size="sm" variant="primary" @click="apply">{{
           t('jsonEditor.apply')
-        }}</UiButton
-        ></div
+        }}</UiButton></div
       >
     </div>
     <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty">{{

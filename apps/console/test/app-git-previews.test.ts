@@ -250,7 +250,7 @@ describe('app pull request previews panel', () => {
     ])
     const panel = await open()
 
-    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=100')
+    expect(api).toHaveBeenCalledWith(base + '/previews?state=all&limit=200')
     expect(panel.findAll('tr[data-preview]').map((r) => r.attributes('data-preview'))).toEqual([
       '7',
       '8',
@@ -265,6 +265,9 @@ describe('app pull request previews panel', () => {
     const quotaText = panel.get('[data-quota-usage]').text().replace(/\s+/g, ' ')
     expect(quotaText).toContain('1 live in this app')
     expect(quotaText).toContain('3 app / 10 total per team')
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('2 shown · 3 fetched')
+    expect(count).not.toContain('server limit')
 
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
@@ -307,6 +310,16 @@ describe('app pull request previews panel', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(base + '/previews/pv7', { method: 'DELETE' })
     expect(panel.find('tr[data-preview="7"]').exists()).toBe(false)
+  })
+
+  it('states the fetched count and warns when the server-side list limit is full', async () => {
+    respond(Array.from({ length: 200 }, (_, index) => preview(index + 1, 'ACTIVE')))
+    const panel = await open()
+
+    const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
+    expect(count).toContain('200 shown · 200 fetched')
+    expect(count).toContain('200-preview server limit is reached')
+    expect(count).toContain('older previews may be missing')
   })
 
   it('explains that previews need a git binding instead of showing the settings form', async () => {

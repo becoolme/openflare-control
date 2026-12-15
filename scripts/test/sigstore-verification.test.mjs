@@ -324,8 +324,10 @@ test('the installer and updater enforce the identical exact-identity constructio
     'installer must not trust a tag-ref signer identity'
   )
   assert.ok(!pinMjs.includes('@refs/tags/'), 'updater must not trust a tag-ref signer identity')
-  // the one-line bootstrap constructs the same exact identity (from the
-  // repository slug it downloads from) and honors the same escape hatch
+  // the one-line bootstrap constructs the same exact identity, pinned to
+  // the canonical repository unless explicit mirror mode is set, honors
+  // the same escape hatch, and mirrors the installer's cosign override
+  // pairing / mutual-exclusion validation
   const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
   assert.ok(
     bootstrap.includes('.github/workflows/release-images.yml@refs/heads/main'),
@@ -336,6 +338,24 @@ test('the installer and updater enforce the identical exact-identity constructio
     'bootstrap must not trust a tag-ref signer identity'
   )
   assert.ok(bootstrap.includes(issuer), 'bootstrap OIDC issuer missing')
+  assert.ok(
+    bootstrap.includes(`CANONICAL_REPO_SLUG='becoolme/openflare-control'`),
+    'bootstrap must pin the canonical repository slug'
+  )
+  assert.ok(
+    bootstrap.includes('OPENFLARE_ALLOW_MIRROR_RELEASE_REPO'),
+    'bootstrap mirror mode must be an explicit opt-in'
+  )
+  assert.ok(
+    bootstrap.includes(
+      'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
+    ),
+    'bootstrap must mirror the installer cosign-sha pairing rule'
+  )
+  assert.ok(
+    bootstrap.includes('OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'),
+    'bootstrap must mirror the installer cosign URL/BIN mutual exclusion'
+  )
   // the escape hatch key is identical on both sides
   for (const source of [
     sigstoreSh,

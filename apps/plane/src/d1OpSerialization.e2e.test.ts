@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
+import { sweepStuckJobs } from './jobSweeper.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
@@ -298,8 +299,9 @@ maybe('d1 op serialization', () => {
     expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
 
     // The ack is lost and the expiry passes: the next structural op must
-    // proceed, not 409 forever. The expired row stays PENDING so a late
-    // ack from a cell that was still running it is not dropped.
+    // proceed, not 409 forever. The row itself stays PENDING until the
+    // job sweeper expires never-delivered ops (asserted below); delivered
+    // ops keep PENDING so a late ack is not dropped.
     await pool.query(
       "update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1",
       [minted[0].id]
@@ -331,6 +333,125 @@ maybe('d1 op serialization', () => {
       minted[0].id,
     ])
     expect(kept[0].status).toBe('PENDING')
+  })
+
+  it('replays a query op for the same idempotency key instead of enqueueing twice (#1774)', async () => {
+    const databaseId = await createDatabase()
+    const send = (key: string, sql = 'insert into t values (1)') =>
+      call('POST', `${base}/d1/databases/${databaseId}/query`, {
+        sql,
+        params: [],
+        idempotencyKey: key,
+      })
+    const executeCount = async () =>
+      Number(
+        (
+          await pool.query(
+            `select count(*)::int as n from plane_d1_ops
+              where cell_id=$1 and database_id=$2 and kind='EXECUTE'`,
+            [cell, databaseId]
+          )
+        ).rows[0]!.n
+      )
+
+    const first = await send('retry-1')
+    expect(first.status).toBe(202)
+    const firstId = data<{ opId: string }>(first).opId
+    const replay = await send('retry-1')
+    expect(replay.status).toBe(202)
+    expect(data<{ opId: string }>(replay).opId).toBe(firstId)
+    expect(await executeCount()).toBe(1)
+
+    // Omitting `params` on the retry is the same statement, not a mismatch.
+    const omitted = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: 'insert into t values (1)',
+      idempotencyKey: 'retry-1',
+    })
+    expect(omitted.status).toBe(202)
+    expect(data<{ opId: string }>(omitted).opId).toBe(firstId)
+    expect(await executeCount()).toBe(1)
+
+    // The same key with a different payload is a client bug, not a retry.
+    expect((await send('retry-1', 'insert into t values (2)')).status).toBe(409)
+    expect(await executeCount()).toBe(1)
+
+    // A new key is a new intent, even for the identical statement.
+    const other = await send('retry-2')
+    expect(other.status).toBe(202)
+    expect(data<{ opId: string }>(other).opId).not.toBe(firstId)
+    expect(await executeCount()).toBe(2)
+
+    // Racing retries with one key still enqueue exactly one op.
+    const raced = await Promise.all([send('retry-3'), send('retry-3')])
+    expect(raced.map((r) => r.status)).toEqual([202, 202])
+    expect(data<{ opId: string }>(raced[0]!).opId).toBe(data<{ opId: string }>(raced[1]!).opId)
+    expect(await executeCount()).toBe(3)
+  })
+
+  it('reads an expired never-delivered op as EXPIRED and the sweeper makes it durable (#1774)', async () => {
+    const databaseId = await createDatabase()
+    const queued = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: 'select 1',
+    })
+    expect(queued.status).toBe(202)
+    const opId = data<{ opId: string }>(queued).opId
+    await pool.query(
+      "update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1",
+      [opId]
+    )
+
+    // Read path: EXPIRED (not PENDING) in the single-op read and in lists,
+    // with the reason, even before any sweep ran.
+    const read = await call('GET', `${base}/ops/${opId}`)
+    expect(read.status).toBe(200)
+    const readOp = data<{ op: { id: string; status: string; error: string | null } }>(read).op
+    expect(readOp).toMatchObject({
+      id: opId,
+      status: 'EXPIRED',
+    })
+    expect(readOp.error).toContain('expired before the cell received it')
+    const listed = await call('GET', `${base}/d1-ops?status=EXPIRED`)
+    expect(listed.status).toBe(200)
+    expect(data<{ ops: { id: string }[] }>(listed).ops.map((op) => op.id)).toContain(opId)
+    const pendingListed = await call('GET', `${base}/d1-ops?status=PENDING`)
+    expect(data<{ ops: { id: string }[] }>(pendingListed).ops.map((op) => op.id)).not.toContain(
+      opId
+    )
+
+    const swept = await sweepStuckJobs(pool)
+    expect(swept.ops.d1Ops).toBeGreaterThanOrEqual(1)
+    const { rows } = await pool.query('select status from plane_d1_ops where id=$1', [opId])
+    expect(rows[0].status).toBe('EXPIRED')
+  })
+
+  it('keeps delivered expired ops PENDING for a late ack, on both channels (#1774)', async () => {
+    const databaseId = await createDatabase()
+    const queued = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: 'select 1',
+    })
+    const d1OpId = data<{ opId: string }>(queued).opId
+    await pool.query(
+      `update plane_d1_ops set expires_at = now() - interval '1 minute', delivered_at = now()
+        where id=$1`,
+      [d1OpId]
+    )
+    const deliveredRead = await call('GET', `${base}/ops/${d1OpId}`)
+    expect(data<{ op: { status: string } }>(deliveredRead).op.status).toBe('PENDING')
+
+    const cellOpId = `expiry-cell-${Date.now()}`
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, resource_key, kind, payload, expires_at, delivered_at)
+       values ($1,$2,'','WF_GET','{}'::jsonb, now() - interval '1 minute', now())`,
+      [cellOpId, cell]
+    )
+    const cellRead = await call('GET', `${base}/ops/${cellOpId}`)
+    expect(data<{ op: { status: string } }>(cellRead).op.status).toBe('PENDING')
+
+    await sweepStuckJobs(pool)
+    const d1Row = await pool.query('select status from plane_d1_ops where id=$1', [d1OpId])
+    expect(d1Row.rows[0].status).toBe('PENDING')
+    const cellRow = await pool.query('select status from plane_cell_ops where id=$1', [cellOpId])
+    expect(cellRow.rows[0].status).toBe('PENDING')
   })
 
   it('rejects out-of-range promote and time-travel expiry values', async () => {

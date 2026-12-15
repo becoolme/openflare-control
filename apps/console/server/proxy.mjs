@@ -56,6 +56,16 @@ export function createProxy({
     delete headers['x-real-ip']
     delete headers['x-forwarded-host']
     delete headers['x-forwarded-proto']
+    // Cloudflare's client-address headers are only trustworthy when the
+    // immediate peer really is a Cloudflare edge, which this hop cannot
+    // establish (the console may sit behind CF, a generic proxy, or
+    // nothing). The plane never bases a trust decision on them; relaying
+    // a client-supplied copy would let any caller forge the recorded
+    // address in downstream log/header copies. Behind a real Cloudflare
+    // proxy the vouched address below is the edge hop Traefik/the socket
+    // reports - safe, if less precise than the visitor address.
+    delete headers['cf-connecting-ip']
+    delete headers['true-client-ip']
     // Request bytes are streamed, so a client-supplied length cannot be
     // trusted across the proxy hop. undici recomputes valid upstream framing.
     delete headers['content-length']

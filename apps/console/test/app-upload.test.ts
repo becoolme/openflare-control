@@ -128,8 +128,13 @@ const globalComponents = {
   ContainerSpecForm,
 }
 
-function mountPanel(props: Record<string, unknown>, attrs: Record<string, unknown> = {}) {
+function mountPanel(
+  props: Record<string, unknown>,
+  attrs: Record<string, unknown> = {},
+  attach = false
+) {
   return mount(AppUploadPanel, {
+    ...(attach ? { attachTo: document.body } : {}),
     props: props as never,
     attrs,
     global: { components: globalComponents, stubs: { teleport: true } },
@@ -346,6 +351,95 @@ describe('app upload panel', () => {
     expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     expect(busyChanges.at(-1)).toBe(false)
     expect(packedChanges.at(-1)).toBe(false)
+  })
+
+  it('marks invalid create fields inline and focuses the first invalid control', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {},
+      true
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    const name = w.get('#app-upload-name')
+    expect(name.attributes('aria-invalid')).toBe('true')
+    expect(name.attributes('aria-describedby')).toBe('app-upload-name-error')
+    expect(w.get('#app-upload-name-error').text()).toContain('lowercase DNS label')
+    expect(mocks.upload).not.toHaveBeenCalled()
+    expect(focusSpy).toHaveBeenCalled()
+
+    await name.setValue('api')
+    await w.get('[data-upload-port]').setValue(0)
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    const port = w.get('#app-upload-port')
+    expect(port.attributes('aria-invalid')).toBe('true')
+    expect(port.attributes('aria-describedby')).toBe('app-upload-port-error')
+    expect(w.get('#app-upload-port-error').text()).toContain('between 1 and 65535')
+    expect(mocks.upload).not.toHaveBeenCalled()
+    focusSpy.mockRestore()
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('puts a server validation failure on the named upload field', async () => {
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'a'.repeat(64),
+      bytes: 128,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    api.mockImplementation(async (_path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        throw Object.assign(new Error('Invalid request: ports.0.containerPort'), {
+          status: 400,
+          code: 'OF_BAD_REQUEST',
+        })
+      }
+      throw new Error('unexpected read')
+    })
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {},
+      true
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-name]').setValue('api')
+    await w.get('[data-upload-port]').setValue(8080)
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const port = w.get('#app-upload-port')
+    expect(port.attributes('aria-invalid')).toBe('true')
+    expect(port.attributes('aria-describedby')).toBe('app-upload-port-error')
+    expect(w.get('#app-upload-port-error').text()).toBe('Invalid request: ports.0.containerPort')
+    expect(w.find('[data-upload-submit-error]').exists()).toBe(false)
+    expect(focusSpy).toHaveBeenCalled()
+    focusSpy.mockRestore()
+    w.unmount()
+    document.body.innerHTML = ''
   })
 
   it('detects a framework and deploys a generated build', async () => {

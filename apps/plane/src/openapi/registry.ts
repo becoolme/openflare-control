@@ -1375,60 +1375,76 @@ const CatalogTemplateFeatures = z.looseObject({
   multiService: z.boolean(),
 })
 
+const CatalogRecipeDetail = z.looseObject({
+  image: z.string(),
+  ports: z.array(
+    z.looseObject({
+      name: z.string(),
+      containerPort: z.number().int(),
+      protocol: z.enum(['http', 'tcp']).optional(),
+    })
+  ),
+  volumes: z.array(
+    z.looseObject({
+      name: z.string(),
+      mountPath: z.string(),
+      readOnly: z.boolean(),
+      sizeGb: z.number().int(),
+    })
+  ),
+  autoDomain: z.boolean(),
+  domainRequests: z.array(
+    z.looseObject({
+      requestedHost: z.string(),
+      portName: z.string(),
+      path: z.string().optional(),
+    })
+  ),
+  settings: z.array(
+    z.looseObject({
+      key: z.string(),
+      kind: z.enum(['env', 'secret']),
+      sensitive: z.boolean(),
+      required: z.boolean(),
+      inputPlaceholder: z.boolean(),
+      generated: z.boolean(),
+      editable: z
+        .boolean()
+        .describe(
+          'False for values derived from the selected template domain, or shared with other services of a stack; they cannot be overridden.'
+        ),
+      defaultValue: z
+        .string()
+        .nullable()
+        .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+    })
+  ),
+})
+
 export const CatalogTemplateDetail = named(
   'CatalogTemplateDetail',
   CatalogTemplateSummary.extend({
     verificationEvidence: z.array(z.unknown()),
     features: CatalogTemplateFeatures,
     diagnostics: z.array(CatalogTemplateReason),
-    recipe: z
+    recipe: CatalogRecipeDetail.optional().describe(
+      'Present for single-service `compatible-current` templates; stack templates carry `stack` instead.'
+    ),
+    stack: z
       .looseObject({
-        image: z.string(),
-        ports: z.array(
-          z.looseObject({
-            name: z.string(),
-            containerPort: z.number().int(),
-            protocol: z.enum(['http', 'tcp']).optional(),
-          })
-        ),
-        volumes: z.array(
-          z.looseObject({
-            name: z.string(),
-            mountPath: z.string(),
-            readOnly: z.boolean(),
-            sizeGb: z.number().int(),
-          })
-        ),
-        autoDomain: z.boolean(),
-        domainRequests: z.array(
-          z.looseObject({
-            requestedHost: z.string(),
-            portName: z.string(),
-            path: z.string().optional(),
-          })
-        ),
-        settings: z.array(
+        services: z.array(
           z.looseObject({
             key: z.string(),
-            kind: z.enum(['env', 'secret']),
-            sensitive: z.boolean(),
-            required: z.boolean(),
-            inputPlaceholder: z.boolean(),
-            generated: z.boolean(),
-            editable: z
-              .boolean()
-              .describe(
-                'False for values derived from the selected template domain; change the domain instead.'
-              ),
-            defaultValue: z
-              .string()
-              .nullable()
-              .describe('Display default. Sensitive defaults are null; helper output is symbolic.'),
+            primary: z.boolean(),
+            dependsOn: z.array(z.string()),
+            recipe: CatalogRecipeDetail,
           })
         ),
       })
       .optional()
-      .describe('Present only for `compatible-current` templates.'),
+      .describe(
+        'Present only for multi-service `compatible-current` templates, in bundle order. Each service recipe follows the single-service detail shape; settings embedding a shared or serviceHost token are `editable: false`.'
+      ),
   }),
   'Catalog detail with the public settings schema. Secret values and concrete generated helper output are never served.'
 )
@@ -4423,7 +4439,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}`]: {
     summary: 'Create a global notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -4443,7 +4460,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a global webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${GN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a global webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${GN}/:channelId/test`]: {
@@ -4466,7 +4490,8 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}`]: {
     summary: 'Create a team notification channel',
-    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
+    description:
+      'Generic webhook channels return their signing `secret`; it can be re-read through the audited reveal-secret operation.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -4486,7 +4511,14 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}/:channelId/rotate-secret`]: {
     summary: 'Rotate a team webhook channel signing secret',
-    description: 'The new secret is returned once, by this call only.',
+    description:
+      'The new secret is returned in this response and can be re-read through the audited reveal-secret operation.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${TN}/:channelId/reveal-secret`]: {
+    summary: 'Reveal a team webhook channel signing secret',
+    description:
+      'Authorized recovery read for the current secret; the secret itself is never written to audit details.',
     response: z.looseObject({ id: z.string(), secret: z.string() }),
   },
   [`POST ${TN}/:channelId/test`]: {
@@ -4705,7 +4737,10 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the ' +
       'Dockerfile from the context root. No archive is extracted to disk, and no build job runs. ' +
-      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.',
+      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`. ' +
+      'Previews are bounded process-wide and per principal and team: excess concurrent previews answer ' +
+      '`429 OF_BUILD_CONTEXT_DETECTION_BUSY`, a preview that exceeds the plane deadline answers ' +
+      '`504 OF_BUILD_CONTEXT_TIMEOUT`, and disconnecting the client cancels the inspection.',
     response: ContainerUploadDetectionPreview,
   },
   // ----------------------------------------------------------- containers
@@ -4783,7 +4818,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
     summary: 'Deploy a reviewed compose file',
     description:
-      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. Services commit one by one: when a later service fails, the services this request already created are deleted newest first and the original error is returned, so the same file can be retried. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed.',
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create. A durable deploy intent records the planned names before the first create. If a plane restart interrupts the loop, retrying the same revision adopts the services tagged with that intent instead of reporting `OF_COMPOSE_NAME_CONFLICT`, and creates only the missing ones. A same-name container from another deployment still conflicts. Within one live request, when a later service fails, services this request created are deleted newest first and the original error is returned. If that compensation fails the request answers 500 `OF_COMPOSE_DEPLOY_PARTIAL` naming the services left deployed; an abandoned intent is marked interrupted and rolled back after a grace period by the job sweeper.',
     body: composeDeployInput,
     status: 201,
     response: z.looseObject({
@@ -4844,9 +4879,31 @@ export const contracts: Record<string, OperationContract> = {
         ),
       revision,
       generatedSecrets: z
-        .array(z.looseObject({ name: z.string(), value: z.string() }))
+        .array(
+          z.looseObject({
+            name: z.string(),
+            value: z.string(),
+            service: z
+              .string()
+              .optional()
+              .describe('Stack template creates only: the stack service key owning the entry.'),
+          })
+        )
         .optional()
         .describe('Template creates only: generated passwords, returned once.'),
+      services: z
+        .array(
+          z.looseObject({
+            key: z.string(),
+            name: z.string(),
+            container: Container,
+            deployment: ContainerDeployment,
+          })
+        )
+        .optional()
+        .describe(
+          'Stack template creates only: every created service, dependencies first. The top-level container and deployment are the primary service.'
+        ),
       connection: z
         .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
         .nullable()

@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import D1InsertPanel from '~/components/D1InsertPanel.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
@@ -29,6 +29,7 @@ beforeEach(() => {
   mocks.runD1Query.mockReset()
   for (const [name, value] of Object.entries({
     computed,
+    onBeforeUnmount,
     ref,
     watch,
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),

@@ -7,7 +7,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -18,14 +20,23 @@ const composeExtensionTags = [
   { tag: '!override', collection: 'map', resolve: (value) => value },
 ]
 
+const releaseBaseImagePins = {
+  rust_image:
+    'rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6',
+  debian_image:
+    'debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e',
+  docker_image:
+    'docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c',
+  buildkit_image:
+    'moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be',
+}
+
 // Build-only images are not compose services but are still part of the
 // supply-chain boundary: the build-runner publishes both clients and the
 // rootless daemon from these exact references.
 const buildRunnerPins = {
-  DOCKER_IMAGE:
-    'docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c',
-  BUILDKIT_IMAGE:
-    'moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be',
+  DOCKER_IMAGE: releaseBaseImagePins.docker_image,
+  BUILDKIT_IMAGE: releaseBaseImagePins.buildkit_image,
 }
 
 const pins = {
@@ -172,6 +183,173 @@ test('every compose third-party image default is digest-pinned', () => {
       `shipped compose inventory lost the exact pin ${reference}@${digest}`
     )
   }
+})
+
+const releaseBaseImageEnv = {
+  rust_image: 'IN_RUST',
+  debian_image: 'IN_DEBIAN',
+  docker_image: 'IN_DOCKER',
+  buildkit_image: 'IN_BUILDKIT',
+}
+
+function loadReleaseImagesWorkflow() {
+  return parseYaml(readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8'))
+}
+
+function runReleaseCoordinateResolution(envOverrides = {}) {
+  const workflow = loadReleaseImagesWorkflow()
+  const step = workflow.jobs.prepare.steps.find((candidate) => candidate.id === 'coords')
+  assert.ok(step, 'prepare must resolve release coordinates in a step with id coords')
+  const dir = mkdtempSync(join(tmpdir(), 'release-coordinates-'))
+  try {
+    const scriptPath = join(dir, 'resolve-coordinates.sh')
+    writeFileSync(scriptPath, step.run)
+    const outputPath = join(dir, 'github-output')
+    const result = spawnSync('bash', [scriptPath], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: outputPath,
+        IN_REGISTRY: 'ghcr.io/becoolme',
+        IN_TAG: 'v1.2.3',
+        IN_RUST: releaseBaseImagePins.rust_image,
+        IN_DEBIAN: releaseBaseImagePins.debian_image,
+        IN_DOCKER: releaseBaseImagePins.docker_image,
+        IN_BUILDKIT: releaseBaseImagePins.buildkit_image,
+        IN_PLATFORMS: 'linux/amd64,linux/arm64',
+        IN_LEGACY_PLATFORM: '',
+        ...envOverrides,
+      },
+    })
+    let githubOutput = ''
+    try {
+      githubOutput = readFileSync(outputPath, 'utf8')
+    } catch {
+      githubOutput = ''
+    }
+    return { ...result, githubOutput }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('release base-image defaults and prepare-job validation stay aligned', () => {
+  const workflow = loadReleaseImagesWorkflow()
+  const inputs = workflow.on.workflow_dispatch.inputs
+  for (const [input, pin] of Object.entries(releaseBaseImagePins)) {
+    assert.equal(inputs[input]?.default, pin, `${input} dispatch default drifted`)
+    assert.match(pin, /^[^@\s]+@sha256:[0-9a-f]{64}$/, `${input} default must be digest-pinned`)
+  }
+
+  for (const file of ['apps/git-runner/Dockerfile', 'apps/git-runner/Dockerfile.builder']) {
+    const dockerfile = readFileSync(join(root, file), 'utf8')
+    const declared = dockerfile.match(/^ARG RUST_IMAGE=(\S+)$/m)?.[1]
+    assert.equal(declared, releaseBaseImagePins.rust_image, `${file} RUST_IMAGE pin drifted`)
+  }
+
+  const coords = workflow.jobs.prepare.steps.find((step) => step.id === 'coords')?.run ?? ''
+  assert.ok(coords, 'prepare coordinate-resolution script missing')
+  for (const [input, pin] of Object.entries(releaseBaseImagePins)) {
+    assert.ok(coords.includes(pin), `prepare must carry the canonical ${input} pin`)
+    assert.ok(
+      coords.includes(`validate_canonical_base_image ${input} `),
+      `prepare must validate dispatcher-supplied ${input}`
+    )
+  }
+  const validationIndex = coords.indexOf('if [ "$registry" = "$canonical_registry" ]; then')
+  const outputIndex = coords.indexOf('>> "$GITHUB_OUTPUT"')
+  assert.notEqual(validationIndex, -1, 'canonical base-image validation missing')
+  assert.notEqual(outputIndex, -1, 'coordinate output write missing')
+  assert.ok(
+    validationIndex < outputIndex,
+    'canonical base-image validation must run before prepare emits build coordinates'
+  )
+})
+
+test('prepare accepts canonical default base images for the canonical registry', () => {
+  const result = runReleaseCoordinateResolution()
+  assert.equal(result.status, 0, `canonical defaults must pass:\n${result.stdout}${result.stderr}`)
+  for (const [input, pin] of Object.entries(releaseBaseImagePins)) {
+    assert.match(
+      result.githubOutput,
+      new RegExp(`^${input}=${pin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'),
+      `prepare must output the canonical ${input} pin`
+    )
+  }
+
+  const blankInputs = runReleaseCoordinateResolution({
+    IN_RUST: '',
+    IN_DEBIAN: '',
+    IN_DOCKER: '',
+    IN_BUILDKIT: '',
+  })
+  assert.equal(
+    blankInputs.status,
+    0,
+    `empty optional inputs must keep their defaults:\n${blankInputs.stdout}${blankInputs.stderr}`
+  )
+  assert.match(
+    blankInputs.githubOutput,
+    new RegExp(
+      `^rust_image=${releaseBaseImagePins.rust_image.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      'm'
+    )
+  )
+})
+
+test('prepare rejects non-canonical digests and mutable tags for the canonical registry', () => {
+  for (const [input, pin] of Object.entries(releaseBaseImagePins)) {
+    const envName = releaseBaseImageEnv[input]
+    const differentDigest = pin.replace(/sha256:[0-9a-f]{64}$/, `sha256:${'0'.repeat(64)}`)
+    const digestResult = runReleaseCoordinateResolution({ [envName]: differentDigest })
+    assert.notEqual(
+      digestResult.status,
+      0,
+      `${input} with a different digest must fail:\n${digestResult.stdout}${digestResult.stderr}`
+    )
+    assert.match(
+      `${digestResult.stdout}${digestResult.stderr}`,
+      new RegExp(`canonical releases require ${input}`),
+      `${input} digest refusal must name the input`
+    )
+    assert.equal(
+      digestResult.githubOutput,
+      '',
+      `${input} digest refusal must happen before coordinates are emitted`
+    )
+
+    const mutableResult = runReleaseCoordinateResolution({ [envName]: pin.split('@')[0] })
+    assert.notEqual(
+      mutableResult.status,
+      0,
+      `${input} with a mutable tag must fail:\n${mutableResult.stdout}${mutableResult.stderr}`
+    )
+    assert.equal(
+      mutableResult.githubOutput,
+      '',
+      `${input} mutable-tag refusal must happen before coordinates are emitted`
+    )
+  }
+})
+
+test('prepare keeps base-image overrides available for custom registries', () => {
+  const mutable = {
+    IN_RUST: 'rust:1.99.0-bookworm',
+    IN_DEBIAN: 'debian:bookworm-slim',
+    IN_DOCKER: 'docker:27.5.1-cli',
+    IN_BUILDKIT: 'moby/buildkit:v0.35.1-rootless',
+  }
+  const result = runReleaseCoordinateResolution({
+    IN_REGISTRY: 'ghcr.io/example/openflare-fork',
+    ...mutable,
+  })
+  assert.equal(
+    result.status,
+    0,
+    `custom-registry overrides must keep working:\n${result.stdout}${result.stderr}`
+  )
+  assert.match(result.githubOutput, /^registry=ghcr\.io\/example\/openflare-fork$/m)
+  assert.match(result.githubOutput, /^docker_image=docker:27\.5\.1-cli$/m)
 })
 
 test('build-runner client and daemon images are digest-pinned and release-pinned', () => {

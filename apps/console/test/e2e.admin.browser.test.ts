@@ -365,6 +365,13 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.getByLabel('Label').fill(`none-${suffix}`)
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect.poll(() => page.getByText('Select at least one permission').isVisible()).toBe(true)
+    await page.waitForFunction(() => document.activeElement?.id === 'api-key-permission-first')
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-invalid')).toBe(
+      'true'
+    )
+    expect(await page.locator('#api-key-permission-first').getAttribute('aria-describedby')).toBe(
+      'api-key-scopes-error'
+    )
 
     // ---- full access
     await page.getByLabel('Label').fill(`full-${suffix}`)
@@ -700,10 +707,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(d2.bucket).toBe('bk-renamed')
     expect(d2.secret_key).toBe(d1.secret_key)
 
-    await destRow.getByRole('button', { name: 'enabled' }).click()
+    await destRow.getByRole('button', { name: `Disable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toContain('disabled')
     expect((await destDb()).enabled).toBe(false)
-    await destRow.getByRole('button', { name: 'disabled' }).click()
+    await destRow.getByRole('button', { name: `Enable destination offsite-${suffix}` }).click()
     await expect.poll(() => destRow.textContent()).toMatch(/\benabled\b/)
     expect((await destDb()).enabled).toBe(true)
 

@@ -227,14 +227,39 @@ jobs:
             echo "::error::no validated release tag from the release-authorization job"
             exit 1
           fi
+          canonical_registry='ghcr.io/becoolme'
+          canonical_rust_image='rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6'
+          canonical_debian_image='debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e'
+          canonical_docker_image='docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c'
+          canonical_buildkit_image='moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be'
+          registry="${IN_REGISTRY:-$canonical_registry}"
+          rust_image="${IN_RUST:-$canonical_rust_image}"
+          debian_image="${IN_DEBIAN:-$canonical_debian_image}"
+          docker_image="${IN_DOCKER:-$canonical_docker_image}"
+          buildkit_image="${IN_BUILDKIT:-$canonical_buildkit_image}"
+          if [ "$registry" = "$canonical_registry" ]; then
+            validate_canonical_base_image() {
+              label="$1"
+              value="$2"
+              expected="$3"
+              if [ "$value" != "$expected" ]; then
+                echo "::error::canonical releases require $label to be exactly '$expected' (got '$value'); use a custom registry for non-canonical base images"
+                exit 1
+              fi
+            }
+            validate_canonical_base_image rust_image "$rust_image" "$canonical_rust_image"
+            validate_canonical_base_image debian_image "$debian_image" "$canonical_debian_image"
+            validate_canonical_base_image docker_image "$docker_image" "$canonical_docker_image"
+            validate_canonical_base_image buildkit_image "$buildkit_image" "$canonical_buildkit_image"
+          fi
           {
             echo "tag=${IN_TAG}"
             echo "platforms=${platforms}"
-            echo "registry=${IN_REGISTRY:-ghcr.io/becoolme}"
-            echo "rust_image=${IN_RUST:-rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6}"
-            echo "debian_image=${IN_DEBIAN:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
-            echo "docker_image=${IN_DOCKER:-docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c}"
-            echo "buildkit_image=${IN_BUILDKIT:-moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be}"
+            echo "registry=${registry}"
+            echo "rust_image=${rust_image}"
+            echo "debian_image=${debian_image}"
+            echo "docker_image=${docker_image}"
+            echo "buildkit_image=${buildkit_image}"
           } >> "$GITHUB_OUTPUT"
       - name: Read the pinned openflare contract revision
         id: contract
@@ -845,7 +870,7 @@ jobs:
               echo ''
               echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
               echo '- `ofctl` / `ofctl.sha256` — self-contained operator CLI for exactly this release tag (`ofctl install`, `status`, `logs`, `upgrade`, ...). Verify with `sha256sum -c ofctl.sha256`.'
-              echo '- `install` / `install.sha256` — the small one-line bootstrap (`curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh`). It resolves the release, verifies `ofctl` sha256 and its sigstore bundle with a pin-verified cosign (exact release-workflow identity for this tag), installs it to `/usr/local/bin/ofctl`, and only then runs `ofctl install`.'
+              echo '- `install` / `install.sha256` — the small one-line bootstrap (`curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh`). **Trust-on-first-use:** piping it executes the bootstrap script over TLS before any signature check can run, because the verification logic is part of the payload being executed, and `latest` moves as new releases publish. It resolves the release, verifies `ofctl` sha256 and its sigstore bundle with a pin-verified cosign (exact release-workflow identity for this tag), installs it to `/usr/local/bin/ofctl`, and only then runs `ofctl install`. The verified path pins this tag, downloads `install` with `install.sha256` and `install.sigstore.json`, verifies both (below), and only then runs it.'
               echo '- `install.sh.sigstore.json`, `ofctl.sigstore.json`, `install.sigstore.json` — cosign keyless sigstore bundles over the corresponding assets, signed by this release workflow'"'"'s GitHub Actions OIDC identity. Verify before execution (external trust bootstrap):'
               echo ''
               echo '  ```sh'
@@ -853,6 +878,20 @@ jobs:
               echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \'
               echo '    --certificate-oidc-issuer https://token.actions.githubusercontent.com \'
               echo '    ofctl'
+              echo '  ```'
+              echo ''
+              echo 'Verify the one-line bootstrap itself before executing it — the `curl | sh` form above is trust-on-first-use for the bootstrap script (this snippet verifies the pinned-tag `install` asset, then runs it):'
+              echo ''
+              echo '  ```sh'
+              echo '  tag=vX.Y.Z'
+              echo '  base="https://github.com/becoolme/openflare-control/releases/download/$tag"'
+              echo '  curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"'
+              echo '  sha256sum -c install.sha256'
+              echo '  cosign verify-blob --bundle install.sigstore.json \'
+              echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \'
+              echo '    --certificate-oidc-issuer https://token.actions.githubusercontent.com \'
+              echo '    install'
+              echo '  OPENFLARE_VERSION=$tag sh install'
               echo '  ```'
               echo ''
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'

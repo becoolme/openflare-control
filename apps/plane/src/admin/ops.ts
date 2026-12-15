@@ -94,14 +94,14 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
 async function findOp(deps: AdminDeps, cell: string, id: string) {
   const [d1] = await rows(
     deps,
-    `select id, seq, database_id, kind, status, result, error, expires_at, created_at
+    `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
        from plane_d1_ops where cell_id=$1 and id=$2`,
     [cell, id]
   )
   if (d1) return { channel: 'd1', op: mapOp(d1) }
   const [cellOp] = await rows(
     deps,
-    `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
+    `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at, delivered_at
        from plane_cell_ops where cell_id=$1 and id=$2`,
     [cell, id]
   )
@@ -159,8 +159,10 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const status = c.req.query('status')
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at
-         from plane_d1_ops where cell_id=$1 and ($2::text is null or status=$2)
+      `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
+         from plane_d1_ops where cell_id=$1 and ($2::text is null or (case
+           when status='PENDING' and delivered_at is null and expires_at is not null
+             and expires_at <= now() then 'EXPIRED' else status end)=$2)
         order by seq limit 200`,
       [c.req.param('cellId'), status ?? null]
     )
@@ -206,8 +208,10 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const status = c.req.query('status')
     const list = await rows(
       deps,
-      `select id, seq, worker_id, resource_key, kind, payload, status, result, error, expires_at, created_at
-         from plane_cell_ops where cell_id=$1 and ($2::text is null or status=$2)
+      `select id, seq, worker_id, resource_key, kind, payload, status, result, error, expires_at, created_at, delivered_at
+         from plane_cell_ops where cell_id=$1 and ($2::text is null or (case
+           when status='PENDING' and delivered_at is null and expires_at is not null
+             and expires_at <= now() then 'EXPIRED' else status end)=$2)
         order by seq limit 200`,
       [c.req.param('cellId'), status ?? null]
     )

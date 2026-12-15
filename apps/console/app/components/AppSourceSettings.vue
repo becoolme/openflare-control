@@ -9,7 +9,17 @@ import {
   apiPutAppGitBinding,
 } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
-import { gitBindingValidationKey, shortCommitSha, validateGitBindingDraft } from '~/utils/gitDeploy'
+import {
+  focusFirstInvalidControl,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+import {
+  gitBindingValidationKey,
+  shortCommitSha,
+  validateGitBindingDraftFields,
+  type GitBindingValidationField,
+} from '~/utils/gitDeploy'
 import {
   appGitBindingPayload,
   appGitDraftFrom,
@@ -36,6 +46,16 @@ const error = ref<string | null>(null)
  *  read leaves it false so the Connect form never replaces an existing source. */
 const bindingKnown = ref(false)
 const formError = ref<string | null>(null)
+const fieldErrors = reactive({
+  installationId: '',
+  repository: '',
+  branch: '',
+  rootDirectory: '',
+  watchPaths: '',
+  dockerfilePath: '',
+  buildTarget: '',
+})
+const formEl = ref<HTMLFormElement | null>(null)
 const editing = ref(false)
 const confirmDisconnect = ref(false)
 const browsing = ref(false)
@@ -140,6 +160,7 @@ function edit() {
     )
   )
   formError.value = null
+  clearFieldErrors()
   browsing.value = false
   editing.value = true
 }
@@ -148,6 +169,7 @@ function cancelEdit() {
   confirmDisconnect.value = false
   editing.value = false
   formError.value = null
+  clearFieldErrors()
   browsing.value = false
   applyDraft(appGitDraftFrom(binding.value, installationOptions.value[0]?.installationId ?? ''))
 }
@@ -156,10 +178,29 @@ function pickSource(source: { repository: string; branch: string } | null) {
   if (!source) return
   draft.repository = source.repository
   draft.branch = source.branch
+  fieldErrors.repository = ''
+  fieldErrors.branch = ''
+}
+
+function clearFieldErrors() {
+  for (const field of Object.keys(fieldErrors) as (keyof typeof fieldErrors)[])
+    fieldErrors[field] = ''
+}
+
+function validDockerfilePath(value: string): boolean {
+  return (
+    value.length <= 256 &&
+    !value.includes('\u0000') &&
+    !value.startsWith('/') &&
+    !/^[A-Za-z]:/.test(value) &&
+    !value.split('/').includes('..')
+  )
 }
 
 function validate(): boolean {
-  const validationError = validateGitBindingDraft({
+  clearFieldErrors()
+  formError.value = null
+  const errors = validateGitBindingDraftFields({
     provider: 'github',
     installationId: draft.installationId,
     repository: draft.repository,
@@ -169,12 +210,49 @@ function validate(): boolean {
     installCommand: '',
     buildCommand: '',
   })
-  formError.value = validationError ? t(gitBindingValidationKey(validationError)) : null
-  return formError.value === null
+  for (const [field, error] of Object.entries(errors)) {
+    if (field in fieldErrors) {
+      fieldErrors[field as GitBindingValidationField as keyof typeof fieldErrors] = t(
+        gitBindingValidationKey(error)
+      )
+    }
+  }
+  const dockerfilePath = draft.dockerfilePath.trim()
+  if (dockerfilePath && !validDockerfilePath(dockerfilePath))
+    fieldErrors.dockerfilePath = 'Dockerfile path must stay inside the build context.'
+  const buildTarget = draft.buildTarget.trim()
+  if (buildTarget && !/^[A-Za-z0-9_.-]{1,128}$/.test(buildTarget))
+    fieldErrors.buildTarget =
+      'Build stage may use letters, digits, . _ - only, up to 128 characters.'
+  return Object.values(fieldErrors).every((message) => !message)
+}
+
+async function focusInvalid() {
+  await focusFirstInvalidControl(formEl.value)
+}
+
+async function saveServerError() {
+  const detail = action.errorDetail.value
+  const message = action.error.value ?? ''
+  const field = serverErrorField(message, [
+    ['dockerfilePath', ['dockerfilepath', 'dockerfile']],
+    ['buildTarget', ['buildtarget', 'build target']],
+    ['rootDirectory', ['rootdirectory', 'root directory']],
+    ['watchPaths', ['watchpaths', 'watch path']],
+    ['installationId', ['installationid', 'installation']],
+    ['repository', ['repository']],
+    ['branch', ['branch']],
+  ] as const)
+  if (field && isFieldValidationStatus(detail?.status)) fieldErrors[field] = message
+  else formError.value = message
+  await focusInvalid()
 }
 
 async function save() {
-  if (!validate()) return
+  if (!validate()) {
+    await focusInvalid()
+    return
+  }
   const wasBound = Boolean(binding.value)
   const result = await action.run(
     () =>
@@ -186,7 +264,10 @@ async function save() {
       ),
     { success: wasBound ? 'Source settings updated' : 'Repository connected' }
   )
-  if (!result) return
+  if (!result) {
+    await saveServerError()
+    return
+  }
   binding.value = result.binding
   editing.value = false
   browsing.value = false
@@ -395,6 +476,7 @@ watch(
 
       <form
         v-if="showForm"
+        ref="formEl"
         aria-label="App source"
         style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
         @submit.prevent="save"
@@ -402,7 +484,16 @@ watch(
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
           <label class="control-field">
             <span class="muted">Installation</span>
-            <UiSelect v-model="draft.installationId" aria-label="GitHub installation">
+            <UiSelect
+              id="app-source-installation"
+              v-model="draft.installationId"
+              aria-label="GitHub installation"
+              :aria-invalid="fieldErrors.installationId ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.installationId ? 'app-source-installation-error' : undefined
+              "
+              @change="fieldErrors.installationId = ''"
+            >
               <option v-if="!draft.installationId" value="" disabled>Installation</option>
               <option
                 v-for="installation in installationOptions"
@@ -412,37 +503,97 @@ watch(
                 {{ installation.accountLogin }} · {{ installation.installationId }}
               </option>
             </UiSelect>
+            <span
+              v-if="fieldErrors.installationId"
+              id="app-source-installation-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.installationId }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Repository</span>
             <input
+              id="app-source-repository"
               v-model="draft.repository"
               placeholder="owner/repo"
               class="mono"
               aria-label="Repository"
+              :aria-invalid="fieldErrors.repository ? 'true' : undefined"
+              :aria-describedby="fieldErrors.repository ? 'app-source-repository-error' : undefined"
+              @input="fieldErrors.repository = ''"
             />
+            <span
+              v-if="fieldErrors.repository"
+              id="app-source-repository-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.repository }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Branch</span>
-            <input v-model="draft.branch" placeholder="main" class="mono" aria-label="Branch" />
+            <input
+              id="app-source-branch"
+              v-model="draft.branch"
+              placeholder="main"
+              class="mono"
+              aria-label="Branch"
+              :aria-invalid="fieldErrors.branch ? 'true' : undefined"
+              :aria-describedby="fieldErrors.branch ? 'app-source-branch-error' : undefined"
+              @input="fieldErrors.branch = ''"
+            />
+            <span
+              v-if="fieldErrors.branch"
+              id="app-source-branch-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.branch }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Root directory</span>
             <input
+              id="app-source-root-directory"
               v-model="draft.rootDirectory"
               placeholder="."
               class="mono"
               aria-label="Root directory"
+              :aria-invalid="fieldErrors.rootDirectory ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.rootDirectory ? 'app-source-root-directory-error' : undefined
+              "
+              @input="fieldErrors.rootDirectory = ''"
             />
+            <span
+              v-if="fieldErrors.rootDirectory"
+              id="app-source-root-directory-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.rootDirectory }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Watch paths</span>
             <input
+              id="app-source-watch-paths"
               v-model="draft.watchPaths"
               placeholder="packages/shared/**, docs/**"
               class="mono"
               aria-label="Watch paths"
+              :aria-invalid="fieldErrors.watchPaths ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.watchPaths ? 'app-source-watch-paths-error' : undefined
+              "
+              @input="fieldErrors.watchPaths = ''"
             />
+            <span
+              v-if="fieldErrors.watchPaths"
+              id="app-source-watch-paths-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.watchPaths }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Strategy</span>
@@ -455,20 +606,46 @@ watch(
           <label class="control-field">
             <span class="muted">Dockerfile path</span>
             <input
+              id="app-source-dockerfile-path"
               v-model="draft.dockerfilePath"
               placeholder="Dockerfile"
               class="mono"
               aria-label="Dockerfile path"
+              :aria-invalid="fieldErrors.dockerfilePath ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.dockerfilePath ? 'app-source-dockerfile-path-error' : undefined
+              "
+              @input="fieldErrors.dockerfilePath = ''"
             />
+            <span
+              v-if="fieldErrors.dockerfilePath"
+              id="app-source-dockerfile-path-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.dockerfilePath }}</span
+            >
           </label>
           <label class="control-field">
             <span class="muted">Build stage</span>
             <input
+              id="app-source-build-target"
               v-model="draft.buildTarget"
               placeholder="production"
               class="mono"
               aria-label="Build stage"
+              :aria-invalid="fieldErrors.buildTarget ? 'true' : undefined"
+              :aria-describedby="
+                fieldErrors.buildTarget ? 'app-source-build-target-error' : undefined
+              "
+              @input="fieldErrors.buildTarget = ''"
             />
+            <span
+              v-if="fieldErrors.buildTarget"
+              id="app-source-build-target-error"
+              role="alert"
+              class="source-error"
+              >{{ fieldErrors.buildTarget }}</span
+            >
           </label>
         </div>
         <UiButton
@@ -510,5 +687,9 @@ watch(
 .control-field input,
 .control-field select {
   min-width: 0;
+}
+.source-error {
+  color: var(--err);
+  font-size: 12px;
 }
 </style>

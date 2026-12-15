@@ -72,6 +72,7 @@ const createAction = useAction()
 const testAction = useAction()
 const toggleAction = useAction()
 const rotateAction = useAction()
+const revealAction = useAction()
 const removeAction = useAction()
 const deliveriesAction = useAction()
 const busyChannels = reactive<Record<string, boolean>>({})
@@ -211,11 +212,22 @@ async function sendTest(channel: Channel) {
 }
 
 async function rotate(channel: Channel) {
+  if (channelBusy(channel)) return
+  if (!window.confirm(t('notifications.rotateSecretConfirm', { name: channel.name }))) return
   const result = await withChannelBusy(channel, () =>
     rotateAction.run(
       () =>
         consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
       { success: t('notifications.secretRotated') }
+    )
+  )
+  if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
+}
+
+async function revealSecret(channel: Channel) {
+  const result = await withChannelBusy(channel, () =>
+    revealAction.run(() =>
+      consoleApi<{ secret: string }>(`${channelPath(channel)}/reveal-secret`, { method: 'POST' })
     )
   )
   if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
@@ -350,7 +362,7 @@ async function copySecret(secret: string) {
         </thead>
         <tbody v-if="(pending && !data) || error || channels.length === 0">
           <UiSkeletonRows v-if="pending && !data" :cols="5" />
-          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}<UiButton size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="channels.length === 0">
             <td colspan="5" class="muted" style="padding: 18px">{{ t('notifications.empty') }}</td>
           </tr>
@@ -378,6 +390,7 @@ async function copySecret(secret: string) {
                 <UiButton size="sm" :disabled="channelBusy(channel) || testAction.pending.value" :loading="channelBusy(channel) && testAction.pending.value" @click="sendTest(channel)">{{ t('notifications.sendTest') }}</UiButton>
                 <UiButton size="sm" :disabled="channelBusy(channel) || deliveriesAction.pending.value" :loading="channelBusy(channel) && deliveriesAction.pending.value" @click="showDeliveries(channel)">{{ t('notifications.history') }}</UiButton>
                 <UiButton size="sm" :disabled="channelBusy(channel) || toggleAction.pending.value" :loading="channelBusy(channel) && toggleAction.pending.value" @click="toggle(channel)">{{ channel.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || revealAction.pending.value" :loading="channelBusy(channel) && revealAction.pending.value" @click="revealSecret(channel)">{{ t('notifications.revealSecret') }}</UiButton>
                 <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="rotate(channel)">{{ t('notifications.rotateSecret') }}</UiButton>
                 <UiButton size="sm" class="danger" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="remove(channel)">{{ t('common.delete') }}</UiButton>
               </div></td>

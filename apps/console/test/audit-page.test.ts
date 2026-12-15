@@ -194,6 +194,45 @@ describe('audit page', () => {
     )
   })
 
+  it('ignores a stale load that resolves after Clear started a newer one', async () => {
+    const pending: {
+      resolve: (page: { events: AuditEvent[]; nextCursor: string | null }) => void
+    }[] = []
+    api.mockImplementation(
+      () =>
+        new Promise<{ events: AuditEvent[]; nextCursor: string | null }>((resolve) => {
+          pending.push({ resolve })
+        })
+    )
+    const page = mountPage()
+    // Load #1 (initial mount) is in flight. Clear starts load #2, and the
+    // stale load #1 settling must not clear `pending` nor commit its page.
+    const clear = page.findAll('button').find((b) => b.text() === 'Clear')!
+    await clear.trigger('click')
+    expect(pending).toHaveLength(2)
+    pending[0]!.resolve({ events: [event('stale')], nextCursor: 'stale-cursor' })
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(0)
+    // Load #2 still runs, so Apply stays disabled.
+    const apply = page.findAll('button').find((b) => b.text() === 'Apply')!
+    expect((apply.element as HTMLButtonElement).disabled).toBe(true)
+
+    pending[1]!.resolve({ events: [event('fresh')], nextCursor: 'fresh-cursor' })
+    await flushPromises()
+    const rows = page.findAll('.audit-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('worker.secret.set')
+
+    // Load-more extends the visible (cleared) filter's cursor, not the stale one.
+    const more = page.find('[data-more]')
+    expect(more.exists()).toBe(true)
+    await more.trigger('click')
+    expect(api).toHaveBeenLastCalledWith('/api/v1/audit-events?cursor=fresh-cursor&limit=100')
+    pending[2]!.resolve({ events: [event('older')], nextCursor: null })
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(2)
+  })
+
   it('shows the plane error (non-master access is refused)', async () => {
     api.mockRejectedValue(new Error('The audit log requires the master admin token'))
     const page = mountPage()

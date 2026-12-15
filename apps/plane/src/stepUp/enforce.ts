@@ -25,9 +25,12 @@
  *  - a member `ofm_` credential (Bearer or legacy Basic) cannot step up, so a
  *    protected action is refused with `methods: []` unless the policy sets
  *    `member_bearer_allowed`;
- *  - the master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
- *    and MCP calls are not enforced here: issuing each of them is itself a
- *    protected action (docs/security/authorization-inventory.md).
+ *  - the master admin token, API keys (`ofk_`/`ofp_`) and worker tokens
+ *    (`ofw_`) are not enforced here: issuing each of them is itself a
+ *    protected action (docs/security/authorization-inventory.md). MCP calls
+ *    delegating the master token, an operator API key or a worker token keep
+ *    the same exemption, while an MCP call delegating a member bearer is
+ *    enforced exactly like the direct bearer request.
  *
  * Factor removal and recovery-code regeneration are exempt here because the
  * request body must already carry a fresh second-factor proof, checked by the
@@ -186,12 +189,19 @@ function deny(
 export function stepUpMiddleware(pool: Pool): MiddlewareHandler {
   return async (c, next) => {
     const action = stepUpActionOf(c)
-    if (!action || INLINE_PROOF_ACTIONS.has(action.id) || viaMcp(c)) return next()
+    if (!action || INLINE_PROOF_ACTIONS.has(action.id)) return next()
     const session = c.get('consoleSession')
     const member = c.get('member') as { login?: string } | undefined
+    const memberApiKey = c.get('memberApiKey')
+    const memberBearer = !session && !!member?.login && !memberApiKey
+    // MCP execute normally skips this middleware for credential classes whose
+    // direct paths skip it too. A delegated member bearer is the exception:
+    // OAuth consent is not a second factor and a long-lived grant must not
+    // bypass the policy applied to the identical direct bearer request.
+    if (viaMcp(c) && !memberBearer) return next()
     // Master token, operator/worker API credentials and member API keys are
     // not enforced: minting each is itself a protected action.
-    if (!session && (!member?.login || c.get('memberApiKey'))) return next()
+    if (!session && (!member?.login || memberApiKey)) return next()
     const policy = c.get('stepUpPolicy') ?? (await loadStepUpPolicy(pool))
     const required = requiredStepUp(action.id, policy)
     if (!required) return next()
