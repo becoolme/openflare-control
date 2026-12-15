@@ -1,12 +1,16 @@
 <script setup lang="ts">
 /** An invitation link (`/invite/ofi_…`). A new person picks a login and a
  *  password and is signed in; someone whose email already has an account
- *  signs in first and accepts as that user (joining the invited team). */
-import { computed, onMounted, ref } from 'vue'
+ *  signs in first and accepts as that user (joining the invited team).
+ *
+ *  The token lives only in this page's URL and memory. Signing in first
+ *  happens in another tab on plain `/sign-in`: the token is never copied
+ *  into a `next` target (the console refuses to for account-link paths) or
+ *  into browser storage. Coming back to this tab checks the session again. */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
-import { signInHref } from '~/composables/useConsoleAuth'
 import { accountCall, accountError, passwordIssue, signInAfter } from '~/utils/accountLinks'
 import { PASSWORD_MIN_LENGTH } from '~/utils/passwordStrength'
 
@@ -62,6 +66,23 @@ async function currentLogin(): Promise<string | null> {
     return null
   }
 }
+
+/** Re-check the session after the person signed in in another tab. */
+async function recheckSignIn() {
+  if (state.value !== 'existing' || signedInAs.value) return
+  signedInAs.value = await currentLogin()
+}
+const onVisible = () => {
+  if (document.visibilityState === 'visible') void recheckSignIn()
+}
+onMounted(() => {
+  window.addEventListener('focus', recheckSignIn)
+  document.addEventListener('visibilitychange', onVisible)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', recheckSignIn)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 
 onMounted(async () => {
   const result = await accountCall<InviteInfo>('/api/v1/invites/inspect', { token: token.value })
@@ -153,9 +174,12 @@ async function acceptAsUser() {
         </template>
         <template v-else>
           <p class="muted account-hint">{{ t('invite.existingHint') }}</p>
-          <a class="account-link" :href="signInHref(`/invite/${token}`)">{{
+          <a class="account-link" href="/sign-in" target="_blank" rel="noopener noreferrer">{{
             t('invite.signInToAccept')
           }}</a>
+          <UiButton data-test="invite-recheck" @click="recheckSignIn">{{
+            t('invite.checkAgain')
+          }}</UiButton>
         </template>
       </div>
       <form v-else class="account-form" data-test="invite-new" @submit.prevent="create">

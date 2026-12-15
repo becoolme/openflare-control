@@ -25,6 +25,7 @@ const PAGE_FOR: Record<string, string> = {
   '/observability/metrics': 'observability/metrics.vue',
   '/observability/analytics': 'observability/analytics.vue',
   '/usage': 'usage.vue',
+  '/users': 'users.vue',
   '/cells': 'cells.vue',
   '/hosts': 'hosts.vue',
   '/backups': 'backups.vue',

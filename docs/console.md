@@ -8,6 +8,8 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 ```text
 browser ──▶ console:8788
               ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /setup, /forgot-password,      account pages (public)
+              │  /invite/*, /reset-password/*
               ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
               ├─ /console-auth/state            which sign-in mode is active
@@ -23,7 +25,8 @@ browser ──▶ console:8788
   sign-in password. The **plane** verifies it, so both the plane and the
   console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
   Every request except `/console-healthz`, `/console-auth/state`, the sign-in
-  page and the static bundle needs a session.
+  and account pages, the account routes below and the static bundle needs a
+  session.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -116,6 +119,46 @@ the per-address second-factor limit). Only set it when the proxy overwrites
 those headers and the console port is not reachable around it; otherwise a
 client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
 edge.
+
+### Setup, invitations and password resets
+
+Settings → **Users** lists console users and pending invitations. Owners
+and admins create and revoke invitations (optionally with a team grant for a
+member) and issue an
+administrator password-reset link for a user. A new link is shown once, in a
+dialog that keeps it only in the page's memory; it is not listed again.
+
+The signed-out pages are `/setup` (first-run owner setup), `/forgot-password`,
+`/invite/<token>` and `/reset-password/<token>`. Any single-segment token
+renders its page, so a malformed or truncated link shows the page's own
+invalid-link message instead of a sign-in redirect. Their API calls are
+relayed to the plane without a session, only for exactly these routes (on
+the path the plane routes): `GET /api/v1/setup`, `POST /api/v1/setup/verify`,
+`POST /api/v1/setup/complete`, `POST /api/v1/invites/inspect`,
+`POST /api/v1/invites/accept`, `POST /api/v1/auth/password-reset` and
+`POST /api/v1/auth/password-reset/complete`. The console builds fresh headers
+for the relay (the admin token, so the plane trusts the relayed browser
+address for its per-address limits); the browser's cookie and credentials are
+never forwarded. POSTs need the console request header.
+
+Account-link tokens are bearer secrets:
+
+- Pages under `/invite…` and `/reset-password…` (matched after
+  percent-decoding and slash collapsing) are served with
+  `Referrer-Policy: no-referrer`, as is the sign-in redirect for a malformed
+  path in that namespace.
+- Such a path is never copied into a sign-in `next` target, by the server's
+  redirect or the page's own sign-in links, including spellings that only
+  reach the namespace after dot-segment normalization. An existing user who
+  must sign in before accepting an invitation does so in a new tab on plain
+  `/sign-in`; the invitation tab checks the session again when it regains
+  focus. Tokens are never written to browser storage.
+- The routes whose body carries a password or a one-time token
+  (`setup/verify`, `setup/complete`, `invites/inspect`, `invites/accept`,
+  `auth/password-reset/complete`) are refused on plain HTTP to a non-loopback
+  host with the same 400 `OF_CONSOLE_INSECURE_ORIGIN` as sign-in.
+- Password-policy refusals (`OF_PASSWORD_WEAK`) are shown as localized
+  messages; plane wording is never echoed.
 
 ### Two-factor authentication
 
