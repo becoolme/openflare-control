@@ -15,6 +15,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
   statSync,
   chownSync,
@@ -129,9 +130,11 @@ if (existsSync(target) && !force) {
   const inherited = statSync(target).mode & 0o777
   const mode = inherited & ~0o077
   const tmp = `${target}.setup-${process.pid}.tmp`
-  // A leftover temp file keeps its mode on rewrite, so tighten it before
-  // the additions are written into it as well.
-  if (existsSync(tmp)) chmodSync(tmp, mode)
+  // A leftover temp file from an earlier run would keep its mode on
+  // rewrite (and tightening it first could even drop the owner-write bit
+  // the write needs), so start from a fresh temp file at the tightened
+  // mode instead of inheriting whatever a previous run left behind.
+  rmSync(tmp, { force: true })
   writeFileSync(tmp, `${before.replace(/\n?$/, '\n')}${additions.join('\n')}\n`, { mode })
   chmodSync(tmp, mode)
   renameSync(tmp, target)
