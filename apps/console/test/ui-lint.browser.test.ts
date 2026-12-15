@@ -125,6 +125,13 @@ describe('ui lint rules', () => {
     ).toEqual([])
   })
 
+  it('table-cell: a flex class on a <td> breaks the row', async () => {
+    const table = (cell: string) =>
+      `<table><tr><td>a</td>${cell}<td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></table>`
+    expect(await rules(table('<td style="display:flex">b</td>'))).toContain('table-cell')
+    expect(await rules(table('<td><span style="display:flex">b</span></td>'))).toEqual([])
+  })
+
   it('contrast: unreadable button text', async () => {
     expect(
       await rules(`<button style="background:#3b82f6;color:#60a5fa">Deploy</button>`)

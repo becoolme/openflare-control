@@ -6880,6 +6880,20 @@
           "defaulted": false
         },
         {
+          "path": "volumes[].usedBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].usedBytesAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].volumeId",
           "type": "string",
           "optional": false,

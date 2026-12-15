@@ -42201,6 +42201,18 @@
           "sizeGb": {
             "type": "number"
           },
+          "usedBytes": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "usedBytesAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "mountPath": {
             "type": [
               "string",
@@ -42263,6 +42275,8 @@
           "containerName",
           "name",
           "sizeGb",
+          "usedBytes",
+          "usedBytesAt",
           "mountPath",
           "templateId",
           "deleted",

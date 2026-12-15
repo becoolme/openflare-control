@@ -551,6 +551,11 @@ const BackupableVolume = named(
     containerName: z.string(),
     name: z.string(),
     sizeGb: z.number(),
+    usedBytes: z
+      .number()
+      .nullable()
+      .describe('Bytes in use on disk as last reported by the cell; null before the first report.'),
+    usedBytesAt: timestamp,
     mountPath: z.string().nullable(),
     templateId: z.string().nullable(),
     deleted: z.boolean(),

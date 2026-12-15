@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
+import { formatBytes } from '~/utils/format'
 import {
   backupFailure,
   backupStatusTone,
@@ -14,6 +15,8 @@ import {
   type VolumeBackup,
   type VolumeBackupReadiness,
 } from '~/utils/volumeBackups'
+
+const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBytes(v.usedBytes))
 
 /**
  * Backups → Apps: container volume backups. Cells archive the volume
@@ -249,17 +252,18 @@ async function toggleProtected(b: VolumeBackup) {
             />
           </th>
           <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
-          ><th title="Allocated quota, not current usage">Capacity</th><th>Cell</th
+          ><th title="Allocated quota">Capacity</th
+          ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
           ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
         </tr>
       </thead>
       <tbody>
         <UiSkeletonRows v-if="pending && !data" :cols="11" />
         <tr v-else-if="error">
-          <td colspan="11" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+          <td colspan="12" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
         </tr>
         <tr v-else-if="volumes.length === 0">
-          <td colspan="11" class="muted" style="padding: 18px">
+          <td colspan="12" class="muted" style="padding: 18px">
             No container volumes. Volumes are declared when a container is created.
           </td>
         </tr>
@@ -274,7 +278,9 @@ async function toggleProtected(b: VolumeBackup) {
             />
           </td>
           <td class="sm mono">{{ v.teamId }}</td>
-          <td class="nm">{{ v.containerName }}</td>
+          <td
+            ><span class="nm">{{ v.containerName }}</span></td
+          >
           <td class="mono">
             {{ v.name }}
             <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
@@ -282,11 +288,20 @@ async function toggleProtected(b: VolumeBackup) {
             >
           </td>
           <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
+          <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
+            v.sizeGb ? `${v.sizeGb} GB` : '—'
+          }}</td>
           <td
             class="num"
-            :title="v.sizeGb ? `${v.sizeGb} GB allocated; actual usage is not reported` : undefined"
-            >{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td
+            data-used
+            :title="
+              v.usedBytesAt
+                ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
+                : 'Not reported yet'
+            "
           >
+            {{ fmtUsed(v) }}
+          </td>
           <td class="sm mono">{{ v.cellId }}</td>
           <td class="sm">
             <span v-if="v.capability" style="color: var(--ok)">supported</span>
