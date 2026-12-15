@@ -38,7 +38,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/pg",
@@ -98,7 +98,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
@@ -238,7 +238,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/pg",
@@ -300,7 +300,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle."
     },
     {
       "operation": "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",

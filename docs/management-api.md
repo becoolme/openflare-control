@@ -975,7 +975,7 @@ submit -> poll -> result sequence is:
 
 ```sh
 curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
-  "$PLANE/api/v1/cells/$CELL/d1/databases/$DATABASE_ID/query" \
+  "$PLANE/api/v1/cells/$CELL/d1/databases/<database-id>/query" \
   -d '{"sql":"select 1"}'
 # {"data":{"opId":"<id>","channel":"d1","statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
 curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
