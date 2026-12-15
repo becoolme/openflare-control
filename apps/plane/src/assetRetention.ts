@@ -8,11 +8,15 @@
  * pin timestamp in its predicate so even a non-cooperating publication race
  * is fail-closed. */
 import type { Pool, PoolClient } from 'pg'
-import type { AssetStore } from './assetStore.js'
+import type { AssetStore, AssetStoreFile } from './assetStore.js'
 
 export interface AssetRetentionReport {
   manifestsDeleted: number
   objectsDeleted: number
+  /** Store files with no metadata row, including bytes orphaned by an
+   * upload crash/rollback and stale temporary write files. */
+  orphanedManifestFilesDeleted: number
+  orphanedObjectFilesDeleted: number
 }
 
 const BATCH = 500
@@ -181,12 +185,92 @@ async function deleteExpiredRow(
   }
 }
 
+const ORPHAN_FILE_QUERY_BATCH = 500
+/** Orphan bytes are not live data, so they use a fixed grace window even
+ * when row retention is disabled or configured much longer. One day is far
+ * beyond any sane upload transaction while still bounding rollback/crash
+ * leaks and stale temporary write files. */
+const ORPHANED_ASSET_FILE_GRACE_MS = 24 * 60 * 60 * 1000
+
+function chunks<T>(values: readonly T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let index = 0; index < values.length; index += size)
+    out.push(values.slice(index, index + size))
+  return out
+}
+
+/**
+ * Reclaim store files whose metadata row is absent. Row-based retention can
+ * never see these bytes: an upload writes content-addressed bytes outside the
+ * database transaction and can crash or roll back before the row commits.
+ * The team advisory lock orders the existence recheck with upload/claim
+ * completion, while the fixed one-day age gate keeps bytes written just before
+ * their transaction starts safe. Non-canonical temporary files have no
+ * possible row and are collected after the same grace window.
+ */
+export async function pruneOrphanedAssetFiles(
+  pool: Pool,
+  assets: AssetStore
+): Promise<{ manifests: number; objects: number }> {
+  const cutoff = Date.now() - ORPHANED_ASSET_FILE_GRACE_MS
+  const expired = (await assets.listFiles()).filter((file) => file.modifiedAt.getTime() < cutoff)
+  const byTeam = new Map<string, AssetStoreFile[]>()
+  for (const file of expired) {
+    const teamFiles = byTeam.get(file.teamId) ?? []
+    teamFiles.push(file)
+    byTeam.set(file.teamId, teamFiles)
+  }
+  let manifests = 0
+  let objects = 0
+  for (const [teamId, teamFiles] of byTeam) {
+    await withTeamAssetLock(pool, teamId, async (client) => {
+      for (const batch of chunks(teamFiles, ORPHAN_FILE_QUERY_BATCH)) {
+        const live = new Set<string>()
+        for (const kind of ['manifests', 'objects'] as const) {
+          const digests = [
+            ...new Set(
+              batch
+                .filter((file) => file.kind === kind && file.digest !== null)
+                .map((file) => file.digest!)
+            ),
+          ]
+          if (digests.length === 0) continue
+          const table = kind === 'manifests' ? 'plane_asset_manifests' : 'plane_asset_objects'
+          const { rows } = await client.query(
+            `select digest from ${table} where team_id=$1 and digest = any($2::text[])`,
+            [teamId, digests]
+          )
+          for (const row of rows as { digest: string }[]) live.add(`${kind}:${row.digest}`)
+        }
+        for (const file of batch) {
+          if (file.digest !== null && live.has(`${file.kind}:${file.digest}`)) continue
+          await assets.deleteFile(file.teamId, file.kind, file.key)
+          if (file.kind === 'manifests') manifests++
+          else objects++
+        }
+      }
+    })
+  }
+  return { manifests, objects }
+}
+
 export async function pruneAssets(
   pool: Pool,
   assets: AssetStore,
   retentionDays: number
 ): Promise<AssetRetentionReport> {
-  if (retentionDays <= 0) return { manifestsDeleted: 0, objectsDeleted: 0 }
+  if (retentionDays <= 0) {
+    // A zero row-retention window means "keep live metadata forever", not
+    // "keep bytes no row can ever address". The orphan sweep has its own
+    // fixed grace window and still runs.
+    const orphaned = await pruneOrphanedAssetFiles(pool, assets)
+    return {
+      manifestsDeleted: 0,
+      objectsDeleted: 0,
+      orphanedManifestFilesDeleted: orphaned.manifests,
+      orphanedObjectFilesDeleted: orphaned.objects,
+    }
+  }
   const liveManifests = await referencedManifests(pool)
   let manifestsDeleted = 0
   // Keyset-scan expiring rows once. Referenced rows stay behind forever, so
@@ -276,5 +360,11 @@ export async function pruneAssets(
     }
     if (rows.length < BATCH) break
   }
-  return { manifestsDeleted, objectsDeleted }
+  const orphaned = await pruneOrphanedAssetFiles(pool, assets)
+  return {
+    manifestsDeleted,
+    objectsDeleted,
+    orphanedManifestFilesDeleted: orphaned.manifests,
+    orphanedObjectFilesDeleted: orphaned.objects,
+  }
 }

@@ -222,6 +222,8 @@ async function installEgressGuard(cdp, sessionId, input) {
 export const browserRunRunnerSource = `${browserRunRunnerEgressSource}
 
 const ACTIONS = new Set(["content", "screenshot", "pdf"])
+const MAX_REQUEST_BODY_BYTES = 256 * 1024
+const MAX_RESULT_BODY_BYTES = 16 * 1024 * 1024
 
 const textEncoder = new TextEncoder()
 
@@ -247,6 +249,66 @@ const json = (value, status = 200) =>
     status,
     headers: { "content-type": "application/json" },
   })
+
+function decodedBase64Bytes(value) {
+  let padding = 0
+  if (value.endsWith("==")) padding = 2
+  else if (value.endsWith("=")) padding = 1
+  return Math.max(0, Math.floor((value.length * 3) / 4) - padding)
+}
+
+function utf8ByteLength(value, limit) {
+  let bytes = 0
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const low = value.charCodeAt(index + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        bytes += 4
+        index++
+      } else bytes += 3
+    } else bytes += 3
+    if (bytes > limit) return bytes
+  }
+  return bytes
+}
+
+function assertResultBodySize(action, encoding, body) {
+  const bytes = encoding === "base64" ? decodedBase64Bytes(body) : utf8ByteLength(body, MAX_RESULT_BODY_BYTES + 1)
+  if (bytes > MAX_RESULT_BODY_BYTES) {
+    throw new Error(action + " result exceeds the 16 MiB capture limit")
+  }
+}
+
+async function readBoundedRequestText(request, maxBytes) {
+  const declared = request.headers.get("content-length")
+  if (declared !== null) {
+    const length = Number(declared)
+    if (Number.isFinite(length) && length > maxBytes) return null
+  }
+  if (!request.body) {
+    const text = await request.text()
+    return textEncoder.encode(text).byteLength > maxBytes ? null : text
+  }
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ""
+  for (;;) {
+    const part = await reader.read()
+    if (part.done) break
+    bytes += part.value.byteLength
+    if (bytes > maxBytes) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    text += decoder.decode(part.value, { stream: true })
+  }
+  text += decoder.decode()
+  return text
+}
 
 class CdpClient {
   constructor(socket) {
@@ -460,7 +522,9 @@ async function runAction(env, action, input) {
 
     if (action === "content") {
       const html = await evaluate(cdp, sessionId, "document.documentElement.outerHTML")
-      return { ok: true, action, contentType: "text/html", encoding: "utf8", body: String(html || "") }
+      const body = String(html || "")
+      assertResultBodySize(action, "utf8", body)
+      return { ok: true, action, contentType: "text/html", encoding: "utf8", body }
     }
 
     if (action === "screenshot") {
@@ -499,12 +563,14 @@ async function runAction(env, action, input) {
         }
       }
       const shot = await cdp.send("Page.captureScreenshot", params, sessionId)
+      const body = String(shot.data || "")
+      assertResultBodySize(action, "base64", body)
       return {
         ok: true,
         action,
         contentType: format === "jpeg" ? "image/jpeg" : "image/png",
         encoding: "base64",
-        body: shot.data,
+        body,
       }
     }
 
@@ -517,7 +583,9 @@ async function runAction(env, action, input) {
       },
       sessionId
     )
-    return { ok: true, action, contentType: "application/pdf", encoding: "base64", body: pdf.data }
+    const body = String(pdf.data || "")
+    assertResultBodySize(action, "base64", body)
+    return { ok: true, action, contentType: "application/pdf", encoding: "base64", body }
   } finally {
     if (targetId) {
       try {
@@ -539,9 +607,11 @@ export default {
     if (!(await tokenMatches(presented, env.BROWSER_RUN_TOKEN))) {
       return json({ error: "unauthorized" }, 401)
     }
+    const bodyText = await readBoundedRequestText(request, MAX_REQUEST_BODY_BYTES)
+    if (bodyText === null) return json({ error: "request body too large" }, 413)
     let body
     try {
-      body = await request.json()
+      body = JSON.parse(bodyText)
     } catch {
       return json({ error: "invalid json" }, 400)
     }

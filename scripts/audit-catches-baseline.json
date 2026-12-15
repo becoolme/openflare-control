@@ -129,69 +129,6 @@
       "fingerprint": "admin/services/pg.ts:fd266fd0a09b6c45:1"
     },
     {
-      "file": "assetStore.ts",
-      "line": 67,
-      "column": 7,
-      "hash": "fd266fd0a09b6c45",
-      "enclosing": "hasManifest",
-      "occurrence": 1,
-      "fingerprint": "assetStore.ts:fd266fd0a09b6c45:1"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 82,
-      "column": 7,
-      "hash": "fd266fd0a09b6c45",
-      "enclosing": "hasObject",
-      "occurrence": 2,
-      "fingerprint": "assetStore.ts:fd266fd0a09b6c45:2"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 91,
-      "column": 7,
-      "hash": "7fa34d6c8a4e3b62",
-      "enclosing": "getManifest",
-      "occurrence": 1,
-      "fingerprint": "assetStore.ts:7fa34d6c8a4e3b62:1"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 100,
-      "column": 7,
-      "hash": "7fa34d6c8a4e3b62",
-      "enclosing": "getObject",
-      "occurrence": 2,
-      "fingerprint": "assetStore.ts:7fa34d6c8a4e3b62:2"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 110,
-      "column": 7,
-      "hash": "7fa34d6c8a4e3b62",
-      "enclosing": "statObject",
-      "occurrence": 3,
-      "fingerprint": "assetStore.ts:7fa34d6c8a4e3b62:3"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 119,
-      "column": 7,
-      "hash": "0aac0bf59fdfb8bc",
-      "enclosing": "deleteManifest",
-      "occurrence": 1,
-      "fingerprint": "assetStore.ts:0aac0bf59fdfb8bc:1"
-    },
-    {
-      "file": "assetStore.ts",
-      "line": 128,
-      "column": 7,
-      "hash": "0aac0bf59fdfb8bc",
-      "enclosing": "deleteObject",
-      "occurrence": 2,
-      "fingerprint": "assetStore.ts:0aac0bf59fdfb8bc:2"
-    },
-    {
       "file": "audit.e2e.test.ts",
       "line": 61,
       "column": 7,

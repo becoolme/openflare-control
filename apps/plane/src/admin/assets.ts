@@ -73,6 +73,61 @@ export function parsePlaneAssetManifest(bytes: Uint8Array): PlaneAssetManifest {
   return body.data
 }
 
+async function withTeamAssetSessionLock<T>(
+  deps: AdminDeps,
+  team: string,
+  fn: (client: {
+    query: (text: string, values?: unknown[]) => Promise<{ rowCount: number | null }>
+  }) => Promise<T>
+): Promise<T> {
+  const client = await deps.pool.connect()
+  const key = `plane-assets:${team}`
+  try {
+    await client.query('select pg_advisory_lock(hashtext($1))', [key])
+    return await fn(client)
+  } finally {
+    await client.query('select pg_advisory_unlock(hashtext($1))', [key]).catch(() => undefined)
+    client.release()
+  }
+}
+
+/** Delete object bytes only while no committed metadata row claims them. The
+ * team lock makes the row recheck atomic with competing upload/claim commits;
+ * a competitor that is still uploading rewrites the content-addressed bytes
+ * inside its own locked section if this cleanup wins the race. */
+export async function deleteUnclaimedPlaneAssetObject(
+  deps: AdminDeps,
+  team: string,
+  digest: string
+): Promise<void> {
+  const store = deps.assetStore
+  if (!store) return
+  await withTeamAssetSessionLock(deps, team, async (client) => {
+    const claimed = await client.query(
+      'select 1 from plane_asset_objects where team_id=$1 and digest=$2',
+      [team, digest]
+    )
+    if (!claimed.rowCount) await store.deleteObject(team, digest)
+  })
+}
+
+/** Manifest-byte cleanup counterpart to deleteUnclaimedPlaneAssetObject. */
+export async function deleteUnclaimedPlaneAssetManifest(
+  deps: AdminDeps,
+  team: string,
+  digest: string
+): Promise<void> {
+  const store = deps.assetStore
+  if (!store) return
+  await withTeamAssetSessionLock(deps, team, async (client) => {
+    const claimed = await client.query(
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2',
+      [team, digest]
+    )
+    if (!claimed.rowCount) await store.deleteManifest(team, digest)
+  })
+}
+
 /**
  * Store one content-addressed asset object under the team's quota. This is the
  * admin upload path's exact implementation, exported so the scoped git-runner
@@ -87,6 +142,21 @@ export async function uploadPlaneAssetObject(
   const store = deps.assetStore
   if (!store) throw new OfControlError(501, 'Asset store is not configured')
   if (sha(bytes) !== d) throw new OfControlError(400, 'Object digest mismatch')
+  // Bytes are content-addressed and the write is idempotent, so write them
+  // before opening the row transaction or holding a pooled connection. A crash
+  // can orphan them, which the retention file sweep reclaims. Once the team
+  // lock is held, re-probe and rewrite if retention or a failed competitor
+  // cleanup removed the bytes in the gap.
+  try {
+    await store.putObject(team, d, bytes)
+  } catch (error) {
+    try {
+      await deleteUnclaimedPlaneAssetObject(deps, team, d)
+    } catch (cleanupError) {
+      console.warn('asset object cleanup failed', cleanupError)
+    }
+    throw error
+  }
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
@@ -107,10 +177,15 @@ export async function uploadPlaneAssetObject(
          last_referenced_at=now()`,
       [team, d, bytes.byteLength]
     )
-    await store.putObject(team, d, bytes)
+    if (!(await store.hasObject(team, d))) await store.putObject(team, d, bytes)
     await client.query('commit')
   } catch (error) {
-    await client.query('rollback')
+    await client.query('rollback').catch(() => undefined)
+    try {
+      await deleteUnclaimedPlaneAssetObject(deps, team, d)
+    } catch (cleanupError) {
+      console.warn('asset object cleanup failed', cleanupError)
+    }
     throw error
   } finally {
     client.release()
@@ -133,18 +208,28 @@ export async function uploadPlaneAssetManifest(
   if (!store) throw new OfControlError(501, 'Asset store is not configured')
   if (sha(bytes) !== d) throw new OfControlError(400, 'Manifest digest mismatch')
   const body = parsePlaneAssetManifest(bytes)
-  // Object existence/size validation is part of the manifest-claim critical
-  // section. Checking it before taking the team lock would let retention delete
-  // the bytes in the gap between validation and registration.
-  const validateObjects = async (): Promise<void> => {
-    for (const file of body.files) {
-      if (!(await store.hasObject(team, file.sha256))) {
-        throw new OfControlError(400, `Asset object is not uploaded: ${file.sha256}`)
-      }
-      const stored = await store.statObject(team, file.sha256)
-      if (stored === null || stored !== file.size) {
-        throw new OfControlError(400, `Asset object size mismatch: ${file.sha256}`)
-      }
+  // Validate the closure before entering the per-team claim lock. Deletion is
+  // still safe in the gap: object retention removes the metadata row before
+  // the bytes, and the batched pin update inside the claim fails when that row
+  // is gone (or pins it first and makes retention re-evaluate). The batch
+  // store probe keeps a maximum-size manifest off the lock instead of doing
+  // thousands of sequential round-trips inside it.
+  const expectedSizes = new Map<string, number>()
+  for (const file of body.files) {
+    const previous = expectedSizes.get(file.sha256)
+    if (previous !== undefined && previous !== file.size) {
+      throw new OfControlError(400, `Asset object size mismatch: ${file.sha256}`)
+    }
+    expectedSizes.set(file.sha256, file.size)
+  }
+  const storedSizes = await store.statObjects(team, [...expectedSizes.keys()])
+  for (const [objectDigest, expectedSize] of expectedSizes) {
+    const stored = storedSizes.get(objectDigest)
+    if (stored === null || stored === undefined) {
+      throw new OfControlError(400, `Asset object is not uploaded: ${objectDigest}`)
+    }
+    if (stored !== expectedSize) {
+      throw new OfControlError(400, `Asset object size mismatch: ${objectDigest}`)
     }
   }
   await store.putManifest(team, d, bytes)
@@ -156,11 +241,14 @@ export async function uploadPlaneAssetManifest(
       objects: body.files.map((file) => ({ digest: file.sha256, bytes: file.size })),
       totalBytes: body.files.reduce((sum, file) => sum + file.size, 0),
       quotaBytes: PLANE_TEAM_ASSET_QUOTA,
-      validateObjects,
       persistManifest: () => store.putManifest(team, d, bytes),
     })
   } catch (error) {
-    await store.deleteManifest(team, d)
+    try {
+      await deleteUnclaimedPlaneAssetManifest(deps, team, d)
+    } catch (cleanupError) {
+      console.warn('asset manifest cleanup failed', cleanupError)
+    }
     throw error
   }
   return { files: body.files.length }

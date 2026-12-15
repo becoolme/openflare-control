@@ -1201,6 +1201,7 @@ create table if not exists plane_cell_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
+create index if not exists plane_cell_ops_cell on plane_cell_ops (cell_id, id);
 
 -- Earliest delivery time for a retried op. `expires_at` is a deadline (an op
 -- past it is no longer delivered), so a requeue that must back off needs its
@@ -1499,6 +1500,7 @@ create table if not exists plane_d1_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
+create index if not exists plane_d1_ops_cell on plane_d1_ops (cell_id, id);
 
 -- Same observability provenance as plane_cell_ops. D1 uses its own legacy op
 -- channel, but the management activity view must treat both channels alike.

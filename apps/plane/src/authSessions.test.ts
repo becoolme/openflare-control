@@ -98,17 +98,21 @@ describe('SignInLimiter', () => {
     expect(started).toBe(120)
   })
 
-  it('keeps held keys beyond the bound, and drops them once their strikes reset', () => {
+  it('evicts the earliest-expiring held keys when they exceed the hard bound', () => {
     const t = clock()
     const limiter = new SignInLimiter({ now: t.now, maxEntries: 10 })
-    for (let k = 0; k < 20; k++) for (let i = 0; i < 5; i++) limiter.fail([`login:held-${k}`])
+    for (let k = 0; k < 20; k++) {
+      for (let i = 0; i < 5; i++) limiter.fail([`login:held-${k}`])
+      t.advance(1)
+    }
     const entries = (limiter as unknown as { entries: Map<string, unknown> }).entries
-    expect(entries.size).toBe(20)
-    for (let k = 0; k < 20; k++) expect(limiter.retryAfter([`login:held-${k}`])).toBe(60)
-    t.advance(3600_001 + 60_000)
-    for (let i = 0; i < 20; i++) limiter.fail([`login:late-${i}`])
     expect(entries.size).toBe(10)
-    expect([...entries.keys()].every((key) => key.startsWith('login:late-'))).toBe(true)
+    // The cap fails open on the oldest lockouts rather than letting an
+    // attacker grow the map by distributing failures across fresh keys.
+    for (let k = 0; k < 10; k++) expect(entries.has(`login:held-${k}`)).toBe(false)
+    for (let k = 10; k < 20; k++) expect(entries.has(`login:held-${k}`)).toBe(true)
+    expect(limiter.retryAfter(['login:held-0'])).toBe(0)
+    expect(limiter.retryAfter(['login:held-19'])).toBeGreaterThan(0)
   })
 })
 

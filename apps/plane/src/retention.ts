@@ -732,7 +732,12 @@ async function pruneRetentionPass(
   if (!assetBackfill.done) truncatedTables.push('plane_publication_assets')
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
-    : { manifestsDeleted: 0, objectsDeleted: 0 }
+    : {
+        manifestsDeleted: 0,
+        objectsDeleted: 0,
+        orphanedManifestFilesDeleted: 0,
+        orphanedObjectFilesDeleted: 0,
+      }
   const browserArtifactsDeleted = browserArtifacts
     ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
     : 0

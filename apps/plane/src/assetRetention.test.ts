@@ -145,6 +145,28 @@ maybe('asset retention', () => {
     }
   })
 
+  it('sweeps aged object bytes that have no metadata row', async () => {
+    const orphanBytes = new TextEncoder().encode(`orphan-${suffix}`)
+    const orphanDigest = createHash('sha256').update(orphanBytes).digest('hex')
+    const liveBytes = new TextEncoder().encode(`live-orphan-test-${suffix}`)
+    const liveDigest = createHash('sha256').update(liveBytes).digest('hex')
+    const orphanTeam = `orphan-${suffix}`
+    await pool.query(
+      'insert into plane_asset_objects (team_id, digest, bytes, created_at) values ($1,$2,$3,now())',
+      [orphanTeam, liveDigest, liveBytes.byteLength]
+    )
+    const store = new MemoryAssetStore()
+    await store.putObject(orphanTeam, orphanDigest, orphanBytes)
+    await store.putObject(orphanTeam, liveDigest, liveBytes)
+    const writeTimes = (store as unknown as { writeTimes: Map<string, number> }).writeTimes
+    for (const key of writeTimes.keys()) writeTimes.set(key, Date.now() - 2 * 86_400_000)
+
+    const report = await pruneAssets(pool, store, 7)
+    expect(report.orphanedObjectFilesDeleted).toBe(1)
+    expect(await store.hasObject(orphanTeam, orphanDigest)).toBe(false)
+    expect(await store.hasObject(orphanTeam, liveDigest)).toBe(true)
+  })
+
   it('claiming an expired manifest repins the manifest and object closure', async () => {
     const manifest = sha(`claim-${suffix}`)
     const object = sha(`claim-object-${suffix}`)
@@ -240,7 +262,7 @@ maybe('asset retention', () => {
     expect(await store.hasObject(team, versionObject)).toBe(true)
   })
 
-  it('serializes expired-object validation, manifest registration, and retention', async () => {
+  it('fails closed when retention collects an expired object after pre-lock validation', async () => {
     const objectBytes = new TextEncoder().encode(`race-object-${suffix}`)
     const objectDigest = createHash('sha256').update(objectBytes).digest('hex')
     await pool.query(
@@ -260,11 +282,15 @@ maybe('asset retention', () => {
     const validationGate = new Promise<void>((resolve) => {
       releaseValidation = resolve
     })
-    const hasObject = store.hasObject.bind(store)
-    store.hasObject = async (teamId, digest) => {
+    const statObjects = store.statObjects.bind(store)
+    store.statObjects = async (teamId, digests) => {
+      // The pre-lock probe has already observed the bytes. Holding its return
+      // opens the race window in which retention can collect the expired row
+      // before the claim's batched pin runs.
+      const result = await statObjects(teamId, digests)
       signalValidationStarted()
       await validationGate
-      return hasObject(teamId, digest)
+      return result
     }
 
     const manifestBytes = new TextEncoder().encode(
@@ -297,12 +323,15 @@ maybe('asset retention', () => {
     await validationStarted
     const prune = pruneAssets(pool, store, 7)
     releaseValidation()
-    const [uploaded, report] = await Promise.all([upload, prune])
+    const [uploaded, report] = await Promise.allSettled([upload, prune])
 
-    expect(uploaded.files).toBe(1)
-    expect(report.objectsDeleted).toBe(0)
-    expect(await store.getObject(team, objectDigest)).not.toBeNull()
-    expect(await store.getManifest(team, manifestDigest)).not.toBeNull()
+    expect(uploaded.status).toBe('rejected')
+    expect((uploaded as PromiseRejectedResult).reason).toMatchObject({
+      errorCode: 'OF_ASSET_OBJECT_NOT_REGISTERED',
+    })
+    expect(report.status).toBe('fulfilled')
+    expect((report as PromiseFulfilledResult<Awaited<typeof prune>>).value.objectsDeleted).toBe(1)
+    expect(await store.getObject(team, objectDigest)).toBeNull()
     expect(
       (
         await pool.query('select 1 from plane_asset_manifests where team_id=$1 and digest=$2', [
@@ -310,7 +339,7 @@ maybe('asset retention', () => {
           manifestDigest,
         ])
       ).rowCount
-    ).toBe(1)
+    ).toBe(0)
   })
 
   it('re-stores manifest bytes inside the claim lock when retention deletes them mid-upload', async () => {

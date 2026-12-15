@@ -17,6 +17,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { RETENTION_DELETE_BATCH_SIZE } from './retentionBatch.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -189,6 +190,84 @@ maybe('cell delete cleanup e2e', () => {
 
     expect((await call('POST', '/api/v1/cells', { cellId: containerCell })).status).toBe(201)
     expect(await leftovers()).toMatchObject({ containers: 0, volumes: 0, status: 0, tombstones: 0 })
+  })
+
+  it('deletes large log, publication and op backlogs in bounded batches', async () => {
+    const batchCell = `batch-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: batchCell })).status).toBe(201)
+    // One row over the shared retention batch size forces a second batch in
+    // each large-table delete. Keeping the rows otherwise minimal makes the
+    // regression about the loop shape rather than fixture size.
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, seq, ts_ms)
+       select $1, 'w', g, g from generate_series(1, ${RETENTION_DELETE_BATCH_SIZE + 1}) g`,
+      [batchCell]
+    )
+    await pool.query(
+      `insert into plane_publications
+         (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+       select $1, g, '{}'::jsonb, 'p', 'e', 'TEST', now(), now() + interval '1 hour'
+         from generate_series(900000, 900000 + ${RETENTION_DELETE_BATCH_SIZE}) g`,
+      [batchCell]
+    )
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, kind, payload)
+       select 'co-' || $1 || '-' || g, $1, 'TEST', '{}'::jsonb from generate_series(1, ${RETENTION_DELETE_BATCH_SIZE + 1}) g`,
+      [batchCell]
+    )
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
+       select 'd1-' || $1 || '-' || g, $1, 'db', 'TEST', '{}'::jsonb from generate_series(1, ${RETENTION_DELETE_BATCH_SIZE + 1}) g`,
+      [batchCell]
+    )
+
+    // Statement-level transition-table triggers make the regression test
+    // sensitive to the statement shape, not just the final rows: the pre-fix
+    // single unbounded DELETE would exceed the batch ceiling and fail here,
+    // while the required bounded DELETE batches pass.
+    await pool.query(`
+      create or replace function plane_cell_delete_test_batch_limit()
+      returns trigger language plpgsql as $$
+      begin
+        if (select count(*) from old_rows) > ${RETENTION_DELETE_BATCH_SIZE} then
+          raise exception 'unbounded cell delete batch';
+        end if;
+        return null;
+      end
+      $$`)
+    const batchedTables = [
+      'plane_logs',
+      'plane_publications',
+      'plane_cell_ops',
+      'plane_d1_ops',
+    ] as const
+    for (const table of batchedTables) {
+      await pool.query(`drop trigger if exists plane_cell_delete_test_batch_limit on ${table}`)
+      await pool.query(`
+        create trigger plane_cell_delete_test_batch_limit
+        after delete on ${table}
+        referencing old table as old_rows
+        for each statement execute function plane_cell_delete_test_batch_limit()`)
+    }
+    let deleteStatus = 0
+    try {
+      deleteStatus = (await call('DELETE', `/api/v1/cells/${batchCell}`)).status
+    } finally {
+      for (const table of batchedTables) {
+        await pool.query(`drop trigger if exists plane_cell_delete_test_batch_limit on ${table}`)
+      }
+      await pool.query('drop function if exists plane_cell_delete_test_batch_limit()')
+    }
+    expect(deleteStatus).toBe(200)
+    const remaining = await pool.query(
+      `select
+         (select count(*)::int from plane_logs where cell_id=$1) as logs,
+         (select count(*)::int from plane_publications where cell_id=$1) as publications,
+         (select count(*)::int from plane_cell_ops where cell_id=$1) as cell_ops,
+         (select count(*)::int from plane_d1_ops where cell_id=$1) as d1_ops`,
+      [batchCell]
+    )
+    expect(remaining.rows[0]).toMatchObject({ logs: 0, publications: 0, cell_ops: 0, d1_ops: 0 })
   })
 
   it('serialises with a resource create that holds the cell lock', async () => {
