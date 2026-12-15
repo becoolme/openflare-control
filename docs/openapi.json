@@ -227,7 +227,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -477,7 +479,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -961,7 +965,9 @@
                         "notifications:read",
                         "notifications:write",
                         "observability:read",
-                        "observability:write"
+                        "observability:write",
+                        "flagship:read",
+                        "flagship:write"
                       ]
                     }
                   },
@@ -19649,12 +19655,12 @@
           },
           {
             "apiKey": [
-              "teams:read"
+              "flagship:read"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:read"
+          "flagship:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -19708,12 +19714,12 @@
           },
           {
             "apiKey": [
-              "teams:write"
+              "flagship:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:write"
+          "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -19765,12 +19771,12 @@
           },
           {
             "apiKey": [
-              "teams:write"
+              "flagship:write"
             ]
           }
         ],
         "x-openflare-scope": [
-          "teams:write"
+          "flagship:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
