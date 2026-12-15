@@ -191,7 +191,9 @@ async function submit() {
     // containing ',', say) keep their stored form instead of being re-parsed
     // from the text rendering, and the audit entry still records the update.
     const patch: Record<string, unknown> = {}
-    if (name !== editing.name) patch.name = name
+    // Compare trimmed names so an untouched stored name with surrounding
+    // whitespace is not silently rewritten by an unrelated edit.
+    if (name !== editing.name.trim()) patch.name = name
     if (!sameMatch(match, editing.match)) patch.match = match
     if (!sameList(groupBy, editing.groupBy)) patch.groupBy = groupBy
     if (draft.value.comparison !== editing.comparison) patch.comparison = draft.value.comparison

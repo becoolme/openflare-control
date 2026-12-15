@@ -159,6 +159,19 @@ describe('alerts page edit', () => {
     expect(w.get('[data-rule-row]').text()).toContain('0.75')
   })
 
+  it('does not rewrite an untouched stored name that has surrounding whitespace', async () => {
+    const rule = ruleFixture({ name: ' Memory high ' })
+    const w = mountPage(rule)
+    await flushPromises()
+    await openEdit(w)
+    await w.get('input[aria-label="Threshold"]').setValue(0.8)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
+    expect(patch[1].body).toEqual({ threshold: 0.8 })
+    expect(rule.name).toBe(' Memory high ')
+  })
+
   it('refuses to save with no changes and makes no PATCH call', async () => {
     const w = mountPage(ruleFixture())
     await flushPromises()

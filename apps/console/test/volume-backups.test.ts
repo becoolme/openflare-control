@@ -861,6 +861,48 @@ describe('backups page tabs', () => {
     expect(patches()).toHaveLength(2)
   })
 
+  it('does not re-submit a masked legacy endpoint when editing other fields', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest-legacy',
+      name: 'legacy',
+      // The API masks userinfo in legacy endpoints; sending this value back
+      // as-is would be rejected for embedding credentials.
+      endpoint: 'https://***@acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        return { destination: { ...dest, ...JSON.parse(opts.body!) } }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [dest] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    await w
+      .get('[data-destination-row]')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await flushPromises()
+    const bucket = w
+      .findAll('label.control-field')
+      .find((l) => l.text().startsWith('Bucket'))!
+      .get('input')
+    await bucket.setValue('bk-renamed')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH') as
+      [string, { body: string }] | undefined
+    expect(patch).toBeDefined()
+    expect(JSON.parse(patch![1].body)).toEqual({ bucket: 'bk-renamed' })
+  })
+
   it('switches to the apps tab from ?tab=apps', async () => {
     route.query = { tab: 'apps' }
     api.mockResolvedValue({ backups: [], destinations: [] })
