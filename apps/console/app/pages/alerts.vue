@@ -307,7 +307,7 @@ const matchText = (rule: AlertRule) =>
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
           <UiButton size="sm" @click="showForm = false">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :loading="action.pending.value">Create rule</UiButton>
+          <UiButton variant="primary" size="sm" type="submit">Create rule</UiButton>
         </div>
       </form>
     </section>
@@ -338,8 +338,8 @@ const matchText = (rule: AlertRule) =>
             <td class="sm mono">{{ r.bucket }}</td>
             <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? 'Enabled' : 'Disabled' }}</UiBadge></td>
             <td><div class="tbl-acts">
-              <UiButton size="sm" :disabled="action.pending.value" :loading="action.pending.value" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
-              <UiButton size="sm" class="danger" :disabled="action.pending.value" :loading="action.pending.value" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
+              <UiButton size="sm" class="danger" :disabled="action.pending.value" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
             </div></td>
           </tr>
         </tbody>

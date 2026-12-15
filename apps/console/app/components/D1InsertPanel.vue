@@ -240,15 +240,11 @@ async function copySql() {
   try {
     await navigator.clipboard.writeText(sql)
     useToasts().ok('SQL copied')
-  } catch (e) {
-    // Show the exact SQL so the operator can still copy it manually.
+  } catch {
+    // Any writeText rejection (denied, unavailable, plain HTTP) is a
+    // clipboard failure: show the exact SQL so it can be copied manually.
     manualSql.value = sql
-    formError.value =
-      e instanceof Error && /clipboard|denied|not allowed|writeText|undefined/i.test(e.message)
-        ? clipboardError()
-        : e instanceof Error && !(e instanceof TypeError)
-          ? e.message
-          : clipboardError()
+    formError.value = clipboardError()
   }
 }
 

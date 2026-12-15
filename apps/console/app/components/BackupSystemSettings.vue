@@ -11,7 +11,9 @@ const action = useAction()
 const { data, pending, error, refresh } = useLazyAsyncData('backup-settings', () =>
   consoleApi<{ settings: BackupSettings }>('/api/v1/backups/settings')
 )
-const settingsLoaded = computed(() => !!data.value && !error.value)
+// A settings object in hand (even if a later refresh failed, which the
+// error banner reports) is enough to save safely; no object at all is not.
+const settingsLoaded = computed(() => !!data.value)
 const form = reactive<{
   scheduleHours: number | string | null
   retentionCount: number | string | null

@@ -52,7 +52,11 @@ async function apply() {
     if (!result.opId) return 'Already applied'
     const op = await waitForOp(props.cell, result.opId, 12000)
     if (op.status === 'DONE') return 'Applied'
-    return `FAILED${op.error ? `: ${op.error}` : ''} — fix the SQL and reapply`
+    if (op.status === 'FAILED')
+      return `FAILED${op.error ? `: ${op.error}` : ''} — fix the SQL and reapply`
+    // waitForOp returns PENDING on timeout: the op may still land, so this
+    // is neither a success nor a failure the operator should fix in the SQL.
+    return `${op.status}${op.error ? `: ${op.error}` : ''} — still not finished; check the database state before reapplying`
   })
   if (done !== undefined) {
     note.value = done

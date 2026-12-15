@@ -100,8 +100,8 @@ onMounted(() => load())
         </p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center">
-        <UiButton size="sm" data-export="csv" :disabled="exportPending" :loading="exportPending" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
-        <UiButton size="sm" data-export="json" :disabled="exportPending" :loading="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
+        <UiButton size="sm" data-export="csv" :disabled="exportPending" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
+        <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
     <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">Export failed: {{ exportError }}</p>

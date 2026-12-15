@@ -158,22 +158,25 @@ const tablesLoaded = ref(false)
 const schemaError = ref<string | null>(null)
 async function loadSchema() {
   if (!db.value) return
+  const databaseId = db.value.database_id
   schemaError.value = null
   try {
     // Views are browsable too; the table explorer disables inserts for them.
     const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
+    if (db.value?.database_id !== databaseId) return
     if (op.status === 'DONE') {
       const [first] = unwrapD1Statements(op.result)
       // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
       tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
       tablesLoaded.value = true
     } else {
-      tables.value = []
+      // Keep any previously loaded list under the error banner instead of
+      // discarding it for a blank "no tables" claim.
       tablesLoaded.value = false
       schemaError.value = opFailure(op)
     }
   } catch (e) {
-    tables.value = []
+    if (db.value?.database_id !== databaseId) return
     tablesLoaded.value = false
     schemaError.value = e instanceof Error ? e.message : String(e)
   }

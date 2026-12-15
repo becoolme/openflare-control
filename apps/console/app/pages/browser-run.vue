@@ -29,6 +29,7 @@ async function loadAllWorkers(cell: string) {
     const found = await consoleApi<{ workers: WorkerInfo[] }>(
       `/api/v1/cells/${encodeURIComponent(cell)}/workers`
     )
+    if (cell !== activeCell.value) return
     allWorkers.value = found.workers
     const requested = typeof route.query.worker === 'string' ? route.query.worker : ''
     if (requested && !selectedWorker.value) {
@@ -36,6 +37,7 @@ async function loadAllWorkers(cell: string) {
         allWorkers.value.find((worker) => worker.name === requested)?.workerId ?? ''
     }
   } catch (e) {
+    if (cell !== activeCell.value) return
     allWorkers.value = []
     workersError.value = e instanceof Error ? e.message : String(e)
   }
@@ -107,10 +109,15 @@ const browserRuns = ref<BrowserRunListItem[]>([])
 const runsError = ref<string | null>(null)
 async function refreshRuns() {
   if (!activeCell.value || !activeTeam.value) return
+  const cell = activeCell.value
+  const team = activeTeam.value
   try {
-    browserRuns.value = (await apiListBrowserRuns(activeCell.value, activeTeam.value)).runs
+    const runs = (await apiListBrowserRuns(cell, team)).runs
+    if (cell !== activeCell.value || team !== activeTeam.value) return
+    browserRuns.value = runs
     runsError.value = null
   } catch (e) {
+    if (cell !== activeCell.value || team !== activeTeam.value) return
     // Keep previously loaded runs; only record that this refresh failed.
     runsError.value = e instanceof Error ? e.message : String(e)
   }

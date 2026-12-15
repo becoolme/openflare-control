@@ -28,6 +28,7 @@ const failure = ref(duration(existing?.errorRetentionMs))
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
+const workersError = ref('')
 const workers = ref<WorkerInfo[]>([])
 const selected = computed(() => workers.value.find((w) => w.workerId === owner.value))
 const targets = computed(() =>
@@ -44,13 +45,14 @@ watch(owner, () => {
 })
 async function loadWorkers() {
   loading.value = true
+  workersError.value = ''
   try {
     const data = await consoleApi<{ workers: WorkerInfo[] }>(
       '/api/v1/cells/' + encodeURIComponent(props.cell) + '/workers'
     )
     workers.value = data.workers
   } catch (e) {
-    error.value =
+    workersError.value =
       'Could not load workers — use Retry to load the list again. ' +
       (e instanceof Error ? e.message : String(e))
   } finally {
@@ -175,12 +177,13 @@ async function save() {
           </div>
         </details>
       </fieldset>
-      <p v-if="error" role="alert" class="wf-err"
-        >{{ error }}
+      <p v-if="workersError" role="alert" class="wf-err"
+        >{{ workersError }}
         <UiButton size="sm" type="button" :disabled="loading || busy" @click="loadWorkers"
           >Retry</UiButton
         ></p
       >
+      <p v-else-if="error" role="alert" class="wf-err">{{ error }}</p>
       <div class="dlg-acts"
         ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
           >Cancel</UiButton

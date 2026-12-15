@@ -33,11 +33,16 @@ describe('ux feedback: components', () => {
     const s = src('app/components/ComposeImportReview.vue')
     expect(s).toContain('watch([text, project, environment]')
     expect(s).toContain('resetReview()')
+    // An edit made while the review request is in flight must not inherit
+    // the revision returned for the previous text.
+    expect(s).toContain('Input changed during review — review it again before deploying.')
   })
 
   it('renders a failed migration as an error, not a neutral note', () => {
     const s = src('app/components/D1Migrations.vue')
     expect(s).toContain("return 'Applied'")
+    expect(s).toContain("op.status === 'FAILED'")
+    expect(s).toContain('still not finished; check the database state before reapplying')
     expect(s).toContain("note.startsWith('FAILED')")
     expect(s).toContain('fix the SQL and reapply')
     expect(s).toContain('migration applied successfully')
@@ -173,6 +178,8 @@ describe('ux feedback: pages', () => {
   it('disables alert rule toggle/delete while pending and skips refresh on a guarded run', () => {
     const s = src('app/pages/alerts.vue')
     expect(s.match(/:disabled="action\.pending\.value"/g)?.length).toBeGreaterThanOrEqual(2)
+    // Disabled only: a shared loading prop would spin every row at once.
+    expect(s).not.toContain(':loading="action.pending.value" @click="toggle(r)"')
     expect(s.match(/if \(done !== undefined\) await refreshRules\(\)/g)).toHaveLength(2)
   })
 
@@ -187,6 +194,8 @@ describe('ux feedback: pages', () => {
     expect(s).toContain('volumeCount = ref<number | null>(null)')
     expect(s).toContain('Volume count not loaded yet')
     expect(s).toContain('async function loadVolumeCount()')
+    expect(s).toContain('Loading volume count…')
+    expect(s).toContain('if (path === apiPath.value) volumeCount.value = count')
     expect(s).toContain(':disabled="action.pending.value || volumeCount === null"')
   })
 

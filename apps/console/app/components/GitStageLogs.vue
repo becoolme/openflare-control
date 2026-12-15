@@ -53,7 +53,9 @@ async function load(key = '', silent = false) {
       const result = await consoleApi<{ logs: Stage[] }>(base.value)
       if (generation === request) stages.value = result.logs
     }
-    if (request === generation) lastPollError.value = ''
+    // Only a fresh stage list clears the stale notice: a successful
+    // stage-content poll must not hide that the list itself failed to refresh.
+    if (request === generation && !key) lastPollError.value = ''
   } catch (e) {
     // A silent live refresh keeps the last good stage list/output visible;
     // only a user-triggered load reports the failure in place of the log.
