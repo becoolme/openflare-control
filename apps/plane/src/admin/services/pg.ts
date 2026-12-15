@@ -21,6 +21,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import { secretContexts } from '../../secretContexts.js'
 
 function publicPgTenant(row: Record<string, unknown>): Record<string, unknown> {
   const {
@@ -141,7 +142,9 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         body.endpoint,
         body.tenantSlug,
         body.readOnly ?? false,
-        body.token ? deps.secrets.encrypt(body.token) : null,
+        body.token
+          ? deps.secrets.encrypt(body.token, secretContexts.pgTenantCredentialToken(id))
+          : null,
       ]
     )
     // Like Hyperdrive credentials, the initial token is write-only: returning
@@ -243,7 +246,11 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
       `update plane_pg_tenants
           set credential_token=$3, credential_version=credential_version+1
         where pg_id=$1 and cluster_id=$2`,
-      [pgId, c.req.param('cellId'), deps.secrets.encrypt(body.token)]
+      [
+        pgId,
+        c.req.param('cellId'),
+        deps.secrets.encrypt(body.token, secretContexts.pgTenantCredentialToken(pgId)),
+      ]
     )
     if (updated.rowCount === 0) throw new OfControlError(404, 'PG tenant not found')
     return c.json({ data: { credentialConfigured: true } })

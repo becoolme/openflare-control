@@ -429,7 +429,8 @@ than an exact inventory match, so evidence for newly added train members can be
 consumed by the target release's own compose model. A missing or conflicting
 same-name digest stops the job before any container is recreated. The target
 compose model is also checked before rollout: first-party images must carry
-the exact target tag and every third-party service image must be digest-pinned.
+the exact target tag, optionally with the target release's stamped digest, and
+every third-party service image must be digest-pinned.
 See [image-pinning.md](image-pinning.md) for the complete pinning contract.
 
 ### Why this stage order

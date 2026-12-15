@@ -422,7 +422,7 @@ async function discardResponseBody(response) {
   await response?.body?.cancel?.().catch(() => {})
 }
 
-async function readBoundedAssetText(response, asset, maxBytes) {
+async function readBoundedAssetBytes(response, asset, maxBytes) {
   const declared = Number(response.headers?.get?.('content-length'))
   if (Number.isFinite(declared) && declared > maxBytes) {
     await discardResponseBody(response)
@@ -457,7 +457,7 @@ async function readBoundedAssetText(response, asset, maxBytes) {
   if (tooLarge) {
     throw downloadError(asset, `response exceeded the ${maxBytes} byte release asset limit`)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
 
 async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, maxBytes }) {
@@ -486,9 +486,9 @@ async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, ma
     )
   }
 
-  let text
+  let bytes
   try {
-    text = await readBoundedAssetText(response, asset, maxBytes)
+    bytes = await readBoundedAssetBytes(response, asset, maxBytes)
   } catch (error) {
     if (error instanceof InstallerReleaseError) throw error
     throw downloadError(
@@ -496,7 +496,7 @@ async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, ma
       `unable to read response from ${url}: ${error instanceof Error ? error.message : String(error)}`
     )
   }
-  return { missing: false, url, text }
+  return { missing: false, url, text: bytes.toString('utf8'), bytes }
 }
 
 // Verify the installer asset contract of a published GitHub release.
@@ -538,7 +538,8 @@ export async function verifyReleaseInstallerAssets({
   const sha256Asset = await download('install.sh.sha256')
   const installShBundle = await download('install.sh.sigstore.json')
   const digestsBundle = await download('image-digests.txt.sigstore.json')
-  for (const result of [installSh, sha256Asset, installShBundle, digestsBundle]) {
+  const composeArchive = await download('openflare-compose.tar.gz')
+  for (const result of [installSh, sha256Asset, installShBundle, digestsBundle, composeArchive]) {
     if (result.missing) {
       errors.push(
         `release ${tag} is missing ${result.url.split('/').pop()} — the installer asset contract is not published`
@@ -562,6 +563,10 @@ export async function verifyReleaseInstallerAssets({
     } catch {
       errors.push(`${name} is not parseable JSON`)
     }
+  }
+
+  if (!composeArchive.missing && composeArchive.text.length === 0) {
+    errors.push('openflare-compose.tar.gz is empty')
   }
 
   let pairReport = null
@@ -636,6 +641,31 @@ export async function verifyReleaseInstallerAssets({
       )
     } else if (!/^# commit: [0-9a-f]{40}$/.test(bindings[0])) {
       errors.push(`image-digests.txt commit binding is malformed: ${bindings[0]}`)
+    }
+    // The direct-compose tarball carries no signature of its own. Its exact
+    // bytes are pinned by this signed digest record, which keeps the
+    // quickstart on the same authentication artifact as the installer and
+    // updater. Exactly one well-formed binding is required; when the archive
+    // is present, verify the uploaded bytes bit-for-bit.
+    const composeBindings = digests.text
+      .split('\n')
+      .filter((line) => line.startsWith('# compose-sha256: '))
+    if (composeBindings.length !== 1) {
+      errors.push(
+        `image-digests.txt carries ${composeBindings.length} compose bundle hash lines — exactly one is required`
+      )
+    } else if (!/^# compose-sha256: [0-9a-f]{64}$/.test(composeBindings[0])) {
+      errors.push(`image-digests.txt compose bundle hash is malformed: ${composeBindings[0]}`)
+    } else if (!composeArchive.missing) {
+      const expectedComposeSha256 = composeBindings[0].slice('# compose-sha256: '.length)
+      const actualComposeSha256 = createHash('sha256')
+        .update(composeArchive.bytes ?? Buffer.from(composeArchive.text, 'utf8'))
+        .digest('hex')
+      if (actualComposeSha256 !== expectedComposeSha256) {
+        errors.push(
+          `openflare-compose.tar.gz sha256 mismatch — image-digests.txt pins ${expectedComposeSha256.slice(0, 12)}… but the asset hashes to ${actualComposeSha256.slice(0, 12)}…`
+        )
+      }
     }
   }
 

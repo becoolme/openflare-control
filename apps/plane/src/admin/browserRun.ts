@@ -22,6 +22,7 @@ import {
   claimHostname,
   key,
   opExpiresAt,
+  opStatusUrl,
   parse,
   readJson,
   requireTeam,
@@ -30,6 +31,7 @@ import {
   teamId,
   workerId,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   activateVersionInTransaction,
   createVersion,
@@ -86,7 +88,10 @@ async function readRunnerToken(deps: AdminDeps, id: string): Promise<string | nu
   ])
   if (!row) return null
   try {
-    return deps.secrets.decrypt(String(row.value))
+    return deps.secrets.decrypt(
+      String(row.value),
+      secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)
+    )
   } catch {
     return null
   }
@@ -454,7 +459,10 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         let token: string | null = null
         if (existing.rows[0]) {
           try {
-            token = deps.secrets.decrypt(String(existing.rows[0].value))
+            token = deps.secrets.decrypt(
+              String(existing.rows[0].value),
+              secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)
+            )
           } catch {
             token = null
           }
@@ -464,7 +472,11 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
           await client.query(
             `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
              on conflict (worker_id,key) do update set value=excluded.value`,
-            [id, BROWSER_RUN_TOKEN_VAR, deps.secrets.encrypt(token)]
+            [
+              id,
+              BROWSER_RUN_TOKEN_VAR,
+              deps.secrets.encrypt(token, secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)),
+            ]
           )
         }
         // Vars and secrets share one env namespace. The runner is fully
@@ -708,10 +720,13 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         cell,
         id,
         host,
-        { host, action, input: body.input, token: sealBrowserRunToken(deps.secrets, token) },
+        { host, action, input: body.input, token: sealBrowserRunToken(deps.secrets, token, opId) },
         expiresAt,
       ]
     )
-    return c.json({ data: { opId, channel: 'cell', action, runner: id } }, 202)
+    return c.json(
+      { data: { opId, channel: 'cell', action, runner: id, statusUrl: opStatusUrl(cell, opId) } },
+      202
+    )
   })
 }

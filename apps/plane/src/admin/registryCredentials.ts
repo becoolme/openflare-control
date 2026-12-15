@@ -23,6 +23,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   assertCredentialScope,
   normalizeRegistryHost,
@@ -142,7 +143,10 @@ export async function loadRegistryCredential(
   return {
     registry: String(row.registry),
     username: String(row.username),
-    password: deps.secrets.decrypt(String(row.password)),
+    password: deps.secrets.decrypt(
+      String(row.password),
+      secretContexts.registryCredentialPassword(ref)
+    ),
     repositoryPrefix: String(row.repository_prefix),
   }
 }
@@ -259,18 +263,22 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
           `Registry credential '${body.name}' already exists`,
           'OF_REGISTRY_CREDENTIAL_EXISTS'
         )
+      const credentialRef = newCredentialRef()
       const [created] = await rows(
         client,
         `insert into plane_registry_credentials
            (credential_ref, team_id, name, registry, username, password, repository_prefix)
          values ($1,$2,$3,$4,$5,$6,$7) returning *`,
         [
-          newCredentialRef(),
+          credentialRef,
           team,
           body.name,
           body.registry,
           body.username,
-          deps.secrets.encrypt(body.password),
+          deps.secrets.encrypt(
+            body.password,
+            secretContexts.registryCredentialPassword(credentialRef)
+          ),
           body.repositoryPrefix,
         ]
       )
@@ -305,7 +313,9 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
           team,
           ref,
           body.username ?? null,
-          body.password === undefined ? null : deps.secrets.encrypt(body.password),
+          body.password === undefined
+            ? null
+            : deps.secrets.encrypt(body.password, secretContexts.registryCredentialPassword(ref)),
           body.repositoryPrefix ?? null,
         ]
       )

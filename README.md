@@ -52,19 +52,64 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
 
-## Try it: the whole platform in one command
+## Try it: the whole platform on one Docker host
 
 Everything — control plane **and** a real workerd cell — on one Docker host,
 pulling the published release images (no Rust build, no workerd fetch, no
-second checkout):
+second checkout). Pin the release tag, verify the signed digest record's
+commit binding and the compose bundle hash bound into it, extract the
+bundle beside the same-tag checkout, and run Compose with the checkout as its
+project directory. The bundle is how direct Compose receives the release-time
+image digests: they cannot exist in the git tag because the images are built
+after the tag is cut. Its exact sha256 is recorded in the signed
+`image-digests.txt`; install `cosign` first because it is the external trust
+bootstrap for that release evidence.
 
 ```sh
-git clone https://github.com/becoolme/openflare-control
+tag=vX.Y.Z   # choose a published release tag
+git clone --depth 1 --branch "$tag" https://github.com/becoolme/openflare-control
 cd openflare-control
+release_dir=../openflare-release-$tag
+mkdir -p "$release_dir/compose"
+cd "$release_dir"
+
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/image-digests.txt" "$base/image-digests.txt.sigstore.json" "$base/openflare-compose.tar.gz"
+cosign verify-blob --bundle image-digests.txt.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  image-digests.txt
+commit_count=$(grep -c '^# commit: ' image-digests.txt || true)
+[ "$commit_count" -eq 1 ] || { echo 'expected exactly one commit binding in image-digests.txt' >&2; exit 1; }
+commit=$(sed -n 's/^# commit: //p' image-digests.txt)
+printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo 'malformed commit binding in image-digests.txt' >&2; exit 1; }
+[ "$(git -C ../openflare-control rev-parse HEAD)" = "$commit" ] || { echo 'release commit binding mismatch' >&2; exit 1; }
+compose_count=$(grep -c '^# compose-sha256: ' image-digests.txt || true)
+[ "$compose_count" -eq 1 ] || { echo 'expected exactly one compose hash in image-digests.txt' >&2; exit 1; }
+compose_sha256=$(sed -n 's/^# compose-sha256: //p' image-digests.txt)
+printf '%s\n' "$compose_sha256" | grep -Eq '^[0-9a-f]{64}$' || { echo 'malformed compose hash in image-digests.txt' >&2; exit 1; }
+actual=$(node -e 'const c=require("crypto"),f=require("fs");process.stdout.write(c.createHash("sha256").update(f.readFileSync("openflare-compose.tar.gz")).digest("hex"))')
+[ "$actual" = "$compose_sha256" ] || { echo 'compose bundle sha256 mismatch' >&2; exit 1; }
+tar -xzf openflare-compose.tar.gz -C compose
+cd ../openflare-control
 
 node scripts/all-in-one-setup.mjs    # writes .env once (generated secrets)
-docker compose -f docker-compose.all-in-one.yml up -d
+compose_file=$release_dir/compose/docker-compose.all-in-one.yml
+docker compose --project-directory . -f "$compose_file" up -d
 ```
+
+The extracted files stay outside the git checkout; `--project-directory .`
+makes Compose resolve the checkout-relative helper files and `.env` while
+reading the digest-stamped compose file. The extracted first-party image
+references carry both the exact release tag and the release train's `sha256`
+digest. They are stamped from the same signed `image-digests.txt` evidence
+that the installer and updater verify before starting or rolling out a
+release, and the archive bytes are pinned by that record's
+`# compose-sha256:` binding. Do not point `OPENFLARE_IMAGE_TAG` at a
+different release in this checkout: the tag in the verified bundle is the
+release coordinate and its digest is the pulled content. Use the same
+`--project-directory .` and `-f` arguments for every later Compose command in
+this direct-compose checkout.
 
 `cell-init` provisions the cell, issues its pull token, renders every config
 and seeds the shared secrets — all idempotent. To browse worker hostnames
@@ -169,16 +214,19 @@ curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
 
 The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
 (sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
-`127.0.0.1:8787`. `docker compose -f docker-compose.all-in-one.yml down -v`
-removes everything including the volumes.
+`127.0.0.1:8787`. Run the same Compose command with `down -v` to remove
+everything including the volumes.
 
 Details:
 
-- **Images** come from `ghcr.io/becoolme/openflare-*` pinned to the release
-  tag (`OPENFLARE_REGISTRY` / `OPENFLARE_IMAGE_TAG` override in `.env`). The
-  `v*` tag trigger publishes the whole release train — cell images build from
-  the _pinned_ openflare contract revision, so the wire bytes always match the
-  plane.
+- **Images** come from `ghcr.io/becoolme/openflare-*`. The direct-compose
+  quickstart uses the `openflare-compose.tar.gz` release bundle, whose
+  first-party defaults are stamped as exact `release-tag@sha256` references
+  and whose archive hash is pinned in signed `image-digests.txt`; the
+  installer/updater paths authenticate that same signed evidence after pull.
+  The `v*` tag trigger
+  publishes the whole release train — cell images build from the _pinned_
+  openflare contract revision, so the wire bytes always match the plane.
   Releases are multi-arch manifest lists for **`linux/amd64` and
   `linux/arm64`**, built on native runners and signed per platform. On either
   architecture Compose pulls the matching image automatically; no emulation

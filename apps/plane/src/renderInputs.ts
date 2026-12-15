@@ -11,6 +11,7 @@ import {
   CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
 } from './containerMigrationShadow.js'
 import { decryptEnvSnapshot } from './containerRollbackState.js'
+import { secretContexts } from './secretContexts.js'
 
 /** One entry of the cell-global `containerRegistry` map, keyed by the
  * team credential's `credentialRef`. */
@@ -117,27 +118,10 @@ export async function collectRenderInputs(
       [worker.id]
     )
     for (const row of secretRows.rows as { key: string; value: string }[]) {
-      const plaintext = secrets.decrypt(row.value)
-      tenant.secrets[workerEnvRef(worker.id, row.key)] = plaintext
-      // Upgrade a pre-encryption row on the first read instead of leaving it
-      // in plaintext forever. The value guard makes concurrent readers
-      // idempotent: only the first sealer rewrites the row.
-      if (!secrets.isEncrypted(row.value)) {
-        try {
-          await pool.query(
-            `update plane_secrets set value=$3
-              where worker_id=$1 and key=$2 and value=$4`,
-            [worker.id, row.key, secrets.encrypt(plaintext), row.value]
-          )
-        } catch (error) {
-          // Rendering must not fail just because the best-effort re-seal
-          // could not write; the secret is already available in memory.
-          console.error(
-            '[openflare-plane] failed to seal a legacy secret:',
-            error instanceof Error ? error.message : 'unknown error'
-          )
-        }
-      }
+      tenant.secrets[workerEnvRef(worker.id, row.key)] = secrets.decrypt(
+        row.value,
+        secretContexts.workerSecret(worker.id, row.key)
+      )
     }
   }
   // Standalone container secrets: the runner reads them from the tenant map
@@ -166,7 +150,10 @@ export async function collectRenderInputs(
       vars: Object.create(null),
       secrets: Object.create(null),
     })
-    tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(row.value)
+    tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(
+      row.value,
+      secretContexts.containerSecret(row.container_id, row.key)
+    )
   }
   // Only shadows the desired-state projection still renders (active or
   // migration-stopped, undeleted containers) receive values, matching
@@ -178,7 +165,7 @@ export async function collectRenderInputs(
   // deliberately remain the stable `ctrsec:<container>:<KEY>` form signed
   // into the shadow's desired state.
   const migrationSecrets = await pool.query(
-    `select mig.team_id, mig.container_id, snap.ciphertext
+    `select mig.team_id, mig.container_id, snap.snapshot_id, snap.ciphertext
        from plane_container_migrations mig
        join plane_containers c on c.container_id=mig.container_id
        left join plane_container_env_snapshots snap on snap.snapshot_id=mig.env_snapshot_id
@@ -201,11 +188,16 @@ export async function collectRenderInputs(
   for (const row of migrationSecrets.rows as {
     team_id: string
     container_id: string
+    snapshot_id: string | null
     ciphertext: string | null
   }[]) {
-    if (typeof row.ciphertext !== 'string' || row.ciphertext.length === 0)
+    if (
+      typeof row.snapshot_id !== 'string' ||
+      typeof row.ciphertext !== 'string' ||
+      row.ciphertext.length === 0
+    )
       throw new Error('migration shadow is missing its sealed environment snapshot')
-    const snapshot = decryptEnvSnapshot(secrets, row.ciphertext)
+    const snapshot = decryptEnvSnapshot(secrets, row.ciphertext, row.snapshot_id)
     const tenant = (tenants[row.team_id] ??= {
       vars: Object.create(null),
       secrets: Object.create(null),
@@ -264,7 +256,8 @@ export async function collectRenderInputs(
     const tenant = tenants[row.team_id]
     if (tenant)
       tenant.secrets[`secrets-store:${row.store_id}:${row.secret_name}`] = secrets.decrypt(
-        row.value
+        row.value,
+        secretContexts.secretsStoreValue(row.team_id, row.store_id, row.secret_name)
       )
   }
   if (hyperdriveRefsByTeam.size > 0) {
@@ -305,7 +298,10 @@ export async function collectRenderInputs(
             host: tcpOrigin.host,
             port: tcpOrigin.port,
             user: row.credential_user,
-            password: secrets.decrypt(row.credential_password),
+            password: secrets.decrypt(
+              row.credential_password,
+              secretContexts.hyperdriveCredentialPassword(row.hyperdrive_id)
+            ),
             database: tcpOrigin.database,
             // libpq connection parameters thread verbatim — never silently
             // reinterpreted. Absent when the origin carries none, which the
@@ -347,7 +343,10 @@ export async function collectRenderInputs(
         if (!row || row.team_id !== team || !row.credential_token) continue
         tenant.pg ??= {}
         tenant.pg[`ofpgcred:${targetId}`] = {
-          token: secrets.decrypt(row.credential_token),
+          token: secrets.decrypt(
+            row.credential_token,
+            secretContexts.pgTenantCredentialToken(row.pg_id)
+          ),
           endpoint: row.endpoint,
           tenantSlug: row.tenant_slug,
           credentialVersion: Number(row.credential_version),
@@ -425,7 +424,10 @@ export async function collectRenderInputs(
       tenantId: row.team_id,
       registry: row.registry,
       username: row.username,
-      password: secrets.decrypt(row.password),
+      password: secrets.decrypt(
+        row.password,
+        secretContexts.registryCredentialPassword(row.credential_ref)
+      ),
       repositoryPrefix: row.repository_prefix,
       credentialRevision: Number(row.revision),
     }

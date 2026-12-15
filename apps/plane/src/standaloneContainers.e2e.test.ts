@@ -45,6 +45,7 @@ import {
 import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { resetCatalogCacheForTests } from './appCatalog.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -811,7 +812,7 @@ maybe('standalone containers e2e', () => {
       `insert into plane_registry_credentials
          (credential_ref, team_id, name, registry, username, password, repository_prefix)
        values ($1,$2,'narrow-me','ghcr.io','bot',$3,'acme/')`,
-      [ref, team2, cipher.encrypt('pat-narrow')]
+      [ref, team2, cipher.encrypt('pat-narrow', secretContexts.registryCredentialPassword(ref))]
     )
     const restarted = await call('POST', `${base2}/credroll/start`)
     expect(restarted.status).toBe(200)
@@ -2657,7 +2658,13 @@ maybe('standalone containers e2e', () => {
     expect(tlsRows).toHaveLength(2)
     expect(tlsRows.every((row: any) => row.as_file)).toBe(true)
     const tlsSecret = new Map(
-      tlsRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+      tlsRows.map(
+        (row: any) =>
+          [
+            row.key,
+            cipher.decrypt(row.value, secretContexts.containerSecret(ctr.containerId, row.key)),
+          ] as const
+      )
     )
     const chain = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_CERT')!
     const key = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_KEY')!
@@ -2674,7 +2681,10 @@ maybe('standalone containers e2e', () => {
     expect(cleanScan.rotated).toBe(0)
     const caMaterial = {
       certificatePem: caRow.certificate_pem,
-      privateKeyPem: cipher.decrypt(caRow.private_key),
+      privateKeyPem: cipher.decrypt(
+        caRow.private_key,
+        secretContexts.postgresTlsCaPrivateKey('default')
+      ),
     }
     const mismatched = await issuePostgresServerCertificate(caMaterial, [
       'tpl-db.internal',
@@ -2683,7 +2693,14 @@ maybe('standalone containers e2e', () => {
     await pool.query(
       `update plane_container_secrets set value=$3, updated_at=now()
         where container_id=$1 and key=$2`,
-      [ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY', cipher.encrypt(mismatched.privateKeyPem)]
+      [
+        ctr.containerId,
+        'OPENFLARE_POSTGRES_SERVER_KEY',
+        cipher.encrypt(
+          mismatched.privateKeyPem,
+          secretContexts.containerSecret(ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY')
+        ),
+      ]
     )
     const corruptedScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
     expect(corruptedScan.errors).toEqual([])
@@ -2695,7 +2712,13 @@ maybe('standalone containers e2e', () => {
       )
     ).rows
     const rotatedSecrets = new Map(
-      rotatedRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+      rotatedRows.map(
+        (row: any) =>
+          [
+            row.key,
+            cipher.decrypt(row.value, secretContexts.containerSecret(ctr.containerId, row.key)),
+          ] as const
+      )
     )
     const rotatedChain = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_CERT')!
     const rotatedKey = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_KEY')!
@@ -2854,10 +2877,27 @@ maybe('standalone containers e2e', () => {
         ],
       }),
     ])
+    const [legacyMariaDbSecret] = (
+      await pool.query(
+        `select value from plane_container_secrets
+          where container_id=$1 and key='MARIADB_PASSWORD'`,
+        [mariadbId]
+      )
+    ).rows
+    const legacyMariaDbValue = cipher.decrypt(
+      legacyMariaDbSecret.value,
+      secretContexts.containerSecret(mariadbId, 'MARIADB_PASSWORD')
+    )
     await pool.query(
-      `update plane_container_secrets set key='MARIADB_ROOT_PASSWORD'
+      `update plane_container_secrets set key='MARIADB_ROOT_PASSWORD', value=$2
        where container_id=$1 and key='MARIADB_PASSWORD'`,
-      [mariadbId]
+      [
+        mariadbId,
+        cipher.encrypt(
+          legacyMariaDbValue,
+          secretContexts.containerSecret(mariadbId, 'MARIADB_ROOT_PASSWORD')
+        ),
+      ]
     )
     const legacyMariaDb = (await call('GET', `${base}/tpl-mariadb`)).body.data.container
     expect(legacyMariaDb.template).toMatchObject({
@@ -3202,7 +3242,12 @@ maybe('standalone containers e2e', () => {
       )
     ).rows
     expect(storedSecret.value).not.toBe(firstSecret.value)
-    expect(cipher.decrypt(storedSecret.value)).toBe(firstSecret.value)
+    expect(
+      cipher.decrypt(
+        storedSecret.value,
+        secretContexts.containerSecret(first.body.data.container.containerId, 'NOTES_SECRET_KEY')
+      )
+    ).toBe(firstSecret.value)
     const [audit] = (
       await pool.query(
         `select details from plane_audit_events where action='container.create' and resource_id=$1`,

@@ -6557,11 +6557,15 @@
                         "channel": {
                           "type": "string",
                           "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -7177,6 +7181,9 @@
                         "id": {
                           "type": "string"
                         },
+                        "opId": {
+                          "type": "string"
+                        },
                         "seq": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -7185,12 +7192,17 @@
                         "channel": {
                           "type": "string",
                           "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "id",
+                        "opId",
                         "seq",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -7872,6 +7884,9 @@
                         "id": {
                           "type": "string"
                         },
+                        "opId": {
+                          "type": "string"
+                        },
                         "seq": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -7880,12 +7895,17 @@
                         "channel": {
                           "type": "string",
                           "const": "d1"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "id",
+                        "opId",
                         "seq",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -8163,13 +8183,17 @@
                         "status": {
                           "type": "string",
                           "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "seq",
                         "channel",
-                        "status"
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -9615,11 +9639,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -11672,13 +11700,17 @@
                         "status": {
                           "type": "string",
                           "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "seq",
                         "channel",
-                        "status"
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -12375,11 +12407,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -13833,13 +13869,17 @@
                         "status": {
                           "type": "string",
                           "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "seq",
                         "channel",
-                        "status"
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -14046,11 +14086,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -14086,6 +14130,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_queues_by_queueId_messages",
         "summary": "Send messages to a queue",
+        "description": "Body is `{\"messages\":[{\"body\",\"contentType\"?,\"encoding\"?,\"delaySecs\"?}],\"idempotencyKey\"?,\"expiresAt\"?}` (1-100 messages); a bare `{\"body\"}` is rejected naming this shape. `idempotencyKey` (1-256 characters, or the `Idempotency-Key` header) makes a retried POST replay the original op: the same key with the same payload returns the same `opId`, and the same key with a different payload is a 409. Asynchronous: poll `statusUrl` from the 202 response (`GET /api/v1/cells/{cellId}/ops/{opId}`) for the result.",
         "tags": [
           "cells",
           "queues"
@@ -14194,6 +14239,9 @@
                             "d1"
                           ]
                         },
+                        "statusUrl": {
+                          "type": "string"
+                        },
                         "messages": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -14203,6 +14251,7 @@
                       "required": [
                         "opId",
                         "channel",
+                        "statusUrl",
                         "messages"
                       ]
                     }
@@ -14339,11 +14388,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -14447,11 +14500,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -14914,11 +14971,15 @@
                         },
                         "prefix": {
                           "type": "string"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "prefix"
+                        "prefix",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -15292,11 +15353,15 @@
                             "channel": {
                               "type": "string",
                               "const": "cell"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
                             "opId",
-                            "channel"
+                            "channel",
+                            "statusUrl"
                           ]
                         }
                       ]
@@ -15339,11 +15404,15 @@
                             "channel": {
                               "type": "string",
                               "const": "cell"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
                             "opId",
-                            "channel"
+                            "channel",
+                            "statusUrl"
                           ]
                         }
                       ]
@@ -15911,11 +15980,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -16029,11 +16102,15 @@
                         },
                         "opId": {
                           "type": "string"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "queued",
-                        "opId"
+                        "opId",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -17571,13 +17648,17 @@
                         },
                         "runner": {
                           "type": "string"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "channel",
                         "action",
-                        "runner"
+                        "runner",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -18069,13 +18150,17 @@
                         "status": {
                           "type": "string",
                           "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "seq",
                         "channel",
-                        "status"
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -29236,11 +29321,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -38394,11 +38483,15 @@
                             "cell",
                             "d1"
                           ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
-                        "channel"
+                        "channel",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -39060,13 +39153,17 @@
                         "status": {
                           "type": "string",
                           "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "opId",
                         "seq",
                         "channel",
-                        "status"
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -39867,7 +39964,7 @@
       "post": {
         "operationId": "post_cli_auth_exchange",
         "summary": "Exchange a CLI login code for an API key",
-        "description": "Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.",
+        "description": "Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the code is looked up or consumed.",
         "tags": [
           "management"
         ],

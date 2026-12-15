@@ -16,6 +16,7 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
@@ -44,6 +45,11 @@ import {
   MAX_PUBLICATION_RENEWAL_CONCURRENCY,
   renewAllCellPublicationsIfDue,
 } from './publicationRenewal.js'
+import {
+  DEFAULT_CLIENT_REGISTRATION_TTL_S,
+  DEFAULT_MAX_REGISTERED_CLIENTS,
+  DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+} from './mcp/oauth.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
@@ -53,6 +59,7 @@ import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
+import { consolePasswordProblem } from './auth/password.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { openLogStore, TailHub } from './logstore/index.js'
@@ -185,6 +192,24 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
       revokePerWindow: positiveInteger('PLANE_MCP_REVOKE_RATE_LIMIT', 60, 1, 10_000),
       mcpPerWindow: positiveInteger('PLANE_MCP_RATE_LIMIT', 240, 1, 100_000),
     },
+    registrationGlobalPerWindow: positiveInteger(
+      'PLANE_MCP_REGISTER_GLOBAL_RATE_LIMIT',
+      DEFAULT_REGISTRATION_GLOBAL_PER_WINDOW,
+      1,
+      100_000
+    ),
+    maxRegisteredClients: positiveInteger(
+      'PLANE_MCP_MAX_REGISTERED_CLIENTS',
+      DEFAULT_MAX_REGISTERED_CLIENTS,
+      1,
+      1_000_000
+    ),
+    clientRegistrationTtlS: positiveInteger(
+      'PLANE_MCP_CLIENT_REGISTRATION_TTL_S',
+      DEFAULT_CLIENT_REGISTRATION_TTL_S,
+      3600,
+      365 * 24 * 3600
+    ),
     sandboxMaxConcurrent,
     sandboxMaxConcurrentPerPrincipal,
   }
@@ -400,6 +425,10 @@ if (backupAgeRecipients.length === 0) {
 const consolePassword = envSecret('CONSOLE_AUTH_PASSWORD') || undefined
 if (consolePassword && consolePassword.length < 16) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
+}
+if (consolePassword) {
+  const problem = consolePasswordProblem(consolePassword)
+  if (problem) throw new Error(`CONSOLE_AUTH_PASSWORD is too weak: ${problem}`)
 }
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
@@ -621,6 +650,12 @@ const tlsProbeSettings = parseTlsProbeConfig()
 // the request pool with probe sessions.
 const tlsProbeLimiter = createTlsProbeLimiter()
 const secrets = createSecretsCipher(secretsKey)
+const secretsCipherMigration = await migrateSecretsCipherToV2(pool, secrets)
+if (!secretsCipherMigration.alreadyCompleted) {
+  console.log(
+    `openflare-plane secrets cipher migration complete: resealed ${secretsCipherMigration.resealed} values, validated ${secretsCipherMigration.validated}`
+  )
+}
 await importLegacyGitHubApp(pool, {
   secrets,
   log: (message) => console.log(message),

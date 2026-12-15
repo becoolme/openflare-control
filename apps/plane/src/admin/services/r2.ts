@@ -7,6 +7,7 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -16,6 +17,7 @@ import {
   serviceName,
   teamId,
 } from '../context.js'
+import { secretContexts } from '../../secretContexts.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 import {
@@ -193,7 +195,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
             body.teamId,
             ns,
             target,
-            deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+            deps.secrets.encrypt(
+              JSON.stringify(body.backend.credentials),
+              secretContexts.r2MountCredentials(physical)
+            ),
             randomUUID(),
           ]
         )
@@ -255,13 +260,19 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           body.teamId,
           ns,
           target,
-          deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+          deps.secrets.encrypt(
+            JSON.stringify(body.backend.credentials),
+            secretContexts.r2MountCredentials(id)
+          ),
           randomUUID(),
         ]
       )
       const opId = await queueMountProbe(db, cell, body.teamId, id, body.writeTest)
       await db.query('commit')
-      return c.json({ data: { opId, prefix: target.prefix } }, 202)
+      return c.json(
+        { data: { opId, prefix: target.prefix, statusUrl: opStatusUrl(cell, opId) } },
+        202
+      )
     } catch (e) {
       await db.query('rollback')
       throw e
@@ -286,7 +297,12 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       if (!m) throw new OfControlError(404, 'Proxy bucket not found')
       await db.query('update plane_r2_mounts set next_credentials=$2 where bucket_id=$1', [
         m.bucket_id,
-        body.credentials ? deps.secrets.encrypt(JSON.stringify(body.credentials)) : null,
+        body.credentials
+          ? deps.secrets.encrypt(
+              JSON.stringify(body.credentials),
+              secretContexts.r2MountNextCredentials(m.bucket_id)
+            )
+          : null,
       ])
       const opId = await queueMountProbe(
         db,
@@ -296,7 +312,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         Boolean(body.credentials) || body.writeTest === true
       )
       await db.query('commit')
-      return c.json({ data: { queued: true, opId } }, 202)
+      return c.json({ data: { queued: true, opId, statusUrl: opStatusUrl(cell, opId) } }, 202)
     } catch (e) {
       await db.query('rollback')
       throw e
@@ -354,7 +370,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
             )
           }
           await client.query('commit')
-          return c.json({ data: { opId, channel: 'cell' } }, 202)
+          return c.json(
+            { data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } },
+            202
+          )
         }
         await client.query(
           'insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id) values($1,$2,$3,$4)',
@@ -414,7 +433,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       if (found.rowCount) throw new OfControlError(409, 'R2 proxy backend is not ready')
       throw new OfControlError(404, 'R2 bucket not found')
     }
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   app.get('/api/v1/cells/:cellId/r2/buckets/:bucketName/ops', async (c) => {

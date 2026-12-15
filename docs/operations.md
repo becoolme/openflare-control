@@ -297,7 +297,14 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > other case the header is ignored and the recorded address is the last
 > proxy hop or the socket peer. If Cloudflare's ranges change and this
 > hop stops matching, the recorded address degrades to the edge hop -
-> less precise, never forgeable.
+> less precise, never forgeable. In the default loopback Compose install
+> the published ports bind `127.0.0.1`, but a host request still reaches
+> the console container from the Docker bridge gateway (`172.31.42.1`
+> with the default `OF_NET_SUBNET` of `172.31.42.0/24`), so session and
+> audit records show that bridge address rather than `127.0.0.1` — read
+> it as loopback-published traffic, and expect the per-address sign-in
+> and second-factor limits to key on that one shared address (the
+> per-login and account-wide ceilings still apply).
 
 > **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for
@@ -437,11 +444,22 @@ reporting and takeover rules.
 `plane_secrets.value`, Secrets Store values, Hyperdrive passwords, and PG
 tenant tokens. It is required at boot and must not be derived from or rotated
 with the signing key: a signing-key rotation would otherwise make every stored
-secret unreadable. Pre-encryption plaintext worker-secret rows are re-sealed
-on their first `render-inputs` read. Rotating `PLANE_SECRETS_KEY` requires a
-decrypt/re-encrypt migration for every encrypted column; simply changing the
-key makes existing credentials unreadable and causes render-inputs to fail
-closed.
+secret unreadable. The `enc:v2` format binds every ciphertext to its table,
+primary-key coordinates, and column with AES-GCM additional authenticated
+data, so copying a ciphertext to another row, column, or renamed secret key
+fails closed. At boot the plane runs a one-time migration that reseals legacy
+`enc:v1` and pre-encryption plaintext rows as `enc:v2`; runtime reads accept
+only `enc:v2`. Rotating `PLANE_SECRETS_KEY` requires a decrypt/re-encrypt
+migration for every encrypted column; simply changing the key makes existing
+credentials unreadable and causes render-inputs to fail closed.
+
+The v2 conversion is not a mixed-version rolling plane upgrade. When more
+than one plane replica is in use, stop every older replica before starting
+the first release that performs this migration (or use a recreate-style
+rollout): older binaries cannot decrypt `enc:v2`, and their legacy writes
+either fail the new database guards or leave rows that current readers reject.
+A downgrade after the migration likewise requires restoring a pre-upgrade
+database backup rather than only starting the older binary.
 
 ## Signing key
 
@@ -769,7 +787,13 @@ plus the lease-release request completes before SIGKILL.
   identity written to every claim mutation.
 - `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
   per-attempt workspace root. It must be a dedicated directory, never
-  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path. The root
+  must be mode `0700`. It must be owned by the runner user, except when a
+  VM-backed Docker bind mount reports the host owner instead: the runner then
+  accepts the root if it can create entries there, and otherwise refuses to
+  start with an error naming that mapping. Assign the directory to the runner
+  user from inside the container, or mount a named volume the image
+  initialized for that user.
 - `BUILD_RUNNER_DNS_SERVERS` (default a public IPv4/IPv6 resolver set):
   comma-separated resolvers used as the build network's only DNS upstreams.
   Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
@@ -881,6 +905,14 @@ validates them):
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
 | `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                                                                                                |
 
+On a VM-backed Docker engine a workspace bind mount keeps the host owner
+instead of the container user. The runner accepts a foreign-owned workspace
+root when it is private (mode `0700`) and the runner can create entries there;
+otherwise it refuses to start and names that mapping, so a genuinely
+foreign-owned directory on a Linux host still fails closed. Assign the
+directory to the runner user from inside the container, or mount a named
+volume the image initialized for that user.
+
 The compose file wires `BUILD_REGISTRY_PLANE_URL` to `http://plane:8787`;
 operators do not add a new secret or database network. A custom shim deployment
 must point that setting at the plane origin and keep the shim on a network that
@@ -941,13 +973,17 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the
    self-contained `ofctl`, the `install.sh` compatibility shim, the small
-   `install` one-line bootstrap, their `.sha256`/`.sigstore.json` pairs and
-   `image-digests.txt` onto the GitHub release — the `ofctl` and `install.sh`
+   `install` one-line bootstrap, their `.sha256`/`.sigstore.json` pairs,
+   `image-digests.txt` and the hash-pinned `openflare-compose.tar.gz` bundle onto
+   the GitHub release — the `ofctl` and `install.sh`
    bundles embed exactly this tag in `OPENFLARE_INSTALLER_RELEASE_TAG`, so
    installer, compose, images and updater expectations cannot drift apart. `image-digests.txt` is
    admission evidence, not just audit output: the installer and updater
    download the exact-tag record and fail closed when post-pull release-train
-   digests do not match it. Strict rc tags publish the same digest asset
+   digests do not match it. The compose bundle is stamped from that record
+   with exact `release-tag@sha256` first-party defaults for the direct-compose
+   quickstart, with the tarball sha256 bound into the signed digest record as
+   `# compose-sha256:`. Strict rc tags publish the same digest and compose assets
    (without the stable installer bundle) so rc updates follow the same
    enforcement path.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
@@ -1085,7 +1121,10 @@ updater can be recreated manually with `docker compose ... up -d updater`.
 The plane applies `src/schema.sql` at boot by default
 (`PLANE_MIGRATE_ON_BOOT=0` disables it for least-privilege DB roles); the
 schema is idempotent (`create table/index if not exists`), and
-`pnpm --filter openflare-plane migrate` remains the out-of-band path.
+`pnpm --filter openflare-plane migrate` remains the out-of-band path. Both
+paths also run the one-time sealed-secret reseal described in
+[Secrets at rest](#secrets-at-rest); the out-of-band command therefore needs
+`PLANE_SECRETS_KEY` as well as `DATABASE_URL`.
 Upgrading the plane does not restart cells. Upgrading cells is a normal Deployment rollout; a new cell
 re-pulls the latest desired snapshot and ACKs it. A revision fence ensures a
 restored plane database can never re-sign a revision a cell already applied.

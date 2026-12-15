@@ -16,6 +16,7 @@ import {
   allowGitHubBinding,
   createGitHubBindingTestDeps,
 } from './gitProviders/githubBindingTesting.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -555,7 +556,7 @@ maybe('GitHub git-deploy plane foundation', () => {
         [jobId]
       )
     ).rows[0].build_environment
-    expect(ciphertext).toMatch(/^enc:v1:/)
+    expect(ciphertext).toMatch(/^enc:v2:/)
     const updated = [
       { name: 'REGISTRY_KEY', secret: true },
       { name: 'MODE', secret: false, value: 'second' },
@@ -581,10 +582,14 @@ maybe('GitHub git-deploy plane foundation', () => {
       'select build_environment from plane_git_deployments where deployment_id=$1',
       [next.body.data.job.deploymentId]
     )
-    expect(JSON.parse(TEST_SECRETS_CIPHER.decrypt(stored.rows[0].build_environment))).toEqual([
-      updated[1],
-      initial[0],
-    ])
+    expect(
+      JSON.parse(
+        TEST_SECRETS_CIPHER.decrypt(
+          stored.rows[0].build_environment,
+          secretContexts.gitDeploymentBuildEnvironment(next.body.data.job.deploymentId)
+        )
+      )
+    ).toEqual([updated[1], initial[0]])
     const rebind = await api('PUT', scope + '/binding', {
       installationId: f.installationId,
       repository: f.owner + '/' + f.repo,
@@ -1406,8 +1411,14 @@ maybe('GitHub git-deploy plane foundation', () => {
       [
         attackerAppId,
         'attacker-app',
-        TEST_SECRETS_CIPHER.encrypt('attacker-private-key'),
-        TEST_SECRETS_CIPHER.encrypt(attackerSecret),
+        TEST_SECRETS_CIPHER.encrypt(
+          'attacker-private-key',
+          secretContexts.githubAppPrivateKey(attackerAppId)
+        ),
+        TEST_SECRETS_CIPHER.encrypt(
+          attackerSecret,
+          secretContexts.githubAppWebhookSecret(attackerAppId)
+        ),
       ]
     )
 

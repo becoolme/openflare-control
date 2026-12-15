@@ -11,6 +11,7 @@ import { retentionFromEnv } from './retention.js'
 import { RuntimeSettings, settingsResponse } from './runtimeSettings.js'
 import { settingGroups } from './settingGroups.js'
 import type { NotificationsConfig } from './notifications/outbox.js'
+import { secretContexts } from './secretContexts.js'
 
 it.skipIf(!process.env.DATABASE_URL)(
   'applies settings, protects SMTP secrets and rejects conflicting writes',
@@ -129,7 +130,8 @@ it.skipIf(!process.env.DATABASE_URL)(
       expect(restarted.notifications.smtp?.pass).toBe(pass)
       expect(restarted.sessions.absoluteTtlMs).toBe(7200000)
       const bad = secrets.encrypt(
-        JSON.stringify({ group: 'sessions', revision: 3, values: { idle: 1, absolute: 7200 } })
+        JSON.stringify({ group: 'sessions', revision: 3, values: { idle: 1, absolute: 7200 } }),
+        secretContexts.runtimeSettingsPayload('sessions')
       )
       await pool.query(
         "update plane_runtime_settings set revision=3,payload=$1 where name='sessions'",

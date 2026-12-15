@@ -1,4 +1,5 @@
 import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
+import { secretContexts } from './secretContexts.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
@@ -139,7 +140,8 @@ export async function claimNextGitDeployment(
           ...withConnection,
           buildEnvironment: readBuildEnvironment(
             options.buildCipher,
-            String(claimed.build_environment)
+            String(claimed.build_environment),
+            secretContexts.gitDeploymentBuildEnvironment(String(claimed.deployment_id))
           ),
         }
       : withConnection
@@ -173,7 +175,10 @@ async function readJobConnection(
   return {
     connectionId: text(row.connection_id),
     baseUrl: text(row.base_url),
-    token: cipher.decrypt(text(row.access_token)),
+    token: cipher.decrypt(
+      text(row.access_token),
+      secretContexts.gitConnectionAccessToken(connectionId)
+    ),
     tokenUsername: nullableText(row.token_username),
   }
 }
@@ -675,9 +680,10 @@ export interface GitDeploymentRedeployResult {
  */
 export async function redeployGitDeployment(
   pool: Pool,
-  workerId: string
+  workerId: string,
+  secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
-  return redeployGitTarget(pool, { type: 'worker', id: workerId })
+  return redeployGitTarget(pool, { type: 'worker', id: workerId }, secrets)
 }
 
 /**
@@ -688,9 +694,10 @@ export async function redeployGitDeployment(
  */
 export async function redeployAppGitDeployment(
   pool: Pool,
-  containerId: string
+  containerId: string,
+  secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
-  return redeployGitTarget(pool, { type: 'app', id: containerId })
+  return redeployGitTarget(pool, { type: 'app', id: containerId }, secrets)
 }
 
 /**
@@ -702,7 +709,8 @@ export async function redeployAppGitDeployment(
  */
 async function redeployGitTarget(
   pool: Pool,
-  target: GitDeploymentTargetLock
+  target: GitDeploymentTargetLock,
+  secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
   const targetColumn = target.type === 'app' ? 'container_id' : 'worker_id'
   return inTransaction(pool, async (client) => {
@@ -771,6 +779,19 @@ async function redeployGitTarget(
     }
 
     const deploymentId = newResourceId('gd')
+    const bindingBuildEnvironment = nullableText(binding.build_environment)
+    if (bindingBuildEnvironment && !secrets) {
+      throw new Error('git build environment cannot be resealed without the secrets cipher')
+    }
+    const deploymentBuildEnvironment = bindingBuildEnvironment
+      ? secrets!.encrypt(
+          secrets!.decrypt(
+            bindingBuildEnvironment,
+            secretContexts.gitRepositoryBuildEnvironment(text(binding.binding_id))
+          ),
+          secretContexts.gitDeploymentBuildEnvironment(deploymentId)
+        )
+      : null
     // The replacement row does not exist yet, so the first update cannot set
     // the FK target. Clear queued rows, insert the replacement, then backfill
     // `superseded_by` in the same transaction; the intermediate state is never
@@ -836,7 +857,7 @@ async function redeployGitTarget(
         isApp ? (binding.build_args ?? null) : null,
         isApp ? (binding.build_overrides ?? null) : null,
         JSON.stringify(metadata),
-        isApp ? null : binding.build_environment,
+        isApp ? null : deploymentBuildEnvironment,
         providerValue(binding.provider),
         binding.connection_id ?? null,
       ]

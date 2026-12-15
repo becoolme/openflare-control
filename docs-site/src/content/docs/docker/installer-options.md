@@ -144,7 +144,7 @@ See [TLS certificates](/docker/tls-certificates/) for how certificates are issue
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--repo-url URL` | `OPENFLARE_REPO_URL` | URL or path | `https://github.com/becoolme/openflare-control.git` | Git repository to clone the release from. HTTPS, SSH, `file://` or an absolute path. Embedded credentials are rejected. An existing checkout's `origin` must match it. |
-| `--install-docker` | `OPENFLARE_INSTALL_DOCKER=1` | boolean | `0` | Install Docker from Docker's apt repository when it is missing. Debian and Ubuntu only. |
+| `--install-docker` | `OPENFLARE_INSTALL_DOCKER=1` | boolean | `0` | Install Docker from Docker's apt repository when it is missing. Debian and Ubuntu only; the repository key is accepted only when its primary fingerprint matches the pinned Docker publishing key. |
 | `--no-install-docker` | `OPENFLARE_INSTALL_DOCKER=0` | boolean | n/a | Never install Docker. |
 
 ## Run control

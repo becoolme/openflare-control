@@ -8,6 +8,7 @@ import {
   resolveBuildEnvironment,
   sealBuildEnvironment,
 } from '../gitBuildEnvironment.js'
+import { secretContexts } from '../secretContexts.js'
 
 export const gitWorkerScope = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy'
 
@@ -28,7 +29,11 @@ export function registerGitBuildEnvironment(app: Hono, deps: AdminDeps) {
       ).rows[0]
       if (!row) throw new OfControlError(404, 'Git repository binding not found')
       let revision = row.build_env_revision ?? row.binding_id
-      let items = readBuildEnvironment(deps.secrets, row.build_environment)
+      let items = readBuildEnvironment(
+        deps.secrets,
+        row.build_environment,
+        secretContexts.gitRepositoryBuildEnvironment(String(row.binding_id))
+      )
       if (draft) {
         if (c.req.header('if-match') !== '"' + revision + '"')
           throw new OfControlError(412, 'Git build settings changed. Reload before saving.')
@@ -36,7 +41,15 @@ export function registerGitBuildEnvironment(app: Hono, deps: AdminDeps) {
         revision = randomUUID()
         await client.query(
           'update plane_git_repositories set build_environment=$2,build_env_revision=$3 where binding_id=$1',
-          [row.binding_id, sealBuildEnvironment(deps.secrets, items), revision]
+          [
+            row.binding_id,
+            sealBuildEnvironment(
+              deps.secrets,
+              items,
+              secretContexts.gitRepositoryBuildEnvironment(String(row.binding_id))
+            ),
+            revision,
+          ]
         )
       }
       await client.query('commit')

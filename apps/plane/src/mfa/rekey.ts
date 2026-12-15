@@ -1,6 +1,8 @@
 import type { PoolClient } from 'pg'
 import { userHandle } from './passkeys.js'
 import { lockSecondFactors, type MfaPrincipalKind } from './store.js'
+import type { SecretsCipher } from '../secretsCipher.js'
+import { secretContexts } from '../secretContexts.js'
 
 /**
  * Moving a principal's second factors to a new `(kind, login)` key: a user
@@ -86,6 +88,7 @@ export interface RekeyResult {
 export async function rekeySecondFactors(
   db: PoolClient,
   hmac: Hmac,
+  secrets: SecretsCipher,
   from: PrincipalKey,
   to: PrincipalKey
 ): Promise<RekeyResult> {
@@ -125,10 +128,26 @@ export async function rekeySecondFactors(
       where principal_kind=$1 and login=$2`,
     [from.kind, from.login, to.kind, to.login]
   )
+  const {
+    rows: [totpRow],
+  } = await db.query(
+    `select secret_sealed from plane_mfa_totp
+      where principal_kind=$1 and login=$2 for update`,
+    [from.kind, from.login]
+  )
+  const resealedTotp = totpRow
+    ? secrets.encrypt(
+        secrets.decrypt(
+          String(totpRow.secret_sealed),
+          secretContexts.mfaTotpSecret(from.kind, from.login)
+        ),
+        secretContexts.mfaTotpSecret(to.kind, to.login)
+      )
+    : null
   const totp = await db.query(
-    `update plane_mfa_totp set principal_kind=$3, login=$4
+    `update plane_mfa_totp set principal_kind=$3, login=$4, secret_sealed=$5
       where principal_kind=$1 and login=$2`,
-    [from.kind, from.login, to.kind, to.login]
+    [from.kind, from.login, to.kind, to.login, resealedTotp]
   )
   await db.query(
     `update plane_mfa_attempts set principal_kind=$3, login=$4

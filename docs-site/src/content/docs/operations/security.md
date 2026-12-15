@@ -49,6 +49,7 @@ Other containment decisions:
 The plane and console speak plain HTTP internally. The render-inputs channel carries worker secrets in cleartext by design, because cells must inject them as bindings. So:
 
 - Loopback and Compose-internal hops are fine without TLS.
+- In the default loopback Compose install the published ports bind `127.0.0.1`, but a host request still reaches the console container from the Docker bridge gateway (`172.31.42.1` with the default `OF_NET_SUBNET` of `172.31.42.0/24`), so session and audit records show that bridge address rather than `127.0.0.1` — read it as loopback-published traffic, and expect the per-address sign-in and second-factor limits to key on that one shared address (the per-login and account-wide ceilings still apply).
 - Any hop that leaves the host must be TLS-terminated: a reverse proxy, ingress or service mesh in front of it. Never expose a bearer-, session- or Basic-authenticated endpoint over plain HTTP to a shared network.
 
 ### Edge containment of the API surface
@@ -142,7 +143,7 @@ If you do not want any component with socket access, leave all of these profiles
 
 ## Supply chain
 
-Release images are published to `ghcr.io/becoolme` and pinned by tag. Every image digest and manifest list is keyless-signed with cosign under the release workflow's identity, and each release publishes a signed `image-digests.txt` (sigstore bundle) so you can compare digests; the installer writes the digest list it pulled to `/var/lib/openflare/image-digests.txt` and verifies the record's signature before trusting it. The `install.sh.sha256`-style checksum files detect corruption or a mismatched download — an integrity check, not a signature; the authenticity proof is the accompanying sigstore bundle (and GitHub build-provenance attestation) for each asset. See [Release images](/reference/release-images/).
+Release images are published to `ghcr.io/becoolme` under exact release tags, with immutable digest verification around every supported consumption path. Every image digest and manifest list is keyless-signed with cosign under the release workflow's identity, and each release publishes a signed `image-digests.txt` (sigstore bundle) so you can compare digests; the installer writes the digest list it pulled to `/var/lib/openflare/image-digests.txt` and verifies the record's signature before trusting it. The same signed record pins the sha256 of `openflare-compose.tar.gz`, the direct-compose bundle whose first-party image references are stamped as exact `release-tag@sha256` references. The `install.sh.sha256`-style checksum files detect corruption or a mismatched download — an integrity check, not a signature; the authenticity proof is the accompanying sigstore bundle (and GitHub build-provenance attestation) for each asset. See [Release images](/reference/release-images/).
 
 ## Reporting vulnerabilities
 

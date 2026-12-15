@@ -164,7 +164,7 @@ Then it validates Cloudflare: both tokens are active and carry the right permiss
 
 If Docker is already present and working, nothing happens here. If it is missing:
 
-- With `--install-docker` on Debian or Ubuntu, the installer adds Docker's official apt repository and installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, then runs `systemctl enable --now docker`. It writes the repository key to `/etc/apt/keyrings/docker.asc` and the source list to `/etc/apt/sources.list.d/docker.list`. If either file already exists with different content, it refuses to overwrite it.
+- With `--install-docker` on Debian or Ubuntu, the installer adds Docker's official apt repository and installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, then runs `systemctl enable --now docker`. Before writing the repository key to `/etc/apt/keyrings/docker.asc`, it parses the downloaded key in an isolated GnuPG home and requires exactly one primary key whose fingerprint is the pinned Docker publishing fingerprint `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`; a missing, malformed or mismatched key aborts before the keyring or repository is written. It writes the source list to `/etc/apt/sources.list.d/docker.list`. If either file already exists with different content, it refuses to overwrite it.
 - Without `--install-docker`, or on any other distribution, it stops with an error and you install Docker yourself.
 - In `preflight` stage it never installs anything.
 

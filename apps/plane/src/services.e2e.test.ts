@@ -14,6 +14,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -90,7 +91,15 @@ maybe('service resource API e2e', () => {
       local = 'ref-a-' + suffix
     await pool.query(
       'insert into plane_secrets_store (team_id,store_id,secret_name,value) values ($1,$2,$3,$4)',
-      [owner, 'default', entry, TEST_SECRETS_CIPHER.encrypt('fixture')]
+      [
+        owner,
+        'default',
+        entry,
+        TEST_SECRETS_CIPHER.encrypt(
+          'fixture',
+          secretContexts.secretsStoreValue(owner, 'default', entry)
+        ),
+      ]
     )
     for (const [id, tenant, cluster, selected] of [
       ['one', owner, local, true],
@@ -964,7 +973,7 @@ maybe('service resource API e2e', () => {
       'select value from plane_secrets_store where team_id=$1 and store_id=$2 and secret_name=$3',
       [team, 'default', 'API_KEY']
     )
-    expect((stored.rows[0] as { value: string }).value).toMatch(/^enc:v1:/)
+    expect((stored.rows[0] as { value: string }).value).toMatch(/^enc:v2:/)
     expect(
       (
         await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {

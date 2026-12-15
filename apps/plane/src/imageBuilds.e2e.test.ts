@@ -30,6 +30,7 @@ import {
 import { buildRegistryCredential, verifyBuildRegistryPassword } from './buildRegistryCredentials.js'
 import { assertCredentialScope } from './imageResolver.js'
 import { collectRenderInputs } from './renderInputs.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -1131,7 +1132,12 @@ maybe('internal image-build runner queue e2e', () => {
       kind: BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
     })
     expect(String(row.password)).not.toContain(expectedPull.password)
-    expect(secrets.decrypt(String(row.password))).toBe(expectedPull.password)
+    expect(
+      secrets.decrypt(
+        String(row.password),
+        secretContexts.registryCredentialPassword(String(row.credential_ref))
+      )
+    ).toBe(expectedPull.password)
     expect(
       verifyBuildRegistryPassword(credentialSecret, String(row.username), expectedPull.password)
         ?.purpose
@@ -1335,7 +1341,12 @@ maybe('internal image-build runner queue e2e', () => {
       expect(published.status).toBe(200)
       await expect(published.json()).resolves.toEqual({ data: { teamId, revision } })
     }
-    expect(secrets.decrypt(String(rotatedRow.rows[0].password))).toBe(
+    expect(
+      secrets.decrypt(
+        String(rotatedRow.rows[0].password),
+        secretContexts.registryCredentialPassword(String(row.credential_ref))
+      )
+    ).toBe(
       buildRegistryCredential(rotatedCredentialSecret, {
         purpose: 'pull',
         teamId: team,

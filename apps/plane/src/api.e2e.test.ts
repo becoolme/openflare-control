@@ -16,6 +16,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -476,7 +477,12 @@ maybe('management API e2e', () => {
     const storedValue = (storedSecret.rows[0] as { value: string }).value
     expect(storedValue).not.toBe('super-secret')
     expect(TEST_SECRETS_CIPHER.isEncrypted(storedValue)).toBe(true)
-    expect(TEST_SECRETS_CIPHER.decrypt(storedValue)).toBe('super-secret')
+    expect(
+      TEST_SECRETS_CIPHER.decrypt(
+        storedValue,
+        secretContexts.workerSecret(`${team}:${worker}`, 'API_KEY')
+      )
+    ).toBe('super-secret')
 
     // Batch var/secret writes publish once per call and are all-or-nothing:
     // three vars and two secrets below each advance the publication count by

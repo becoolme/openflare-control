@@ -145,6 +145,28 @@ test('a freshly created .env is owner-only', () => {
   }
 })
 
+test('fresh-setup next hints put the hello proof before the optional DNS step', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    rmSync(join(f.dir, '.env'))
+    const r = runSetup(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    const hello = r.stdout.indexOf('hello-all-in-one.mjs')
+    const dns = r.stdout.indexOf('all-in-one-local-dns.mjs')
+    assert.ok(hello !== -1 && dns !== -1, `next hints missing a step:\n${r.stdout}`)
+    assert.ok(hello < dns, 'the hello proof must be suggested before the DNS step')
+    const optional = r.stdout.indexOf('optional')
+    assert.ok(
+      optional > hello && optional < dns,
+      'the DNS step must be presented as the optional browser-testing step after the hello proof'
+    )
+    assert.match(r.stdout, /<name>\.localhost/, 'the *.localhost alternative stays in the hints')
+    assert.match(r.stdout, /Host header/, 'the no-DNS Host-header curl path stays explained')
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('an owner-only .env keeps its exact mode and gains no noise', () => {
   const f = fixtureCheckout(0o600)
   try {

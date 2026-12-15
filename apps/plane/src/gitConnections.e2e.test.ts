@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -163,10 +164,20 @@ maybe('self-hosted forge connections', () => {
     const stored = (
       await pool.query('select access_token, webhook_secret from plane_git_connections')
     ).rows[0]
-    expect(stored.access_token).toMatch(/^enc:v1:/)
-    expect(stored.webhook_secret).toMatch(/^enc:v1:/)
-    expect(cipher.decrypt(stored.access_token)).toBe(ACCESS_TOKEN)
-    expect(cipher.decrypt(stored.webhook_secret)).toBe(webhookSecret)
+    expect(stored.access_token).toMatch(/^enc:v2:/)
+    expect(stored.webhook_secret).toMatch(/^enc:v2:/)
+    expect(
+      cipher.decrypt(
+        stored.access_token,
+        secretContexts.gitConnectionAccessToken(connection.connectionId)
+      )
+    ).toBe(ACCESS_TOKEN)
+    expect(
+      cipher.decrypt(
+        stored.webhook_secret,
+        secretContexts.gitConnectionWebhookSecret(connection.connectionId)
+      )
+    ).toBe(webhookSecret)
 
     const list = await api('GET', '/api/v1/git-deploy/connections')
     const get = await api('GET', `/api/v1/git-deploy/connections/${connection.connectionId}`)
@@ -259,8 +270,18 @@ maybe('self-hosted forge connections', () => {
     ).toBe(404)
     const row = (await pool.query('select * from plane_git_connections')).rows[0]
     expect(row.base_url).toBe('https://git.example.test/forge')
-    expect(cipher.decrypt(row.access_token)).toBe('new-access-token-0002')
-    expect(cipher.decrypt(row.webhook_secret)).toBe(rotated.body.data.webhookSecret)
+    expect(
+      cipher.decrypt(
+        row.access_token,
+        secretContexts.gitConnectionAccessToken(connection.connectionId)
+      )
+    ).toBe('new-access-token-0002')
+    expect(
+      cipher.decrypt(
+        row.webhook_secret,
+        secretContexts.gitConnectionWebhookSecret(connection.connectionId)
+      )
+    ).toBe(rotated.body.data.webhookSecret)
   })
 
   it('refuses connection create/patch from a git-deploy API key, but keeps reads and bindings', async () => {
@@ -313,8 +334,18 @@ maybe('self-hosted forge connections', () => {
         await pool.query('select access_token, webhook_secret, status from plane_git_connections')
       ).rows[0]
       expect(stored.status).toBe('ACTIVE')
-      expect(cipher.decrypt(stored.access_token)).toBe(ACCESS_TOKEN)
-      expect(cipher.decrypt(stored.webhook_secret)).toBe(webhookSecret)
+      expect(
+        cipher.decrypt(
+          stored.access_token,
+          secretContexts.gitConnectionAccessToken(connection.connectionId)
+        )
+      ).toBe(ACCESS_TOKEN)
+      expect(
+        cipher.decrypt(
+          stored.webhook_secret,
+          secretContexts.gitConnectionWebhookSecret(connection.connectionId)
+        )
+      ).toBe(webhookSecret)
 
       // Scoped reads and binding writes keep working for the same key.
       expect((await api('GET', '/api/v1/git-deploy/connections', undefined, keyJson)).status).toBe(

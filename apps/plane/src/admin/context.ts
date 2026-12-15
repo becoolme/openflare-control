@@ -38,6 +38,8 @@ export interface AdminDeps {
   setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** Test override for the unauthenticated CLI login exchange limiter. */
+  cliAuthExchangeLimit?: import('../ingressRateLimit.js').IngressLimit
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */
@@ -372,6 +374,13 @@ export async function readJsonOrEmpty(c: Context, max = MAX_JSON): Promise<unkno
   } catch {
     throw new OfControlError(400, 'Invalid JSON')
   }
+}
+
+/** Relative URL a client polls to read an accepted op's terminal result.
+ *  Op-acceptance responses carry it so the submit -> poll -> result path is
+ *  self-describing without reading console source. */
+export function opStatusUrl(cell: string, opId: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/ops/${encodeURIComponent(opId)}`
 }
 
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {

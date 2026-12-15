@@ -1119,6 +1119,17 @@ test('console and git-runner probes match their serving contracts', () => {
   )
 })
 
+test('console receives the updater opt-in signals for its auth-state flag', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const env = source.services.console.environment
+  // The URL/token defaults are present on every install, so the console's
+  // `updaterConfigured` auth-state field needs the opt-in signals instead:
+  // the installer's switch (default off here, so the loopback shell does
+  // not poll a sidecar that never runs) and the manual COMPOSE_PROFILES.
+  assert.equal(env.OPENFLARE_ENABLE_UPDATER, '${OPENFLARE_ENABLE_UPDATER:-0}')
+  assert.equal(env.COMPOSE_PROFILES, '${COMPOSE_PROFILES:-}')
+})
+
 test('compose source never interpolates render-time host variables', () => {
   const source = readFileSync(composeFile, 'utf8')
   assert.equal(

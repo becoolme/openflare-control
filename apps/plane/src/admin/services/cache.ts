@@ -5,6 +5,7 @@ import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   mapOp,
+  opStatusUrl,
   rows,
   parse,
   readJson,
@@ -103,6 +104,7 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
           seq: Number(inserted.rows[0]!.seq),
           channel: 'cell',
           status: 'PURGE_PENDING',
+          statusUrl: opStatusUrl(cell, opId),
         },
       },
       202

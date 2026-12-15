@@ -8,6 +8,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { createIngressLimit } from './ingressRateLimit.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
 
@@ -417,6 +418,57 @@ maybe('cli browser login e2e', () => {
       anon
     )
     expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+  })
+
+  it('refuses excess exchanges with 429 before consuming the code', async () => {
+    const limited = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      consolePassword: PASSWORD,
+      signing: resolvePlaneSigningKey('cliauth-signing-secret-test-000000001'),
+      secrets: createSecretsCipher('cliauth-secrets-key-test-000000000001'),
+      bundleStore: new NoBundles(),
+      trustProxy: true,
+      cliAuthExchangeLimit: createIngressLimit(
+        { limit: 2, windowMs: 60_000 },
+        { limit: 1000, windowMs: 60_000 }
+      ),
+    })
+    const rateVerifier = randomBytes(32).toString('base64url')
+    const rateChallenge = createHash('sha256').update(rateVerifier).digest('base64url')
+    const approved = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge: rateChallenge,
+      label: `rate ${randomBytes(4).toString('hex')}`,
+    })
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+
+    const headers = { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.5' }
+    const exchange = (body: unknown) =>
+      limited.request('/api/v1/cli-auth/exchange', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await exchange({ code: 'x'.repeat(43), verifier: 'y'.repeat(43) })).status).toBe(400)
+    }
+    const refused = await exchange({ code: approved.body.data.code, verifier: rateVerifier })
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('retry-after')).toMatch(/^\d+$/)
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
+      'OF_CLI_AUTH_RATE_LIMITED'
+    )
+    // The refused request never reached the handler: the code is still
+    // redeemable, so no transaction consumed it.
+    const stillValid = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier: rateVerifier },
+      anon
+    )
+    expect(stillValid.status, JSON.stringify(stillValid.body)).toBe(200)
   })
 
   it('a scoped key cannot approve logins', async () => {

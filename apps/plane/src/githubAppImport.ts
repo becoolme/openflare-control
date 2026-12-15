@@ -17,6 +17,7 @@ import type { Pool } from 'pg'
 import { envSecret } from './envSecret.js'
 import { fetchAuthenticatedApp, type GitHubAppApiDeps } from './gitProviders/githubAppApi.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 export async function importLegacyGitHubApp(
   pool: Pick<Pool, 'query'>,
@@ -63,8 +64,13 @@ export async function importLegacyGitHubApp(
         identity.slug,
         identity.ownerLogin,
         identity.ownerType,
-        options.secrets.encrypt(privateKey),
-        webhookSecret ? options.secrets.encrypt(webhookSecret) : null,
+        options.secrets.encrypt(privateKey, secretContexts.githubAppPrivateKey(identity.appId)),
+        webhookSecret
+          ? options.secrets.encrypt(
+              webhookSecret,
+              secretContexts.githubAppWebhookSecret(identity.appId)
+            )
+          : null,
       ]
     )
     options.log?.(

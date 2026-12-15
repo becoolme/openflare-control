@@ -65,6 +65,7 @@ const successOpen = ref(false)
 const confirmText = ref('')
 const upgradeError = ref<string | null>(null)
 const toasts = useToasts()
+const { updaterConfigured, refresh: refreshAuth } = useConsoleAuth()
 const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
 
 /* GitHub App installations are control-plane-global. Management stays here;
@@ -925,7 +926,15 @@ onMounted(async () => {
     void router.replace({ query })
     if (appMarker === 'installed') void refreshGitInstallations()
   }
-  await refreshStatus()
+  // Without the updater profile there is no status to load: skip the
+  // request instead of logging a failed one on this page too. The metrics
+  // below render their unavailable state from the null status.
+  if (updaterConfigured.value === null) await refreshAuth()
+  if (updaterConfigured.value === false) {
+    loading.value = false
+  } else {
+    await refreshStatus()
+  }
   useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
   // Backend check on page entry, but do not toast interrupt the operator if
   // the registry or updater sidecar is unavailable.
@@ -964,6 +973,9 @@ onBeforeUnmount(() => {
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
       {{ status.support.reason }}
+    </UiBanner>
+    <UiBanner v-else-if="updaterConfigured === false" tone="warn" icon="lock">
+      {{ t('settings.updaterUnavailable') }}
     </UiBanner>
     <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">

@@ -7450,7 +7450,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
+          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions (apps/plane/src/admin/opStatusUrl.test.ts asserts the returned opId/statusUrl), while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
           "fields": [
             "expiresAt",
             "kind",
@@ -7554,11 +7554,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions, while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
+          "evidence": "Production schema cellOpsInput in apps/plane/src/admin/ops.ts is shared by the handler and OpenAPI registry; apps/plane/src/adminRoutes.test.ts exercises validation, caller-injected scope rejection and successful generic submissions (apps/plane/src/admin/opStatusUrl.test.ts asserts the returned opId/statusUrl), while apps/plane/src/cellOpsPull.e2e.test.ts exercises pull paging and limits.",
           "fields": [
             "channel",
             "id",
-            "seq"
+            "opId",
+            "seq",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/cell-ops",
@@ -7773,11 +7775,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/ops.ts returns {id, seq, channel: 'd1'} with 201. apps/plane/src/services.e2e.test.ts asserts the returned op identity and polls it to completion.",
+          "evidence": "apps/plane/src/admin/ops.ts returns {id, opId: id, seq, channel: 'd1', statusUrl} with 201; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the returned op identity and polls it to completion.",
           "fields": [
             "channel",
             "id",
-            "seq"
+            "opId",
+            "seq",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/d1-ops",
@@ -7788,10 +7792,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/kv.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op id and polls results.",
+          "evidence": "apps/plane/src/admin/services/kv.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
@@ -7802,10 +7807,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/r2.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op id and polls results.",
+          "evidence": "apps/plane/src/admin/services/r2.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
@@ -7816,10 +7822,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response for enable, disable and dead-letter updates.",
+          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for enable, disable and dead-letter updates.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
@@ -7830,10 +7837,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response and reads leased messages from the polled result.",
+          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response and reads leased messages from the polled result.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
@@ -7844,10 +7852,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/opContracts.test.ts asserts the 202 op response for ack and retry submissions.",
+          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for ack and retry submissions.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
@@ -7886,10 +7895,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/workflows.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/services.e2e.test.ts asserts the op response for workflow instance operations.",
+          "evidence": "apps/plane/src/admin/services/workflows.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op response for workflow instance operations.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
@@ -10830,6 +10840,23 @@
         }
       ],
       "owner": "d1",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/d1.ts returns {opId, channel: 'd1', statusUrl} with 202 (the same opId on an idempotent replay); apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId.",
+          "fields": [
+            "channel",
+            "opId",
+            "statusUrl"
+          ],
+          "method": "POST",
+          "operation": "d1.query.idempotency",
+          "owner": "d1",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query"
+        }
+      ],
       "schemaVersion": 1,
       "version": 1
     },
@@ -16212,10 +16239,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/cronRun.ts returns {opId, channel: 'cell'} with 202. apps/plane/src/cronRun.e2e.test.ts asserts the op response and the executed run.",
+          "evidence": "apps/plane/src/admin/cronRun.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cronRun.e2e.test.ts asserts the op response and the executed run.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
@@ -16226,12 +16254,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/services/cache.ts returns {opId, seq, channel: 'cell', status: 'PURGE_PENDING'} with 202. apps/plane/src/cachePurge.e2e.test.ts asserts the pending purge response and its history entry.",
+          "evidence": "apps/plane/src/admin/services/cache.ts returns {opId, seq, channel: 'cell', status: 'PURGE_PENDING', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cachePurge.e2e.test.ts asserts the pending purge response and its history entry.",
           "fields": [
             "channel",
             "opId",
             "seq",
-            "status"
+            "status",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
@@ -16260,12 +16289,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/browserRun.ts returns {opId, channel: 'cell', action, runner} with 202. apps/plane/src/browserRun.e2e.test.ts asserts the op response and the captured result.",
+          "evidence": "apps/plane/src/admin/browserRun.ts returns {opId, channel: 'cell', action, runner, statusUrl} with 202. apps/plane/src/browserRun.e2e.test.ts asserts the op response (including statusUrl, which it polls for the captured result) and the captured result.",
           "fields": [
             "action",
             "channel",
             "opId",
-            "runner"
+            "runner",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
@@ -18654,6 +18684,24 @@
           "strength": 2
         }
       ],
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', messages, statusUrl} with 202 (the same opId on an idempotent replay); apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId and that a malformed send body fails naming the messages envelope.",
+          "fields": [
+            "channel",
+            "messages",
+            "opId",
+            "statusUrl"
+          ],
+          "method": "POST",
+          "operation": "queue.messages.send",
+          "owner": "queues",
+          "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages"
+        }
+      ],
       "schemaVersion": 1,
       "version": 1
     },
@@ -19138,7 +19186,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results.",
+          "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results. apps/plane/src/admin/opStatusUrl.test.ts asserts the acceptance statusUrl for the returned opId.",
           "fields": [
             "dataset",
             "expiresAt",
@@ -19269,12 +19317,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The production D1 lifecycle handler in apps/plane/src/admin/services/d1.ts returns these asynchronous purge fields; apps/plane/src/services.e2e.test.ts and apps/plane/src/d1OpSerialization.e2e.test.ts exercise D1 lifecycle and operation behavior.",
+          "evidence": "The production D1 lifecycle handler in apps/plane/src/admin/services/d1.ts returns these asynchronous purge fields (including statusUrl; apps/plane/src/admin/opStatusUrl.test.ts asserts it is the unified ops URL for the returned opId); apps/plane/src/services.e2e.test.ts and apps/plane/src/d1OpSerialization.e2e.test.ts exercise D1 lifecycle and operation behavior.",
           "fields": [
             "channel",
             "opId",
             "seq",
-            "status"
+            "status",
+            "statusUrl"
           ],
           "method": "DELETE",
           "operation": "DELETE /api/v1/cells/{cellId}/d1/databases/{databaseId}",
@@ -19285,12 +19334,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle.",
+          "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId.",
           "fields": [
             "channel",
             "opId",
             "seq",
-            "status"
+            "status",
+            "statusUrl"
           ],
           "method": "DELETE",
           "operation": "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}",
@@ -19314,12 +19364,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The production queue lifecycle handler in apps/plane/src/admin/services/queues.ts returns these asynchronous purge fields; apps/plane/src/services.e2e.test.ts and apps/plane/src/opContracts.test.ts exercise queue lifecycle and consumer references.",
+          "evidence": "The production queue lifecycle handler in apps/plane/src/admin/services/queues.ts returns these asynchronous purge fields (including statusUrl; apps/plane/src/admin/opStatusUrl.test.ts asserts it is the unified ops URL for the returned opId); apps/plane/src/services.e2e.test.ts and apps/plane/src/opContracts.test.ts exercise queue lifecycle and consumer references.",
           "fields": [
             "channel",
             "opId",
             "seq",
-            "status"
+            "status",
+            "statusUrl"
           ],
           "method": "DELETE",
           "operation": "DELETE /api/v1/cells/{cellId}/queues/{queueId}",
@@ -19356,12 +19407,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle.",
+          "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId.",
           "fields": [
             "channel",
             "opId",
             "seq",
-            "status"
+            "status",
+            "statusUrl"
           ],
           "method": "DELETE",
           "operation": "DELETE /api/v1/cells/{cellId}/vectorize/indexes/{indexId}",
@@ -19393,10 +19445,11 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results.",
+          "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results. apps/plane/src/admin/opStatusUrl.test.ts asserts the acceptance statusUrl for the returned opId.",
           "fields": [
             "channel",
-            "opId"
+            "opId",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/analytics/query",
@@ -19448,7 +19501,8 @@
           "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "opId",
-            "prefix"
+            "prefix",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/r2/backend-tests",
@@ -19462,7 +19516,8 @@
           "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "opId",
-            "queued"
+            "queued",
+            "statusUrl"
           ],
           "method": "POST",
           "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
