@@ -32,7 +32,8 @@ async function run(action: () => Promise<void>) {
 }
 async function toggle(event: Event) {
   if (!(event.target as HTMLDetailsElement).open) {
-    secret.value = ''
+    /* Keep a newly issued credential: collapsing the panel must not destroy
+     * the only copy. It stays available on reopen until Done is clicked. */
     return
   }
   await run(async () => {

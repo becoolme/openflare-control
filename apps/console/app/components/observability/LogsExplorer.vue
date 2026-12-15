@@ -618,14 +618,7 @@ const timelineMetaOf = (row: LogRow) => {
       </div>
     </div>
 
-    <div
-      style="
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 240px;
-        gap: 14px;
-        align-items: start;
-      "
-    >
+    <div class="logs-layout">
       <section class="card" style="padding: 0; min-width: 0">
         <div
           style="
@@ -917,6 +910,20 @@ const timelineMetaOf = (row: LogRow) => {
 </template>
 
 <style scoped>
+.logs-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 14px;
+  align-items: start;
+}
+.logs-layout > * {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .logs-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .inv-drawer {
   position: absolute;
   right: 0;
