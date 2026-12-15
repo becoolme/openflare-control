@@ -156,6 +156,29 @@ describe('observability operations explorer', () => {
     expect(wrapper.text()).not.toContain('stale-key')
   })
 
+  it('clears all operation filters from the empty result in one action', async () => {
+    route.query = {
+      resource: 'kv',
+      kind: 'KV_PUT',
+      status: 'FAILED',
+      apiKey: 'deploy',
+      cell: 'cell-a',
+    }
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(wrapper.text()).toContain('No management operations match these filters.')
+    const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flush()
+
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    for (const key of ['resource', 'kind', 'status', 'apiKey', 'cell']) {
+      expect(target.query[key]).toBeUndefined()
+    }
+  })
+
   it('uses cursor pagination when loading older operations', async () => {
     api
       .mockResolvedValueOnce({ operations: [row()], nextCursor: '123:op-1', hasMore: true })

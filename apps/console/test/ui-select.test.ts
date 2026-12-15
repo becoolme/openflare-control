@@ -110,4 +110,31 @@ describe('UiSelect', () => {
     expect(w.get('.ui-select__value').text()).toBe('Deployer')
     w.unmount()
   })
+
+  it('explains an empty popup instead of opening a blank list', async () => {
+    const empty = mount(UiSelect, {
+      attachTo: document.body,
+      attrs: { 'aria-label': 'Empty' },
+      slots: { default: '' },
+    })
+    await empty.get('select').trigger('mousedown', { button: 0 })
+    await nextTick()
+    expect(empty.element.querySelector('select')).not.toBeNull()
+    expect(document.body.querySelector('[data-empty-options]')?.textContent).toBe(
+      'No options available'
+    )
+    empty.unmount()
+
+    const disabledOnly = mount(UiSelect, {
+      attachTo: document.body,
+      attrs: { 'aria-label': 'Placeholder only' },
+      slots: { default: '<option value="" disabled>Select repository</option>' },
+    })
+    await disabledOnly.get('select').trigger('mousedown', { button: 0 })
+    await nextTick()
+    expect(document.body.querySelector('[data-empty-options]')?.textContent).toBe(
+      'No options available'
+    )
+    disabledOnly.unmount()
+  })
 })

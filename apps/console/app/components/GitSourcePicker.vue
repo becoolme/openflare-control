@@ -19,6 +19,7 @@ const nextRepos = ref<number | null>(1)
 const nextBranches = ref<number | null>(null)
 const loading = ref(false)
 const error = ref('')
+const errorKind = ref<'repositories' | 'branches'>('repositories')
 const selectedRepo = computed(() =>
   repositories.value.find((repo) => repo.id === repositoryId.value)
 )
@@ -83,10 +84,17 @@ async function load(kind: 'repositories' | 'branches', page: number) {
       }
     }
   } catch (e) {
-    if (generation === token) error.value = e instanceof Error ? e.message : String(e)
+    if (generation === token) {
+      error.value = e instanceof Error ? e.message : String(e)
+      errorKind.value = kind
+    }
   } finally {
     if (generation === token) loading.value = false
   }
+}
+
+function retryFailedLoad() {
+  void load(errorKind.value, 1)
 }
 watch(
   () => [props.installationId, props.catalogBase],
@@ -97,6 +105,7 @@ watch(
     branches.value = []
     branchName.value = ''
     error.value = ''
+    errorKind.value = 'repositories'
     loading.value = false
     nextRepos.value = 1
     nextBranches.value = null
@@ -160,11 +169,26 @@ onBeforeUnmount(() => {
       >
     </div>
     <span v-if="loading" class="gsp-note" role="status">Loading…</span>
-    <span v-else-if="error" class="gsp-err" role="alert">{{ error }}</span>
-    <span v-else-if="installationId && !repositories.length" class="gsp-note"
-      >No accessible repositories</span
-    >
-    <span v-else-if="repositoryId && !branches.length" class="gsp-note">No branches</span>
+    <div v-else-if="error" class="gsp-state">
+      <span class="gsp-err" role="alert">{{ error }}</span>
+      <UiButton size="sm" variant="secondary" :disabled="loading" @click="retryFailedLoad"
+        >Retry</UiButton
+      >
+    </div>
+    <div v-else-if="installationId && !repositories.length" class="gsp-state">
+      <span class="gsp-note"
+        >No accessible repositories. Check the GitHub app installation and repository access.</span
+      >
+      <UiButton size="sm" variant="secondary" :disabled="loading" @click="load('repositories', 1)"
+        >Retry</UiButton
+      >
+    </div>
+    <div v-else-if="repositoryId && !branches.length" class="gsp-state">
+      <span class="gsp-note">No branches.</span>
+      <UiButton size="sm" variant="secondary" :disabled="loading" @click="load('branches', 1)"
+        >Retry</UiButton
+      >
+    </div>
   </div>
 </template>
 <style scoped>
@@ -181,6 +205,12 @@ onBeforeUnmount(() => {
 .gsp-row select {
   min-width: 200px;
   max-width: 100%;
+}
+.gsp-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .gsp-note {
   color: var(--t3);

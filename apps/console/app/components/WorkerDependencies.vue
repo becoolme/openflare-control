@@ -46,7 +46,10 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
       label="Loading dependencies…"
     />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!data?.dependencies.length" class="pnl-empty">No cross-Worker references</p>
+    <p v-else-if="!data?.dependencies.length" class="pnl-empty"
+      >No cross-Worker references. References appear when service, Durable Object or workflow
+      bindings to other workers are configured.</p
+    >
     <div v-else class="dep-scroll"
       ><table class="tbl"
         ><thead

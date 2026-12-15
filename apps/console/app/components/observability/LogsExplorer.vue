@@ -214,6 +214,12 @@ async function applyFilters() {
   }
   await router.push({ path: route.path, query })
 }
+async function clearFilters() {
+  for (const key of keys) {
+    if (key !== 'view') form[key] = ''
+  }
+  await applyFilters()
+}
 async function setView(value: string) {
   await router.push({ path: route.path, query: { ...route.query, view: value } })
 }
@@ -684,8 +690,21 @@ const timelineMetaOf = (row: LogRow) => {
                 <td class="mono">{{ row.status ?? row.outcome ?? '—' }}</td>
               </tr>
               <tr v-if="!pending && !logs.length"
-                ><td colspan="6" class="muted" style="padding: 18px"
-                  >No log events match these filters.</td
+                ><td colspan="6" class="muted" style="padding: 18px">
+                  <div
+                    style="
+                      display: flex;
+                      align-items: center;
+                      justify-content: center;
+                      gap: 10px;
+                      flex-wrap: wrap;
+                    "
+                  >
+                    <span>No log events match these filters.</span>
+                    <UiButton variant="secondary" size="sm" @click="clearFilters"
+                      >Clear filters</UiButton
+                    >
+                  </div></td
                 ></tr
               >
             </tbody></table
@@ -726,8 +745,21 @@ const timelineMetaOf = (row: LogRow) => {
                 ><td class="mono">{{ row.logCount }}</td>
               </tr>
               <tr v-if="!pending && !invocations.length"
-                ><td colspan="7" class="muted" style="padding: 18px"
-                  >No invocations match these filters.</td
+                ><td colspan="7" class="muted" style="padding: 18px">
+                  <div
+                    style="
+                      display: flex;
+                      align-items: center;
+                      justify-content: center;
+                      gap: 10px;
+                      flex-wrap: wrap;
+                    "
+                  >
+                    <span>No invocations match these filters.</span>
+                    <UiButton variant="secondary" size="sm" @click="clearFilters"
+                      >Clear filters</UiButton
+                    >
+                  </div></td
                 ></tr
               >
             </tbody></table

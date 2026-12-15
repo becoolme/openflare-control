@@ -41,7 +41,7 @@ const { data, status, error, refresh } = useLazyAsyncData(
     consoleApi<{ points: Point[] }>(
       props.path + (props.path.includes('?') ? '&' : '?') + 'history=' + period.value
     ),
-  { server: false, watch: [() => props.refreshKey] }
+  { server: false, watch: [() => props.refreshKey, () => period.value] }
 )
 const points = computed(() => data.value?.points ?? [])
 const latest = computed(() =>
@@ -158,7 +158,13 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
       label="Loading history…"
     />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
+    <div v-else-if="!latest" class="pnl-empty rh-empty">
+      <span>No samples in this period.</span>
+      <template v-if="period !== '7d'">
+        <span>Try a longer period.</span>
+        <UiButton size="sm" variant="secondary" @click="period = '7d'">Show 7 days</UiButton>
+      </template>
+    </div>
     <template v-else>
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
@@ -258,6 +264,13 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
 <style scoped>
 .history {
   min-width: 0;
+}
+.rh-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .rh-samples > summary {
   margin-bottom: 10px;

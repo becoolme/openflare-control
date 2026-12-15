@@ -374,6 +374,43 @@ describe('observability logs URL state', () => {
     expect(target.query).toMatchObject({ q: 'timeout', status: '5xx', country: 'DE' })
   })
 
+  it('clears empty event filters in one action without dropping the current view', async () => {
+    route.query = { q: 'missing', level: 'error', country: 'DE' }
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(wrapper.text()).toContain('No log events match these filters.')
+    const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flush()
+
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.q).toBeUndefined()
+    expect(target.query.level).toBeUndefined()
+    expect(target.query.country).toBeUndefined()
+    expect(
+      (wrapper.get('input[aria-label="Search messages"]').element as HTMLInputElement).value
+    ).toBe('')
+  })
+
+  it('shows the same recovery action for an empty invocation result', async () => {
+    route.query = { view: 'invocations', q: 'missing', status: '5xx' }
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(wrapper.text()).toContain('No invocations match these filters.')
+    const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flush()
+
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.view).toBe('invocations')
+    expect(target.query.q).toBeUndefined()
+    expect(target.query.status).toBeUndefined()
+  })
+
   it('locks every request to one worker and ignores worker/app filters in the URL', async () => {
     route.query = { workers: 'team-2:other', apps: 'web', kind: 'cron', invocation: 'inv-9' }
     api.mockImplementation((path: string) => {

@@ -16,6 +16,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import UiNoMatchesRow from '~/components/ui/NoMatchesRow.vue'
 import { useAction } from '~/composables/useAction'
 import {
   elideSslRootCert,
@@ -76,7 +77,7 @@ function mountPage() {
     }),
     {
       global: {
-        components: { UiBadge, UiButton, UiIcon, UiIconButton },
+        components: { UiBadge, UiButton, UiIcon, UiIconButton, UiNoMatchesRow },
         stubs: { teleport: true, RowMenu: true },
       },
     }
@@ -252,5 +253,57 @@ describe('hyperdrive create form', () => {
     expect((freshOrigin!.element as HTMLInputElement).value).toBe('postgres://db.example.com/app')
     expect((user!.element as HTMLInputElement).value).toBe('alice')
     expect((password!.element as HTMLInputElement).value).toBe('s3cret')
+  })
+
+  it('distinguishes a filter with no matches from an empty config list', async () => {
+    vi.stubGlobal('useLazyAsyncData', (_key: unknown, fn: () => Promise<unknown>) => {
+      const data = ref<unknown>(null)
+      const pending = ref(false)
+      const error = ref<Error | null>(null)
+      const refresh = async () => {
+        pending.value = true
+        error.value = null
+        try {
+          data.value = await fn()
+        } catch (e) {
+          error.value = e as Error
+        } finally {
+          pending.value = false
+        }
+      }
+      void refresh()
+      return { data, pending, error, refresh }
+    })
+    api.mockResolvedValue({
+      hyperdrives: [
+        {
+          hyperdrive_id: 'hd-1',
+          team_id: 'team-1',
+          cluster_id: 'cluster-1',
+          name: 'shop-pg',
+          origin: 'postgres://db.example.com/shop',
+          caching: false,
+          credentialConfigured: true,
+        },
+      ],
+    })
+    const panel = mountPage()
+    await flushPromises()
+    expect(panel.text()).toContain('1 of 1')
+
+    const filter = panel.get('input[aria-label="Filter"]')
+    await filter.setValue('does-not-match')
+    await flushPromises()
+    expect(panel.text()).toContain('0 of 1')
+    expect(panel.text()).toContain('No matches.')
+    expect(panel.text()).not.toContain('No hyperdrive configs — create one above.')
+
+    const clear = panel.findAll('button').find((button) => button.text() === 'Clear filters')
+    expect(clear).toBeDefined()
+    await clear!.trigger('click')
+    await flushPromises()
+    expect((filter.element as HTMLInputElement).value).toBe('')
+    expect(panel.text()).toContain('1 of 1')
+    expect(panel.text()).not.toContain('No matches.')
   })
 })

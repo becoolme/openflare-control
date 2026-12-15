@@ -72,9 +72,18 @@ watch(data, (value)=>{
     </div>
     <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
-    <section v-else-if="!data?.workers.length" class="card pnl"
-      ><p class="pnl-empty">No assigned workers</p></section
-    >
+    <section v-else-if="!data?.workers.length" class="card pnl">
+      <p class="pnl-empty">No assigned workers</p>
+      <p class="muted" style="margin: 0; font-size: 13px; max-width: 560px">
+        A team owner or admin grants worker access by assigning your account a worker role.
+        Contact them directly, then refresh this page.
+      </p>
+      <div>
+        <UiButton size="sm" variant="secondary" :disabled="pending" @click="refresh()"
+          >Refresh workers</UiButton
+        >
+      </div>
+    </section>
     <MemberWorker
       v-if="worker"
       :key="worker.workerId + ':' + worker.role"

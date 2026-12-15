@@ -72,7 +72,12 @@ interface Destination {
   enabled: boolean
 }
 
-const { data: destData, refresh: refreshDests } = useLazyAsyncData('backup-destinations', () =>
+const {
+  data: destData,
+  pending: destPending,
+  error: destFetchError,
+  refresh: refreshDests,
+} = useLazyAsyncData('backup-destinations', () =>
   consoleApi<{ destinations: Destination[] }>('/api/v1/backup-destinations')
 )
 const destinations = computed(() => destData.value?.destinations ?? [])
@@ -295,6 +300,21 @@ async function download(job: BackupJob) {
         </div>
       </form>
 
+      <div
+        v-if="destFetchError"
+        role="alert"
+        style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--err)"
+      >
+        <span>Offsite destinations could not be loaded: {{ destFetchError.message }}</span>
+        <UiButton size="sm" variant="secondary" :disabled="destPending" @click="refreshDests()"
+          >Retry</UiButton
+        >
+      </div>
+      <UiSkeleton
+        v-else-if="destPending && !destData"
+        :lines="3"
+        label="Loading offsite destinations…"
+      />
       <table v-if="destinations.length > 0" class="tbl">
         <thead>
           <tr
@@ -327,7 +347,10 @@ async function download(job: BackupJob) {
           </tr>
         </tbody>
       </table>
-      <p v-else-if="!showDestForm" class="pnl-empty">
+      <p
+        v-else-if="!showDestForm && !destPending && !destFetchError && destData"
+        class="pnl-empty"
+      >
         No offsite destinations — backups exist only on this machine's backup volume.
       </p>
     </section>
