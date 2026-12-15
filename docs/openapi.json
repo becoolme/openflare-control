@@ -6716,6 +6716,99 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      },
+      "patch": {
+        "operationId": "patch_cells_by_cellId_d1_databases_by_databaseId",
+        "summary": "Rename a D1 database",
+        "description": "Catalog-only rename: the database_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.",
+        "tags": [
+          "cells",
+          "d1"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "database": {
+                          "$ref": "#/components/schemas/D1Database"
+                        }
+                      },
+                      "required": [
+                        "database"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/export": {
@@ -8969,6 +9062,99 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      },
+      "patch": {
+        "operationId": "patch_cells_by_cellId_k2_streams_by_streamId",
+        "summary": "Rename a K2 stream",
+        "description": "Catalog-only rename: the stream_id, bound Workers and stored data are unchanged. The new name must be free in the owning team on this cell.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/K2Stream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/k2/streams/{streamId}/binding": {
@@ -44864,6 +45050,33 @@
           "authType"
         ],
         "description": "The authenticated principal. `key` is present only for API-key callers."
+      },
+      "K2Stream": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stream_id",
+          "team_id",
+          "cluster_id",
+          "name",
+          "created_at"
+        ]
       },
       "KvNamespace": {
         "type": "object",

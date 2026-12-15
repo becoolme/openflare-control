@@ -75,9 +75,11 @@ const isoString = (value: unknown): string | null => {
 // past commit timestamp, so anything meaningfully ahead of now is nonsense.
 const TIME_TRAVEL_FUTURE_SKEW_MS = 5 * 60 * 1000
 
-export const createD1DatabaseInput = z
-  .object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) })
-  .strict()
+const d1DatabaseName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+
+export const createD1DatabaseInput = z.object({ teamId, name: d1DatabaseName }).strict()
+
+export const updateD1DatabaseInput = z.object({ name: d1DatabaseName }).strict()
 
 export const d1QueryInput = z
   .object({
@@ -226,6 +228,56 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     )
     if (!database) throw new OfControlError(404, 'D1 database not found')
     return c.json({ data: { database } })
+  })
+
+  // Rename is a catalog-only update: Workers bind by database_id and the
+  // cell addresses storage by id, so no cell op or republication is needed.
+  // The advisory lock is the same one delete and version creation take, so
+  // a rename cannot slip between a purge enqueue and its catalog retire.
+  app.patch('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    const body = parse(updateD1DatabaseInput, await readJson(c))
+    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
+      const [database] = await rows(
+        lockClient,
+        'select * from plane_d1_databases where database_id=$1 and cluster_id=$2',
+        [id, cell]
+      )
+      if (!database) throw new OfControlError(404, 'D1 database not found')
+      const [deleting] = await rows(
+        lockClient,
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+            and payload->>'kind'='d1'
+          limit 1`,
+        [cell, id]
+      )
+      if (deleting) throw new OfControlError(409, 'D1 database deletion is pending')
+      if (database.name === body.name) return c.json({ data: { database } })
+      const [collision] = await rows(
+        lockClient,
+        `select 1 from plane_d1_databases
+          where team_id=$1 and cluster_id=$2 and name=$3 and database_id<>$4 limit 1`,
+        [database.team_id, cell, body.name, id]
+      )
+      if (collision) throw new OfControlError(409, 'D1 database name already exists in this team')
+      try {
+        const [updated] = await rows(
+          lockClient,
+          `update plane_d1_databases set name=$3
+            where database_id=$1 and cluster_id=$2 returning *`,
+          [id, cell, body.name]
+        )
+        return c.json({ data: { database: updated } })
+      } catch (error) {
+        // A concurrent create/rename can win the (team, cell, name) unique
+        // index between the check above and the update.
+        if ((error as { code?: string }).code === '23505')
+          throw new OfControlError(409, 'D1 database name already exists in this team')
+        throw error
+      }
+    })
   })
 
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {

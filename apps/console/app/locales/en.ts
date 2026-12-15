@@ -537,6 +537,12 @@ export const en = {
   'd1.createFailed': 'Create failed — the name may already exist in this team.',
   'd1.nameHint': 'Lowercase letters, digits and dashes; must start with a letter or digit.',
   'd1.created': 'database {name} created',
+  'd1.renameButton': 'Rename database',
+  'd1.renameTitle': 'Rename D1 database',
+  'd1.renameHint':
+    'Only the name changes: bindings, the database id and stored data stay the same.',
+  'd1.renameFailed': 'Rename failed — the name may already exist in this team.',
+  'd1.renamed': 'database {name} renamed',
   'd1.deleted': 'database {name} deleted',
   'd1.open': 'Open database',
   'd1.createButton': 'Create database',

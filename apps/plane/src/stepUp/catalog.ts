@@ -961,6 +961,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   data: [
     ['d1.database.create', 'low', 'Create a D1 database', [`POST ${CELL}/d1/databases`]],
+    ['d1.database.update', 'low', 'Rename a D1 database', [`PATCH ${D1}`]],
     ['d1.database.query', 'high', 'Run SQL against a D1 database', [`POST ${D1}/query`]],
     ['d1.database.import', 'high', 'Import into a D1 database', [`POST ${D1}/import`]],
     [
@@ -1041,6 +1042,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['pg.database.update', 'medium', 'Change a Postgres database', [`PATCH ${CELL}/pg/:pgId`]],
     ['vectorize.index.create', 'low', 'Create a vector index', [`POST ${CELL}/vectorize/indexes`]],
     ['k2.stream.create', 'low', 'Create a stream', [`POST ${CELL}/k2/streams`]],
+    ['k2.stream.update', 'low', 'Rename a stream', [`PATCH ${CELL}/k2/streams/:streamId`]],
     ['cache.purge', 'medium', 'Purge the team cache', [`POST ${TEAM}/cache/purge`]],
     ['analytics.query', 'low', 'Run an analytics query', [`POST ${CELL}/analytics/query`]],
   ],

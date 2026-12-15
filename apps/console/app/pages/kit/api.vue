@@ -47,7 +47,7 @@ async function run() {
       ['Cells', '/api/v1/cells', 'list/select cells'],
       ['Teams + quotas', '/api/v1/teams', 'list/create/get/patch/delete'],
       ['Workers', `${base}/workers`, 'list/create/get/patch/delete'],
-      ['D1 databases', `${base}/d1/databases`, 'list/create; query/migrations enqueue'],
+      ['D1 databases', `${base}/d1/databases`, 'list/create/rename; query/migrations enqueue'],
       ['R2 buckets', `${base}/r2/buckets`, 'list/create; object ops via cell-ops'],
       ['KV namespaces', `${base}/kv/namespaces`, 'list/create; data ops via cell-ops'],
       ['Queues', `${base}/queues`, 'list/create/patch delay'],

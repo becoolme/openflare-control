@@ -1028,6 +1028,14 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/pg/{pgId}"
     },
     {
@@ -19044,6 +19052,116 @@
             "values": ["owner", "admin", "member"]
           },
           "values": ["owner", "admin", "member"]
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "database.cluster_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.created_at",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.database_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "database.team_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]{1,256}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "stream.cluster_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.created_at",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.stream_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stream.team_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },

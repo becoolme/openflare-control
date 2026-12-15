@@ -625,6 +625,9 @@ maybe('authorization negative matrix e2e', () => {
         (await call('POST', base, cellsWrite, { teamId: 'authz-b', name: names.created })).status
       ).toBe(403)
       expect((await call('DELETE', `${base}/${streamId}`, cellsWrite)).status).toBe(403)
+      expect(
+        (await call('PATCH', `${base}/${streamId}`, cellsWrite, { name: names.created })).status
+      ).toBe(403)
 
       // The refused calls never reached the catalog insert or the purge
       // enqueue: the original row is untouched and no new row appeared.
@@ -661,6 +664,18 @@ maybe('authorization negative matrix e2e', () => {
         (await call('POST', base, k2Read, { teamId: 'authz-b', name: names.created })).status
       ).toBe(403)
       expect((await call('DELETE', `${base}/${createdId}`, k2Read)).status).toBe(403)
+      // Rename is a k2:write mutation and keeps the same stream_id.
+      expect(
+        (await call('PATCH', `${base}/${createdId}`, k2Read, { name: names.main })).status
+      ).toBe(403)
+      const renamed = await call('PATCH', `${base}/${createdId}`, k2Write, {
+        name: `${names.created}-renamed`,
+      })
+      expect(renamed.status).toBe(200)
+      expect(renamed.body.data.stream).toMatchObject({
+        stream_id: createdId,
+        name: `${names.created}-renamed`,
+      })
     })
 
     it('the async DROP purge op needs k2:write to poll and list', async () => {
