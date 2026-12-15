@@ -91,7 +91,19 @@ export async function executeBackupJob({
               logger.log(
                 `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
               )
-              return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
+              // Record where this copy actually went, not just its key: if
+              // the destination is later pointed at another bucket or
+              // endpoint, retention needs the upload-time target to avoid
+              // deleting (and reporting success for) the wrong bucket.
+              return {
+                destinationId: dest.id,
+                name: dest.name,
+                status: 'done',
+                key: uploaded.key,
+                endpoint: dest.endpoint,
+                bucket: dest.bucket,
+                region: dest.region,
+              }
             } catch (error) {
               // Scrub with this destination's exact credentials, not only URL
               // userinfo: the plane-side scrub list is built from rows that

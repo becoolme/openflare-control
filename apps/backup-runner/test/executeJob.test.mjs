@@ -64,7 +64,15 @@ test('a done report failure is retried and never contradicted by a failed report
   )
   assert.equal(posts[0].artifact, artifact)
   assert.deepEqual(posts[0].uploads, [
-    { destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${artifact.file}` },
+    {
+      destinationId: 'd1',
+      name: 'offsite',
+      status: 'done',
+      key: `p/${artifact.file}`,
+      endpoint: 'https://s3.example',
+      bucket: 'backups',
+      region: 'auto',
+    },
   ])
 })
 

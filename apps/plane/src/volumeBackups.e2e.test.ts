@@ -19,6 +19,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import {
   expireStuckVolumeBackups,
   pruneVolumeBackups,
+  releaseFailedUploads,
   runVolumeBackupTick,
   scheduleDueVolumeBackups,
   setVolumeBackupProtected,
@@ -1360,6 +1361,85 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('prunes a copy from its recorded bucket when the destination bucket changed at the same endpoint', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const insert = (id: string, ageDays: number, bucket: string) =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, destination_endpoint, destination_bucket, destination_region,
+           object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual','DONE','dest1',$3,$4,'auto',$5,$6,1, now() - make_interval(days => $7))`,
+        [id, CELL, s3Url, bucket, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_repoint_keep', 0, 'bk')
+    await insert('vbk_repointed', 1, 'old-bucket')
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/old-bucket/ofb/volumes/vbk_repointed',
+    ])
+  })
+
+  it('flags a copy as orphaned instead of deleting in the new bucket when the destination endpoint changed', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    await pool.query(
+      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+         destination_id, destination_endpoint, destination_bucket, destination_region,
+         object_key, sha256, bytes, created_at)
+       values ('vbk_orphan_keep','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1',$2,'bk','auto','ofb/volumes/vbk_orphan_keep',$3,1,now()),
+              ('vbk_orphaned','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','https://old-s3.invalid','old-bucket','auto','ofb/volumes/vbk_orphaned',$3,1,now() - interval '1 day')`,
+      [CELL, s3Url, SHA]
+    )
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    // No delete was issued against the live bucket for a copy written elsewhere.
+    expect(s3Calls.filter((c) => c.method === 'DELETE' && c.path.includes('vbk_orphaned'))).toEqual(
+      []
+    )
+    const { rows } = await pool.query(
+      `select deleted_at from plane_volume_backups where id='vbk_orphaned'`
+    )
+    expect(rows[0].deleted_at).not.toBeNull()
+    const audit = await pool.query(
+      `select details from plane_audit_events
+        where action='backup.volume.orphaned_copy' and resource_id='vbk_orphaned'`
+    )
+    expect(audit.rows).toHaveLength(1)
+    expect(audit.rows[0].details).toMatchObject({
+      phase: 'prune',
+      objectKey: 'ofb/volumes/vbk_orphaned',
+      recordedBucket: 'old-bucket',
+      recordedEndpoint: 'https://old-s3.invalid',
+      reason: 'destination-repointed',
+    })
+  })
+
+  it('releases a failed upload from its recorded bucket at the same endpoint', async () => {
+    await pool.query(
+      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+         destination_id, destination_endpoint, destination_bucket, destination_region,
+         object_key, upload_id, upload_completed_at, sha256, bytes, finished_at)
+       values ('vbk_release_old','vol_pg','vbteam',$1,'ctr_pg','manual','FAILED','dest1',$2,'old-bucket','auto','ofb/volumes/vbk_release_old','up-released',now(),$3,1,now())`,
+      [CELL, s3Url, SHA]
+    )
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/old-bucket/ofb/volumes/vbk_release_old',
+    ])
+    const { rows } = await pool.query(
+      `select upload_id from plane_volume_backups where id='vbk_release_old'`
+    )
+    expect(rows[0].upload_id).toBeNull()
   })
 
   it('prunes through a single-connection pool', async () => {

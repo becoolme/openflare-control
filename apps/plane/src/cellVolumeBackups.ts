@@ -288,17 +288,39 @@ export function registerCellVolumeBackupRoutes(
         `update plane_volume_backups
             set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
                 upload_completed_at=null, started_at=coalesce(started_at, now()),
-                declared_bytes=$5, declared_sha256=$6, declared_parts=$7
+                declared_bytes=$5, declared_sha256=$6, declared_parts=$7,
+                destination_endpoint=$8, destination_bucket=$9, destination_region=$10
           where id=$1 and upload_id is not distinct from $4
             and status in ('PENDING','RUNNING','UPLOADING')
           returning id`,
-        [row.id, key, uploadId, row.upload_id ?? null, body.bytes, body.sha256, body.parts]
+        [
+          row.id,
+          key,
+          uploadId,
+          row.upload_id ?? null,
+          body.bytes,
+          body.sha256,
+          body.parts,
+          target.dest.endpoint,
+          target.dest.bucket,
+          target.dest.region,
+        ]
       )
       if (!res.rowCount) {
         // A concurrent start (or the op ending) won: give our upload back.
+        // The snapshot override names the destination this upload was just
+        // created against — the row's stored snapshot may predate it.
         await releaseUpload(
           deps,
-          { ...row, object_key: key, upload_id: uploadId, upload_completed_at: null },
+          {
+            ...row,
+            object_key: key,
+            upload_id: uploadId,
+            upload_completed_at: null,
+            destination_endpoint: target.dest.endpoint,
+            destination_bucket: target.dest.bucket,
+            destination_region: target.dest.region,
+          },
           { clear: false }
         )
         throw new OfControlError(
