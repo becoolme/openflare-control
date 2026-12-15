@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
@@ -110,6 +111,10 @@ const buildsKnown = computed(() => buildSettings.value !== undefined)
 const uploadOpen = ref(route.query.source === 'upload')
 const uploadItems = ref<readonly DataTransferItemLike[] | null>(null)
 const uploadFiles = ref<readonly BuildContextFileInput[] | null>(null)
+const uploadBusy = ref(false)
+const uploadPackedContext = ref(false)
+const gitImportBusy = ref(false)
+const composeImportBusy = ref(false)
 
 function openUpload() {
   if (!buildsEnabled.value) return
@@ -131,14 +136,34 @@ function pickedFiles(files: BuildContextFileInput[]) {
 }
 
 function closeUpload() {
+  if (uploadBusy.value) return
+  if (
+    uploadPackedContext.value &&
+    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
+  )
+    return
   uploadOpen.value = false
   uploadItems.value = null
   uploadFiles.value = null
+  uploadPackedContext.value = false
   if (route.query.source === 'upload') {
     const { source: _source, ...query } = route.query
     void router.replace({ path: NEW_APP_PAGE, query })
   }
 }
+
+function leaveCreateFlow() {
+  if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
+    return false
+  if (
+    uploadOpen.value &&
+    uploadPackedContext.value &&
+    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
+  )
+    return false
+}
+onBeforeRouteLeave(leaveCreateFlow)
+onBeforeRouteUpdate(leaveCreateFlow)
 
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
@@ -700,6 +725,8 @@ async function focusFirstInvalid() {
         :max-upload-bytes="buildSettings?.maxUploadBytes"
         :initial-items="uploadItems"
         :initial-files="uploadFiles"
+        @busy-change="uploadBusy = $event"
+        @packed-context-change="uploadPackedContext = $event"
       />
       <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
@@ -707,7 +734,7 @@ async function focusFirstInvalid() {
         Use <span class="mono" data-upload-command>{{ uploadCommand }}</span> once an operator enables builds.
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" data-upload-back @click="closeUpload">Back</UiButton>
+        <UiButton variant="secondary" type="button" data-upload-back :disabled="uploadBusy" @click="closeUpload">Back</UiButton>
       </div>
     </section>
 
@@ -724,6 +751,7 @@ async function focusFirstInvalid() {
         v-else-if="buildsEnabled"
         :cell="activeCell"
         :team-id="team"
+        @busy-change="gitImportBusy = $event"
       />
       <p v-else-if="!buildsKnown" class="csf-hint" data-git-build-checking>Checking image build availability…</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
@@ -731,7 +759,7 @@ async function focusFirstInvalid() {
         GitHub imports are refused until an operator enables builds.
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="gitImportBusy">Back</UiButton>
       </div>
     </section>
 
@@ -790,9 +818,9 @@ async function focusFirstInvalid() {
       <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         Select a cell and team before reviewing a compose file.
       </UiBanner>
-      <ComposeImportReview v-else :cell="activeCell" :team="team" />
+      <ComposeImportReview v-else :cell="activeCell" :team="team" @busy-change="composeImportBusy = $event" />
       <div style="display: flex; justify-content: flex-start">
-        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="composeImportBusy">Back</UiButton>
       </div>
     </section>
 
@@ -1347,7 +1375,7 @@ async function focusFirstInvalid() {
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
         <span v-if="!activeCell || !team" class="muted" role="status">Select a cell and team first</span>
-        <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
+        <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="action.pending.value">Cancel</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeCell || !team">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>

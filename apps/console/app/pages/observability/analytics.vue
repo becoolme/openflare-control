@@ -21,7 +21,12 @@ const running = ref(false)
 const error = ref('')
 // Set once a query reaches DONE, so an empty result reads as "0 rows"
 // instead of the never-run placeholder.
-const completed = ref<{ dataset: string; truncated: boolean } | null>(null)
+const completed = ref<{ dataset: string; sql: string; truncated: boolean } | null>(null)
+const resultsStale = computed(
+  () =>
+    completed.value !== null &&
+    (completed.value.dataset !== dataset.value || completed.value.sql !== sql.value)
+)
 const writeExample = `# wrangler.toml
 [[analytics_engine_datasets]]
 binding = "AE"
@@ -134,7 +139,11 @@ async function run() {
         const parsed = JSON.parse(data.op.result?.rows_json || '[]') as Record<string, unknown>[]
         rows.value = parsed
         columns.value = [...new Set(parsed.flatMap((row) => Object.keys(row)))]
-        completed.value = { dataset: queried, truncated: Boolean(data.op.result?.truncated) }
+        completed.value = {
+          dataset: queried,
+          sql: querySql,
+          truncated: Boolean(data.op.result?.truncated),
+        }
         return
       }
       if (data.op.status === 'FAILED' || data.op.status === 'EXPIRED') throw new Error(data.op.error || `Query ${data.op.status.toLowerCase()}`)
@@ -167,11 +176,17 @@ async function run() {
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">
-        <table v-if="rows.length" class="tbl" style="width:100%"><thead><tr><th v-for="c in columns" :key="c" style="text-align:left">{{ c }}</th></tr></thead><tbody><tr v-for="(row,i) in rows" :key="i"><td v-for="c in columns" :key="c" class="mono">{{ row[c] == null ? 'null' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td></tr></tbody></table>
+        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The dataset or SQL was edited after this run; the results below belong to the query label shown here, not the current editor.</div>
+        <table v-if="rows.length" class="tbl" style="width:100%">
+          <caption data-testid="ae-result-context" style="padding:10px 18px;text-align:left;font-size:12.5px;color:var(--t2)">
+            Results for dataset <span class="mono">{{ completed?.dataset }}</span> · query
+            <span class="mono" style="white-space:pre-wrap">{{ completed?.sql }}</span>
+          </caption>
+          <thead><tr><th v-for="c in columns" :key="c" style="text-align:left">{{ c }}</th></tr></thead><tbody><tr v-for="(row,i) in rows" :key="i"><td v-for="c in columns" :key="c" class="mono">{{ row[c] == null ? 'null' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td></tr></tbody></table>
         <div v-else-if="running" class="muted" style="padding:18px">Waiting for the cell to finish the query…</div>
         <div v-else-if="completed" data-testid="ae-empty-result" style="padding:18px;display:flex;flex-direction:column;gap:6px">
           <strong>Query completed — 0 rows.</strong>
-          <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> has no matching data points. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
+          <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> has no matching data points for <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
         </div>
         <div v-else class="muted" style="padding:18px">Run a query to see results.</div>
         <div v-if="completed?.truncated && rows.length" class="muted" style="padding:8px 18px;font-size:12px">Result truncated by the cell's row/size limit.</div>

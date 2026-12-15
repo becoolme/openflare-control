@@ -185,6 +185,7 @@ function closePaste() {
   // Closing mid-save would strand the loop's failure report on a hidden
   // dialog while the remaining entries keep submitting.
   if (pasteBusy.value) return
+  if (pasteText.value && !window.confirm(t('envVars.confirmDiscardPaste'))) return
   pasteOpen.value = false
 }
 

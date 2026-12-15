@@ -9,6 +9,7 @@ import {
   type TeamInfo,
 } from '~/composables/useConsoleApi'
 import { useCopy } from '~/composables/useCopy'
+import { buildVariablesSnapshot } from '~/utils/buildVariables'
 
 /**
  * Pull request previews for one git-bound standalone app. The panel exposes
@@ -72,6 +73,17 @@ const saveRisk = computed(() => {
 })
 const ttlMax = computed(() => (form.ttlUnit === 'days' ? 90 : 2160))
 const ttlUnitSeconds = computed(() => (form.ttlUnit === 'days' ? DAY : HOUR))
+const baseline = ref('')
+function formSnapshot() {
+  return JSON.stringify({
+    enabled: form.enabled,
+    ttlSeconds: ttlSecondsFromForm(),
+    environment: buildVariablesSnapshot(environment.value),
+  })
+}
+const dirty = computed(
+  () => settings.value !== null && baseline.value !== '' && formSnapshot() !== baseline.value
+)
 
 function plural(value: number, unit: string) {
   return `${value} ${unit}${value === 1 ? '' : 's'}`
@@ -100,6 +112,11 @@ function fill(next: AppPreviewSettingsInfo) {
   originalTtlSeconds.value = next.ttlSeconds
   ttlTouched.value = false
   environment.value = next.environment.map((v) => ({ ...v }))
+  baseline.value = formSnapshot()
+}
+
+function discardEdits() {
+  if (settings.value) fill(settings.value)
 }
 
 function isMissingBinding(e: unknown): boolean {
@@ -170,13 +187,31 @@ async function run(fn: () => Promise<void>) {
 }
 
 async function toggle(event: Event) {
-  if ((event.target as HTMLDetailsElement).open) await run(load)
-  else {
+  const details = event.target as HTMLDetailsElement
+  if (details.open) {
+    if (dirty.value) {
+      if (!window.confirm('Reload preview settings and discard the unsaved changes?')) {
+        details.open = false
+        return
+      }
+      discardEdits()
+    }
+    await run(load)
+  } else {
     confirm.value = ''
     confirmSave.value = false
     saved.value = false
     tornDownCount.value = 0
   }
+}
+
+function closeDetails(event: MouseEvent) {
+  const details = (event.currentTarget as HTMLElement).closest('details')
+  if (!details?.open || !dirty.value) return
+  event.preventDefault()
+  if (!window.confirm('Close and discard the unsaved preview setting changes?')) return
+  discardEdits()
+  details.open = false
 }
 
 function invalidateSave() {
@@ -185,6 +220,8 @@ function invalidateSave() {
   tornDownCount.value = 0
 }
 async function reloadPreviews() {
+  if (dirty.value && !window.confirm('Reload preview settings and discard the unsaved changes?'))
+    return
   invalidateSave()
   await run(load)
 }
@@ -297,7 +334,7 @@ const label = (status: string) => status.toLowerCase().replaceAll('_', ' ')
 
 <template>
   <details class="card pnl previews" data-app-previews @toggle="toggle">
-    <summary>
+    <summary @click="closeDetails">
       <span>Pull request previews</span>
       <span class="pnl-sub">One isolated app container per open pull request</span>
     </summary>

@@ -55,8 +55,13 @@ const notice = ref('')
 const secretEtag = ref('')
 const secretReferenced = ref(false)
 const editSnapshot = ref('')
+const secretTouched = ref(false)
+const secretSubmitAttempted = ref(false)
 const secretError = computed(() =>
-  editing.value && product.value === 'Secrets Store' && !secret.value
+  editing.value &&
+  product.value === 'Secrets Store' &&
+  (secretTouched.value || secretSubmitAttempted.value) &&
+  !secret.value
     ? 'Enter a non-empty secret value.'
     : ''
 )
@@ -87,6 +92,8 @@ function close(force = false) {
   editingExisting.value = false
   editingId.value = ''
   secret.value = ''
+  secretTouched.value = false
+  secretSubmitAttempted.value = false
   config.value = ''
   removing.value = null
   editSnapshot.value = ''
@@ -109,11 +116,17 @@ function edit(row?: Resource) {
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
   secret.value = ''
+  secretTouched.value = false
+  secretSubmitAttempted.value = false
   config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
   editing.value = true
   editSnapshot.value = formSnapshot()
 }
 async function save() {
+  if (product.value === 'Secrets Store' && !secret.value) {
+    secretSubmitAttempted.value = true
+    return
+  }
   // Snapshot the scope the form was opened in: if the operator kept the
   // dialog open across a cell/team switch, the save still lands where the
   // values were typed instead of leaking into the newly selected scope.
@@ -184,8 +197,8 @@ async function remove() {
               type="password"
               autocomplete="new-password"
               class="inp"
-              required
               :aria-invalid="!!secretError"
+              @input="secretTouched = true"
               :aria-describedby="secretError ? 'binding-secret-value-error' : undefined"
             >
             <span
@@ -199,7 +212,7 @@ async function remove() {
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
-              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && (!secret || (editingExisting && !secretEtag)))">Save</UiButton>
+              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
             </div>
           </form>
     </UiDialog>

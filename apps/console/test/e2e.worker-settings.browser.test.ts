@@ -966,10 +966,16 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
   it('worker API tokens: expiry dropdown, Copy token, Cancel revoke', async () => {
     const name = `tok-${suffix}`
     await createWorker(name)
+    await ok('POST', wpath(name) + '/api-tokens', {
+      label: 'older-token',
+      scopes: ['logs:read'],
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    })
     const page = await openPage(`/workers/${name}/settings?team=${team}`)
     try {
       await page.locator('summary', { hasText: 'Worker API tokens' }).click()
       const box = page.locator('details.tokens')
+      await box.getByRole('row').filter({ hasText: 'older-token' }).waitFor()
       await box.getByLabel('Token label').fill('ci-deployer')
       await box.getByLabel('Expires in').selectOption({ label: '90 days' })
       const created = page.waitForResponse(
@@ -990,11 +996,18 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
           expiresAt: string
           revokedAt: string | null
         }[]
-      const [record] = await list()
-      expect(record!.label).toBe('ci-deployer')
+      const record = (await list()).find((entry) => entry.label === 'ci-deployer')
+      expect(record).toBeTruthy()
       const days = (Date.parse(record!.expiresAt) - before) / 86_400_000
       expect(days).toBeGreaterThan(89.9)
       expect(days).toBeLessThan(90.1)
+
+      // Revoking another token must not erase this token's shown-once copy.
+      const olderRow = box.getByRole('row').filter({ hasText: 'older-token' })
+      await olderRow.getByRole('button', { name: 'Revoke', exact: true }).click()
+      await olderRow.getByRole('button', { name: 'Confirm revoke' }).click()
+      await olderRow.getByText('Revoked').waitFor()
+      expect(await secret.inputValue()).toBe(token)
 
       // Copy token
       await box.getByRole('button', { name: 'Copy token' }).click()
@@ -1009,7 +1022,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       await tokenRow.getByRole('button', { name: 'Cancel' }).click()
       await tokenRow.getByRole('button', { name: 'Revoke', exact: true }).waitFor()
       expect(await tokenRow.getByRole('button', { name: 'Confirm revoke' }).count()).toBe(0)
-      expect((await list())[0]!.revokedAt).toBeNull()
+      expect((await list()).find((entry) => entry.label === 'ci-deployer')!.revokedAt).toBeNull()
     } finally {
       await page.context().close()
     }

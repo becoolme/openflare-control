@@ -132,10 +132,12 @@ onMounted(() => load())
         <thead>
           <tr><th>{{ t('common.time') }}</th><th>{{ t('audit.actor') }}</th><th>{{ t('audit.action') }}</th><th>{{ t('audit.resource') }}</th><th>{{ t('audit.team') }}</th><th>{{ t('audit.outcome') }}</th><th>{{ t('audit.source') }}</th></tr>
         </thead>
-        <tbody v-if="error || events.length === 0">
-          <UiSkeletonRows v-if="pending && events.length === 0" :cols="7" />
-          <tr v-else-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
-          <tr v-else-if="events.length === 0">
+        <tbody v-if="pending && events.length === 0">
+          <UiSkeletonRows :cols="7" />
+        </tbody>
+        <tbody v-else-if="events.length === 0">
+          <tr v-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
+          <tr v-else>
             <td colspan="7" class="muted" style="padding: 18px">{{ t('audit.empty') }}</td>
           </tr>
         </tbody>
@@ -167,6 +169,9 @@ onMounted(() => load())
             </tr>
           </tbody>
         </template>
+        <tbody v-if="error && events.length">
+          <tr><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
+        </tbody>
       </table>
     </section>
 

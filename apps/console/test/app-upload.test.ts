@@ -128,9 +128,10 @@ const globalComponents = {
   ContainerSpecForm,
 }
 
-function mountPanel(props: Record<string, unknown>) {
+function mountPanel(props: Record<string, unknown>, attrs: Record<string, unknown> = {}) {
   return mount(AppUploadPanel, {
     props: props as never,
+    attrs,
     global: { components: globalComponents, stubs: { teleport: true } },
   })
 }
@@ -300,6 +301,51 @@ describe('app upload panel', () => {
     await vi.advanceTimersByTimeAsync(2500)
     expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
     w.unmount()
+  })
+
+  it('does not create the app when the panel is unmounted mid-upload', async () => {
+    let finishUpload!: (value: unknown) => void
+    mocks.upload.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve
+        })
+    )
+    const busyChanges: boolean[] = []
+    const packedChanges: boolean[] = []
+    const w = mountPanel(
+      {
+        cell: 'cell-1',
+        teamId: 'team-1',
+        mode: 'create',
+        maxUploadBytes: 1024 * 1024,
+      },
+      {
+        onBusyChange: (busy: boolean) => busyChanges.push(busy),
+        onPackedContextChange: (packed: boolean) => packedChanges.push(packed),
+      }
+    )
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-name]').setValue('api')
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+    expect(mocks.upload).toHaveBeenCalled()
+    expect(w.emitted('busy-change')?.some(([busy]) => busy === true)).toBe(true)
+
+    w.unmount()
+    finishUpload({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'a'.repeat(64),
+      bytes: 128,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    await flushPromises()
+    expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+    expect(busyChanges.at(-1)).toBe(false)
+    expect(packedChanges.at(-1)).toBe(false)
   })
 
   it('detects a framework and deploys a generated build', async () => {
@@ -626,6 +672,17 @@ describe('new app upload card', () => {
     expect(w.find('[data-upload-page]').exists()).toBe(true)
     expect(w.get('[data-upload-summary]').text()).toContain('files')
     expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    const confirmDialog = vi.fn().mockReturnValue(false)
+    Object.defineProperty(window, 'confirm', {
+      configurable: true,
+      writable: true,
+      value: confirmDialog,
+    })
+    await w.get('[data-upload-back]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    confirmDialog.mockReturnValue(true)
     await w.get('[data-upload-back]').trigger('click')
     await flushPromises()
     expect(w.find('[data-source-chooser]').exists()).toBe(true)

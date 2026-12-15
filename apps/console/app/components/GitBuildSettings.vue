@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
-
+import { buildVariablesSnapshot } from '~/utils/buildVariables'
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
 const props = defineProps<{ cell: string; team: string; worker: string }>()
 const variables = ref<GitBuildVariable[]>([])
+const savedVariables = ref<GitBuildVariable[]>([])
+const dirty = computed(
+  () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
+)
 const revision = ref('')
 const pending = ref(false)
 const error = ref('')
@@ -39,6 +43,7 @@ async function request(write = false) {
     )
     if (seq !== generation) return
     variables.value = result.variables
+    savedVariables.value = result.variables.map((v) => ({ ...v }))
     revision.value = result.revision
     saved.value = write
     if (write) emit('saved')
@@ -48,6 +53,13 @@ async function request(write = false) {
     if (seq === generation) pending.value = false
   }
 }
+function reload() {
+  if (dirty.value && !window.confirm(t('gitBuild.confirmReloadDiscard'))) {
+    return
+  }
+  void request()
+}
+
 function toggle(event: Event) {
   if (!(event.target as HTMLDetailsElement).open) return
   if (!revision.value && !pending.value) void request()
@@ -71,7 +83,7 @@ function toggle(event: Event) {
           >{{ t('gitBuild.savedForNewBuilds') }}</span
         >
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="request()">{{
+          <UiButton size="sm" :disabled="pending" @click="reload">{{
             t('runtimeSettings.reload')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="pending || !revision">{{
