@@ -187,9 +187,11 @@ maybe('console users e2e', () => {
       displayName: 'Renamed by admin',
     })
     expect(renameMember.status).toBe(200)
-    const crossKind = await call('PATCH', `/api/v1/users/${memberD}`, master, { role: 'admin' })
-    expect(crossKind.status).toBe(409)
-    expect(crossKind.body.error.code).toBe('OF_ROLE_KIND_CHANGE')
+    // Promoting a member needs an owner.
+    const crossKind = await call('PATCH', `/api/v1/users/${memberD}`, session(adminToken), {
+      role: 'admin',
+    })
+    expect(crossKind.status).toBe(403)
 
     const ownerToken = await token(ownerB, 'pass phrase for owner ok')
     const self = await call('PATCH', `/api/v1/users/${ownerB}`, session(ownerToken), {
@@ -394,5 +396,123 @@ maybe('console users e2e', () => {
       [memberF]
     )
     expect(rows[0].n).toBeGreaterThanOrEqual(5)
+  })
+
+  it('moves users between member and owner/admin', async () => {
+    const legacy = await call('POST', '/api/v1/members', master, {
+      login: `lgx-${suffix}`,
+      teamId: team,
+      role: 'viewer',
+    })
+    expect(legacy.status).toBeLessThan(300)
+    const noPassword = await call('PATCH', `/api/v1/users/lgx-${suffix}`, master, { role: 'admin' })
+    expect(noPassword.status).toBe(409)
+    expect(noPassword.body.error.code).toBe('OF_PASSWORD_REQUIRED')
+    expect(
+      (await call('PATCH', '/api/v1/users/admin', master, { role: 'member' })).body.error.code
+    ).toBe('OF_USER_LOGIN_RESERVED')
+
+    const memberToken = await token(memberD, 'pass phrase for member ok')
+    const key = await call('POST', '/api/v1/auth/member-api-keys', session(memberToken), {
+      label: 'before promotion',
+      password: 'pass phrase for member ok',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    expect(key.status, JSON.stringify(key.body)).toBeLessThan(300)
+    const promoted = await call('PATCH', `/api/v1/users/${memberD}`, master, { role: 'admin' })
+    expect(promoted.status, JSON.stringify(promoted.body)).toBe(200)
+    expect(promoted.body.data.role).toBe('admin')
+    // The member session, member API key and team grant are gone.
+    expect((await call('GET', '/api/v1/identity', session(memberToken))).status).toBe(401)
+    const { rows: keys } = await pool.query(
+      'select revoked_at from plane_member_api_keys where login=$1',
+      [memberD]
+    )
+    expect(keys.every((k) => k.revoked_at != null)).toBe(true)
+    expect(
+      (await pool.query('select 1 from plane_team_members where login=$1', [memberD])).rowCount
+    ).toBe(0)
+    // It now signs in as an admin principal with master permissions.
+    const adminToken = await token(memberD, 'pass phrase for member ok')
+    const described = await call('GET', '/api/v1/auth/session', session(adminToken))
+    expect(described.body.data.principal).toEqual({ kind: 'admin', login: memberD })
+    expect((await call('GET', '/api/v1/users', session(adminToken))).status).toBe(200)
+
+    const demoted = await call('PATCH', `/api/v1/users/${memberD}`, master, { role: 'member' })
+    expect(demoted.status, JSON.stringify(demoted.body)).toBe(200)
+    expect((await call('GET', '/api/v1/users', session(adminToken))).status).toBe(401)
+    const again = await token(memberD, 'pass phrase for member ok')
+    const asMember = await call('GET', '/api/v1/auth/session', session(again))
+    expect(asMember.body.data.principal).toEqual({ kind: 'member', login: memberD })
+    expect((await call('GET', '/api/v1/users', session(again))).status).toBe(403)
+  })
+
+  it('renames users: self keeps the session, the old login is retired', async () => {
+    const before = await token(memberD, 'pass phrase for member ok')
+    const current = await token(memberD, 'pass phrase for member ok')
+    const renamed = `${memberD}-r`
+    // A member cannot rename someone else.
+    const other = await call('POST', `/api/v1/users/${legacyM}/rename`, session(current), {
+      login: `${legacyM}-x`,
+    })
+    expect(other.status).toBe(403)
+    for (const taken of ['admin', 'master', ownerB]) {
+      const res = await call('POST', `/api/v1/users/${memberD}/rename`, session(current), {
+        login: taken,
+      })
+      expect(res.status, taken).toBe(409)
+      expect(res.body.error.code).toBe('OF_USER_EXISTS')
+    }
+    const res = await call('POST', `/api/v1/users/${memberD}/rename`, session(current), {
+      login: renamed,
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data).toMatchObject({
+      user: { login: renamed, role: 'member' },
+      sessionContinues: true,
+    })
+    expect(res.body.data.sessionsRevoked).toBeGreaterThanOrEqual(1)
+    const described = await call('GET', '/api/v1/auth/session', session(current))
+    expect(described.status).toBe(200)
+    expect(described.body.data.principal).toEqual({ kind: 'member', login: renamed })
+    expect((await call('GET', '/api/v1/identity', session(before))).status).toBe(401)
+    expect((await signIn(memberD, 'pass phrase for member ok')).status).toBe(401)
+    expect((await signIn(renamed, 'pass phrase for member ok')).status).toBe(201)
+    // The old login can never be taken again.
+    const reuse = await call('POST', '/api/v1/users', master, {
+      login: memberD,
+      role: 'member',
+      password: 'a reused login passphrase',
+    })
+    expect(reuse.status).toBe(409)
+
+    // An admin user renamed by an owner: its sessions end.
+    const adminSession = await token(adminC, 'pass phrase for admin ok')
+    const ownerToken = await token(ownerB, 'a newer owner passphrase')
+    const adminKey = await call('POST', '/api/v1/api-keys', session(adminSession), {
+      label: `by ${adminC}`,
+      scopes: ['*'],
+    })
+    expect(adminKey.status, JSON.stringify(adminKey.body)).toBe(201)
+    const adminKeyHeaders = { authorization: `Bearer ${adminKey.body.data.key.token as string}` }
+    const adminRenamed = `${adminC}-r`
+    const byOwner = await call('POST', `/api/v1/users/${adminC}/rename`, session(ownerToken), {
+      login: adminRenamed,
+    })
+    expect(byOwner.status, JSON.stringify(byOwner.body)).toBe(200)
+    expect(byOwner.body.data.sessionContinues).toBe(false)
+    expect((await call('GET', '/api/v1/teams', session(adminSession))).status).toBe(401)
+    expect((await signIn(adminRenamed, 'pass phrase for admin ok')).status).toBe(201)
+    // The key it minted is still its own: disabling the renamed user ends it.
+    expect((await call('GET', '/api/v1/teams', adminKeyHeaders)).status).toBe(200)
+    const disabled = await call('PATCH', `/api/v1/users/${adminRenamed}`, session(ownerToken), {
+      disabled: true,
+    })
+    expect(disabled.status, JSON.stringify(disabled.body)).toBe(200)
+    expect((await call('GET', '/api/v1/teams', adminKeyHeaders)).status).toBe(401)
+    expect(
+      (await call('POST', '/api/v1/users/admin/rename', master, { login: `adm-${suffix}` })).body
+        .error.code
+    ).toBe('OF_USER_LOGIN_RESERVED')
   })
 })

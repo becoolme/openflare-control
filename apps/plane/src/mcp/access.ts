@@ -94,6 +94,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/users': authUnavailable,
   'GET /api/v1/users/:login': authUnavailable,
   'PATCH /api/v1/users/:login': authUnavailable,
+  'POST /api/v1/users/:login/rename': authUnavailable,
   'POST /api/v1/auth/password': authUnavailable,
   'GET /api/v1/auth/profile': authUnavailable,
   'PATCH /api/v1/auth/profile': authUnavailable,

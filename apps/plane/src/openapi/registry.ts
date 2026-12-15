@@ -8,6 +8,7 @@ import {
   PLATFORM_ROLES,
   changePasswordInput,
   createUserInput,
+  renameUserInput,
   updateProfileInput,
   updateUserInput,
 } from '../admin/users.js'
@@ -2900,9 +2901,20 @@ export const contracts: Record<string, OperationContract> = {
   'PATCH /api/v1/users/:login': {
     summary: 'Change a console user',
     description:
-      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin is not supported yet (409 OF_ROLE_KIND_CHANGE). Audited as `user.update`.",
+      "Owner or admin only; changing an owner or admin, or granting either role, needs an owner (403 OF_USERS_OWNER_REQUIRED). The last enabled owner can be neither demoted nor disabled (409 OF_LAST_OWNER), and nobody can disable themselves. Disabling ends the user's sessions (for an owner or admin also the `ofk_` API keys its console sessions minted, `of login` included; for a member user its credential, member API keys and credential-derived MCP grants); re-enabling a member user gives it a fresh random credential. Moving between the member role and owner/admin needs the user to have a password (409 OF_PASSWORD_REQUIRED) and is refused for the `admin` user (409 OF_USER_LOGIN_RESERVED); it ends the user's sessions and the access tied to its old role (the same keys and grants as disabling, and its team grants when promoted), keeps its second factors and gives a new member principal a fresh random credential. Audited as `user.update`.",
     body: updateUserInput,
     response: User,
+  },
+  'POST /api/v1/users/:login/rename': {
+    summary: 'Rename a console user',
+    description:
+      "Any signed-in user may rename itself; renaming another user needs an owner or admin, and an owner for an owner or admin (403 OF_USERS_OWNER_REQUIRED). The old login is retired and never handed out again; a login that is or was in use, `admin` and `master` are refused (409 OF_USER_EXISTS), and the `admin` user cannot be renamed (409 OF_USER_LOGIN_RESERVED). Second factors, team grants, member API keys and MCP grants follow the user. Its sessions end, except the caller's own on a self-rename (`sessionContinues`). Audited as `user.rename`.",
+    body: renameUserInput,
+    response: z.looseObject({
+      user: User,
+      sessionsRevoked: z.number().int(),
+      sessionContinues: z.boolean(),
+    }),
   },
   'POST /api/v1/auth/password': {
     summary: 'Set or change your own password',
