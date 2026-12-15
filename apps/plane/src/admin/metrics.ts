@@ -27,6 +27,9 @@ const hostQuery = z.object({
   step: z.coerce.number().int().min(1000).safe().optional(),
 })
 
+/** Samples only a real machine reports (cell host report or plane sampler). */
+const HOST_MACHINE_METRICS = ['cpu_usage_ratio', 'mem_total_bytes', 'disk_total_bytes'] as const
+
 const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
 
 const byKey = (s: Series) =>
@@ -117,7 +120,18 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       ...pick('plane_job_duration_seconds_bucket'),
       ...pick('plane_job_skipped_total'),
     ]
-    const nodes = [...new Set(stored.map((s) => s.labels.node).filter((n): n is string => !!n))]
+    // The node picker lists machines that report host samples in the window,
+    // whatever `node` narrowed the series to, so a pick can be switched back.
+    // Plane growth/job series carry node=plane without being a machine; they
+    // must not add a node with empty CPU/memory/disk charts.
+    const machines = deps.metrics.query('host', {
+      metric: [...HOST_MACHINE_METRICS],
+      from,
+      to,
+      ...(q.step ? { step: q.step } : {}),
+      groupBy: ['node'],
+    })
+    const nodes = [...new Set(machines.map((s) => s.labels.node).filter((n): n is string => !!n))]
     return c.json({ data: { nodes: nodes.sort(), series } })
   })
 
