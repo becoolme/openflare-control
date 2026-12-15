@@ -20,6 +20,7 @@ import {
   BROWSER_RUN_ARTIFACT_SHA256_HEADER,
   MemoryBrowserRunArtifactStore,
 } from './browserRunArtifacts.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -331,8 +332,11 @@ maybe('browser-run management API', () => {
         'BROWSER_RUN_TOKEN',
       ])
       .then((r) => r.rows)
-    const runnerToken = secrets.decrypt(String(runnerSecret.value))
-    expect(op.payload.token).toMatch(/^enc:v1:/)
+    const runnerToken = secrets.decrypt(
+      String(runnerSecret.value),
+      secretContexts.workerSecret(`${team}:${runner}`, 'BROWSER_RUN_TOKEN')
+    )
+    expect(op.payload.token).toMatch(/^enc:v2:/)
     expect(op.payload.token).not.toBe(runnerToken)
     expect(JSON.stringify(op.payload)).not.toContain(runnerToken)
 
@@ -394,7 +398,10 @@ maybe('browser-run management API', () => {
         'BROWSER_RUN_TOKEN',
       ])
       .then((r) => r.rows)
-    const runnerToken = secrets.decrypt(String(runnerSecret.value))
+    const runnerToken = secrets.decrypt(
+      String(runnerSecret.value),
+      secretContexts.workerSecret(`${team}:${runner}`, 'BROWSER_RUN_TOKEN')
+    )
     const opId = `expired-${suffix}`
     await pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
@@ -408,7 +415,7 @@ maybe('browser-run management API', () => {
           host: 'br-expired.browser-run.internal',
           action: 'content',
           input: { html: '<h1>stale</h1>' },
-          token: secrets.encrypt(runnerToken),
+          token: secrets.encrypt(runnerToken, secretContexts.browserRunToken(opId)),
         },
       ]
     )

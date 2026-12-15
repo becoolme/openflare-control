@@ -9,6 +9,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
 import { enqueueBackupJob } from '../backupEnqueue.js'
+import { secretContexts } from '../secretContexts.js'
 import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
@@ -319,7 +320,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
         body.endpoint.replace(/\/+$/, ''),
         body.bucket,
         body.accessKey,
-        deps.secrets.encrypt(body.secretKey),
+        deps.secrets.encrypt(body.secretKey, secretContexts.backupDestinationSecretKey(id)),
         body.region ?? 'auto',
         (body.prefix ?? 'openflare-backups').replace(/^\/+|\/+$/g, ''),
         body.enabled ?? true,
@@ -347,7 +348,11 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     if (body.endpoint !== undefined) push('endpoint', body.endpoint.replace(/\/+$/, ''))
     if (body.bucket !== undefined) push('bucket', body.bucket)
     if (body.accessKey !== undefined) push('access_key', body.accessKey)
-    if (body.secretKey !== undefined) push('secret_key', deps.secrets.encrypt(body.secretKey))
+    if (body.secretKey !== undefined)
+      push(
+        'secret_key',
+        deps.secrets.encrypt(body.secretKey, secretContexts.backupDestinationSecretKey(id))
+      )
     if (body.region !== undefined) push('region', body.region)
     if (body.prefix !== undefined) push('prefix', body.prefix.replace(/^\/+|\/+$/g, ''))
     if (body.enabled !== undefined) push('enabled', body.enabled)

@@ -26,6 +26,7 @@ import {
   type McpPrincipal,
   type McpPrincipalDeps,
 } from './principal.js'
+import { secretContexts } from '../secretContexts.js'
 
 /** Refusal on the consent page for a member credential while the step-up
  * policy protects `mcp.consent.approve`. */
@@ -881,6 +882,16 @@ async function rotateToken(
   const accessToken = `mcp_at_${base64url(randomBytes(32))}`
   const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
+  const accessTokenHash = sha256(accessToken)
+  const principalCredential = oldToken.principalCredential
+    ? deps.secrets.encrypt(
+        deps.secrets.decrypt(
+          oldToken.principalCredential,
+          secretContexts.oauthTokenPrincipalCredential(oldToken.accessTokenHash)
+        ),
+        secretContexts.oauthTokenPrincipalCredential(accessTokenHash)
+      )
+    : null
   const connection = await deps.pool.connect()
   return runWithRollback(connection, async () => {
     await connection.query('begin')
@@ -897,14 +908,14 @@ async function rotateToken(
        (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,authorization_code_hash,access_token_expires_at,refresh_token_expires_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
-        sha256(accessToken),
+        accessTokenHash,
         sha256(refreshToken),
         oldToken.clientId,
         oldToken.resource,
         oldToken.scope,
         oldToken.principalType,
         oldToken.principalId,
-        oldToken.principalCredential,
+        principalCredential,
         oldToken.credentialFingerprint,
         oldToken.authorizationCodeHash,
         accessExpiresAt,
@@ -913,7 +924,7 @@ async function rotateToken(
     )
     await connection.query(
       'update plane_oauth_tokens set replaced_by_hash=$2 where access_token_hash=$1',
-      [oldToken.accessTokenHash, sha256(accessToken)]
+      [oldToken.accessTokenHash, accessTokenHash]
     )
     await connection.query('commit')
     return {
@@ -944,6 +955,17 @@ async function consumeAuthorizationCode(
   const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlS * 1000)
+  const accessTokenHash = sha256(accessToken)
+  const principalCredential =
+    typeof input.row.principal_credential === 'string'
+      ? deps.secrets.encrypt(
+          deps.secrets.decrypt(
+            String(input.row.principal_credential),
+            secretContexts.oauthAuthorizationCodePrincipalCredential(input.codeHash)
+          ),
+          secretContexts.oauthTokenPrincipalCredential(accessTokenHash)
+        )
+      : null
   const connection = await deps.pool.connect()
   return runWithRollback(connection, async () => {
     await connection.query('begin')
@@ -962,14 +984,14 @@ async function consumeAuthorizationCode(
        (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,authorization_code_hash,access_token_expires_at,refresh_token_expires_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
-        sha256(accessToken),
+        accessTokenHash,
         sha256(refreshToken),
         input.clientId,
         input.resource,
         input.row.scope,
         input.row.principal_type,
         input.row.principal_id,
-        input.row.principal_credential,
+        principalCredential,
         input.row.credential_fingerprint,
         input.codeHash,
         accessExpiresAt,
@@ -1024,10 +1046,14 @@ export async function lookupAccessToken(
 }
 
 export function delegatedCredential(deps: McpPrincipalDeps, token: OAuthTokenRecord): string {
-  return credentialForPrincipal(deps, {
-    type: token.principalType,
-    encryptedCredential: token.principalCredential ?? undefined,
-  })
+  return credentialForPrincipal(
+    deps,
+    {
+      type: token.principalType,
+      encryptedCredential: token.principalCredential ?? undefined,
+    },
+    secretContexts.oauthTokenPrincipalCredential(token.accessTokenHash)
+  )
 }
 
 async function revokeTokenChain(db: TokenQuery, accessTokenHash: string): Promise<void> {
@@ -1538,6 +1564,16 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     }
 
     const code = `mcp_code_${base64url(randomBytes(32))}`
+    const codeHash = sha256(code)
+    const principalCredential = principal.encryptedCredential
+      ? deps.secrets.encrypt(
+          deps.secrets.decrypt(
+            principal.encryptedCredential,
+            secretContexts.mcpDelegatedCredentialTransient(principal.credentialFingerprint)
+          ),
+          secretContexts.oauthAuthorizationCodePrincipalCredential(codeHash)
+        )
+      : null
     // Issuing a code is the moment a registration becomes used: clear its
     // unused-registration expiry in the same transaction so the row can
     // never be pruned (or rejected as expired) between approval and the
@@ -1574,7 +1610,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
          (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,principal_credential,credential_fingerprint,expires_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes')`,
           [
-            sha256(code),
+            codeHash,
             client.clientId,
             redirectUri,
             scope,
@@ -1582,7 +1618,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
             codeChallenge,
             principal.type,
             principal.id,
-            principal.encryptedCredential ?? null,
+            principalCredential,
             principal.credentialFingerprint,
           ]
         )

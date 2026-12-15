@@ -17,6 +17,7 @@ import {
   serviceName,
   teamId,
 } from '../context.js'
+import { secretContexts } from '../../secretContexts.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 import {
@@ -194,7 +195,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
             body.teamId,
             ns,
             target,
-            deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+            deps.secrets.encrypt(
+              JSON.stringify(body.backend.credentials),
+              secretContexts.r2MountCredentials(physical)
+            ),
             randomUUID(),
           ]
         )
@@ -256,7 +260,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           body.teamId,
           ns,
           target,
-          deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+          deps.secrets.encrypt(
+            JSON.stringify(body.backend.credentials),
+            secretContexts.r2MountCredentials(id)
+          ),
           randomUUID(),
         ]
       )
@@ -290,7 +297,12 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       if (!m) throw new OfControlError(404, 'Proxy bucket not found')
       await db.query('update plane_r2_mounts set next_credentials=$2 where bucket_id=$1', [
         m.bucket_id,
-        body.credentials ? deps.secrets.encrypt(JSON.stringify(body.credentials)) : null,
+        body.credentials
+          ? deps.secrets.encrypt(
+              JSON.stringify(body.credentials),
+              secretContexts.r2MountNextCredentials(m.bucket_id)
+            )
+          : null,
       ])
       const opId = await queueMountProbe(
         db,

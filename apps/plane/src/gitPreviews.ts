@@ -49,6 +49,7 @@ import { mutateCellAndPublish } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
 import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 
@@ -375,7 +376,9 @@ export async function upsertPreview(
           workerName,
           hostname || `${workerName}.invalid`,
           accessMode,
-          token ? deps.secrets.encrypt(token) : null,
+          token
+            ? deps.secrets.encrypt(token, secretContexts.gitPreviewAccessToken(previewId))
+            : null,
           token ? previewTokenSha256(token) : null,
           ttlSeconds,
         ]
@@ -643,7 +646,9 @@ async function upsertAppPreview(
           nullableText(binding.port_name),
           hostname || `${previewName}.invalid`,
           accessMode,
-          token ? deps.secrets.encrypt(token) : null,
+          token
+            ? deps.secrets.encrypt(token, secretContexts.gitPreviewAccessToken(previewId))
+            : null,
           token ? previewTokenSha256(token) : null,
           ttlSeconds,
         ]
@@ -927,7 +932,11 @@ async function createAppPreviewResources(
     return blocked('OF_APP_PREVIEW_VOLUME_QUOTA')
   }
 
-  const environment = readBuildEnvironment(deps.secrets, nullableText(binding.preview_environment))
+  const environment = readBuildEnvironment(
+    deps.secrets,
+    nullableText(binding.preview_environment),
+    secretContexts.gitPreviewSettingsEnvironment(text(binding.binding_id))
+  )
   const variables = environment.filter((entry) => !entry.secret)
   const secrets = environment.filter((entry) => entry.secret)
   // Phase 1 previews expose HTTP only, so raw TCP ports (and a TCP health
@@ -1013,7 +1022,14 @@ async function createAppPreviewResources(
       await client.query(
         `insert into plane_container_secrets (container_id, key, value)
          values ($1,$2,$3)`,
-        [containerId, secret.name, deps.secrets.encrypt(secret.value)]
+        [
+          containerId,
+          secret.name,
+          deps.secrets.encrypt(
+            secret.value,
+            secretContexts.containerSecret(containerId, secret.name)
+          ),
+        ]
       )
     }
     await claimHostname(client, {
@@ -1154,13 +1170,18 @@ async function createPreviewWorker(
     // preview version, which rewrites version-scoped vars, never drops them.
     const environment = readBuildEnvironment(
       deps.secrets,
-      nullableText(binding.preview_environment)
+      nullableText(binding.preview_environment),
+      secretContexts.gitPreviewSettingsEnvironment(text(binding.binding_id))
     )
     for (const item of environment) {
       await client.query(
         `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
          on conflict (worker_id, key) do update set value=excluded.value`,
-        [target.workerId, item.name, deps.secrets.encrypt(item.value)]
+        [
+          target.workerId,
+          item.name,
+          deps.secrets.encrypt(item.value, secretContexts.workerSecret(target.workerId, item.name)),
+        ]
       )
     }
     await client.query('release savepoint preview_worker')

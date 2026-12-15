@@ -16,6 +16,7 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
@@ -649,6 +650,12 @@ const tlsProbeSettings = parseTlsProbeConfig()
 // the request pool with probe sessions.
 const tlsProbeLimiter = createTlsProbeLimiter()
 const secrets = createSecretsCipher(secretsKey)
+const secretsCipherMigration = await migrateSecretsCipherToV2(pool, secrets)
+if (!secretsCipherMigration.alreadyCompleted) {
+  console.log(
+    `openflare-plane secrets cipher migration complete: resealed ${secretsCipherMigration.resealed} values, validated ${secretsCipherMigration.validated}`
+  )
+}
 await importLegacyGitHubApp(pool, {
   secrets,
   log: (message) => console.log(message),

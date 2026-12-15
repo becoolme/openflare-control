@@ -32,6 +32,7 @@ import {
   teamId,
   workerName,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import { actorOf } from './standaloneContainers.js'
 import { containerName } from '../containerSpec.js'
 
@@ -188,7 +189,8 @@ function previewDepsOf(deps: AdminDeps): PreviewDeps {
 function mapSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) {
   const environment = readBuildEnvironment(
     deps.secrets,
-    row?.environment == null ? null : String(row.environment)
+    row?.environment == null ? null : String(row.environment),
+    secretContexts.gitPreviewSettingsEnvironment(String(row?.binding_id ?? ''))
   )
   const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain ?? null
   return {
@@ -211,7 +213,8 @@ function mapSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) 
 function mapAppSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) {
   const environment = readBuildEnvironment(
     deps.secrets,
-    row?.environment == null ? null : String(row.environment)
+    row?.environment == null ? null : String(row.environment),
+    secretContexts.gitPreviewSettingsEnvironment(String(row?.binding_id ?? ''))
   )
   const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain ?? null
   return {
@@ -272,10 +275,15 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
       ).rows[0] as Record<string, unknown>
       let environment = current.environment == null ? null : String(current.environment)
       if (body.environment) {
-        const previous = readBuildEnvironment(deps.secrets, environment)
+        const previous = readBuildEnvironment(
+          deps.secrets,
+          environment,
+          secretContexts.gitPreviewSettingsEnvironment(bindingId)
+        )
         environment = sealBuildEnvironment(
           deps.secrets,
-          resolveBuildEnvironment(body.environment, previous)
+          resolveBuildEnvironment(body.environment, previous),
+          secretContexts.gitPreviewSettingsEnvironment(bindingId)
         )
       }
       saved = (
@@ -373,7 +381,10 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
     if (preview.status === 'ACTIVE') {
       if (preview.accessMode === 'PUBLIC') accessUrl = preview.url
       else if (row.access_token != null) {
-        const token = deps.secrets.decrypt(String(row.access_token))
+        const token = deps.secrets.decrypt(
+          String(row.access_token),
+          secretContexts.gitPreviewAccessToken(previewId)
+        )
         accessUrl = `${preview.url}?${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(token)}`
       }
     }
@@ -470,10 +481,15 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
       ).rows[0] as Record<string, unknown>
       let environment = current.environment == null ? null : String(current.environment)
       if (body.environment) {
-        const previous = readBuildEnvironment(deps.secrets, environment)
+        const previous = readBuildEnvironment(
+          deps.secrets,
+          environment,
+          secretContexts.gitPreviewSettingsEnvironment(bindingId)
+        )
         environment = sealBuildEnvironment(
           deps.secrets,
-          resolveBuildEnvironment(body.environment, previous)
+          resolveBuildEnvironment(body.environment, previous),
+          secretContexts.gitPreviewSettingsEnvironment(bindingId)
         )
       }
       saved = (
@@ -577,7 +593,10 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
     if (preview.status === 'ACTIVE') {
       if (preview.accessMode === 'PUBLIC') accessUrl = preview.url
       else if (row.access_token != null) {
-        const token = deps.secrets.decrypt(String(row.access_token))
+        const token = deps.secrets.decrypt(
+          String(row.access_token),
+          secretContexts.gitPreviewAccessToken(previewId)
+        )
         accessUrl = `${preview.url}?${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(token)}`
       }
     }

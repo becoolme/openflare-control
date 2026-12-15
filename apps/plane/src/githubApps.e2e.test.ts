@@ -215,8 +215,8 @@ maybe('GitHub App console setup', () => {
     const stored = await pool.query(
       'select private_key_enc, webhook_secret_enc from plane_github_apps'
     )
-    expect(stored.rows[0].private_key_enc).toMatch(/^enc:v1:/)
-    expect(stored.rows[0].webhook_secret_enc).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].private_key_enc).toMatch(/^enc:v2:/)
+    expect(stored.rows[0].webhook_secret_enc).toMatch(/^enc:v2:/)
     expect(
       calls.filter((call) => call.path === '/app-manifests/manifest-code/conversions')
     ).toHaveLength(1)
@@ -423,7 +423,7 @@ maybe('GitHub App console setup', () => {
       `select credential_source, private_key_enc from plane_github_apps where app_id='987654'`
     )
     expect(imported.rows[0]).toMatchObject({ credential_source: 'LEGACY' })
-    expect(imported.rows[0].private_key_enc).toMatch(/^enc:v1:/)
+    expect(imported.rows[0].private_key_enc).toMatch(/^enc:v2:/)
     const installation = await pool.query(
       `select private_key_secret_ref from plane_github_installations where installation_id='555555'`
     )

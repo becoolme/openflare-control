@@ -8,6 +8,7 @@ import { envSecret } from './envSecret.js'
 import { processGitWebhook, type GitWebhookPreviewHandler } from './gitDeployments.js'
 import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
 import { resolveGitHubWebhookSecret as resolveStoredGitHubWebhookSecret } from './githubAppCredentials.js'
+import { secretContexts } from './secretContexts.js'
 import { resolvePushChangedFiles, type PushCompareDeps } from './gitPushChangedFiles.js'
 import {
   createIngressLimit,
@@ -77,6 +78,8 @@ export interface GitWebhookSecretResolution {
 
 export interface GitProviderWebhookDeps {
   pool: Pool
+  /** Reseals bound build environments copied onto new deployment rows. */
+  secrets?: SecretsCipher
   /**
    * Resolve the shared secret for one delivery. Undefined means the provider
    * is not configured and the delivery is refused with 503 before any parsing.
@@ -181,11 +184,10 @@ export function registerGitProviderWebhook(
         : false
       event = { ...event, labelApprovalAuthorized: authorized }
     }
-    const result = await processGitWebhook(
-      deps.pool,
-      event,
-      deps.previews ? { previews: deps.previews.handler } : {}
-    )
+    const result = await processGitWebhook(deps.pool, event, {
+      ...(deps.previews ? { previews: deps.previews.handler } : {}),
+      ...(deps.secrets ? { secrets: deps.secrets } : {}),
+    })
     if (deps.previews && result.previewTeardownIds?.length) {
       // After commit, outside the receipt transaction: a failure leaves the
       // previews TEARDOWN_PENDING for the sweeper instead of failing delivery.
@@ -226,6 +228,7 @@ const invalidGitHubWebhookSignature = () =>
 export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void {
   registerGitProviderWebhook(app, getGitProvider('github'), {
     pool: deps.pool,
+    ...(deps.secrets ? { secrets: deps.secrets } : {}),
     resolveSecret: (c) =>
       resolveStoredGitHubWebhookSecret(
         deps.pool,
@@ -307,6 +310,7 @@ export function registerGitConnectionWebhook(
   }
   registerGitProviderWebhook(app, provider, {
     pool: deps.pool,
+    secrets: deps.secrets,
     ...(deps.previews ? { previews: deps.previews } : {}),
     compare: { ...(deps.compare ?? {}), secrets: deps.secrets },
     ...(deps.authorizePreviewLabel ? { authorizePreviewLabel: deps.authorizePreviewLabel } : {}),
@@ -320,7 +324,10 @@ export function registerGitConnectionWebhook(
       )
       const row = result.rows[0] as { webhook_secret: string } | undefined
       if (!row) throw unauthorized()
-      return deps.secrets.decrypt(row.webhook_secret)
+      return deps.secrets.decrypt(
+        row.webhook_secret,
+        secretContexts.gitConnectionWebhookSecret(connectionIdOf(c))
+      )
     },
     scopeEvent: (c, event) => {
       const connectionId = connectionIdOf(c)

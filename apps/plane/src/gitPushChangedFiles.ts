@@ -17,6 +17,7 @@ import {
 } from './gitProviders/compare.js'
 import type { GitWebhookEvent } from './gitProviders/types.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { readSecretReference } from './secretReference.js'
 
 export { readSecretReference }
@@ -72,7 +73,10 @@ async function comparePushFiles(
     try {
       const sealed =
         row.private_key_enc != null && deps.secrets
-          ? deps.secrets.decrypt(String(row.private_key_enc))
+          ? deps.secrets.decrypt(
+              String(row.private_key_enc),
+              secretContexts.githubAppPrivateKey(text(row.app_id))
+            )
           : null
       privateKey =
         sealed ??
@@ -108,7 +112,10 @@ async function comparePushFiles(
   if (!row) return null
   let token: string
   try {
-    token = deps.secrets.decrypt(text(row.access_token))
+    token = deps.secrets.decrypt(
+      text(row.access_token),
+      secretContexts.gitConnectionAccessToken(event.connectionId)
+    )
   } catch {
     return null
   }

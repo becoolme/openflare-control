@@ -38,6 +38,7 @@ import {
   loadRouteIndexSnapshot,
   readRouteIndexVersion,
 } from './edgeRouteIndex.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -538,7 +539,14 @@ maybe('container migration cutover/rollback e2e', () => {
     // frozen snapshot, not mutable post-migration secret rows.
     await pool.query(
       'update plane_container_secrets set value=$2 where container_id=$1 and key=$3',
-      [fixture.containerId, cipher.encrypt('post-cutover-mutated-secret'), 'DB_PASSWORD']
+      [
+        fixture.containerId,
+        cipher.encrypt(
+          'post-cutover-mutated-secret',
+          secretContexts.containerSecret(fixture.containerId, 'DB_PASSWORD')
+        ),
+        'DB_PASSWORD',
+      ]
     )
     const sourceInputs = await call('GET', `/api/internal/clusters/${source}/of/render-inputs`)
     expect(sourceInputs.status).toBe(200)

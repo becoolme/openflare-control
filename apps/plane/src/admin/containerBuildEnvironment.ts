@@ -25,6 +25,7 @@ import {
   sealBuildEnvironment,
   type BuildVariable,
 } from '../gitBuildEnvironment.js'
+import { secretContexts } from '../secretContexts.js'
 import { writeAudit } from './standaloneContainers.js'
 
 const base = '/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment'
@@ -76,7 +77,8 @@ export function registerContainerBuildEnvironment(app: Hono, deps: AdminDeps): v
     const revision = revisionOf(row)
     const items = readBuildEnvironment(
       deps.secrets,
-      row.build_environment == null ? null : s(row.build_environment)
+      row.build_environment == null ? null : s(row.build_environment),
+      secretContexts.containerBuildEnvironment(s(row.container_id))
     )
     c.header('ETag', '"' + revision + '"')
     c.header('Cache-Control', 'no-store')
@@ -94,13 +96,22 @@ export function registerContainerBuildEnvironment(app: Hono, deps: AdminDeps): v
       assertRevision(c.req.header('if-match'), revision)
       const previous = readBuildEnvironment(
         deps.secrets,
-        row.build_environment == null ? null : s(row.build_environment)
+        row.build_environment == null ? null : s(row.build_environment),
+        secretContexts.containerBuildEnvironment(s(row.container_id))
       )
       const items = resolveBuildEnvironment(draft, previous)
       const nextRevision = randomUUID()
       await client.query(
         'update plane_containers set build_environment=$2,build_env_revision=$3,updated_at=now() where container_id=$1',
-        [row.container_id, sealBuildEnvironment(deps.secrets, items), nextRevision]
+        [
+          row.container_id,
+          sealBuildEnvironment(
+            deps.secrets,
+            items,
+            secretContexts.containerBuildEnvironment(s(row.container_id))
+          ),
+          nextRevision,
+        ]
       )
       await writeAudit(client, c, {
         teamId: team,
@@ -136,7 +147,8 @@ export function registerContainerBuildEnvironment(app: Hono, deps: AdminDeps): v
       assertRevision(c.req.header('if-match'), revision)
       const previous = readBuildEnvironment(
         deps.secrets,
-        row.build_environment == null ? null : s(row.build_environment)
+        row.build_environment == null ? null : s(row.build_environment),
+        secretContexts.containerBuildEnvironment(s(row.container_id))
       )
       const removed = previous.find((item) => item.name === variableName)
       if (!removed) {
@@ -146,7 +158,15 @@ export function registerContainerBuildEnvironment(app: Hono, deps: AdminDeps): v
       const nextRevision = randomUUID()
       await client.query(
         'update plane_containers set build_environment=$2,build_env_revision=$3,updated_at=now() where container_id=$1',
-        [row.container_id, sealBuildEnvironment(deps.secrets, items), nextRevision]
+        [
+          row.container_id,
+          sealBuildEnvironment(
+            deps.secrets,
+            items,
+            secretContexts.containerBuildEnvironment(s(row.container_id))
+          ),
+          nextRevision,
+        ]
       )
       await writeAudit(client, c, {
         teamId: team,

@@ -28,9 +28,9 @@ const spec = {
 describe('container rollback environment state', () => {
   it('seals and restores the frozen var/secret values', () => {
     const frozen = buildEnvSnapshot(spec, [{ name: 'TOKEN', value: 'secret-before', asFile: true }])
-    const sealed = encryptEnvSnapshot(cipher, frozen)
+    const sealed = encryptEnvSnapshot(cipher, frozen, 'env_test_snapshot')
     expect(sealed).not.toContain('secret-before')
-    expect(decryptEnvSnapshot(cipher, sealed)).toEqual(frozen)
+    expect(decryptEnvSnapshot(cipher, sealed, 'env_test_snapshot')).toEqual(frozen)
   })
 
   it('diffs changed, removed and added keys without exposing values', () => {

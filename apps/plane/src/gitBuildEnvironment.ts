@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import type { SecretsCipher } from './secretsCipher.js'
+import type { SecretEncryptionContext, SecretsCipher } from './secretsCipher.js'
 
 export const buildVariableName = z
   .string()
@@ -49,14 +49,21 @@ export function resolveBuildEnvironment(
 
 export function readBuildEnvironment(
   cipher: SecretsCipher,
-  stored: string | null
+  stored: string | null,
+  context: SecretEncryptionContext
 ): BuildVariable[] {
   if (!stored) return []
   if (!cipher.isEncrypted(stored)) throw new Error('Invalid stored build environment')
-  return resolveBuildEnvironment(buildEnvironmentDraft.parse(JSON.parse(cipher.decrypt(stored))))
+  return resolveBuildEnvironment(
+    buildEnvironmentDraft.parse(JSON.parse(cipher.decrypt(stored, context)))
+  )
 }
-export function sealBuildEnvironment(cipher: SecretsCipher, items: BuildVariable[]): string | null {
-  return items.length ? cipher.encrypt(JSON.stringify(items)) : null
+export function sealBuildEnvironment(
+  cipher: SecretsCipher,
+  items: BuildVariable[],
+  context: SecretEncryptionContext
+): string | null {
+  return items.length ? cipher.encrypt(JSON.stringify(items), context) : null
 }
 
 /** Names of the sealed entries marked secret. Public build arguments may

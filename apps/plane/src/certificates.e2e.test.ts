@@ -16,6 +16,7 @@ import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -129,7 +130,7 @@ maybe('imported ACME certificates', () => {
     )
     expect(stored.rows).toHaveLength(1)
     expect(stored.rows[0].certificate_pem).toContain('BEGIN CERTIFICATE')
-    expect(stored.rows[0].private_key_enc).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].private_key_enc).toMatch(/^enc:v2:/)
     expect(stored.rows[0].private_key_enc).not.toContain('PRIVATE KEY')
 
     const list = await call('GET', '/api/v1/certificates')
@@ -185,7 +186,12 @@ maybe('imported ACME certificates', () => {
          (fingerprint, hostnames, certificate_pem, private_key_enc, source, source_resolver,
           not_before, not_after)
        values ($1,$2,$3,$4,'ACME_JSON','le', now()-interval '1 day', now()+interval '3 days')`,
-      [fingerprint, ['renew.example'], 'test-certificate-pem', secrets.encrypt('test-private-key')]
+      [
+        fingerprint,
+        ['renew.example'],
+        'test-certificate-pem',
+        secrets.encrypt('test-private-key', secretContexts.certificatePrivateKey(fingerprint)),
+      ]
     )
     try {
       const list = await call('GET', '/api/v1/certificates')

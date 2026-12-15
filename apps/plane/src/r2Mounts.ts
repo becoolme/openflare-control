@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { validOfBucketName, OfControlError } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 const bucket = z.string().min(3).max(63).refine(validOfBucketName)
 const prefix = z
@@ -97,7 +98,8 @@ export async function resolveMount(
   const {
     rows: [m],
   } = await pool.query(
-    `select target,case when probe_key=$1 then coalesce(next_credentials,credentials) else credentials end as credentials,
+    `select bucket_id,target,case when probe_key=$1 then coalesce(next_credentials,credentials) else credentials end as credentials,
+      case when probe_key=$1 and next_credentials is not null then true else false end as uses_next_credentials,
       case when probe_key=$1 then coalesce(probe_id,version) else version end as version from plane_r2_mounts
       where (temporary_until is null or temporary_until>now()) and (probe_key=$1 or (bucket_id=$1 and initialized and detach_op is null)) and cell_id=$2 and team_id=$3 and state<>'detached'`,
     [id, cell, team]
@@ -118,6 +120,15 @@ export async function resolveMount(
     bucket: t.bucket,
     prefix: t.prefix,
     version: String(m.version),
-    ...mountCredentials.parse(JSON.parse(cipher.decrypt(m.credentials))),
+    ...mountCredentials.parse(
+      JSON.parse(
+        cipher.decrypt(
+          m.credentials,
+          m.uses_next_credentials
+            ? secretContexts.r2MountNextCredentials(String(m.bucket_id))
+            : secretContexts.r2MountCredentials(String(m.bucket_id))
+        )
+      )
+    ),
   }
 }

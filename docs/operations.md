@@ -444,11 +444,22 @@ reporting and takeover rules.
 `plane_secrets.value`, Secrets Store values, Hyperdrive passwords, and PG
 tenant tokens. It is required at boot and must not be derived from or rotated
 with the signing key: a signing-key rotation would otherwise make every stored
-secret unreadable. Pre-encryption plaintext worker-secret rows are re-sealed
-on their first `render-inputs` read. Rotating `PLANE_SECRETS_KEY` requires a
-decrypt/re-encrypt migration for every encrypted column; simply changing the
-key makes existing credentials unreadable and causes render-inputs to fail
-closed.
+secret unreadable. The `enc:v2` format binds every ciphertext to its table,
+primary-key coordinates, and column with AES-GCM additional authenticated
+data, so copying a ciphertext to another row, column, or renamed secret key
+fails closed. At boot the plane runs a one-time migration that reseals legacy
+`enc:v1` and pre-encryption plaintext rows as `enc:v2`; runtime reads accept
+only `enc:v2`. Rotating `PLANE_SECRETS_KEY` requires a decrypt/re-encrypt
+migration for every encrypted column; simply changing the key makes existing
+credentials unreadable and causes render-inputs to fail closed.
+
+The v2 conversion is not a mixed-version rolling plane upgrade. When more
+than one plane replica is in use, stop every older replica before starting
+the first release that performs this migration (or use a recreate-style
+rollout): older binaries cannot decrypt `enc:v2`, and their legacy writes
+either fail the new database guards or leave rows that current readers reject.
+A downgrade after the migration likewise requires restoring a pre-upgrade
+database backup rather than only starting the older binary.
 
 ## Signing key
 
@@ -1110,7 +1121,10 @@ updater can be recreated manually with `docker compose ... up -d updater`.
 The plane applies `src/schema.sql` at boot by default
 (`PLANE_MIGRATE_ON_BOOT=0` disables it for least-privilege DB roles); the
 schema is idempotent (`create table/index if not exists`), and
-`pnpm --filter openflare-plane migrate` remains the out-of-band path.
+`pnpm --filter openflare-plane migrate` remains the out-of-band path. Both
+paths also run the one-time sealed-secret reseal described in
+[Secrets at rest](#secrets-at-rest); the out-of-band command therefore needs
+`PLANE_SECRETS_KEY` as well as `DATABASE_URL`.
 Upgrading the plane does not restart cells. Upgrading cells is a normal Deployment rollout; a new cell
 re-pulls the latest desired snapshot and ACKs it. A revision fence ensures a
 restored plane database can never re-sign a revision a cell already applied.

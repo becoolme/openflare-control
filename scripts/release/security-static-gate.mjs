@@ -267,7 +267,7 @@ const requiredTokens = [
     file: 'apps/plane/src/admin/notifications.ts',
     why: 'channel targets/secrets are sealed, URLs masked, and lookups stay inside their team',
     tokens: [
-      'deps.secrets.encrypt(secret)',
+      'deps.secrets.encrypt(secret, secretContexts.notificationChannelSecret(id))',
       'maskWebhookUrl',
       'team_id is not distinct from',
       'OF_SMTP_NOT_CONFIGURED',
@@ -377,7 +377,7 @@ const requiredTokens = [
       'registerGitConnectionWebhook',
       "status <> 'REMOVED'",
       'if (!row) throw unauthorized()',
-      'deps.secrets.decrypt(row.webhook_secret)',
+      'secretContexts.gitConnectionWebhookSecret(connectionIdOf(c))',
     ],
   },
   {
@@ -413,8 +413,8 @@ const requiredTokens = [
     file: 'apps/plane/src/admin/gitConnections.ts',
     why: 'forge connection tokens and webhook secrets are sealed at rest, never returned, and connection create/patch are master-only',
     tokens: [
-      'deps.secrets.encrypt(body.accessToken)',
-      'deps.secrets.encrypt(secret)',
+      'secretContexts.gitConnectionAccessToken',
+      'secretContexts.gitConnectionWebhookSecret',
       'hasAccessToken: true',
       'OF_GIT_CONNECTION_MASTER_ONLY',
       { token: 'requireMaster(c, deps)', min: 2 },

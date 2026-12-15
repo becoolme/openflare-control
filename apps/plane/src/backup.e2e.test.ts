@@ -600,7 +600,7 @@ maybe('backup module e2e', () => {
       id,
     ])
     expect(raw.rows[0].secret_key).not.toContain('super-secret-key-material')
-    expect(raw.rows[0].secret_key).toMatch(/^enc:v1:/)
+    expect(raw.rows[0].secret_key).toMatch(/^enc:v2:/)
 
     // the runner channel decrypts for execution — same trust domain as the db
     const internal = await call('GET', '/api/internal/backup/destinations', undefined, runner)

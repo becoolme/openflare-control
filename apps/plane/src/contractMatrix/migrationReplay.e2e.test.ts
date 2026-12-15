@@ -8,6 +8,7 @@
  * with the real HEAD schema migration, checks invariants in SQL, then reads the
  * upgraded rows through the real management API.
  */
+import { createCipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +19,8 @@ import { createApp } from '../routes.js'
 import { createPlaneStore } from '../store.js'
 import { resolvePlaneSigningKey } from '../signing.js'
 import { createSecretsCipher } from '../secretsCipher.js'
+import { secretContexts } from '../secretContexts.js'
+import { migrateSecretsCipherToV2 } from '../secretCipherMigration.js'
 import { testMetricsStore } from '../metrics/testing.js'
 
 const databaseUrl = process.env.DATABASE_URL
@@ -26,6 +29,29 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const manifestPath = path.join(root, 'contract/migrations/published/manifest.v1.json')
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 const TOKEN = 'migration-replay-admin-token'
+const SECRETS_KEY = 'migration-replay-secrets-key'
+const LEGACY_SECRET_PLAINTEXT = 'migration-secret-value'
+const LEGACY_SECRET_PLACEHOLDER = 'enc:v1:migration-ciphertext'
+
+function encryptLegacyV1(plaintext: string): string {
+  const key = Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(SECRETS_KEY),
+      Buffer.from('openflare-secrets-v1'),
+      Buffer.from('aes-256-gcm'),
+      32
+    )
+  )
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
+  return `enc:v1:${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${body.toString('base64')}`
+}
+
+function seedWithDecryptableLegacySecret(seed: string): string {
+  return seed.replaceAll(LEGACY_SECRET_PLACEHOLDER, encryptLegacyV1(LEGACY_SECRET_PLAINTEXT))
+}
 
 function connectionFor(database: string) {
   const u = new URL(databaseUrl ?? 'postgresql://skipped/')
@@ -53,9 +79,11 @@ maybe('contract matrix migration replay', () => {
       const oldSchema = readFileSync(path.join(base, snapshot.schema), 'utf8')
       const seed = seedOverride ?? readFileSync(path.join(base, snapshot.seed), 'utf8')
       await pool.query(oldSchema)
-      await pool.query(seed)
+      await pool.query(seedWithDecryptableLegacySecret(seed))
       const before = await invariantRows(pool)
       await applySchema(pool)
+      const secretsCipher = createSecretsCipher(SECRETS_KEY)
+      await migrateSecretsCipherToV2(pool, secretsCipher)
       const after = await invariantRows(pool)
       const app = createApp({
         metrics: testMetricsStore(),
@@ -66,7 +94,7 @@ maybe('contract matrix migration replay', () => {
           get: async () => null,
         } as never,
         adminToken: TOKEN,
-        secrets: createSecretsCipher('migration-replay-secrets-key'),
+        secrets: secretsCipher,
         signing: resolvePlaneSigningKey('migration-replay-signing-secret-0123456789abcdef'),
       })
       const workerPath = `/api/v1/cells/${snapshot.expected.cellId}/teams/${snapshot.expected.teamId}/workers/${snapshot.expected.workerName}`
@@ -208,9 +236,15 @@ maybe('contract matrix migration replay', () => {
       team_id: snapshot.expected.teamId,
       cluster_id: snapshot.expected.cellId,
     })
-    expect(result.after.secrets).toEqual([
-      { key: snapshot.expected.secretKey, value: 'enc:v1:migration-ciphertext' },
-    ])
+    expect(result.after.secrets).toHaveLength(1)
+    expect(result.after.secrets[0]?.key).toBe(snapshot.expected.secretKey)
+    expect(result.after.secrets[0]?.value).toMatch(/^enc:v2:/)
+    expect(
+      createSecretsCipher(SECRETS_KEY).decrypt(
+        String(result.after.secrets[0]?.value),
+        secretContexts.workerSecret(snapshot.expected.workerId, snapshot.expected.secretKey)
+      )
+    ).toBe(LEGACY_SECRET_PLAINTEXT)
     expect(result.after.d1).toEqual([
       {
         database_id: snapshot.expected.d1DatabaseId,
