@@ -131,7 +131,6 @@ defineExpose({ binding })
         v-model.trim="namespace"
         maxlength="32"
         inputmode="numeric"
-        required
         :aria-invalid="!!fieldError('namespace')"
         :aria-describedby="fieldError('namespace') ? 'rb-namespace-error' : undefined"
         @blur="touched.namespace = true"
@@ -147,7 +146,6 @@ defineExpose({ binding })
         type="number"
         min="1"
         max="1000000"
-        required
         :aria-invalid="!!fieldError('limit')"
         :aria-describedby="fieldError('limit') ? 'rb-limit-error' : undefined"
         @blur="touched.limit = true"
@@ -168,7 +166,6 @@ defineExpose({ binding })
     <input
       v-model.trim="dataset"
       maxlength="256"
-      required
       :aria-invalid="!!fieldError('dataset')"
       :aria-describedby="fieldError('dataset') ? 'rb-dataset-error' : undefined"
       @blur="touched.dataset = true"
@@ -213,7 +210,6 @@ defineExpose({ binding })
       <input
         v-model="recipient"
         type="email"
-        required
         :aria-invalid="!!fieldError('recipient')"
         :aria-describedby="fieldError('recipient') ? 'rb-recipient-error' : undefined"
         @blur="touched.recipient = true"
@@ -227,7 +223,6 @@ defineExpose({ binding })
       <textarea
         v-model="recipients"
         rows="2"
-        required
         :aria-invalid="!!fieldError('recipients')"
         :aria-describedby="fieldError('recipients') ? 'rb-recipients-error' : undefined"
         @blur="touched.recipients = true"

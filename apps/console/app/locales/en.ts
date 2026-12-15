@@ -779,6 +779,7 @@ export const en = {
 
   'worker.domains.invalidHostname': 'Enter a valid hostname like api.example.com',
   'worker.domains.attached': 'hostname {hostname} attached',
+  'worker.domains.challengeRenewed': 'challenge renewed for {hostname}',
   'worker.domains.detached': 'hostname {hostname} detached',
 
   'worker.hostnames.title': 'Hostnames',

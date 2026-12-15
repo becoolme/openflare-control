@@ -125,7 +125,7 @@ async function renew(host: string) {
   setHostError(host, null)
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: `challenge renewed for ${host}` }
+    { success: t('worker.domains.challengeRenewed', { hostname: host }) }
   )
   if (!action.pending.value) setHostError(host, action.error.value)
   if (done !== undefined) await refresh()

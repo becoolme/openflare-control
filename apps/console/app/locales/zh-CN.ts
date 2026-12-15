@@ -749,6 +749,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
 
   'worker.domains.invalidHostname': '请输入有效主机名，例如 api.example.com',
   'worker.domains.attached': '主机名 {hostname} 已附加',
+  'worker.domains.challengeRenewed': '已为 {hostname} 续期验证',
   'worker.domains.detached': '主机名 {hostname} 已分离',
 
   'worker.hostnames.title': '主机名',
