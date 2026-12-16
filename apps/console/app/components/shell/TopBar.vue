@@ -233,8 +233,12 @@ function trapPaletteTab(event: KeyboardEvent) {
   event.preventDefault()
   const target = event.shiftKey ? all[all.length - 1] : all[0]
   target?.focus()
-  const linkIndex = paletteLinks().indexOf(target as HTMLElement)
-  if (linkIndex >= 0) paletteActive.value = linkIndex
+}
+function onPaletteFocusIn(event: FocusEvent) {
+  // Keep the highlighted result in step with the focused one however focus
+  // got there (arrows, Tab through the list, or pointer).
+  const index = paletteLinks().indexOf(event.target as HTMLElement)
+  if (index >= 0) paletteActive.value = index
 }
 function onPaletteKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
@@ -425,9 +429,11 @@ function onPaletteKeydown(event: KeyboardEvent) {
           ref="paletteDialog"
           class="dlg"
           role="dialog"
+          aria-modal="true"
           :aria-label="t('topbar.commandPalette')"
           style="width: 520px; overflow: hidden"
           @keydown="onPaletteKeydown"
+          @focusin="onPaletteFocusIn"
         >
           <input
             ref="paletteInput"

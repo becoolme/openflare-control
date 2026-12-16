@@ -620,9 +620,26 @@ describe('command palette keyboard interaction', () => {
     keydown(input, 'Tab', { shiftKey: true })
     expect(document.activeElement).toBe(links().at(-1))
     expect(dialog.contains(document.activeElement)).toBe(true)
+    await nextTick()
+    expect(links().at(-1)!.classList.contains('is-active')).toBe(true)
 
     // Tab from the last result wraps back to Search.
     keydown(document.activeElement!, 'Tab')
+    expect(document.activeElement).toBe(input)
+
+    // Landing on a middle result by Tab highlights that result.
+    links()[2]!.focus()
+    await nextTick()
+    expect(links()[2]!.classList.contains('is-active')).toBe(true)
+
+    // With no matches, Search is the only stop and Tab/Shift+Tab stay put.
+    setPaletteQuery(input, 'zzz-no-match')
+    await nextTick()
+    expect(links()).toHaveLength(0)
+    input.focus()
+    keydown(input, 'Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(input)
+    keydown(input, 'Tab')
     expect(document.activeElement).toBe(input)
     w.unmount()
   })
