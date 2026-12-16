@@ -371,6 +371,9 @@ describe('P1 typed operation input schemas', () => {
       false
     )
     expect(d1QueryInput.safeParse({ sql: 'select 1', session: 'bad\nheader' }).success).toBe(false)
+    expect(
+      d1QueryInput.safeParse({ sql: 'select 1', session: 'first-primary\u00e9' }).success
+    ).toBe(false)
     expect(d1QueryInput.safeParse({ sql: 'select 1', session: 1 }).success).toBe(false)
   })
 })

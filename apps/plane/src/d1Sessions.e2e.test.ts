@@ -283,7 +283,14 @@ maybe('d1 sessions e2e', () => {
   }
 
   it('validates the optional session constraint and forwards it in the cell payload', async () => {
-    for (const session of ['', 'a'.repeat(513), 'first primary', 'first-primary\nX-Evil: 1', 42]) {
+    for (const session of [
+      '',
+      'a'.repeat(513),
+      'first primary',
+      'first-primary\nX-Evil: 1',
+      'first-primary\u00e9',
+      42,
+    ]) {
       const bad = await query({ sql: 'select 1', session })
       expect(bad.status).toBe(400)
     }
@@ -371,6 +378,33 @@ maybe('d1 sessions e2e', () => {
     expect(good.body.data.acked).toBe(1)
     const done = await pollOp(queued.body.data.opId)
     expect(done.bookmark).toBe(signBookmark(databaseId, 1, 0))
+
+    // A FAILED ack never stores a bookmark even if the cell sends one.
+    const failedQueue = await query({ sql: 'select 1' })
+    expect(failedQueue.status).toBe(202)
+    const failedOp = await pullOp(failedQueue.body.data.opId)
+    const failedAck = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/d1-ops/ack`,
+      {
+        acks: [
+          {
+            seq: failedOp.seq,
+            status: 'FAILED',
+            result: null,
+            error: 'SQL error',
+            bookmark: signBookmark(databaseId, 1, 0),
+          },
+        ],
+      },
+      cellJson
+    )
+    expect(failedAck.status).toBe(200)
+    expect(failedAck.body.data.acked).toBe(1)
+    expect(failedAck.body.data.malformed).toBe(0)
+    const failedDone = await pollOp(failedQueue.body.data.opId)
+    expect(failedDone.status).toBe('FAILED')
+    expect(failedDone.bookmark).toBeNull()
   })
 
   it('pins a read to a bookmark and proves read-your-writes against a lagging replica', async () => {
@@ -426,5 +460,10 @@ maybe('d1 sessions e2e', () => {
     expect(ops.status).toBe(200)
     const listed = ops.body.data.ops.find((entry: any) => entry.id === caughtUp.op.id)
     expect(listed.bookmark).toBe(caughtUp.bookmark)
+    const cellOps = await call('GET', `${base}/d1-ops?status=DONE`)
+    expect(cellOps.status).toBe(200)
+    expect(cellOps.body.data.ops.find((entry: any) => entry.id === caughtUp.op.id)?.bookmark).toBe(
+      caughtUp.bookmark
+    )
   })
 })

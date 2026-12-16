@@ -5572,7 +5572,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production d1QueryInput in apps/plane/src/admin/services/d1.ts is shared with the OpenAPI registry; the zod field uses d1SessionConstraint (1-512 visible non-whitespace token). apps/plane/src/d1Sessions.e2e.test.ts validates accepted constraints/bookmarks and rejects empty, overlong, control-character and wrong-type values through real HTTP, and verifies the token reaches the cell op payload."
+          "evidence": "Production d1QueryInput in apps/plane/src/admin/services/d1.ts is shared with the OpenAPI registry; the zod field uses d1SessionConstraint (1-512 visible ASCII token). apps/plane/src/d1Sessions.e2e.test.ts validates accepted constraints/bookmarks and rejects empty, overlong, whitespace, non-ASCII, control-character and wrong-type values through real HTTP, and verifies the token reaches the cell op payload."
         }
       ],
       "responseCoverage": [
