@@ -39660,6 +39660,20 @@
             }
           },
           {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,

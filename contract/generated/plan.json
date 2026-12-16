@@ -11952,6 +11952,7 @@
           "fields": [
             "afterId",
             "before",
+            "includeInternal",
             "kind",
             "level",
             "limit",
@@ -74832,6 +74833,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -74880,6 +74882,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -74928,6 +74931,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -74974,6 +74978,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75019,6 +75024,7 @@
         }
       },
       "base": {
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75068,6 +75074,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75117,6 +75124,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75165,6 +75173,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75211,6 +75220,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75257,6 +75267,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75270,6 +75281,138 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -75306,6 +75449,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75355,6 +75499,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75404,6 +75549,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75452,6 +75598,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75500,6 +75647,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75546,6 +75694,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75592,6 +75741,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75641,6 +75791,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75690,6 +75841,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75739,6 +75891,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75787,6 +75940,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75835,6 +75989,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75881,6 +76036,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75927,6 +76083,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -75977,6 +76134,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76024,6 +76182,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76072,6 +76231,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76121,6 +76281,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76170,6 +76331,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76219,6 +76381,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76267,6 +76430,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76315,6 +76479,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76361,6 +76526,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76407,6 +76573,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76455,6 +76622,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76503,6 +76671,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76550,6 +76719,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76595,6 +76765,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76640,6 +76811,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76691,6 +76863,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76742,6 +76915,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76792,6 +76966,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76840,6 +77015,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76888,6 +77064,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76939,6 +77116,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -76990,6 +77168,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77040,6 +77219,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77088,6 +77268,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77136,6 +77317,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77185,6 +77367,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77234,6 +77417,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77283,6 +77467,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77331,6 +77516,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77379,6 +77565,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77425,6 +77612,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
@@ -77471,6 +77659,7 @@
       },
       "base": {
         "before": "1:1",
+        "includeInternal": "true",
         "kind": "valid",
         "level": "valid",
         "limit": 1,
