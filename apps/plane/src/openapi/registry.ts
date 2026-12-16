@@ -120,7 +120,15 @@ import {
   updateD1DatabaseInput,
 } from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { createK2StreamInput, updateK2StreamInput } from '../admin/services/k2.js'
+import {
+  batchK2Input,
+  configureK2Input,
+  consumeK2Input,
+  createK2StreamInput,
+  createK2SubscriptionInput,
+  extendK2Input,
+  updateK2StreamInput,
+} from '../admin/services/k2.js'
 import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
@@ -831,6 +839,34 @@ export const K2Stream = named(
     name: z.string(),
     created_at: z.string(),
   })
+)
+
+export const K2Subscription = named(
+  'K2Subscription',
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    startAt: z.enum(['earliest', 'latest']),
+    createdMs: z.number(),
+  }),
+  'One K2 subscription: an independent read pointer over a stream, immutable after creation.'
+)
+
+export const K2Batch = named(
+  'K2Batch',
+  z.looseObject({
+    batchId: z.string().nullable(),
+    leasedUntilMs: z.number().nullable(),
+    records: z.array(
+      z.looseObject({
+        seq: z.number(),
+        timestampMs: z.number(),
+        content: z.string(),
+        headers: z.record(z.string(), z.string()),
+      })
+    ),
+  }),
+  'One leased K2 batch. Record content is standard base64, matching the Cloudflare K2 consume response.'
 )
 
 export const VectorizeIndex = named(
@@ -6098,6 +6134,88 @@ export const contracts: Record<string, OperationContract> = {
         permissionRead: z.boolean(),
         permissionWrite: z.boolean(),
       }),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions': {
+    summary: 'Create a K2 subscription',
+    description:
+      'Creates an independent read pointer on the stream at `earliest` or `latest`. Immutable after creation; re-creating with the same name and startAt returns the existing subscription, a different startAt is 409 OF_K2_CONFLICT. Runs as a cell op: normally completed inline, or 202 {opId, statusUrl} when the wait budget expires (append ?waitMs=0..10000 to control it).',
+    body: createK2SubscriptionInput,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({ subscription: K2Subscription.nullable() }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions': {
+    summary: 'List K2 subscriptions of a stream',
+    description:
+      'Oldest first, executed on the cell as a K2_OP cell op (202 {opId, statusUrl} when the wait budget expires).',
+    alsoStatus: [202],
+    response: z.looseObject({ subscriptions: z.array(K2Subscription) }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId': {
+    summary: 'Get one K2 subscription',
+    description:
+      'Looks the subscription up in the cell-side list; unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.',
+    alsoStatus: [202],
+    response: z.looseObject({ subscription: K2Subscription }),
+  },
+  'DELETE /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId': {
+    summary: 'Delete a K2 subscription',
+    description:
+      'Deletes the subscription and its leases/delivery coverage on the cell. Unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.',
+    alsoStatus: [202],
+    response: z.looseObject({ deleted: z.boolean() }),
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/consume': {
+    summary: 'Consume a leased K2 batch',
+    description:
+      'Leases up to maxRecords records to workerId for five minutes (at-least-once: nack/expiry redelivers). Re-consuming as the lease holder replays the same batch and refreshes the lease. An empty result is {batchId: null, leasedUntilMs: null, records: []}. Record content is base64, matching Cloudflare K2. Lease-slot exhaustion is 429 OF_K2_SLOTS_FULL.',
+    body: consumeK2Input,
+    alsoStatus: [202],
+    response: K2Batch,
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/ack':
+    {
+      summary: 'Acknowledge a K2 batch',
+      description:
+        'Marks the batch processed and releases the lease. Idempotent: unknown or already-acked batches succeed.',
+      body: batchK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ batchId: z.string(), acked: z.boolean() }),
+    },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/nack':
+    {
+      summary: 'Release a K2 batch without acking',
+      description:
+        'Releases the lease immediately; the records are redelivered in the next batch with a new batch id.',
+      body: batchK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ batchId: z.string(), released: z.boolean() }),
+    },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/extend':
+    {
+      summary: 'Extend a K2 lease',
+      description:
+        'Sets the lease to expire five minutes from now (never shortens). The workerId must hold the lease, else 409 OF_K2_LEASE_LOST.',
+      body: extendK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ leasedUntilMs: z.number().nullable() }),
+    },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/config': {
+    summary: 'Read K2 stream configuration',
+    description: 'Returns {name, retentionSeconds} or null before the stream is configured.',
+    alsoStatus: [202],
+    response: z.looseObject({
+      config: z.looseObject({ name: z.string(), retentionSeconds: z.number() }).nullable(),
+    }),
+  },
+  'PUT /api/v1/cells/:cellId/k2/streams/:streamId/config': {
+    summary: 'Set K2 stream retention',
+    description: 'Sets the stream retention window (1 hour to 30 days) on the cell.',
+    body: configureK2Input,
+    alsoStatus: [202],
+    response: z.looseObject({
+      config: z.looseObject({ name: z.string(), retentionSeconds: z.number() }),
     }),
   },
   'GET /api/v1/cells/:cellId/vectorize/indexes': {

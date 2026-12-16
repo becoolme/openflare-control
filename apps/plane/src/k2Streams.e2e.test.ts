@@ -455,4 +455,133 @@ maybe('k2 stream management e2e', () => {
       ).status
     ).toBe(400)
   })
+
+  it('enqueues subscription/consume ops, translates cell results, and maps typed errors', async () => {
+    const created = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'orders',
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const streamId = created.body.data.stream.stream_id as string
+    const base = `/api/v1/cells/${cell}/k2/streams/${streamId}`
+
+    // Invalid declarative inputs are rejected before any op exists.
+    expect(
+      (await call('POST', `${base}/subscriptions`, { name: 'bad name!', startAt: 'earliest' }))
+        .status
+    ).toBe(400)
+    expect(
+      (await call('POST', `${base}/subscriptions`, { name: 'ok', startAt: 'middle' })).status
+    ).toBe(400)
+
+    // waitMs=0 returns the async acceptance immediately; the op row carries
+    // the exact cell payload.
+    const sub = await call('POST', `${base}/subscriptions?waitMs=0`, {
+      name: 'ingest',
+      startAt: 'earliest',
+    })
+    expect(sub.status, JSON.stringify(sub.body)).toBe(202)
+    const [subOp] = (
+      await pool.query('select kind, payload from plane_cell_ops where id=$1', [sub.body.data.opId])
+    ).rows
+    expect(subOp.kind).toBe('K2_OP')
+    expect(subOp.payload).toMatchObject({
+      op: 'subscribe',
+      args: { name: 'ingest', startAt: 'earliest' },
+    })
+
+    // Simulate the cell claiming and completing ops while the handler waits.
+    async function completeNextOp(op: string, setup: (opId: string) => Promise<void>) {
+      const deadline = Date.now() + 5_000
+      for (;;) {
+        const [row] = (
+          await pool.query(
+            `select id from plane_cell_ops
+              where cell_id=$1 and kind='K2_OP' and payload->>'op'=$2 and status='PENDING'
+              order by created_at desc limit 1`,
+            [cell, op]
+          )
+        ).rows
+        if (row) return setup(String(row.id))
+        if (Date.now() > deadline) throw new Error(`no pending K2_OP for ${op}`)
+        await new Promise((r) => setTimeout(r, 25))
+      }
+    }
+    async function finishOp(opId: string, result: unknown) {
+      await pool.query(`update plane_cell_ops set status='DONE', result=$2::jsonb where id=$1`, [
+        opId,
+        JSON.stringify(result),
+      ])
+    }
+
+    const subId = 'a'.repeat(32)
+    const consumePromise = call('POST', `${base}/subscriptions/${subId}/consume`, {
+      workerId: 'worker-1',
+      maxRecords: 10,
+    })
+    await completeNextOp('consume', async (opId) => {
+      const [row] = (await pool.query('select payload from plane_cell_ops where id=$1', [opId]))
+        .rows
+      expect(row.payload).toMatchObject({
+        op: 'consume',
+        args: { subscriptionId: subId, workerId: 'worker-1', maxRecords: 10 },
+      })
+      await finishOp(opId, {
+        success: true,
+        batch: {
+          batchId: 'b'.repeat(32),
+          leasedUntilMs: 12345,
+          records: [
+            {
+              seq: 3,
+              timestampMs: 999,
+              content: Buffer.from('hello k2').toString('hex'),
+              headers: { 'event-type': 'order.created' },
+            },
+          ],
+        },
+      })
+    })
+    const consumed = await consumePromise
+    expect(consumed.status, JSON.stringify(consumed.body)).toBe(200)
+    expect(consumed.body.data.batchId).toBe('b'.repeat(32))
+    expect(consumed.body.data.records[0].content).toBe(Buffer.from('hello k2').toString('base64'))
+    expect(consumed.body.data.records[0].headers).toEqual({ 'event-type': 'order.created' })
+
+    // Typed backend failures keep their code/status.
+    const extendPromise = call(
+      'POST',
+      `${base}/subscriptions/${subId}/batches/${'b'.repeat(32)}/extend`,
+      { workerId: 'worker-2' }
+    )
+    await completeNextOp('extend', async (opId) => {
+      await finishOp(opId, {
+        success: false,
+        error: 'k2 lease lost',
+        code: 'OF_K2_LEASE_LOST',
+        retryable: false,
+      })
+    })
+    const extended = await extendPromise
+    expect(extended.status).toBe(409)
+    expect(extended.body.error.code).toBe('OF_K2_LEASE_LOST')
+
+    // A scoped read-only key may list subscriptions but not consume.
+    const keyCreated = await call('POST', '/api/v1/api-keys', {
+      label: 'k2-read',
+      scopes: ['k2:read'],
+    })
+    expect(keyCreated.status).toBe(201)
+    const keyAuth = { authorization: `Bearer ${keyCreated.body.data.key.token}` }
+    const listAsKey = await app.request(`${base}/subscriptions?waitMs=0`, { headers: keyAuth })
+    expect(listAsKey.status).toBe(202)
+    await listAsKey.json()
+    const consumeAsKey = await app.request(`${base}/subscriptions/${subId}/consume`, {
+      method: 'POST',
+      headers: { ...keyAuth, 'content-type': 'application/json' },
+      body: JSON.stringify({ workerId: 'worker-1' }),
+    })
+    expect(consumeAsKey.status).toBe(403)
+    await consumeAsKey.json()
+  })
 })

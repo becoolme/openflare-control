@@ -5288,6 +5288,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/k2/streams",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -5303,12 +5308,57 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/k2/streams",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         }
@@ -5397,7 +5447,57 @@
         "derived.operation.POST_api_v1_cells_cellId_k2_streams.body.teamId.null",
         "derived.operation.POST_api_v1_cells_cellId_k2_streams.body.teamId.omit",
         "derived.operation.POST_api_v1_cells_cellId_k2_streams.body.teamId.pattern-negative",
-        "derived.operation.POST_api_v1_cells_cellId_k2_streams.body.teamId.wrong-type"
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams.body.teamId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.above-max",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.below-min",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.max",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.min",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.null",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.max",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.min",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.null",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.wrong-type"
       ]
     },
     {

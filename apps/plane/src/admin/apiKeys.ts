@@ -156,6 +156,17 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'workflows:write'
     case 'CRON_RUN':
       return 'workers:write'
+    case 'K2_OP': {
+      // Payload `op` discriminates: listing subscriptions / reading stream
+      // config are reads; subscribe/unsubscribe/configure and the lease
+      // operations (consume/ack/nack/extend) mutate delivery state, like
+      // QUEUE_PULL.
+      const op =
+        input.payload && typeof input.payload === 'object'
+          ? (input.payload as Record<string, unknown>).op
+          : undefined
+      return op === 'subscriptions' || op === 'config' ? 'k2:read' : 'k2:write'
+    }
     case 'BROWSER_RUN':
       return 'browser-run:write'
     // D1 bulk transfer rides the generic cell-ops channel. IMPORT obviously

@@ -9894,6 +9894,19 @@
       "owner": "k2",
       "responseCoverage": [
         {
+          "operation": "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/k2/streams",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/k2/streams",
@@ -9942,6 +9955,141 @@
             "kind": "status-quo"
           },
           "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "fields": [
+            "config.name",
+            "config.retentionSeconds"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "fields": [
+            "subscriptions[].createdMs",
+            "subscriptions[].id",
+            "subscriptions[].name",
+            "subscriptions[].startAt"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+          "fields": [
+            "subscription.createdMs",
+            "subscription.id",
+            "subscription.name",
+            "subscription.startAt"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "fields": [
+            "subscription.createdMs",
+            "subscription.id",
+            "subscription.name",
+            "subscription.startAt"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+          "fields": [
+            "acked",
+            "batchId"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+          "fields": [
+            "leasedUntilMs"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+          "fields": [
+            "batchId",
+            "released"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+          "fields": [
+            "batchId",
+            "leasedUntilMs",
+            "records[].content",
+            "records[].headers.*",
+            "records[].seq",
+            "records[].timestampMs"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "fields": [
+            "config.name",
+            "config.retentionSeconds"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
         }
       ],
       "inputCoverage": [
@@ -9958,6 +10106,92 @@
             "kind": "status-quo"
           },
           "evidence": "Production query handling in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+          "io": "body",
+          "fields": [
+            "name",
+            "startAt"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+          "io": "body",
+          "fields": [
+            "workerId"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+          "io": "body",
+          "fields": [
+            "workerId"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+          "io": "body",
+          "fields": [
+            "workerId"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+          "io": "body",
+          "fields": [
+            "maxRecords",
+            "workerId"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+          "io": "body",
+          "fields": [
+            "retentionSeconds"
+          ],
+          "owner": "k2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
         }
       ],
       "file": "management-reads-k2.v1.json"
@@ -155704,6 +155938,1791 @@
         "name": "valid-name",
         "origin": "valid",
         "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_ack.body.workerId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_extend.body.workerId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_batches_batchId_nack.body.workerId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 10001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 10000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 10000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.maxRecords.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "maxRecords",
+      "derivedField": {
+        "path": "maxRecords",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions_subscriptionId_consume.body.workerId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "operationPart": "body",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "maxRecords": 1,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "startAt",
+      "derivedField": {
+        "path": "startAt",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "earliest",
+            "latest"
+          ]
+        },
+        "values": [
+          "earliest",
+          "latest"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "startAt",
+      "derivedField": {
+        "path": "startAt",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "earliest",
+            "latest"
+          ]
+        },
+        "values": [
+          "earliest",
+          "latest"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "startAt",
+      "derivedField": {
+        "path": "startAt",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "earliest",
+            "latest"
+          ]
+        },
+        "values": [
+          "earliest",
+          "latest"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_k2_streams_streamId_subscriptions.body.startAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "operationPart": "body",
+      "path": "startAt",
+      "derivedField": {
+        "path": "startAt",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "earliest",
+            "latest"
+          ]
+        },
+        "values": [
+          "earliest",
+          "latest"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "startAt": "earliest"
       },
       "input": {
         "kind": "invalid",
@@ -453588,6 +455607,313 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 2592001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 3599,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 2592000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 2592000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 3600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3600
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_k2_streams_streamId_config.body.retentionSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "operationPart": "body",
+      "path": "retentionSeconds",
+      "derivedField": {
+        "path": "retentionSeconds",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 2592000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionSeconds": 3600
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },

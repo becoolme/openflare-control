@@ -502,11 +502,21 @@
       "owner": "k2",
       "api": [
         "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}",
+        "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
         "GET /api/v1/cells/{cellId}/k2/streams",
         "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
         "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+        "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+        "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+        "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
         "PATCH /api/v1/cells/{cellId}/k2/streams/{streamId}",
-        "POST /api/v1/cells/{cellId}/k2/streams"
+        "POST /api/v1/cells/{cellId}/k2/streams",
+        "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+        "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+        "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+        "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+        "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+        "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config"
       ],
       "bindings": ["K2"],
       "runtime": ["K2"],

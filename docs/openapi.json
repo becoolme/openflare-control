@@ -12002,6 +12002,1302 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/config": {
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_config",
+        "summary": "Read K2 stream configuration",
+        "description": "Returns {name, retentionSeconds} or null before the stream is configured.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "retentionSeconds": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "retentionSeconds"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "retentionSeconds": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "retentionSeconds"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_k2_streams_by_streamId_config",
+        "summary": "Set K2 stream retention",
+        "description": "Sets the stream retention window (1 hour to 30 days) on the cell.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "retentionSeconds": {
+                    "type": "integer",
+                    "minimum": 3600,
+                    "maximum": 2592000
+                  }
+                },
+                "required": [
+                  "retentionSeconds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "retentionSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "retentionSeconds"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "retentionSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "retentionSeconds"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions": {
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_subscriptions",
+        "summary": "List K2 subscriptions of a stream",
+        "description": "Oldest first, executed on the cell as a K2_OP cell op (202 {opId, statusUrl} when the wait budget expires).",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscriptions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/K2Subscription"
+                          }
+                        }
+                      },
+                      "required": [
+                        "subscriptions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscriptions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/K2Subscription"
+                          }
+                        }
+                      },
+                      "required": [
+                        "subscriptions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions",
+        "summary": "Create a K2 subscription",
+        "description": "Creates an independent read pointer on the stream at `earliest` or `latest`. Immutable after creation; re-creating with the same name and startAt returns the existing subscription, a different startAt is 409 OF_K2_CONFLICT. Runs as a cell op: normally completed inline, or 202 {opId, statusUrl} when the wait budget expires (append ?waitMs=0..10000 to control it).",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                  },
+                  "startAt": {
+                    "type": "string",
+                    "enum": [
+                      "earliest",
+                      "latest"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "startAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/K2Subscription"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/K2Subscription"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId",
+        "summary": "Delete a K2 subscription",
+        "description": "Deletes the subscription and its leases/delivery coverage on the cell. Unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId",
+        "summary": "Get one K2 subscription",
+        "description": "Looks the subscription up in the cell-side list; unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "$ref": "#/components/schemas/K2Subscription"
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "$ref": "#/components/schemas/K2Subscription"
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_ack",
+        "summary": "Acknowledge a K2 batch",
+        "description": "Marks the batch processed and releases the lease. Idempotent: unknown or already-acked batches succeed.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "acked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "acked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "acked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "acked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_extend",
+        "summary": "Extend a K2 lease",
+        "description": "Sets the lease to expire five minutes from now (never shortens). The workerId must hold the lease, else 409 OF_K2_LEASE_LOST.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "workerId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "leasedUntilMs": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "leasedUntilMs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "leasedUntilMs": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "leasedUntilMs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_nack",
+        "summary": "Release a K2 batch without acking",
+        "description": "Releases the lease immediately; the records are redelivered in the next batch with a new batch id.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "released": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "released"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "released": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "released"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_consume",
+        "summary": "Consume a leased K2 batch",
+        "description": "Leases up to maxRecords records to workerId for five minutes (at-least-once: nack/expiry redelivers). Re-consuming as the lease holder replays the same batch and refreshes the lease. An empty result is {batchId: null, leasedUntilMs: null, records: []}. Record content is base64, matching Cloudflare K2. Lease-slot exhaustion is 429 OF_K2_SLOTS_FULL.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxRecords": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "workerId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/K2Batch"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/K2Batch"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/kv/namespaces": {
       "get": {
         "operationId": "get_cells_by_cellId_kv_namespaces",
@@ -59845,6 +61141,61 @@
         ],
         "description": "The authenticated principal. `key` is present only for API-key callers."
       },
+      "K2Batch": {
+        "type": "object",
+        "properties": {
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leasedUntilMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "number"
+                },
+                "timestampMs": {
+                  "type": "number"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "headers": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "seq",
+                "timestampMs",
+                "content",
+                "headers"
+              ]
+            }
+          }
+        },
+        "required": [
+          "batchId",
+          "leasedUntilMs",
+          "records"
+        ],
+        "description": "One leased K2 batch. Record content is standard base64, matching the Cloudflare K2 consume response."
+      },
       "K2Stream": {
         "type": "object",
         "properties": {
@@ -59871,6 +61222,34 @@
           "name",
           "created_at"
         ]
+      },
+      "K2Subscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string",
+            "enum": [
+              "earliest",
+              "latest"
+            ]
+          },
+          "createdMs": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "startAt",
+          "createdMs"
+        ],
+        "description": "One K2 subscription: an independent read pointer over a stream, immutable after creation."
       },
       "KvNamespace": {
         "type": "object",
