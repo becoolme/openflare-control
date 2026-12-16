@@ -49,8 +49,8 @@ const IconButtonStub = defineComponent({
   },
 })
 const BadgeStub = defineComponent({
-  setup(_, { slots }) {
-    return () => h('span', {}, slots.default?.())
+  setup(_, { attrs, slots }) {
+    return () => h('span', { ...attrs }, slots.default?.())
   },
 })
 const LinkStub = defineComponent({
@@ -186,7 +186,7 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).toContain(
       'Connection interrupted; the browser will retry automatically.'
     )
-    expect(wrapper.text()).toContain('retrying')
+    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('retrying')
     expect(wrapper.text()).not.toContain('Waiting for matching log records…')
     expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
       'Connection interrupted; waiting for the browser to reconnect…'
@@ -198,7 +198,7 @@ describe('live tail stale error', () => {
     await nextTick()
     expect(wrapper.text()).not.toContain('Connection interrupted')
     expect(wrapper.text()).not.toContain('retrying')
-    expect(wrapper.text()).toContain('connected')
+    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('connected')
     expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
       'Waiting for matching log records…'
     )
@@ -214,7 +214,7 @@ describe('live tail stale error', () => {
     first.onerror!()
     await nextTick()
 
-    expect(wrapper.text()).toContain('stopped')
+    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('stopped')
     expect(wrapper.text()).toContain('Live tail stopped. Select Reconnect to start a new stream.')
     expect(wrapper.text()).toContain(
       'Live tail is stopped. Select Reconnect to start a new stream.'
@@ -235,7 +235,7 @@ describe('live tail stale error', () => {
 
     second.onopen!()
     await nextTick()
-    expect(wrapper.text()).toContain('connected')
+    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('connected')
     expect(wrapper.text()).not.toContain(
       'Live tail stopped. Select Reconnect to start a new stream.'
     )
@@ -245,13 +245,13 @@ describe('live tail stale error', () => {
     const wrapper = mount(TailPage, {
       global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
     })
-    expect(wrapper.text()).toContain('connecting')
-    expect(wrapper.text()).not.toContain('disconnected')
+    const badge = wrapper.get('[data-testid="tail-connection-badge"]')
+    expect(badge.text()).toBe('connecting')
 
     const first = FakeEventSource.instances.at(-1)!
     first.onopen!()
     await nextTick()
-    expect(wrapper.text()).toContain('connected')
+    expect(badge.text()).toBe('connected')
     first.emit('log', {
       id: '1',
       workerId: 'team-1:api',
@@ -269,12 +269,12 @@ describe('live tail stale error', () => {
     await nextTick()
     const second = FakeEventSource.instances.at(-1)!
     expect(second).not.toBe(first)
-    expect(wrapper.text()).toContain('connecting')
+    expect(badge.text()).toBe('connecting')
     expect(wrapper.text()).not.toContain('before reconnect')
 
     second.onopen!()
     await nextTick()
-    expect(wrapper.text()).toContain('connected')
+    expect(badge.text()).toBe('connected')
   })
 
   it('clears rows on a filter change and ignores the stale source', async () => {

@@ -71,6 +71,7 @@ describe.skipIf(!run)('live tail terminal stream browser e2e', { timeout: 45_000
       await page.getByTestId('tail-error').waitFor()
       await expect.poll(sourceStates).toEqual([2])
       expect(requests).toBe(1)
+      expect(await page.getByTestId('tail-connection-badge').textContent()).toBe('stopped')
       expect(await page.getByTestId('tail-error').textContent()).toBe(
         'Live tail stopped. Select Reconnect to start a new stream.'
       )
@@ -90,9 +91,14 @@ describe.skipIf(!run)('live tail terminal stream browser e2e', { timeout: 45_000
       await expect.poll(async () => (await sourceStates()).length).toBe(2)
       await expect.poll(sourceStates).toEqual([2, 2])
       expect(requests).toBe(2)
+      expect(await page.getByTestId('tail-connection-badge').textContent()).toBe('stopped')
       expect(await page.getByTestId('tail-error').textContent()).toBe(
         'Live tail stopped. Select Reconnect to start a new stream.'
       )
+
+      await page.waitForTimeout(500)
+      expect(requests).toBe(2)
+      expect(await sourceStates()).toEqual([2, 2])
       await ctx.close()
     }
   )

@@ -146,7 +146,7 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
     </form>
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">
-        <UiBadge :tone="connectionTone">{{ connectionLabel }}</UiBadge>
+        <UiBadge :tone="connectionTone" data-testid="tail-connection-badge">{{ connectionLabel }}</UiBadge>
         <span class="sr-only" role="status" data-testid="tail-connection-status">{{ connectionAnnouncement }}</span>
         <span v-if="dropped" class="muted" style="font-size:12px">{{ dropped }} records dropped by the server rate limiter</span>
         <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ pausedSkipped }} record{{ pausedSkipped === 1 ? '' : 's' }} skipped while paused</span>
