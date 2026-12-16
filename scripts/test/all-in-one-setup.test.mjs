@@ -180,6 +180,16 @@ test('fresh-setup next hints put the hello proof before the optional DNS step', 
   }
 })
 
+test('manual-compose points at the supported local hostname flows only', () => {
+  const manual = readFileSync(
+    join(root, 'docs-site', 'src', 'content', 'docs', 'docker', 'manual-compose.md'),
+    'utf8'
+  )
+  assert.doesNotMatch(manual, /<name>\.localhost/)
+  assert.match(manual, /scripts\/all-in-one-local-dns\.mjs/)
+  assert.match(manual, /curl -H "Host: <worker-hostname>" http:\/\/127\.0\.0\.1:8080\//)
+})
+
 test('an owner-only .env keeps its exact mode and gains no noise', () => {
   const f = fixtureCheckout(0o600)
   try {
