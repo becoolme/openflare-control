@@ -935,9 +935,10 @@ Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
 installation needs no action. `ofctl install --enable-builds` adds the `builds`
 profile and renders `BUILD_RUNNER_RUNTIME` from the trust mode; the remaining
-settings below still come from the env file. To enable builds manually: write the four secret files
-under the config-root `secrets/` directory, create the workspace/cache host
-directories, set the variables above, add `builds` to `COMPOSE_PROFILES`,
+settings below still come from the env file. To enable builds manually: write
+the four secret files under the config-root `secrets/` directory, create the
+workspace/cache host directories, set the variables above, add `builds` to
+`COMPOSE_PROFILES`,
 recreate `plane`, `build-registry` and `build-runner`, then run
 `ofctl doctor`. Two timing settings must move together: the runner releases
 its in-flight lease after `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`),

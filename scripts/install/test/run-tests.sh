@@ -8268,6 +8268,13 @@ EOF_BUILDS
   assert_eq 1 "$DOCTOR_TEST_RC" "builds shared missing runsc exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires the gVisor runsc runtime for image builds, but dockerd has no runsc runtime' || return 1
 
+  # Shared trust mode also requires the explicit runsc setting even when
+  # dockerd offers runsc, so a later runtime removal cannot silently fall back.
+  DOCTOR_TEST_RUNTIMES='{"runc":{},"runsc":{}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds shared auto runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires BUILD_RUNNER_RUNTIME=runsc for image builds \(got auto\)' || return 1
+
   # Builds profile on but the required settings missing: every gap fails.
   doctor_test_fixture doctor-builds-missing
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
