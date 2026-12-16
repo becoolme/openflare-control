@@ -12,19 +12,34 @@
 // The trust boundary is the same one the updater uses for release evidence:
 // the embedded cosign pin authenticates the verifier, the verifier
 // authenticates the bundle, and the bundle is bound to the exact release tag
-// identity. The checksum is a transport/asset-mismatch check and runs before
-// the signature so obviously wrong bytes never reach cosign. Nothing is
-// written until both checks pass.
+// identity. Since that identity is shared by every release signed from the
+// default branch, the default-branch signature alone cannot prove the binary
+// was built for the requested tag. The target tag's signed `image-digests.txt`
+// therefore carries a `# ofctl-sha256:` binding, and the downloaded CLI must
+// match it. The signature on that record is verified here when the caller did
+// not already supply the binding from verified evidence.
+//
+// The published `ofctl.sha256` is still checked as a transport/asset-mismatch
+// check before the signature so obviously wrong bytes never reach cosign, and
+// the CLI's own sigstore bundle is verified as defense in depth. Nothing is
+// written until every check passes.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, chown, lstat, open, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { readBoundedResponseBody, readBoundedResponseText } from './httpResponse.mjs'
-import { releaseImageDigestsUrl } from './releaseImageDigests.mjs'
 import {
+  extractReleaseAssetSha256,
+  extractReleaseRecordTag,
+  fetchReleaseImageDigests,
+  releaseImageDigestsUrl,
+} from './releaseImageDigests.mjs'
+import {
+  fetchReleaseSignatureBundle,
   SIGSTORE_BUNDLE_MAX_BYTES,
   validateSigstoreBundleShape,
   verifyReleaseAssetSignature,
+  verifyReleaseEvidenceSignature,
 } from './releaseSignatureVerification.mjs'
 
 export const OFCTL_ASSET_NAME = 'ofctl'
@@ -197,13 +212,91 @@ async function replaceExecutableAtomic(path, bytes) {
   }
 }
 
+/** Resolve the target tag's signed ofctl sha256 binding. When the caller
+ *  already extracted it from verified digest evidence (`expectedOfctlSha256`),
+ *  that value is validated and reused. Otherwise the helper fetches the
+ *  exact-tag digest record and its sigstore bundle, verifies the signature,
+ *  requires the record's `# tag:` header to name the requested tag, and
+ *  extracts the binding. */
+async function resolveExpectedOfctlSha256({
+  tag,
+  expectedOfctlSha256,
+  fetchImpl,
+  execTextImpl,
+  sigstore,
+  template,
+  workDir,
+}) {
+  if (expectedOfctlSha256 !== null && expectedOfctlSha256 !== undefined) {
+    if (typeof expectedOfctlSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(expectedOfctlSha256)) {
+      throw new OfctlRefreshError(
+        'OFCTL_EVIDENCE_MALFORMED',
+        `expected ofctl sha256 binding is not 64 lowercase hex characters: ${expectedOfctlSha256}`
+      )
+    }
+    return expectedOfctlSha256
+  }
+
+  let evidence
+  try {
+    evidence = await fetchReleaseImageDigests(tag, { fetchImpl, template })
+  } catch (error) {
+    throw new OfctlRefreshError(
+      'OFCTL_EVIDENCE_UNAVAILABLE',
+      `unable to download signed release digest evidence for ${tag}: ${error instanceof Error ? error.message : String(error)}`,
+      error
+    )
+  }
+
+  const bundle = await fetchReleaseSignatureBundle(tag, { fetchImpl, template })
+  await verifyReleaseEvidenceSignature({
+    tag,
+    digestText: evidence.text,
+    bundleText: bundle.text,
+    workDir,
+    execTextImpl,
+    fetchImpl,
+    cosignUrl: sigstore.cosignUrl ?? null,
+    cosignSha256: sigstore.cosignSha256 ?? null,
+    cosignBin: sigstore.cosignBin ?? null,
+    trustedRoot: sigstore.trustedRoot ?? null,
+  })
+
+  let recordTag
+  try {
+    recordTag = extractReleaseRecordTag(evidence.text)
+  } catch (error) {
+    throw new OfctlRefreshError(
+      'OFCTL_EVIDENCE_MALFORMED',
+      `signed release digest evidence for ${tag} is malformed: ${error instanceof Error ? error.message : String(error)}`,
+      error
+    )
+  }
+  if (recordTag !== tag) {
+    throw new OfctlRefreshError(
+      'OFCTL_EVIDENCE_TAG_MISMATCH',
+      `signed release digest evidence names tag ${recordTag}, not target tag ${tag}; refusing to bind the CLI to another release`
+    )
+  }
+
+  try {
+    return extractReleaseAssetSha256(evidence.text, 'ofctl')
+  } catch (error) {
+    throw new OfctlRefreshError(
+      'OFCTL_EVIDENCE_MALFORMED',
+      `signed release digest evidence for ${tag} carries no usable ofctl sha256 binding: ${error instanceof Error ? error.message : String(error)}`,
+      error
+    )
+  }
+}
+
 /** Download, verify and atomically install the target tag's `ofctl` into
  *  `mountDir`. Returns:
  *    { state: 'replaced', tag, sha256, path }  — new bytes are live;
  *    { state: 'unavailable', tag }              — the tag publishes no ofctl
  *                                                 asset (rc releases do not).
- *  Every verification failure throws OfctlRefreshError and leaves the
- *  existing binary byte-for-byte untouched. */
+ *  Every verification failure throws and leaves the existing binary
+ *  byte-for-byte untouched. */
 export async function applyOfctlRefresh({
   tag,
   mountDir = OFCTL_MOUNT_DIR,
@@ -213,6 +306,7 @@ export async function applyOfctlRefresh({
   sigstore = {},
   template = process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE,
   workDir = null,
+  expectedOfctlSha256 = null,
 } = {}) {
   if (destinationName !== OFCTL_DESTINATION_NAME) {
     throw new OfctlRefreshError(
@@ -274,6 +368,22 @@ export async function applyOfctlRefresh({
     throw new OfctlRefreshError(
       'OFCTL_CHECKSUM_MISMATCH',
       `downloaded ofctl for ${tag} has sha256:${actualSha256}, but the published ofctl.sha256 says sha256:${expectedSha256}; refusing to replace the installed CLI`
+    )
+  }
+
+  const evidenceSha256 = await resolveExpectedOfctlSha256({
+    tag,
+    expectedOfctlSha256,
+    fetchImpl,
+    execTextImpl,
+    sigstore,
+    template,
+    workDir,
+  })
+  if (actualSha256 !== evidenceSha256) {
+    throw new OfctlRefreshError(
+      'OFCTL_EVIDENCE_MISMATCH',
+      `downloaded ofctl for ${tag} has sha256:${actualSha256}, but the verified release digest evidence for ${tag} binds sha256:${evidenceSha256}; refusing to replace the installed CLI`
     )
   }
 

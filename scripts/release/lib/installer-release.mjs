@@ -585,8 +585,10 @@ export async function verifyReleaseInstallerAssets({
   // `install` downloads and runs `ofctl`, and both must match their published
   // checksums before users rely on them. Verify each extra pair with the same
   // filename-anchored rule as install.sh.
+  const assetResults = { 'install.sh': installSh }
   for (const assetName of ['ofctl', 'install']) {
     const asset = await download(assetName)
+    assetResults[assetName] = asset
     const checksum = await download(`${assetName}.sha256`)
     for (const result of [asset, checksum]) {
       if (result.missing) {
@@ -664,6 +666,41 @@ export async function verifyReleaseInstallerAssets({
       if (actualComposeSha256 !== expectedComposeSha256) {
         errors.push(
           `openflare-compose.tar.gz sha256 mismatch — image-digests.txt pins ${expectedComposeSha256.slice(0, 12)}… but the asset hashes to ${actualComposeSha256.slice(0, 12)}…`
+        )
+      }
+    }
+    // Stable installer assets are bound into the same signed digest record so
+    // clients that only authenticate that record can still prove which exact
+    // ofctl/install/install.sh bytes belong to this tag.
+    for (const [bindingName, assetName] of [
+      ['ofctl', 'ofctl'],
+      ['install', 'install'],
+      ['install-sh', 'install.sh'],
+    ]) {
+      const bindingLines = digests.text
+        .split('\n')
+        .filter((line) => line.startsWith(`# ${bindingName}-sha256: `))
+      if (bindingLines.length !== 1) {
+        errors.push(
+          `image-digests.txt carries ${bindingLines.length} ${bindingName} sha256 bindings — exactly one is required`
+        )
+        continue
+      }
+      if (!new RegExp(`^# ${bindingName}-sha256: [0-9a-f]{64}$`).test(bindingLines[0])) {
+        errors.push(
+          `image-digests.txt ${bindingName} sha256 binding is malformed: ${bindingLines[0]}`
+        )
+        continue
+      }
+      const asset = assetResults[assetName]
+      if (asset?.missing) continue
+      const expectedSha256 = bindingLines[0].slice(`# ${bindingName}-sha256: `.length)
+      const actualSha256 = createHash('sha256')
+        .update(asset.bytes ?? Buffer.from(asset.text, 'utf8'))
+        .digest('hex')
+      if (actualSha256 !== expectedSha256) {
+        errors.push(
+          `${assetName} sha256 mismatch — image-digests.txt pins ${expectedSha256.slice(0, 12)}… but the asset hashes to ${actualSha256.slice(0, 12)}…`
         )
       }
     }

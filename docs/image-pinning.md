@@ -70,13 +70,22 @@ installers and updaters still parse and verify that record exactly as before.
 Multi-platform releases add comment-only evidence, which those clients ignore:
 
 ```text
+# tag: vX.Y.Z
 # platforms: linux/amd64,linux/arm64
 # image: openflare-plane
 ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
 # platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # compose-sha256: <compose-tarball-sha256>
+# ofctl-sha256: <ofctl-sha256>
+# install-sha256: <install-bootstrap-sha256>
+# install-sh-sha256: <install-sh-sha256>
 ```
+
+The three stable installer asset bindings are added only for strict stable
+releases, before `image-digests.txt` is signed. They pin the exact `ofctl`,
+`install` and `install.sh` bytes to the same authenticated record as the image
+digests and compose bundle.
 
 The `config` digest is the digest of the platform image config. It uniquely
 identifies the platform artifact, including its layer diff IDs.
@@ -399,12 +408,16 @@ implemented end to end:
    (evidence gate `image-digests-train-v2-sigstore`).
 5. After the platform converges, the updater also verifies and replaces the
    installed host `ofctl` from the target tag. The published `ofctl.sha256`
-   is checked first, then the `ofctl.sigstore.json` bundle with the same
-   pinned verifier and exact release-workflow identity. Only after both pass are the bytes
-   atomically renamed over the CLI path from the deployment env
-   (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
-   apply to this replacement because the CLI executes as root on the host;
-   a failure is logged and leaves the existing binary in place.
+   is checked first, then the downloaded binary's sha256 must equal the
+   `# ofctl-sha256:` binding in that tag's verified signed digest evidence,
+   then the `ofctl.sigstore.json` bundle with the same pinned verifier and
+   exact release-workflow identity. The binding check prevents a validly
+   signed `ofctl` from a different release tag from being substituted under
+   the target tag. Only after all checks pass are the bytes atomically renamed
+   over the CLI path from the deployment env (`OPENFLARE_OFCTL_PATH`). The
+   unsigned-evidence escape hatch does not apply to this replacement because
+   the CLI executes as root on the host; a failure is logged and leaves the
+   existing binary in place.
 6. Failure is fatal everywhere else. The typed error taxonomy distinguishes a
    missing bundle asset, a malformed bundle, a wrong signer identity, content
    tampering, verifier unavailability/pin mismatch and commit-binding
@@ -415,7 +428,8 @@ externally, or by the one-line bootstrap with its own pin-verified cosign —
 authenticates
 the installer; the embedded pin authenticates the cosign binary; cosign
 authenticates the sigstore bundle; the bundle authenticates the digest
-record; the digest record authenticates the pulled images. Its compose-hash
+record; the digest record authenticates the pulled images and pins the stable
+installer assets, including the host `ofctl` replacement. Its compose-hash
 binding authenticates the direct-compose tarball, whose image references carry
 those digests directly. The updater image
 is itself digest-verified release-train content, so its embedded pin is

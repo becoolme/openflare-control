@@ -284,6 +284,8 @@ const missingWiring = [
   'install.sha256',
   'scripts/release/stamp-compose-digests.mjs',
   '# compose-sha256:',
+  'scripts/release/bind-installer-assets.mjs',
+  '--digests dist/release-assets/image-digests.txt',
   'gh release upload',
   'release-assets:',
 ].filter((marker) => !releaseWorkflow.includes(marker))

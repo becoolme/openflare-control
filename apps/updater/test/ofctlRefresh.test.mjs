@@ -32,7 +32,25 @@ async function writeCosign(dir, { fail = null } = {}) {
   return { path, sha256: sha256(script) }
 }
 
-function releaseFetch({ asset, sha256Asset = null, bundle = BUNDLE } = {}) {
+function digestRecord(tag, ofctlSha256) {
+  return [
+    '# openflare release-train image digests',
+    `# tag: ${tag}`,
+    `ghcr.io/becoolme/openflare-plane@sha256:${'a'.repeat(64)}`,
+    `# ofctl-sha256: ${ofctlSha256}`,
+    '',
+  ].join('\n')
+}
+
+function releaseFetch({
+  asset,
+  sha256Asset = null,
+  bundle = BUNDLE,
+  digestOfctlSha256 = null,
+  digestTag = null,
+  digestText = null,
+  digestBundle = BUNDLE,
+} = {}) {
   const urls = []
   const fetchImpl = async (url) => {
     urls.push(String(url))
@@ -42,6 +60,13 @@ function releaseFetch({ asset, sha256Asset = null, bundle = BUNDLE } = {}) {
     }
     if (text.endsWith('/ofctl.sigstore.json')) return new Response(bundle)
     if (text.endsWith('/ofctl')) return new Response(asset)
+    if (text.endsWith('/image-digests.txt.sigstore.json')) return new Response(digestBundle)
+    if (text.endsWith('/image-digests.txt')) {
+      const tag = /\/v[^/]+\/image-digests\.txt$/.exec(text)?.[0]?.split('/')[1]
+      return new Response(
+        digestText ?? digestRecord(digestTag ?? tag, digestOfctlSha256 ?? sha256(asset))
+      )
+    }
     return new Response('not found', { status: 404 })
   }
   return { fetchImpl, urls }
@@ -65,9 +90,8 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
     await writeFile(destination, 'old cli\n', { mode: 0o755 })
     const cosign = await writeCosign(dir)
     const { fetchImpl, urls } = releaseFetch({ asset })
-    let cosignCalls = 0
+    const verifiedArtifacts = []
     const execTextImpl = async (cmd, args) => {
-      cosignCalls += 1
       assert.match(cmd, /\/cosign$/)
       assert.equal(args[0], 'verify-blob')
       assert.ok(
@@ -75,6 +99,7 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
           'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main'
         )
       )
+      verifiedArtifacts.push(args.at(-1).slice(args.at(-1).lastIndexOf('/') + 1))
       return { stdout: 'Verified OK\n', stderr: '' }
     }
 
@@ -92,10 +117,105 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
     assert.equal(result.sha256, sha256(asset))
     assert.equal(await readFile(destination, 'utf8'), asset.toString())
     assert.equal((await stat(destination)).mode & 0o777, 0o755)
-    assert.equal(cosignCalls, 1, 'the pinned verifier runs exactly once')
+    assert.deepEqual(verifiedArtifacts.sort(), ['image-digests.txt', 'ofctl'])
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/ofctl')))
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/ofctl.sha256')))
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/ofctl.sigstore.json')))
+    assert.ok(urls.some((url) => url.endsWith('/v1.2.3/image-digests.txt')))
+    assert.ok(urls.some((url) => url.endsWith('/v1.2.3/image-digests.txt.sigstore.json')))
+  })
+})
+
+test('a correctly signed ofctl whose sha256 differs from the verified digest evidence is rejected', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v9.9.9\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    const original = Buffer.from('#!/bin/sh\necho v0.7.4\n')
+    await writeFile(destination, original, { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const { fetchImpl } = releaseFetch({ asset, digestOfctlSha256: 'f'.repeat(64) })
+    let cosignCalls = 0
+
+    await assert.rejects(
+      applyOfctlRefresh({
+        tag: 'v1.2.3',
+        mountDir,
+        fetchImpl,
+        execTextImpl: async () => {
+          cosignCalls += 1
+          return { stdout: 'Verified OK\n', stderr: '' }
+        },
+        template: TEMPLATE,
+        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+      }),
+      (error) => {
+        assert.ok(error instanceof OfctlRefreshError)
+        assert.equal(error.code, 'OFCTL_EVIDENCE_MISMATCH')
+        return true
+      }
+    )
+
+    assert.equal(cosignCalls, 1, 'the digest evidence signature is verified before rejecting')
+    assert.deepEqual(await readFile(destination), original, 'existing bytes are untouched')
+    assert.equal((await stat(destination)).mode & 0o777, 0o755)
+  })
+})
+
+test('signed digest evidence for another tag is rejected even when the ofctl checksum matches', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v9.9.9\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    const original = Buffer.from('#!/bin/sh\necho v0.7.4\n')
+    await writeFile(destination, original, { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const { fetchImpl } = releaseFetch({ asset, digestTag: 'v1.2.2' })
+
+    await assert.rejects(
+      applyOfctlRefresh({
+        tag: 'v1.2.3',
+        mountDir,
+        fetchImpl,
+        execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
+        template: TEMPLATE,
+        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+      }),
+      (error) => error.code === 'OFCTL_EVIDENCE_TAG_MISMATCH'
+    )
+    assert.deepEqual(await readFile(destination), original)
+  })
+})
+
+test('a pre-verified expected binding is reused without refetching the digest evidence', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    await writeFile(destination, 'old cli\n', { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const { fetchImpl, urls } = releaseFetch({ asset })
+    let cosignCalls = 0
+
+    const result = await applyOfctlRefresh({
+      tag: 'v1.2.3',
+      mountDir,
+      fetchImpl,
+      expectedOfctlSha256: sha256(asset),
+      execTextImpl: async () => {
+        cosignCalls += 1
+        return { stdout: 'Verified OK\n', stderr: '' }
+      },
+      template: TEMPLATE,
+      sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+    })
+
+    assert.equal(result.state, 'replaced')
+    assert.equal(cosignCalls, 1)
+    assert.ok(!urls.some((url) => url.endsWith('/image-digests.txt')))
   })
 })
 
@@ -146,13 +266,20 @@ test('a signature rejection leaves the installed CLI byte-for-byte untouched', a
     await writeFile(destination, original, { mode: 0o755 })
     const cosign = await writeCosign(dir, { fail: 'error: invalid signature' })
     const { fetchImpl } = releaseFetch({ asset })
+    let verifiedEvidence = false
 
     await assert.rejects(
       applyOfctlRefresh({
         tag: 'v9.9.9',
         mountDir,
         fetchImpl,
-        execTextImpl: async () => {
+        execTextImpl: async (_cmd, args) => {
+          const artifact = args.at(-1)
+          if (artifact.endsWith('/image-digests.txt')) {
+            verifiedEvidence = true
+            return { stdout: 'Verified OK\n', stderr: '' }
+          }
+          assert.ok(artifact.endsWith('/ofctl'))
           const error = new Error('cosign failed')
           error.stderr = 'error: invalid signature when validating ASN.1 encoded signature'
           throw error
@@ -162,6 +289,8 @@ test('a signature rejection leaves the installed CLI byte-for-byte untouched', a
       }),
       (error) => error.code === 'SIGNATURE_CONTENT_MISMATCH'
     )
+
+    assert.equal(verifiedEvidence, true, 'digest evidence is verified before the ofctl bundle')
 
     assert.deepEqual(await readFile(destination), original, 'existing bytes are untouched')
   })
