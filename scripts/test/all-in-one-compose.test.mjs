@@ -43,6 +43,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
 const containersComposeFile = join(root, 'docker-compose.all-in-one.containers.yml')
 const standaloneComposeFile = join(root, 'docker-compose.all-in-one.standalone-containers.yml')
+const devComposeFile = join(root, 'docker-compose.all-in-one.dev.yml')
 
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
 const skipCompose = !hasCompose && 'docker compose unavailable'
@@ -1176,6 +1177,138 @@ test(
       model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS,
       'console,api,hooks'
     )
+  }
+)
+
+test('every service drops all capabilities and forbids privilege escalation', () => {
+  // Services that deliberately cannot carry no-new-privileges, with the reason.
+  // The base file has no exceptions; overlay-only production services are
+  // checked here so a new service cannot silently skip the hardening anchor.
+  const NO_NEW_PRIVILEGES_EXCEPTIONS = {
+    'of-container-gateway':
+      'the gateway binary relies on a file capability (NET_BIND_SERVICE) in the image',
+  }
+  const overlayServices = [
+    [containersComposeFile, ['of-ingress-loopback', 'of-container-agent']],
+    [standaloneComposeFile, ['of-container-runner', 'of-container-gateway', 'of-tcp-ingress']],
+    [devComposeFile, ['hyperdrive-pg']],
+  ]
+  const base = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  const serviceSources = Object.entries(base.services).map(([name, service]) => ({
+    name,
+    service,
+    source: 'docker-compose.all-in-one.yml',
+  }))
+  for (const [file, names] of overlayServices) {
+    const overlay = parseYaml(readFileSync(file, 'utf8'), { merge: true })
+    for (const name of names) {
+      assert.ok(overlay.services?.[name], `${file} missing ${name}`)
+      serviceSources.push({ name, service: overlay.services[name], source: file })
+    }
+  }
+  const failures = []
+  for (const { name, service, source } of serviceSources) {
+    const capDrop = Array.isArray(service.cap_drop)
+      ? service.cap_drop
+      : service.cap_drop === 'ALL'
+        ? ['ALL']
+        : []
+    if (!capDrop.includes('ALL')) failures.push(`${source}:${name}: cap_drop must include ALL`)
+    const securityOpt = Array.isArray(service.security_opt)
+      ? service.security_opt
+      : service.security_opt
+        ? [service.security_opt]
+        : []
+    const noNewPrivileges = securityOpt.some(
+      (option) => String(option).replace(/\s+/g, '').toLowerCase() === 'no-new-privileges:true'
+    )
+    if (!noNewPrivileges && !NO_NEW_PRIVILEGES_EXCEPTIONS[name]) {
+      failures.push(`${source}:${name}: missing no-new-privileges:true`)
+    }
+  }
+  assert.deepEqual(failures, [])
+})
+
+test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  // Stateless process roots must set read_only plus a bounded /tmp tmpfs.
+  // Services that intentionally keep a writable rootfs are listed with why;
+  // a new service must join one of the two lists.
+  const stateless = [
+    'backup-runner',
+    'build-registry',
+    'build-registry-upstream',
+    'build-runner',
+    'cell-controller',
+    'cell-router',
+    'console',
+    'git-runner',
+    'of-host',
+    'of-provider',
+    'of-sql',
+    'of-sql-follower',
+    'plane',
+    'plane-loopback',
+    'redis',
+    'silo',
+    'tls-materializer',
+    'traefik',
+    'worker-dns',
+  ]
+  const writableRootfs = {
+    'cell-init': 'one-shot root bootstrap writes the shared volumes at container start',
+    postgres: 'upstream image initializes /run/postgresql and the data directory',
+    'silo-init': 'one-shot mc client writes its configuration home',
+    updater: 'creates host-path alias symlinks on the container root filesystem',
+  }
+  const known = new Set([...stateless, ...Object.keys(writableRootfs)])
+  assert.deepEqual(
+    Object.keys(source.services)
+      .filter((name) => !known.has(name))
+      .sort(),
+    [],
+    'classify each compose service as stateless or document why its rootfs is writable'
+  )
+  for (const name of stateless) {
+    const service = source.services[name]
+    assert.ok(service, `${name} service missing`)
+    assert.equal(service.read_only, true, `${name} must set read_only: true`)
+    const tmpfs = Array.isArray(service.tmpfs)
+      ? service.tmpfs
+      : service.tmpfs
+        ? [service.tmpfs]
+        : []
+    assert.ok(
+      tmpfs.some(
+        (entry) => /^\/tmp:/.test(String(entry)) && /(^|,)size=\d+[kmg]?($|,)/i.test(String(entry))
+      ),
+      `${name} must mount a bounded /tmp tmpfs`
+    )
+  }
+})
+
+test(
+  'rendered compose model keeps cap_drop and no-new-privileges on every profile service',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ gitDeploy: true, builds: true })
+    const { model } = renderCompose(fixture.envFile, ['tls', 'update', 'gitdeploy', 'builds'])
+    for (const [name, service] of Object.entries(model.services)) {
+      assert.deepEqual(service.cap_drop, ['ALL'], `${name} cap_drop`)
+      assert.ok(
+        (service.security_opt ?? []).some((option) =>
+          String(option).startsWith('no-new-privileges:')
+        ),
+        `${name} missing no-new-privileges`
+      )
+    }
+    const stateless = ['plane', 'console', 'cell-router', 'git-runner', 'build-runner', 'traefik']
+    for (const name of stateless) {
+      const service = model.services[name]
+      assert.ok(service, `${name} missing from rendered model`)
+      assert.equal(service.read_only, true, `${name} read_only`)
+      assert.ok(JSON.stringify(service.tmpfs ?? null).includes('/tmp'), `${name} /tmp tmpfs`)
+    }
   }
 )
 

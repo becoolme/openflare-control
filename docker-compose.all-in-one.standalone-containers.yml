@@ -185,6 +185,7 @@ services:
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_ADMIN']
+    security_opt: ['no-new-privileges:true']
     group_add:
       ['${OF_DOCKER_SOCKET_GID:?set OF_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
     read_only: true

@@ -33,14 +33,32 @@
 
 name: openflare-all-in-one
 
+# Shared container hardening for every service in this file. Each service
+# adds back only the capabilities its image or runtime needs via cap_add;
+# stateless services also set read_only plus a bounded /tmp tmpfs. The
+# Kubernetes manifests carry the equivalent securityContext fields.
+x-hardened: &hardened
+  cap_drop: ['ALL']
+  security_opt: ['no-new-privileges:true']
+
 x-of-cell: &of-cell
+  <<: *hardened
   user: '${OF_UID:-10001}:${OF_GID:-10001}'
   restart: unless-stopped
+  # Same read-only root filesystem contract as the Kubernetes cell pods; all
+  # mutable state lives on the mounted volumes and /tmp is ephemeral scratch.
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=256m
 
 services:
   postgres:
+    <<: *hardened
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
+    # The official entrypoint chowns/chmods PGDATA and drops to postgres via
+    # gosu/SETUID+SETGID. Stateful database: keep the writable root filesystem.
+    cap_add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID']
     environment:
       POSTGRES_USER: of
       # C1: no committed default. The control-plane DB is only reachable on
@@ -56,8 +74,15 @@ services:
       retries: 30
 
   plane:
+    <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    # Stateless process root: state lives on the named volumes below. /tmp
+    # holds transient build-context spools (bounded at 2g for the configurable
+    # 1 GiB compressed upload ceiling; the default cap is 100 MiB).
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=2g
     depends_on:
       postgres:
         condition: service_healthy
@@ -214,8 +239,12 @@ services:
     # proxy in front.
 
   console:
+    <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     depends_on: [plane]
     environment:
       PLANE_URL: http://plane:8787
@@ -287,9 +316,16 @@ services:
   # Ephemeral build containers are started by this runner with neither the
   # socket nor plane/GitHub credentials.
   git-runner:
+    <<: *hardened
     profiles: ['gitdeploy']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    # Root trusted runner: lchowns the per-job workspace tree to the build uid
+    # and must still traverse/clean it after ownership changes.
+    cap_add: ['CHOWN', 'DAC_OVERRIDE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m
     depends_on:
       plane:
         condition: service_healthy
@@ -365,9 +401,13 @@ services:
   # dedicated build-registry-data volume, separate from plane bundles and
   # assets (§7.5).
   build-registry-upstream:
+    <<: *hardened
     profiles: ['builds']
     image: distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     volumes: ['build-registry-data:/var/lib/registry']
     networks: ['builds-registry']
     # No healthcheck, deliberately: the Distribution image is scratch-based
@@ -387,9 +427,13 @@ services:
   # build registry"); with the placeholder TLS/credential secret files it
   # fails closed at startup instead of serving an unauthenticated registry.
   build-registry:
+    <<: *hardened
     profiles: ['builds']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     entrypoint: ['node', '/app/dist/buildRegistryProxy.js']
     depends_on:
       build-registry-upstream:
@@ -464,9 +508,15 @@ services:
   # build containers never see it, the Docker socket, or per-push registry
   # credentials (§5.1).
   build-runner:
+    <<: *hardened
     profiles: ['builds']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-build-runner:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    # Unprivileged node user; workspace/cache are the only persistent writable
+    # binds, and /tmp is ephemeral BuildKit client scratch.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m
     # On SIGTERM the runner releases its in-flight build back to the queue
     # after BUILD_RUNNER_SHUTDOWN_GRACE_MS (default 30 s). The stop timeout
     # must exceed that grace plus the release request, otherwise Docker's
@@ -522,9 +572,14 @@ services:
   # excludes this service itself so the actor is not recreated halfway through
   # its own job.
   updater:
+    <<: *hardened
     profiles: ['update']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    # Root compose controller preserves installer file ownership on host bind
+    # mounts even when the config root/checkout is not uid 0. Keep the root
+    # filesystem writable: it creates the host-path alias symlinks at runtime.
+    cap_add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']
     environment:
       UPDATER_PORT: '8790'
       OPENFLARE_REGISTRY: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
@@ -582,10 +637,14 @@ services:
   # One-shot bootstrap: cell row + pull token + signing key + secrets +
   # rendered configs. Idempotent — never rotates existing files.
   cell-init:
+    <<: *hardened
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     user: '0:0'
+    # Root bootstrap seeds shared volumes and hands dirs/files to uid 10001;
+    # reruns must traverse/repair already hand-written private directories.
+    cap_add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']
     depends_on:
       plane:
         condition: service_healthy
@@ -862,8 +921,15 @@ services:
   # /etc/resolver/<domain> — run `node scripts/all-in-one-local-dns.mjs` once.
   # UDP 15353, NOT 5353: macOS mDNSResponder owns udp/5353 and blackholes it.
   worker-dns:
+    <<: *hardened
     image: coredns/coredns:1.12.2@sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d
     restart: unless-stopped
+    # The nonroot coredns binary exec fails unless NET_BIND_SERVICE remains in
+    # the capability set; the service still listens only on unprivileged 5353.
+    cap_add: ['NET_BIND_SERVICE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
     # No healthcheck, deliberately: the coredns image is distroless — the
     # server binary is the only executable inside, so no probe command could
     # exec at all (verified: not even /bin/sh). Health therefore means
@@ -879,11 +945,19 @@ services:
       - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/tcp'
 
   redis:
+    <<: *hardened
     # RESP store backing the KV binding + purge ops (kvrocks-shaped).
     # M10: password-protected — every tenant KV lives here and the data-plane
     # network is reachable by a tenant escaping to the host container.
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
+    # The image's /data directory is owned by the redis user while the compose
+    # command runs the entrypoint shell as root; keep DAC_OVERRIDE to write the
+    # AOF there, and mount /tmp for the generated config.
+    cap_add: ['DAC_OVERRIDE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     volumes: ['kv-data:/data']
     environment:
       # /proc/pid/cmdline is world-readable on hosts without hidepid, so the
@@ -927,8 +1001,12 @@ services:
   #      satisfies the cluster-internal-http rule — no TLS inside the
   #      compose net. Swap envs + endpoint for a real S3 in production.
   silo:
+    <<: *hardened
     image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     command: ['server', '/data']
     environment:
       MINIO_ROOT_USER: ${OF_R2_ACCESS_KEY:?set OF_R2_ACCESS_KEY}
@@ -949,6 +1027,7 @@ services:
   # silo-init so a leaked binding credential cannot list or delete other
   # tenants' buckets.
   silo-init:
+    <<: *hardened
     image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: 'no'
     depends_on:
@@ -980,7 +1059,11 @@ services:
   # Joins `default` only: plane is reachable there, of-host endpoints are
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
+    <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.18.1}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     depends_on:
       plane:
         condition: service_healthy
@@ -1020,7 +1103,14 @@ services:
   # legitimately a database client. It has no docker socket: unlike the
   # updater there is nothing here that needs to drive the host.
   backup-runner:
+    <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.18.1}
+    # Root runner archives plane-owned volumes and shares artifacts with the
+    # plane gid (1000), so it keeps DAC_OVERRIDE plus CHOWN.
+    cap_add: ['CHOWN', 'DAC_OVERRIDE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m
     depends_on:
       plane:
         condition: service_healthy
@@ -1092,6 +1182,7 @@ services:
   # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
   tls-materializer:
+    <<: *hardened
     profiles: ['tls']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
@@ -1102,7 +1193,13 @@ services:
     # root, deliberately: the convergent writer must create files inside the
     # root-owned host dynamic directory that Traefik reads. Its blast radius
     # is exactly that directory plus a read-only plane inventory endpoint.
+    # DAC_OVERRIDE keeps that bind usable when the host config root is owned
+    # by a non-root operator/test uid.
     user: '0:0'
+    cap_add: ['DAC_OVERRIDE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
     environment:
       # Polls the plane over the internal network; the admin token arrives as
       # a file secret, never a container env value.
@@ -1140,12 +1237,20 @@ services:
   # silently creating empty host directories. Honoring that flag needs
   # Docker Engine v23+; the one-click installer installs a current engine.
   traefik:
+    <<: *hardened
     profiles: ['tls']
     # v3.7.0 is the first release whose Host() matcher supports the
     # single-level wildcard the tenant router needs; the pin is a
     # verified patch release, never a floating tag.
     image: ${TRAEFIK_IMAGE:-traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28}
     restart: unless-stopped
+    # NET_BIND_SERVICE is required for :80/:443; DAC_OVERRIDE reads the
+    # read-only host config/secrets bind mounts even when the installer or
+    # test harness owns them under a non-root uid.
+    cap_add: ['NET_BIND_SERVICE', 'DAC_OVERRIDE']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
     # No healthcheck, deliberately. The rendered static config enables no
     # ping/health endpoint (adding one is tls-render surface, not a compose
     # concern), and the entrypoint listeners are Go dual-stack sockets: they

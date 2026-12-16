@@ -188,6 +188,9 @@ services:
     profiles: ['containers']
     image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
     network_mode: host
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    read_only: true
     depends_on:
       of-host:
         condition: service_healthy
@@ -208,6 +211,7 @@ services:
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_ADMIN']
+    security_opt: ['no-new-privileges:true']
     group_add:
       ['${OF_DOCKER_SOCKET_GID:?set OF_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
     read_only: true
