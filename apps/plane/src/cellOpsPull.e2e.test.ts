@@ -77,12 +77,77 @@ maybe('cell-ops pull page contract e2e', () => {
     return id
   }
 
+  async function insertDeliveredPrefix(cell: string, label: string, count: number): Promise<void> {
+    await pool.query(
+      `insert into plane_cell_ops
+        (id, cell_id, worker_id, resource_key, kind, payload, delivered_at, last_delivered_at)
+       select
+        'pull-prefix-${suffix}-' || $2 || '-' || g,
+        $1,
+        '',
+        'ns-prefix-' || $2 || '-' || g,
+        'KV_PUT',
+        '{}'::jsonb,
+        now() - interval '1 minute',
+        now() - interval '1 minute'
+       from generate_series(1, $3) as g`,
+      [cell, label, count]
+    )
+  }
+
   async function pull(cell: string, query = ''): Promise<{ status: number; ops: PulledOp[] }> {
     const res = await app.request(`/api/internal/clusters/${cell}/of/cell-ops${query}`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     const body = (await res.json()) as { data?: { ops?: PulledOp[] } }
     return { status: res.status, ops: body.data?.ops ?? [] }
+  }
+
+  async function ackOp(cell: string, id: string): Promise<{ acked: number; malformed: number }> {
+    const {
+      rows: [row],
+    } = await pool.query('select seq from plane_cell_ops where cell_id=$1 and id=$2', [cell, id])
+    const res = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ acks: [{ seq: Number(row.seq), status: 'DONE', result: {} }] }),
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data?: { acked?: number; malformed?: number } }
+    return { acked: body.data?.acked ?? 0, malformed: body.data?.malformed ?? 0 }
+  }
+
+  async function expectScanBoundaryOrder(
+    label: string,
+    prefixCount: number,
+    limit: number
+  ): Promise<void> {
+    const cell = await freshCell(label)
+    await insertDeliveredPrefix(cell, label, prefixCount)
+    const resourceKey = `ns-scan-boundary-${label}`
+    const earlierId = await insertOp(cell, 'KV_PUT', resourceKey)
+    await pool.query(
+      `update plane_cell_ops set delivered_at = now(), last_delivered_at = now()
+       where cell_id=$1 and id=$2`,
+      [cell, earlierId]
+    )
+    const laterId = await insertOp(cell, 'KV_PUT', resourceKey)
+    const unrelatedFreshId = await insertOp(cell, 'KV_PUT', `ns-scan-unrelated-${label}`)
+
+    const beforeAck = await pull(cell, `?limit=${limit}`)
+    expect(beforeAck.status).toBe(200)
+    expect(beforeAck.ops).toHaveLength(limit)
+    const beforeIds = beforeAck.ops.map((op) => op.id)
+    if (beforeIds.includes(laterId)) {
+      expect(beforeIds).toContain(earlierId)
+      expect(beforeIds.indexOf(earlierId)).toBeLessThan(beforeIds.indexOf(laterId))
+    }
+    expect(beforeIds).toContain(unrelatedFreshId)
+
+    expect((await ackOp(cell, earlierId)).acked).toBe(1)
+    const afterAck = await pull(cell, `?limit=${limit}`)
+    expect(afterAck.status).toBe(200)
+    expect(afterAck.ops.map((op) => op.id)).toContain(laterId)
   }
 
   it('honours limit 1, 64, the default, and the hard cap, and rejects invalid values', async () => {
@@ -212,6 +277,17 @@ maybe('cell-ops pull page contract e2e', () => {
       }
     }
     expect(headPageSeen).toBe(true)
+  })
+
+  it.each([511, 512])(
+    'keeps per-resource order across the recheck scan boundary with %i waiting ops',
+    async (prefixCount) => {
+      await expectScanBoundaryOrder(`boundary-${prefixCount}`, prefixCount, 64)
+    }
+  )
+
+  it('keeps per-resource order beyond the scan window on a one-op page', async () => {
+    await expectScanBoundaryOrder('boundary-limit-1', 256, 1)
   })
 
   it('stamps delivered_at on the d1-ops pull and never offers expired ops (#1774)', async () => {

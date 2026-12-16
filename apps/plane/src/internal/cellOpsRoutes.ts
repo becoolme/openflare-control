@@ -162,6 +162,12 @@ export interface CellOpsPullCandidate {
    * by its executor, spawned, or executed with a failed ack POST). */
   delivered: boolean
   lastDeliveredAtMs: number | null
+  /** The database has an earlier eligible pending row in this ordering group
+   * that is outside the bounded candidate union. Such an op stays in its
+   * group's predecessor chain (so it still blocks later rows) but is not
+   * itself pickable until a later scan contains that predecessor or the
+   * predecessor reaches a terminal state. */
+  missingPredecessor?: boolean
 }
 
 /**
@@ -225,6 +231,7 @@ export function selectCellOpsPullPage(
   const picked = new Set<string>()
   const page: CellOpsPullCandidate[] = []
   const isPickable = (candidate: CellOpsPullCandidate): boolean => {
+    if (candidate.missingPredecessor) return false
     const pred = predecessor.get(candidate.id)
     return pred === null || pred === undefined || picked.has(pred)
   }
@@ -355,21 +362,88 @@ export function registerCellOpsReadRoutes(
           [cellId, scanLimit]
         ),
       ])
-      const candidates: CellOpsPullCandidate[] = [
-        ...firstClaims.rows,
-        ...rechecksByAge.rows,
-        ...rechecksBySeq.rows,
-      ].map((r) => ({
-        id: String(r.id),
-        seq: Number(r.seq),
-        kind: String(r.kind),
-        groupKey: cellOpsResourceGroupKey(
-          (r.worker_id as string | null) ?? null,
-          (r.resource_key as string | null) ?? null,
-          String(r.id)
-        ),
-        delivered: r.delivered_at !== null && r.delivered_at !== undefined,
-        lastDeliveredAtMs: r.last_delivered_at ? new Date(r.last_delivered_at).getTime() : null,
+      const candidateRows: {
+        id: string
+        seq: number
+        kind: string
+        workerId: string
+        resourceKey: string
+        delivered: boolean
+        lastDeliveredAtMs: number | null
+      }[] = []
+      const seenCandidateIds = new Set<string>()
+      for (const r of [...firstClaims.rows, ...rechecksByAge.rows, ...rechecksBySeq.rows]) {
+        const id = String(r.id)
+        if (seenCandidateIds.has(id)) continue
+        seenCandidateIds.add(id)
+        candidateRows.push({
+          id,
+          seq: Number(r.seq),
+          kind: String(r.kind),
+          workerId: (r.worker_id as string | null) ?? '',
+          resourceKey: (r.resource_key as string | null) ?? '',
+          delivered: r.delivered_at !== null && r.delivered_at !== undefined,
+          lastDeliveredAtMs: r.last_delivered_at ? new Date(r.last_delivered_at).getTime() : null,
+        })
+      }
+
+      // The prefix rule is only sound when every predecessor of a scanned op
+      // is itself in the candidate union. The bounded scans can cut through a
+      // resource's history (for example a delivered write just beyond 512
+      // older re-checks while its never-delivered successor is the first row
+      // in the first-claim scan). Check the immediate database predecessor of
+      // every scoped candidate before selecting. This remains metadata-only
+      // and bounded by the scan union; unscoped ops form one-op groups and
+      // have no plane-known predecessor to check.
+      const scopedCandidates = candidateRows.filter((r) => r.workerId || r.resourceKey)
+      const missingPredecessorIds = new Set<string>()
+      if (scopedCandidates.length) {
+        const missing = await deps.pool.query(
+          `with scanned as (
+             select * from jsonb_to_recordset($2::jsonb) as x(
+               id text,
+               seq bigint,
+               worker_id text,
+               resource_key text
+             )
+           )
+           select scanned.id
+             from scanned
+             left join lateral (
+               select p.id
+                 from plane_cell_ops p
+                where ${eligible}
+                  and coalesce(worker_id, '') = scanned.worker_id
+                  and resource_key = scanned.resource_key
+                  and seq < scanned.seq
+                order by seq desc
+                limit 1
+             ) predecessor on true
+             left join scanned earlier on earlier.id = predecessor.id
+            where predecessor.id is not null
+              and earlier.id is null`,
+          [
+            cellId,
+            JSON.stringify(
+              scopedCandidates.map((r) => ({
+                id: r.id,
+                seq: r.seq,
+                worker_id: r.workerId,
+                resource_key: r.resourceKey,
+              }))
+            ),
+          ]
+        )
+        for (const row of missing.rows) missingPredecessorIds.add(String(row.id))
+      }
+      const candidates: CellOpsPullCandidate[] = candidateRows.map((r) => ({
+        id: r.id,
+        seq: r.seq,
+        kind: r.kind,
+        groupKey: cellOpsResourceGroupKey(r.workerId, r.resourceKey, r.id),
+        delivered: r.delivered,
+        lastDeliveredAtMs: r.lastDeliveredAtMs,
+        missingPredecessor: missingPredecessorIds.has(r.id),
       }))
       const page = selectCellOpsPullPage(candidates, limit)
       // Side-table RUNNING marks run before the delivery stamp below: they
