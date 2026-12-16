@@ -18,7 +18,7 @@ const compatibility = read('docs-site/src/content/docs/reference/compatibility.m
 const configOrder =
   'selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`'
 const provisioningRule =
-  'A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error.'
+  'A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error.'
 const releaseNote =
   '`of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources.'
 const outputRule =
@@ -70,7 +70,7 @@ test('deploy output documentation distinguishes the human default from --json', 
       `${label} still describes JSON as the default deploy output`
     )
   }
-  assertIncludesAll(guide, ['✓ Deployed hello', 'version    v-...'], 'deploy guide example')
+  assertIncludesAll(guide, ['✓ Deployed hello', 'version    of-...'], 'deploy guide example')
 })
 
 test('the guide shows both resource provisioning paths and points to the local env file', () => {
@@ -82,7 +82,7 @@ test('the guide shows both resource provisioning paths and points to the local e
       'Use the explicit-resource path',
       'of kv namespace create hello-kv',
       'id = "hello-kv"',
-      "grep '^PLANE_ADMIN_TOKEN=' .env",
+      'generates it into `.env` in the checkout',
       '/var/lib/openflare/.env',
     ],
     'deploy guide'

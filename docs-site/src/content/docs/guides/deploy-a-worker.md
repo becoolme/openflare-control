@@ -9,12 +9,16 @@ This guide walks through the full lifecycle of a worker on a self-hosted OpenFla
 
 - A running OpenFlare ([Quickstart](/getting-started/quickstart/)).
 - The `of` CLI installed and logged in ([CLI reference](/reference/cli/#install)).
-- The plane admin token (`PLANE_ADMIN_TOKEN`). The quickstart/loopback Docker install generates it into `.env` in the checkout (`grep '^PLANE_ADMIN_TOKEN=' .env`); a one-click install uses `/var/lib/openflare/.env`.
+- The plane admin token (`PLANE_ADMIN_TOKEN`). The quickstart/loopback Docker install generates it into `.env` in the checkout; a one-click install uses `/var/lib/openflare/.env`.
 
 ```sh
+# quickstart layout, from the checkout that contains .env
+export PLANE_ADMIN_TOKEN="$(sed -n 's/^PLANE_ADMIN_TOKEN=//p' .env)"
 printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url http://127.0.0.1:8787 --team acme
 of whoami
 ```
+
+For a one-click install, read the same key from `/var/lib/openflare/.env` instead.
 
 You should see your saved profile, its plane URL, cell and team. Everything below assumes you run the `of` commands from the worker's project directory (the one containing the config file from step 1), so `.` means that directory.
 
@@ -32,7 +36,7 @@ export default {
 };
 ```
 
-Describe it with a wrangler-style configuration file in the project root. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. Static wrangler files are parsed. `cloudflare.config.*` is evaluated by Cloudflare's official loader, and the current CLI implementation evaluates `wrangler.config.*` through its embedded Node loader. Programmatic config files are code, so use them only from projects you trust. This walkthrough uses static `wrangler.toml`.
+Describe it with a wrangler-style configuration file in the project root. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. Static wrangler files are parsed. `cloudflare.config.*` is evaluated by Cloudflare's official loader, and CLI builds with the embedded wrangler-config loader evaluate `wrangler.config.*` in a restricted Node child process. Programmatic config files are code, so use them only from projects you trust. This walkthrough uses static `wrangler.toml`.
 
 ```toml title="wrangler.toml"
 name = "hello"
@@ -47,14 +51,14 @@ binding = "KV"
 ```
 
 :::note
-Resource ids are minted by OpenFlare. In `wrangler.toml`, a KV `id`, an R2 `bucket_name` or a D1 `database_id` is treated as the resource's display name or id that the plane resolves. A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error. See [Bindings](/guides/bindings/).
+Resource ids are minted by OpenFlare. In `wrangler.toml`, a KV `id`, an R2 `bucket_name` or a D1 `database_id` is treated as the resource's display name or id that the plane resolves. A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error. See [Bindings](/guides/bindings/).
 :::
 
 ## 2. Create or provision the resources your bindings need
 
-The example omits the KV `id`, so a current CLI creates the namespace automatically on the first deploy and reuses it on later deploys. No separate creation step is needed for that binding.
+The example omits the KV `id`, so a CLI with deploy-time provisioning creates the namespace automatically on the first deploy and reuses it on later deploys. No separate creation step is needed for that binding.
 
-Use the explicit-resource path when you want to choose the resource, bind one that already holds data, or share it outside this worker/binding pair. Create it first, then name it in the config:
+Use the explicit-resource path when you want to choose the resource, bind one that already holds data, or share it outside this worker/binding pair. Create it first, then change the earlier binding to name it:
 
 ```sh
 of kv namespace create hello-kv
@@ -92,7 +96,7 @@ By default, `of deploy` prints a concise human summary led by `✓ Deployed <wor
 
 ```text
 ✓ Deployed hello
-  version    v-...
+  version    of-...
 ```
 
 The JSON summary contains the `versionId`, `bundleDigest`, `revision` and counts of uploaded secrets, attached hostnames and so on. Either way, a deploy creates an immutable **version**, activates it and publishes a new signed snapshot. Cells pick the snapshot up and the worker starts serving.

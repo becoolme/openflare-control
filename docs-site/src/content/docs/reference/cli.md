@@ -3,7 +3,7 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project, bundles it, and deploys it to an OpenFlare control plane. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error.
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project, bundles it, and deploys it to an OpenFlare control plane. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error.
 
 :::note
 `of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
@@ -125,7 +125,7 @@ Every control-plane command accepts `--profile <name>`. If you omit it, `of` use
 | `OF_NO_UPDATE_CHECK` | all | Disables the startup update check. |
 | `OF_STUB_WORKERD` | `of dev --stub` | Path to `of-stub-workerd`. |
 | `OF_CF_CONFIG_LOADER` | config loading | Override path to the `cloudflare.config.*` loader script. |
-| `OF_WRANGLER_CONFIG_LOADER` | config loading | Override path to the `wrangler.config.*` loader script. Normally not needed: current binaries embed the matching loader. |
+| `OF_WRANGLER_CONFIG_LOADER` | config loading | Override path to the `wrangler.config.*` loader script. Normally not needed in binaries with programmatic-wrangler support: they embed the matching loader. |
 | `OF_CF_CONFIG_LOADER_TIMEOUT_MS` | config loading | Loader deadline (default 60000 ms, bounded to 100-600000). |
 | `OF_CF_CONFIG_SANDBOX_TIMEOUT_MS` | `--config-sandbox worker` | Sandbox deadline (default 5000 ms, bounded to 100-30000). |
 | `RUST_LOG` | all | Log filter for the CLI's own logging (default `info`). |
@@ -188,12 +188,12 @@ With no `--root` and no `--url`, `of deploy` deploys through the control plane s
 
 `--preview` is accepted by the parser, but a control-plane deploy rejects it (`control-plane deploy does not support --preview yet`).
 
-**Before you deploy:** log in and verify the profile (`of whoami` should report `credential.valid: true`), create every explicitly named resource your bindings need (KV namespaces, buckets, D1 databases, service targets, Hyperdrive configurations, …), and make sure every declared secret already has a value (`--secrets-file` or a prior `of secret put`). In the current CLI implementation, KV/R2/D1 bindings that omit their resource id and missing queues are provisioned automatically; `of-v0.1.21` and earlier require pre-created explicit resources for those bindings too.
+**Before you deploy:** log in and verify the profile (`of whoami` should report `credential.valid: true`), create every pre-existing resource your bindings reference (KV namespaces, buckets, D1 databases, service targets, Hyperdrive configurations, …), and make sure every declared secret already has a value (`--secrets-file` or a prior `of secret put`). The automatic cases are the KV/R2/D1 omissions and missing queues described below; `of-v0.1.21` and earlier require pre-created explicit resources for those bindings too.
 
 The deploy runs these steps:
 
 1. Reads and normalizes the configuration, then bundles `main` and its import graph into one ES module with the bundled `of-bundler` (rolldown). `cloudflare:*` and `node:*` imports stay external.
-2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error. Other explicitly named resources must exist before the deploy.
+2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error. Outside those automatic cases, a missing resource reference fails the deploy before anything is changed.
 3. Creates the worker if it does not exist, upserts workflow declarations, uploads static-asset objects and the manifest, and uploads secret values from `--secrets-file`.
 4. Submits the version with `activate: true` and `publish: true` to `POST .../workers/{name}/deploy-source`.
 5. Attaches hostnames declared in config (see [Hostnames](#hostnames)).
@@ -205,7 +205,7 @@ By default, `of deploy` prints a concise human summary led by `✓ Deployed <wor
   "worker": "hello",
   "cellId": "default",
   "teamId": "acme",
-  "versionId": "v-...",
+  "versionId": "of-...",
   "bundleDigest": "...",
   "activated": true,
   "revision": 12,
