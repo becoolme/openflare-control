@@ -107,6 +107,29 @@ const row = (configEtag: string): Row => ({
   className: 'One',
   configEtag,
 })
+const rows = (count: number): Row[] =>
+  Array.from({ length: count }, (_, i) => ({
+    workflowId: `wf-${i}`,
+    workerId: `team-1:api-${i}`,
+    name: `wf-${i}`,
+    className: 'One',
+    configEtag: `etag-${i}`,
+  }))
+const zeroStats = () => ({
+  instances: 0,
+  storageBytes: 0,
+  ops: 0,
+  pendingOps: 0,
+  sampledAt: null,
+})
+const statsCallCount = () =>
+  api.mock.calls.filter(([path]) => String(path).endsWith('/stats')).length
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await flushPromises()
+    await nextTick()
+  }
+}
 
 function mountPage() {
   return mount(WorkflowsPage, {
@@ -253,5 +276,78 @@ describe('workflows list delete 412 recovery', () => {
     expect(conflict.text()).toContain('Workflow changed. Reload before deleting.')
     expect(conflict.text()).toContain('could not be loaded')
     expect(conflict.text()).not.toContain('latest version has been loaded')
+  })
+})
+
+describe('workflows list stats coverage', () => {
+  it.each([99, 100, 101])(
+    'limits the automatic stats fan-out for %i workflows and discloses omissions',
+    async (count) => {
+      const list = rows(count)
+      api.mockImplementation(async (path: string) => {
+        if (path.includes('/services')) return { workflows: list }
+        if (path.endsWith('/stats')) return zeroStats()
+        return {}
+      })
+      const wrapper = mountPage()
+      await settle()
+
+      expect(statsCallCount()).toBe(Math.min(count, 100))
+      const bodyRows = wrapper.findAll('tbody tr')
+      expect(bodyRows).toHaveLength(count)
+      if (count <= 100) {
+        expect(wrapper.text()).not.toContain('totals cover the first')
+        expect(wrapper.text()).not.toContain('not loaded')
+      } else {
+        expect(wrapper.text()).toContain('totals cover the first 100 of 101 workflows')
+        expect(bodyRows[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+      }
+    }
+  )
+
+  it('lets users load omitted rows instead of leaving them waiting forever', async () => {
+    const list = rows(101)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    expect(statsCallCount()).toBe(100)
+    expect(wrapper.findAll('tbody tr')[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+
+    const loadMore = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Load stats for the next workflow'))
+    expect(loadMore).toBeDefined()
+    await loadMore!.trigger('click')
+    await settle()
+
+    expect(statsCallCount()).toBe(101)
+    expect(wrapper.findAll('tbody tr')[100]!.findAll('td')[3]!.text().trim()).toBe('0')
+    expect(wrapper.text()).not.toContain('totals cover the first')
+    expect(wrapper.text()).not.toContain('not loaded')
+  })
+
+  it('distinguishes failed requests, unloaded rows and actual zero values', async () => {
+    const list = rows(101)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.includes('/workflows/wf-0/stats')) throw new Error('stats unavailable')
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+
+    const bodyRows = wrapper.findAll('tbody tr')
+    expect(bodyRows).toHaveLength(101)
+    expect(bodyRows[0]!.findAll('td')[3]!.text().trim()).toBe('unavailable')
+    expect(bodyRows[1]!.findAll('td')[3]!.text().trim()).toBe('0')
+    expect(bodyRows[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+    expect(bodyRows[100]!.text()).not.toContain('unavailable')
+    expect(wrapper.text()).toContain('1 workflow excluded from totals — stats unavailable')
+    expect(wrapper.text()).toContain('totals cover the first 100 of 101 workflows')
   })
 })
