@@ -21,20 +21,22 @@ import {
  * an immutable asset and a proxied plane API response.
  *
  * The placeholder shell mirrors the built SPA's inline scripts (import map,
- * theme bootstrap, `__NUXT__` config, plus a JSON data block that must not
- * be hashed), so the pinned policy below proves the server hashes the shell
- * it actually serves. A loosening (or a new inline script) is a visible diff
- * in the literal `EXPECTED_CSP`.
+ * theme bootstrap, language bootstrap, `__NUXT__` config, plus a JSON data
+ * block that must not be hashed), so the pinned policy below proves the
+ * server hashes the shell it actually serves. A loosening (or a new inline
+ * script) is a visible diff in the literal `EXPECTED_CSP`.
  */
 const THEME_SCRIPT =
   "try{var t=localStorage.getItem('openflare-theme');if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}"
+const LANG_SCRIPT =
+  "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}"
 const IMPORTMAP_SCRIPT = '{"imports":{"#entry":"/_nuxt/entry.js"}}'
 const NUXT_CONFIG_SCRIPT =
   'window.__NUXT__={};window.__NUXT__.config={public:{},app:{baseURL:"/",buildId:"test-build",buildAssetsDir:"/_nuxt/",cdnURL:""}}'
 const DATA_SCRIPT = '[{"prerenderedAt":1,"serverRendered":2},123,false]'
 const EXPECTED_CSP =
   "default-src 'self'; " +
-  "script-src 'self' 'sha256-K6k8ToV357BQonye82jBR7hd7TNJGwMpTQQqaEmn+d8=' 'sha256-YwFLm10551Y8yg/xFi7mxyOQBFPn8NO8Zfzs2vMQ52g=' 'sha256-Z0lRQAl9KCSFUJmTDBTkXOOAAsOiTZMUvYcTIGW1Abk='; " +
+  "script-src 'self' 'sha256-K6k8ToV357BQonye82jBR7hd7TNJGwMpTQQqaEmn+d8=' 'sha256-YwFLm10551Y8yg/xFi7mxyOQBFPn8NO8Zfzs2vMQ52g=' 'sha256-Z0lRQAl9KCSFUJmTDBTkXOOAAsOiTZMUvYcTIGW1Abk=' 'sha256-qWH3bGSRfSyX3gR4U7oTvNO/jmxeP8+ayoj2IliJmls='; " +
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
   "font-src 'self' https://fonts.gstatic.com; " +
   "img-src 'self' data: blob:; " +
@@ -102,6 +104,7 @@ beforeAll(async () => {
     '<!doctype html><title>console</title>' +
       `<script type="importmap">${IMPORTMAP_SCRIPT}</script>` +
       `<script>${THEME_SCRIPT}</script>` +
+      `<script>${LANG_SCRIPT}</script>` +
       `<script>${NUXT_CONFIG_SCRIPT}</script>` +
       `<script type="application/json" data-nuxt-data="nuxt-app">${DATA_SCRIPT}</script>` +
       '<script type="module" src="/_nuxt/entry.js"></script>'
@@ -416,24 +419,32 @@ describe('securityHeaders module', () => {
 
   // The built SPA (CI builds it before running this suite) must keep
   // exactly the inline scripts the server hashes: the import map, the
-  // theme bootstrap and the `__NUXT__` config. A new one is a conscious
-  // addition, and a theme-script edit must move its hash with it.
+  // theme bootstrap, the language bootstrap and the `__NUXT__` config. A
+  // new one is a conscious addition, and a bootstrap-script edit must move
+  // its hash with it.
   const builtDir = join(process.cwd(), '.output', 'public')
   it.skipIf(!existsSync(join(builtDir, 'index.html')))(
-    'hashes the inline scripts of the real built SPA, theme bootstrap included',
+    'hashes the inline scripts of the real built SPA, bootstraps included',
     () => {
       const config = readFileSync(join(process.cwd(), 'nuxt.config.ts'), 'utf8')
-      const captured = /innerHTML:\s*"((?:[^"\\]|\\.)*)"/.exec(config)?.[1]
-      expect(captured, 'theme bootstrap script in nuxt.config.ts').toBeTruthy()
-      let theme = captured!
-      try {
-        theme = JSON.parse(`"${captured}"`) as string
-      } catch {
-        // fall back to the raw captured text
+      const parse = (raw: string) => {
+        try {
+          return JSON.parse(`"${raw}"`) as string
+        } catch {
+          return raw
+        }
       }
+      const scripts = [...config.matchAll(/innerHTML:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) =>
+        parse(m[1]!)
+      )
+      const theme = scripts.find((script) => script.includes('openflare-theme'))
+      const lang = scripts.find((script) => script.includes('openflare-locale'))
+      expect(theme, 'theme bootstrap script in nuxt.config.ts').toBeTruthy()
+      expect(lang, 'language bootstrap script in nuxt.config.ts').toBeTruthy()
       const hashes = collectInlineScriptHashes(builtDir)
-      expect(hashes).toContain(hash(theme))
-      expect(hashes).toHaveLength(3)
+      expect(hashes).toContain(hash(theme!))
+      expect(hashes).toContain(hash(lang!))
+      expect(hashes).toHaveLength(4)
     }
   )
 })
