@@ -878,7 +878,14 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       expect(await failure.innerText()).toContain('teams unavailable')
 
       failTeams = false
+      // refresh() clears the error as soon as the retry starts, before the
+      // team list arrives; wait for the list itself so New rule opens with the
+      // first team as its default scope instead of racing the response.
+      const teamsLoaded = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === '/api/v1/teams' && res.ok()
+      )
       await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await teamsLoaded
       await expect.poll(() => page.locator('[data-test="alert-team-scope-error"]').count()).toBe(0)
       await page.getByRole('button', { name: 'New rule', exact: true }).click()
       await expect.poll(() => page.getByLabel('Scope', { exact: true }).inputValue()).toBe(team)
