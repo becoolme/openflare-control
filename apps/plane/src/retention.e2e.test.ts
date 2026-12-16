@@ -462,7 +462,7 @@ maybe('retention e2e', () => {
       { id: deployId('second'), status: 'SUCCEEDED', ageDays: 80 },
       { id: deployId('third'), status: 'FAILED', ageDays: 90 },
       { id: deployId('oldest'), status: 'CANCELED', ageDays: 100 },
-      { id: deployId('running'), status: 'BUILDING', ageDays: 10 },
+      { id: deployId('running'), status: 'BUILDING', ageDays: 34 },
     ]
     const appTargets = [
       {
@@ -490,13 +490,19 @@ maybe('retention e2e', () => {
       quietRunning: {
         id: deployId('quiet-running'),
         status: 'PACKING',
-        ageDays: 5,
+        ageDays: 32,
         target: appTargets[0],
       },
       busyKept: {
         id: deployId('busy-handed-off'),
         status: 'HANDED_OFF',
         ageDays: 35,
+        target: appTargets[1],
+      },
+      busySecond: {
+        id: deployId('busy-second-handed-off'),
+        status: 'HANDED_OFF',
+        ageDays: 40,
         target: appTargets[1],
       },
       busyExcess: {
@@ -508,7 +514,7 @@ maybe('retention e2e', () => {
       busyRunning: {
         id: deployId('busy-running'),
         status: 'UPLOADING',
-        ageDays: 8,
+        ageDays: 33,
         target: appTargets[1],
       },
     } as const
@@ -618,7 +624,7 @@ maybe('retention e2e', () => {
       {
         ...retentionFromEnv({}),
         bundleRetentionDays: 0,
-        gitDeploymentKeep: 1,
+        gitDeploymentKeep: 2,
         gitDeploymentRetentionDays: 30,
         gitWebhookRetentionDays: 30,
         gitWebhookIgnoredRetentionDays: 7,
@@ -629,7 +635,7 @@ maybe('retention e2e', () => {
       undefined,
       { bundleStore }
     )
-    expect(report.gitDeploymentsDeleted).toBe(4)
+    expect(report.gitDeploymentsDeleted).toBe(3)
     expect(report.gitWebhookDeliveriesDeleted).toBe(2)
 
     const remainingJobs = (
@@ -637,7 +643,7 @@ maybe('retention e2e', () => {
         worker,
       ])
     ).rows.map((row) => row.deployment_id)
-    expect(remainingJobs.sort()).toEqual([jobs[0]!.id, jobs[4]!.id].sort())
+    expect(remainingJobs.sort()).toEqual([jobs[0]!.id, jobs[1]!.id, jobs[4]!.id].sort())
     const remainingAppJobs = (
       await pool.query(
         `select container_id,deployment_id from plane_git_deployments
@@ -654,7 +660,7 @@ maybe('retention e2e', () => {
       [appJobs.quietKept.id, appJobs.quietRunning.id].sort()
     )
     expect(remainingFor(appTargets[1].containerId)).toEqual(
-      [appJobs.busyKept.id, appJobs.busyRunning.id].sort()
+      [appJobs.busyKept.id, appJobs.busySecond.id, appJobs.busyRunning.id].sort()
     )
     // Events and stage logs cascade with the deleted deployment.
     expect(
