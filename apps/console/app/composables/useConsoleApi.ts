@@ -705,6 +705,17 @@ export class StepUpChallengeError extends ConsoleApiError {
   }
 }
 
+// Polling must never open a step-up dialog. The explicit Verify button
+// still uses consoleApi and can prompt for confirmation.
+export function verifyDnsInBackground(path: string, signal: AbortSignal) {
+  return consoleApiOnce<{ status: string; revision: number | null }>(path, {
+    method: 'POST',
+    signal,
+    timeout: 10000,
+    retry: 0,
+  })
+}
+
 async function consoleApiOnce<T>(path: string, options: Record<string, unknown>): Promise<T> {
   const method = String(options.method ?? 'GET').toUpperCase()
   const headers = new Headers(options.headers as HeadersInit | undefined)

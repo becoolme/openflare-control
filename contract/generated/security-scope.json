@@ -202,6 +202,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}",
       "scopes": [
         "teamId"
@@ -892,6 +899,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels",
       "scopes": [
         "teamId"
@@ -1499,6 +1513,13 @@
         "cellId",
         "teamId",
         "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "scopes": [
+        "teamId"
       ]
     },
     {

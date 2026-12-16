@@ -28,6 +28,12 @@ const RESOURCES = [
   'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'observability', 'vectorize', 'flagship',
 ] as const
 
+const { activeTeam, teams, refresh: loadTeams } = useTeamSelection()
+const cfTeam = ref(activeTeam.value)
+onMounted(async () => {
+  if (!teams.value.length) await loadTeams()
+  if (!teams.value.some((team) => team.teamId === cfTeam.value)) cfTeam.value = activeTeam.value
+})
 const action = useAction()
 const { data, pending, error, refresh } = useLazyAsyncData('api-keys', () =>
   consoleApi<{ keys: ApiKey[] }>('/api/v1/api-keys')
@@ -160,6 +166,16 @@ async function copyToken() {
         <UiIcon name="plus" />Create API key
       </UiButton>
     </div>
+
+    <section v-if="teams.length" class="card pnl">
+      <header class="pnl-h">
+        <h2 class="pnl-t">Cloudflare DNS</h2>
+        <UiSelect v-model="cfTeam" aria-label="Team">
+          <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ team.name || team.teamId }}</option>
+        </UiSelect>
+      </header>
+      <CloudflareTokens v-if="cfTeam" :key="cfTeam" :team="cfTeam" manage />
+    </section>
 
     <!-- one-time token display -->
     <section v-if="createdToken" class="card pnl">

@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { auditHint } from '../audit.js'
@@ -566,7 +567,24 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         }
       }
     )
-    return c.json({ data: { hostname: normalized, ...mutation.result, revision: null } }, 201)
+    return c.json(
+      {
+        data: {
+          hostname: normalized,
+          ...mutation.result,
+          revision: null,
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            c.req.param('teamId'),
+            normalized,
+            mutation.result.verification?.value,
+            defaultHostnameFor(deps, c.req.param('name'))
+          )),
+        },
+      },
+      201
+    )
   })
 
   app.post(

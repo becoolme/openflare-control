@@ -66,6 +66,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.cloudflare-tokens.references",
+    "layer": "resource-catalog",
+    "resource": "cloudflare-tokens",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.containers.references",
     "layer": "resource-catalog",
     "resource": "containers",

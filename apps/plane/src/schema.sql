@@ -5396,3 +5396,12 @@ from plane_workers w
 where v.worker_id=w.id
   and v.status='ACTIVE'
   and w.active_version_id is distinct from v.version_id;
+
+create table if not exists plane_cloudflare_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null,
+  sealed text not null,
+  created_at timestamptz not null default now(),
+  unique(team_id, name)
+);

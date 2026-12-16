@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -609,6 +610,14 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
           hostname,
           status,
           kind: (claim?.kind as string | undefined) ?? 'CUSTOM',
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            bucket.team_id,
+            hostname,
+            verification?.value,
+            automaticPublicHostname(deps, name)
+          )),
           ...(verification ? { verification } : {}),
         },
       },

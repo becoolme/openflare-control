@@ -1477,6 +1477,59 @@
       ]
     },
     {
+      "id": "cloudflare-tokens",
+      "owner": "cloudflare-tokens",
+      "api": [
+        {
+          "key": "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "cloudflare-dns",
+          "source": "contract/definitions/cloudflare-dns.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.null",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.omit",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.pattern-negative",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.null",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.omit",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.pattern-negative",
+        "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.wrong-type"
+      ]
+    },
+    {
       "id": "containers",
       "owner": "containers",
       "api": [
@@ -1975,6 +2028,11 @@
           "repo": "control",
           "id": "app-preview-settings",
           "source": "contract/definitions/app-preview-settings.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "cloudflare-dns",
+          "source": "contract/definitions/cloudflare-dns.v1.json"
         },
         {
           "repo": "control",
@@ -8740,6 +8798,11 @@
         },
         {
           "repo": "control",
+          "id": "cloudflare-dns",
+          "source": "contract/definitions/cloudflare-dns.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "integrated-metrics",
           "source": "contract/definitions/integrated-metrics.v1.json"
         },
@@ -11197,6 +11260,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "cloudflare-dns",
+          "source": "contract/definitions/cloudflare-dns.v1.json"
+        },
         {
           "repo": "control",
           "id": "deploy-hook",
