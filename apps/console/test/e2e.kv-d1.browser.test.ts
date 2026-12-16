@@ -375,7 +375,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(await rows.count()).toBe(1)
     await shown(page.getByText(/^1 of \d+$/))
     // filter by id
-    await page.getByLabel('Filter namespaces').fill(keep.namespace_id)
+    await page.getByLabel('Filter namespaces').fill(keep.namespaceId)
     await shown(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
     await gone(page.getByRole('link', { name: `beta-kv-${suffix}` }))
     // no matches
@@ -389,7 +389,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       .getByRole('button', { name: 'More' })
       .click()
     await page.getByRole('menuitem', { name: 'Open namespace' }).click()
-    await page.waitForURL(`**/kv/${keep.namespace_id}`)
+    await page.waitForURL(`**/kv/${keep.namespaceId}`)
     await shown(page.getByRole('heading', { name: `alpha-kv-${suffix}` }))
 
     // back to the list, delete beta via the row menu
@@ -411,8 +411,8 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
   it('KV detail: add key with TTL + metadata, list/get round-trip, view, delete key', async () => {
     const ns = await createKv(`detail-kv-${suffix}`)
-    const physical = ns.physical_id!
-    const page = await openPage(`/kv/${ns.namespace_id}`)
+    const physical = ns.physicalId!
+    const page = await openPage(`/kv/${ns.namespaceId}`)
     await shown(page.getByText('No keys.'))
     // the initial list went through the cell with the server-injected scope
     const firstList = await cell.waitFor(
@@ -511,8 +511,8 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
   it('KV detail: bulk write, bulk delete, prefix filter', async () => {
     const ns = await createKv(`bulk-kv-${suffix}`)
-    const physical = ns.physical_id!
-    const page = await openPage(`/kv/${ns.namespace_id}`)
+    const physical = ns.physicalId!
+    const page = await openPage(`/kv/${ns.namespaceId}`)
     await shown(page.getByText('No keys.'))
 
     // bulk write
@@ -588,11 +588,11 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
   it('KV detail: load more pages with complete:false + cursor, Copy ID', async () => {
     const ns = await createKv(`page-kv-${suffix}`)
-    const physical = ns.physical_id!
+    const physical = ns.physicalId!
     for (const k of ['p1', 'p2', 'p3', 'p4', 'p5']) kvStore(physical).set(k, { value: k })
     kvPageSize = 2
     try {
-      const page = await openPage(`/kv/${ns.namespace_id}`)
+      const page = await openPage(`/kv/${ns.namespaceId}`)
       const links = page.locator('tbody a')
       await shown(page.getByRole('link', { name: 'p2' }))
       expect(await links.allTextContents()).toEqual(['p1', 'p2'])
@@ -612,7 +612,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       // Copy ID
       await page.getByRole('button', { name: 'Copy ID' }).click()
       await shown(toast(page, 'namespace id copied'))
-      expect(await clipboard(page)).toBe(ns.namespace_id)
+      expect(await clipboard(page)).toBe(ns.namespaceId)
     } finally {
       kvPageSize = 1000
     }

@@ -2269,8 +2269,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
       title: `kd-${suffix}`,
     })
     expect(created.status).toBe(201)
-    const nsId = (created.body.data as never as { namespace: { namespace_id: string } }).namespace
-      .namespace_id
+    const nsId = (created.body.data as never as { namespace: { namespaceId: string } }).namespace
+      .namespaceId
     const page = await openPage(`/kv/${encodeURIComponent(nsId)}`)
     await waitText(page, 'body', new RegExp(`kd-${suffix}`))
     // open the write dialog and submit a key
@@ -2347,7 +2347,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     // activation goes through the Review dialog: the operator sees the diff
     // against the active version, then activates from there
     const row = page.locator('tr', { hasText: first }).first()
-    const review = row.getByRole('button', { name: 'Review' })
+    const review = row.getByRole('button', { name: 'Review', exact: true })
     await review.waitFor()
     await review.click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })

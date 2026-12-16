@@ -34,6 +34,7 @@ import {
   defaultImageBuildPushCredentialProvider,
 } from './imageBuilds.js'
 import { normalizeRegistryHost, parseImageReference } from './imageResolver.js'
+import { containerLock } from './containerLocks.js'
 
 /** Successful deployments whose digests image GC keeps per container. */
 export const DEFAULT_BUILD_IMAGE_KEEP = 10
@@ -108,6 +109,8 @@ export interface BuildImageCandidate {
   cellId: string
   containerId: string
   containerName: string
+  lockTeamId: string
+  lockCellId: string
   deploymentId: string | null
   digest: string
   imageRef: string
@@ -157,6 +160,42 @@ export function validateBuildImageCandidate(
   return { registry: configured, repository, tag, digest: candidate.digest }
 }
 
+/**
+ * SQL predicate that is true when `digest` is protected in `containerId` at
+ * the current scan point. Shared by the candidate filter and the final
+ * pre-delete check so both use the same protection rules.
+ */
+function digestProtectedSql(containerId: string, digest: string, keep: string): string {
+  return `(
+    exists (
+      select 1
+        from plane_containers pc
+        join plane_container_deployments d
+          on d.deployment_id = pc.active_deployment_id
+       where pc.container_id = ${containerId} and ${DEPLOYMENT_DIGEST_SQL} = ${digest}
+    )
+    or exists (
+      select 1 from (
+        select ${DEPLOYMENT_DIGEST_SQL} as digest,
+               row_number() over (
+                 partition by d.container_id
+                 order by coalesce(d.activated_at, d.finished_at, d.created_at) desc,
+                          d.deployment_id desc
+               ) as rn
+          from plane_container_deployments d
+         where d.container_id = ${containerId} and d.status = 'ACTIVE'
+      ) ranked
+       where ranked.rn <= ${keep} and ranked.digest = ${digest}
+    )
+    or exists (
+      select 1 from plane_image_builds pb
+       where pb.container_id = ${containerId}
+         and pb.status in (${NON_TERMINAL_BUILD_STATUSES})
+         and pb.digest = ${digest}
+    )
+  )`
+}
+
 /** Whether this container's digest is protected from GC right now. */
 async function isDigestProtected(
   db: Queryable,
@@ -164,37 +203,11 @@ async function isDigestProtected(
   digest: string,
   keep: number
 ): Promise<boolean> {
-  const { rows } = await db.query(
-    `select (
-       exists (
-         select 1
-           from plane_containers c
-           join plane_container_deployments d
-             on d.deployment_id = c.active_deployment_id
-          where c.container_id = $1 and ${DEPLOYMENT_DIGEST_SQL} = $2
-       )
-       or exists (
-         select 1 from (
-           select ${DEPLOYMENT_DIGEST_SQL} as digest,
-                  row_number() over (
-                    partition by d.container_id
-                    order by coalesce(d.activated_at, d.finished_at, d.created_at) desc,
-                             d.deployment_id desc
-                  ) as rn
-             from plane_container_deployments d
-            where d.container_id = $1 and d.status = 'ACTIVE'
-         ) ranked
-          where ranked.rn <= $3 and ranked.digest = $2
-       )
-       or exists (
-         select 1 from plane_image_builds b
-          where b.container_id = $1
-            and b.status in (${NON_TERMINAL_BUILD_STATUSES})
-            and b.digest = $2
-       )
-     ) as protected`,
-    [containerId, digest, keep]
-  )
+  const { rows } = await db.query(`select ${digestProtectedSql('$1', '$2', '$3')} as protected`, [
+    containerId,
+    digest,
+    keep,
+  ])
   return rows[0]?.protected === true
 }
 
@@ -210,7 +223,10 @@ interface TeamCredentials {
  * registry confirms the tag is gone, so a registry outage leaves the image
  * rollback-able and retries on the next pass. The digest-level ledger row and
  * blob-ledger cleanup wait until every succeeded build tag for that digest in
- * the repository has been collected.
+ * the repository has been collected. Protected candidates are filtered before
+ * the batch limit so a stable set of protected rows cannot starve later
+ * eligible builds, and protection is re-checked immediately before each
+ * delete to close the race with a new activation or build.
  */
 export async function pruneBuildImageTags(
   pool: Pool,
@@ -233,7 +249,8 @@ export async function pruneBuildImageTags(
 
   const { rows } = await pool.query(
     `select b.build_id, b.team_id, b.cell_id, b.container_id, b.deployment_id,
-            b.digest, b.image_ref, b.attempt_count, c.name as container_name
+            b.digest, b.image_ref, b.attempt_count, c.name as container_name,
+            c.team_id as container_team_id, c.cluster_id as container_cell_id
        from plane_image_builds b
        join plane_containers c on c.container_id = b.container_id
       where b.status = 'SUCCEEDED'
@@ -241,6 +258,7 @@ export async function pruneBuildImageTags(
         and b.image_ref is not null
         and c.deleted_at is null
         and b.image_ref = $1::text || '/' || b.team_id || '/' || c.name || ':build-' || b.build_id
+        and not ${digestProtectedSql('b.container_id', 'b.digest', '$3')}
         and not exists (
           select 1 from plane_collected_build_image_tags t
            where t.registry = $1::text
@@ -249,7 +267,7 @@ export async function pruneBuildImageTags(
         )
       order by b.finished_at asc nulls first, b.build_id asc
       limit $2`,
-    [registry, batchSize]
+    [registry, batchSize, keep]
   )
   const candidates = rows as SqlRow[]
   if (candidates.length === batchSize) report.truncated = true
@@ -296,6 +314,8 @@ export async function pruneBuildImageTags(
       cellId: text(row.cell_id),
       containerId: text(row.container_id),
       containerName: text(row.container_name),
+      lockTeamId: text(row.container_team_id),
+      lockCellId: text(row.container_cell_id),
       deploymentId: row.deployment_id == null ? null : text(row.deployment_id),
       digest: text(row.digest),
       imageRef: text(row.image_ref),
@@ -308,36 +328,97 @@ export async function pruneBuildImageTags(
       report.buildImagesSkippedOutsideNamespace += 1
       continue
     }
-    // Re-check protection immediately before the external delete: a
-    // rollback or activation that committed since the candidate scan can
-    // have made this digest the active one.
-    if (await isDigestProtected(pool, candidate.containerId, candidate.digest, keep)) continue
     const credentials = await credentialsFor(candidate)
     if (!credentials) {
       report.buildImageDeleteFailures += 1
       continue
     }
-    let outcome: 'deleted' | 'gone'
-    try {
-      outcome = await deps.deleteTag({
-        registry: validated.registry,
-        repository: validated.repository,
-        tag: validated.tag,
-        username: credentials.username,
-        password: credentials.password,
-      })
-    } catch {
-      // ignore: the tag stays, nothing is recorded, and the next pass
-      // retries. The error text is deliberately not surfaced: it must
-      // never carry a credential or token value into the report.
-      report.buildImageDeleteFailures += 1
-      continue
-    }
+
     const client = await pool.connect()
+    let inTransaction = false
+    let releaseError: Error | undefined
+    const rollback = async () => {
+      try {
+        await client.query('rollback')
+      } catch (error) {
+        // ignore: not swallowed; the rollback error is handed to
+        // client.release, which destroys the connection instead of pooling it.
+        releaseError = error instanceof Error ? error : new Error(String(error))
+      }
+      inTransaction = false
+    }
     try {
       await client.query('begin')
+      inTransaction = true
+      await containerLock(
+        candidate.lockTeamId,
+        candidate.lockCellId,
+        candidate.containerName
+      )(client)
+      const current = await client.query(
+        `select b.build_id
+           from plane_image_builds b
+           join plane_containers c on c.container_id = b.container_id
+          where b.build_id = $1
+            and b.container_id = $2
+            and b.status = 'SUCCEEDED'
+            and b.digest = $3
+            and b.image_ref = $4
+            and c.deleted_at is null
+            and c.team_id = $7
+            and c.cluster_id = $8
+            and c.name = $9
+            and not exists (
+              select 1 from plane_collected_build_image_tags t
+               where t.registry = $5::text
+                 and t.repository = $6::text
+                 and t.tag = 'build-' || b.build_id
+            )
+          for update of b, c`,
+        [
+          candidate.buildId,
+          candidate.containerId,
+          candidate.digest,
+          candidate.imageRef,
+          validated.registry,
+          validated.repository,
+          candidate.lockTeamId,
+          candidate.lockCellId,
+          candidate.containerName,
+        ]
+      )
+      // Re-check protection immediately before the external delete: a
+      // rollback or activation that committed since the candidate scan can
+      // have made this digest the active one.
+      if (
+        current.rows.length !== 1 ||
+        (await isDigestProtected(client, candidate.containerId, candidate.digest, keep))
+      ) {
+        await rollback()
+        continue
+      }
+
+      let outcome: 'deleted' | 'gone'
+      try {
+        outcome = await deps.deleteTag({
+          registry: validated.registry,
+          repository: validated.repository,
+          tag: validated.tag,
+          username: credentials.username,
+          password: credentials.password,
+        })
+      } catch {
+        // ignore: the tag stays, nothing is recorded, and the next pass
+        // retries. The error text is deliberately not surfaced: it must
+        // never carry a credential or token value into the report.
+        await rollback()
+        report.buildImageDeleteFailures += 1
+        continue
+      }
       // Serialize per repository+digest so concurrent sweeps cannot both see
       // a sibling tag as still uncollected and leave the digest unrecorded.
+      // Taken after the container lock above; nothing else takes this key,
+      // so the container -> digest order cannot invert.
       await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
         `plane-collected-build-image:${validated.registry}/${validated.repository}@${validated.digest}`,
       ])
@@ -415,14 +496,15 @@ export async function pruneBuildImageTags(
         })
       }
       await client.query('commit')
+      inTransaction = false
+      if (outcome === 'deleted') report.buildImagesDeleted += 1
+      else report.buildImagesAlreadyGone += 1
     } catch (error) {
-      await client.query('rollback').catch(() => undefined)
+      if (inTransaction) await rollback()
       throw error
     } finally {
-      client.release()
+      client.release(releaseError)
     }
-    if (outcome === 'deleted') report.buildImagesDeleted += 1
-    else report.buildImagesAlreadyGone += 1
   }
   return report
 }

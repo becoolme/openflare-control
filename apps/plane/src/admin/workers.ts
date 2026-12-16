@@ -734,9 +734,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       if (error instanceof TemplateReplay) return error
       // A deploy that aborts after its in-transaction byte write must not
       // grow the shared store: the registry row rolled back with the
-      // transaction, so reclaim the bytes unless a committed row or version
-      // names the digest. Best-effort — the retention sweep is the backstop
-      // for anything this misses (a crash, a backend without delete).
+      // transaction, so reclaim the bytes unless a committed row, version or
+      // publication names the digest. Best-effort — the retention sweep is the
+      // backstop for anything this misses (a crash, a backend without delete).
       await deleteFailedDeployBytes(deps.pool, deps.bundleStore, bundle.digest).catch(() => false)
       throw error
     })

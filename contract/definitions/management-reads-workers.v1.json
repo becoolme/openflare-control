@@ -141,6 +141,32 @@
       "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     },
     {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "fields": [
+        "hostnames[].certExpiresAt",
+        "hostnames[].hostname",
+        "hostnames[].kind",
+        "hostnames[].preemption",
+        "hostnames[].status",
+        "hostnames[].tlsActionRequired",
+        "hostnames[].tlsCheckedAt",
+        "hostnames[].tlsError",
+        "hostnames[].tlsErrorKind",
+        "hostnames[].tlsNextRetryAt",
+        "hostnames[].tlsStale",
+        "hostnames[].tlsStatus",
+        "hostnames[].verificationExpiresAt",
+        "hostnames[].verificationToken"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts (listWorkerHostnames, shared with the worker detail payload); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres, including the pending TXT read-back and the unknown-worker 404. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
@@ -163,6 +189,32 @@
         "kind": "status-quo"
       },
       "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "fields": [
+        "hasMore",
+        "logs[].bootId",
+        "logs[].code",
+        "logs[].id",
+        "logs[].kind",
+        "logs[].level",
+        "logs[].message",
+        "logs[].outcome",
+        "logs[].seq",
+        "logs[].status",
+        "logs[].truncated",
+        "logs[].tsMs",
+        "logs[].workerId",
+        "nextCursor"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/logs.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/workerTokens.unit.test.ts drives the route with a logs:read worker token and pins the owner to the path worker. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
@@ -305,6 +357,30 @@
         "kind": "status-quo"
       },
       "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "io": "query",
+      "fields": [
+        "afterId",
+        "before",
+        "includeInternal",
+        "kind",
+        "level",
+        "limit",
+        "outcome",
+        "q",
+        "since",
+        "until",
+        "workerId"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/logs.ts (the shared logQuery schema, pinned to the path worker); the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/admin/workerTokens.unit.test.ts drives the route and proves a forged workerId query parameter is ignored. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     }
   ]
 }

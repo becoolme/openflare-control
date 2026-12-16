@@ -48,12 +48,16 @@ export const secretContexts = {
     context('plane_containers', key({ container_id: containerId }), 'build_environment'),
   containerSecret: (containerId: string, secretKey: string) =>
     context('plane_container_secrets', key({ container_id: containerId, key: secretKey }), 'value'),
+  cloudflareToken: (team: string, id: string) =>
+    context('plane_cloudflare_tokens', key({ team_id: team, id }), 'sealed'),
   registryCredentialPassword: (credentialRef: string) =>
     context('plane_registry_credentials', key({ credential_ref: credentialRef }), 'password'),
   gitPreviewSettingsEnvironment: (bindingId: string) =>
     context('plane_git_preview_settings', key({ binding_id: bindingId }), 'environment'),
   gitPreviewAccessToken: (previewId: string) =>
     context('plane_git_previews', key({ preview_id: previewId }), 'access_token'),
+  versionPreviewAccessToken: (previewId: string) =>
+    context('plane_version_previews', key({ preview_id: previewId }), 'access_token'),
   notificationChannelUrl: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'url_sealed'),
   notificationChannelSecret: (channelId: string) =>

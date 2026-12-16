@@ -210,8 +210,9 @@ export interface CustomHostnameValidationOptions {
   readonly previewDomain?: string | undefined
 }
 
-/** `pr-<n>--` labels belong to the previews lifecycle (see gitPreviews.ts). */
+/** `pr-<n>--` and `vp-...-<digest>-...` labels belong to the previews lifecycle. */
 const PREVIEW_HOST_LABEL = /^pr-[0-9]+--/
+const VERSION_PREVIEW_HOST_LABEL = /^vp-[a-z0-9-]*-[0-9a-f]{8}-[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 /**
  * Validate a custom hostname with the same canonical DNS rules as a managed
@@ -232,6 +233,9 @@ export function validateCustomHostname(
     const label = hostname.slice(0, -suffix.length)
     if (PREVIEW_HOST_LABEL.test(label) && !label.includes('.')) {
       invalidHostname('pr-<number>-- hostnames are reserved for pull request previews')
+    }
+    if (VERSION_PREVIEW_HOST_LABEL.test(label) && !label.includes('.')) {
+      invalidHostname('vp-<version>-- hostnames are reserved for version previews')
     }
   }
   if (opts.workerBaseDomain !== undefined) {

@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -30,6 +31,14 @@ import {
   type ActivatableVersion,
 } from './workers.js'
 import type { VersionBody } from './workers.js'
+import { lockWorkerEnvAndKeysBeforeCell, versionAdmissionLockKeys } from './workerVersionLocks.js'
+
+type TransactionalBundleStore = {
+  registerBundleObject(
+    input: { digest: string; bytes: number; createdById?: string | null },
+    client?: PoolClient
+  ): Promise<void>
+}
 
 /**
  * Public access to R2 buckets is served by a plane-synthesized system Worker:
@@ -306,6 +315,9 @@ export async function syncR2PublicAccess(
 ): Promise<void> {
   const name = r2PublicWorkerName(bucket.bucket_id)
   const workerId = bucket.team_id + ':' + name
+  const admissionKeys = versionAdmissionLockKeys(workerId, {
+    bindings: [{ type: 'R2', resourceId: bucket.bucket_name }],
+  })
   if (!options.applyDesiredState) {
     const domains = await domainRows(deps, bucket.bucket_name)
     if (!bucket.public_access && domains.length === 0) {
@@ -321,15 +333,16 @@ export async function syncR2PublicAccess(
       cellId: cell,
       cause: 'R2_PUBLIC_ACCESS',
       target: { workerId, requestTeamId: bucket.team_id },
-      // Take the bucket advisory lock BEFORE the cell lock: bucket
-      // create/delete take it in that same order, and inverting it here
-      // (cell lock held, waiting on the advisory) could deadlock against
-      // a concurrent bucket delete.
-      beforeCellLock: async (client) => {
-        await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
-          'r2:' + bucket.bucket_name,
-        ])
-      },
+      // Take the same admission locks as a normal deployment before the
+      // cell lock: the global bundle lock precedes the bucket lock, and
+      // bucket delete also takes the bucket lock before its cell lock. Taking
+      // the bundle lock inside the cell transaction would invert the order
+      // against concurrent deployments and deadlock.
+      beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+        workerId,
+        admissionKeys,
+        deps.advisoryLockTimeoutMs
+      ),
     },
     async (client, tx) => {
       if (options.applyDesiredState) await options.applyDesiredState(client)
@@ -376,11 +389,14 @@ export async function syncR2PublicAccess(
             compatibilityFlags: [],
           })
           const bytes = new Uint8Array(bundle.bytes)
-          await deps.store.registerBundleObject({
-            digest: bundle.digest,
-            bytes: bytes.byteLength,
-            createdById: 'plane-r2-public',
-          })
+          await (deps.store as unknown as TransactionalBundleStore).registerBundleObject(
+            {
+              digest: bundle.digest,
+              bytes: bytes.byteLength,
+              createdById: 'plane-r2-public',
+            },
+            client
+          )
           await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
           const requestedVersionId = `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
           const versionInput = {
@@ -594,6 +610,14 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
           hostname,
           status,
           kind: (claim?.kind as string | undefined) ?? 'CUSTOM',
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            bucket.team_id,
+            hostname,
+            verification?.value,
+            automaticPublicHostname(deps, name)
+          )),
           ...(verification ? { verification } : {}),
         },
       },

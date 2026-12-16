@@ -26,6 +26,7 @@ import { registerContainerUploads } from './containerUploads.js'
 import { registerContainerBuildEnvironment } from './containerBuildEnvironment.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
+import { registerCloudflareDns } from './cloudflareDns.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
@@ -61,6 +62,7 @@ import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
 import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
@@ -247,6 +249,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerContainerUploads(app, normalizedDeps)
   registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
+  registerCloudflareDns(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
@@ -256,6 +259,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerLogs(app, normalizedDeps)
   registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerVersionPreviews(app, normalizedDeps)
   registerWorkerDeployHook(app, normalizedDeps)
   registerGitHubApps(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)

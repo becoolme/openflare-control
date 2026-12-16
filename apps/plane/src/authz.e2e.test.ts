@@ -291,6 +291,16 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('does not grant Cloudflare token administration to team or wildcard keys', async () => {
+      const path = '/api/v1/teams/authz-a/cloudflare-tokens'
+      for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
+        const auth = await key(scopes)
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('POST', path, auth, {})).status).toBe(403)
+        expect((await call('DELETE', path + '/missing', auth)).status).toBe(403)
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,
@@ -1309,8 +1319,13 @@ maybe('authorization negative matrix e2e', () => {
       })
       const auth = bearer(minted.data.token)
       expect([401, 403]).not.toContain((await call('GET', own + '/metrics', auth)).status)
+      // logs:read also grants the per-worker logs route for its own worker.
+      const ownLogs = await call('GET', own + '/logs', auth)
+      expect(ownLogs.status).toBe(200)
+      expect(ownLogs.body.data).toMatchObject({ logs: expect.any(Array) })
       const sibling = worker('authz-a', 'kv')
       for (const [method, path, body] of [
+        ['GET', sibling + '/logs'],
         ['GET', sibling + '/metrics'],
         ['GET', sibling + '/deployment-state'],
         ['POST', sibling + '/deploy-source', { modules: [] }],
@@ -1384,6 +1399,60 @@ maybe('authorization negative matrix e2e', () => {
         if (method === 'GET') expect([401, 403], `${method} ${path}`).not.toContain(res.status)
         else expect(res.status, `read key ${method} ${path}`).toBe(403)
       }
+    })
+  })
+
+  describe('saved Worker version previews: workers authorization boundary', () => {
+    const base = (team: string) => worker(team, 'app')
+    const previewId = 'pv0000000000000000000000a1'
+    const routes = (team: string): [string, string, unknown?][] => [
+      ['GET', base(team) + '/version-previews'],
+      ['GET', `${base(team)}/version-previews/${previewId}`],
+      ['POST', `${base(team)}/versions/v1/preview`, {}],
+      ['POST', `${base(team)}/version-previews/${previewId}/link`, {}],
+      ['DELETE', `${base(team)}/version-previews/${previewId}`],
+    ]
+
+    it('members (any team, any role), worker tokens and non-worker keys cannot reach preview routes', async () => {
+      const minted = await ok('POST', base('authz-a') + '/api-tokens', {
+        label: 'ci-version-previews',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+      ] as [string, Headers][]) {
+        for (const [method, path, body] of routes('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${who} ${method} ${path}`).toBe(403)
+        }
+      }
+      for (const scopes of [['git-deploy:write'], ['teams:write'], ['kv:write']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+        }
+      }
+    })
+
+    it('workers keys follow read/write scopes', async () => {
+      const reader = await key(['workers:read'])
+      for (const [method, path, body] of routes('authz-a')) {
+        const res = await call(method, path, reader, body)
+        if (method === 'GET') {
+          expect([401, 403], `GET ${path}`).not.toContain(res.status)
+        } else {
+          expect(res.status, `read key ${method} ${path}`).toBe(403)
+        }
+      }
+      const writer = await key(['workers:write'])
+      const missing = await call('POST', `${base('authz-a')}/versions/missing/preview`, writer, {})
+      expect(missing.status).toBe(409)
+      expect(missing.body.error.code).toBe('OF_PREVIEW_DOMAIN_MISSING')
     })
   })
 

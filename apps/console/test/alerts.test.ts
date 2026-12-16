@@ -411,6 +411,37 @@ describe('alerts page edit', () => {
     })
   })
 
+  it('defaults a new rule to the first team when the team list lands after the form opened', async () => {
+    teams.value = []
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+    const scope = w.get('select[aria-label="Scope"]').element as HTMLSelectElement
+    expect(scope.value).toBe('')
+    teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+    await flushPromises()
+    expect(scope.value).toBe('team-1')
+  })
+
+  it('keeps an explicit Platform-wide pick when the team list lands later', async () => {
+    teams.value = []
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+    await w.get('select[aria-label="Scope"]').setValue('')
+    teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+    await flushPromises()
+    expect((w.get('select[aria-label="Scope"]').element as HTMLSelectElement).value).toBe('')
+  })
+
   it('attaches validation errors to every invalid field and focuses the first one', async () => {
     const focused: HTMLInputElement[] = []
     const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (

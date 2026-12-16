@@ -57,7 +57,7 @@ describe('declarative remaining binding records', () => {
         name: 'probe',
         pg: { pgTenant: { pg_id: 'a'.repeat(26) } },
         stream: { stream: { stream_id: 'a'.repeat(32) } },
-        kv: { namespace: { namespace_id: 'a'.repeat(26) } },
+        kv: { namespace: { namespaceId: 'a'.repeat(26) } },
       }
       for (const step of row.recipe)
         for (const binding of step.bindings ?? []) {

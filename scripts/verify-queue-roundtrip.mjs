@@ -87,7 +87,7 @@ export default {
       {
         name: 'OUT',
         type: 'KV',
-        resourceId: namespace.namespace_id,
+        resourceId: namespace.namespaceId,
         permissionRead: true,
         permissionWrite: true,
       },

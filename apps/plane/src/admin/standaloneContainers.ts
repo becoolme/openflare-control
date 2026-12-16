@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 /**
  * Standalone containers management API (containers-unified-design §5.3).
  *
@@ -5262,6 +5263,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           hostname: host,
           portName: body.portName,
           ...mutation.result,
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            team,
+            host,
+            mutation.result.verification?.value,
+            defaultHostnameFor(deps, c.req.param('name'))
+          )),
           revision: mutation.revision,
         },
       },

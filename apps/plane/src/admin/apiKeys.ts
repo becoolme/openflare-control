@@ -313,6 +313,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'deploy-hooks',
   'member-api-keys',
   'certificates',
+  'cloudflare-tokens',
   'secrets-store',
 ])
 
@@ -475,6 +476,21 @@ export function staticScopeRequirement(
     (method === 'GET' || method === 'HEAD') &&
     segments.length === 5 &&
     segments[4] === 'logs'
+  ) {
+    return anyOf(['observability:read'])
+  }
+
+  // The per-worker log route serves the same store as the cell log route
+  // above, pinned to one worker by its path. Without this override the path
+  // fallback would classify it as a plain `workers` read, so the same log
+  // data would need a different scope depending on which route shape was
+  // used.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 9 &&
+    segments[6] === 'workers' &&
+    segments[8] === 'logs'
   ) {
     return anyOf(['observability:read'])
   }

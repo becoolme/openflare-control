@@ -832,12 +832,19 @@ describe('destructive confirmations', () => {
           resolveDelete = resolve
         })
     )
+    vi.stubGlobal('useTeamSelection', () => ({
+      activeTeam: ref('team-1'),
+      teams: ref([{ teamId: 'team-1', name: 'Team One' }]),
+      refresh: vi.fn(),
+    }))
+    vi.stubGlobal('onMounted', onMounted)
     const wrapper = mount(ApiKeysPage, {
       global: {
         components: { ...global.components, UiDialog: Dialog },
         stubs: { teleport: true },
       },
     })
+    expect(wrapper.text()).toContain('Cloudflare DNS')
     await button(wrapper, 'Revoke').trigger('click')
     expect(wrapper.text()).toContain("Revoke 'ci-key'?")
     expect(api).not.toHaveBeenCalled()
@@ -1121,7 +1128,7 @@ describe('destructive confirmations', () => {
       async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
         if (path.endsWith('/kv/namespaces'))
           return {
-            namespaces: [{ namespace_id: 'ns1', title: 'ns1', created_at: '2026-01-01T00:00:00Z' }],
+            namespaces: [{ namespaceId: 'ns1', title: 'ns1', createdAt: '2026-01-01T00:00:00Z' }],
           }
         if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
         return {}

@@ -436,6 +436,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
     [
+      'cloudflare.create',
+      'high',
+      'Add a Cloudflare DNS token',
+      ['POST /api/v1/teams/:teamId/cloudflare-tokens'],
+    ],
+    [
+      'cloudflare.delete',
+      'high',
+      'Remove a Cloudflare DNS token',
+      ['DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id'],
+    ],
+    [
       'registry_credentials.create',
       'high',
       'Add a container registry credential',
@@ -698,6 +710,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a standalone app preview access token in a share link',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
+    [
+      'workers.version_preview.link',
+      'critical',
+      'Reveal a saved version preview access token in a share link',
+      [`POST ${WORKER}/version-previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -731,6 +749,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Activate (or roll back to) a worker version',
       [`POST ${WORKER}/versions/:versionId/activate`],
+    ],
+    [
+      'workers.version.preview.create',
+      'medium',
+      'Create a preview of a saved worker version',
+      [`POST ${WORKER}/versions/:versionId/preview`],
+    ],
+    [
+      'workers.version_preview.delete',
+      'low',
+      'Delete a saved version preview',
+      [`DELETE ${WORKER}/version-previews/:previewId`],
     ],
     ['bundles.upload', 'low', 'Upload a worker bundle', [`PUT ${CELL}/bundles/:digest`]],
     [

@@ -8,19 +8,25 @@
  * comments point reviewers at the canonical site.
  */
 import { PREVIEW_LIVE_SQL } from '../gitPreviews.js'
+import { VERSION_PREVIEW_LIVE_SQL } from '../versionPreviews.js'
 
 /** routes.ts: GET /api/internal/edge/route-index (route snapshot). */
 export const ROUTE_INDEX_SQL = `
   select h.hostname, h.worker_id, h.container_id,
          coalesce(w.cluster_id, ct.cluster_id) as cell_id,
-         pv.access_token_sha256 as preview_token_sha256
+         coalesce(pv.access_token_sha256, vpv.access_token_sha256) as preview_token_sha256
     from plane_hostnames h
     left join plane_workers w on w.id=h.worker_id
     left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
     join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
     left join plane_git_previews pv
-      on pv.worker_id=h.worker_id and pv.access_mode='TOKEN'
+      on pv.access_mode='TOKEN'
+     and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
      and pv.status in ${PREVIEW_LIVE_SQL}
+    left join plane_version_previews vpv
+      on vpv.access_mode='TOKEN'
+     and vpv.preview_worker_id=h.worker_id
+     and vpv.status in ${VERSION_PREVIEW_LIVE_SQL}
    where (w.id is not null or ct.container_id is not null)
      and h.status='VERIFIED' and h.route_enabled
    order by h.hostname`

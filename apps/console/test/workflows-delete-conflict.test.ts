@@ -73,6 +73,7 @@ const RowMenuStub = defineComponent({
   },
 })
 
+let refreshPage: (() => Promise<void>) | undefined
 function asyncDataStub(_key: unknown, fetcher: () => Promise<unknown>, opts?: { watch?: unknown }) {
   const data = ref<unknown>(null)
   const pending = ref(true)
@@ -90,6 +91,7 @@ function asyncDataStub(_key: unknown, fetcher: () => Promise<unknown>, opts?: { 
   })
   if (opts?.watch) watch(opts.watch as never, () => void refresh())
   void refresh()
+  refreshPage = refresh
   return { data, pending, error, refresh }
 }
 
@@ -107,6 +109,29 @@ const row = (configEtag: string): Row => ({
   className: 'One',
   configEtag,
 })
+const rows = (count: number): Row[] =>
+  Array.from({ length: count }, (_, i) => ({
+    workflowId: `wf-${i}`,
+    workerId: `team-1:api-${i}`,
+    name: `wf-${i}`,
+    className: 'One',
+    configEtag: `etag-${i}`,
+  }))
+const zeroStats = () => ({
+  instances: 0,
+  storageBytes: 0,
+  ops: 0,
+  pendingOps: 0,
+  sampledAt: null,
+})
+const statsCallCount = () =>
+  api.mock.calls.filter(([path]) => String(path).endsWith('/stats')).length
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await flushPromises()
+    await nextTick()
+  }
+}
 
 function mountPage() {
   return mount(WorkflowsPage, {
@@ -134,6 +159,7 @@ function mountPage() {
 beforeEach(() => {
   api.mockReset()
   activeCell.value = 'cell-1'
+  refreshPage = undefined
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -253,5 +279,134 @@ describe('workflows list delete 412 recovery', () => {
     expect(conflict.text()).toContain('Workflow changed. Reload before deleting.')
     expect(conflict.text()).toContain('could not be loaded')
     expect(conflict.text()).not.toContain('latest version has been loaded')
+  })
+})
+
+describe('workflows list stats coverage', () => {
+  it.each([99, 100, 101])(
+    'limits the automatic stats fan-out for %i workflows and discloses omissions',
+    async (count) => {
+      const list = rows(count)
+      api.mockImplementation(async (path: string) => {
+        if (path.includes('/services')) return { workflows: list }
+        if (path.endsWith('/stats')) return zeroStats()
+        return {}
+      })
+      const wrapper = mountPage()
+      await settle()
+
+      expect(statsCallCount()).toBe(Math.min(count, 100))
+      const bodyRows = wrapper.findAll('tbody tr')
+      expect(bodyRows).toHaveLength(count)
+      if (count <= 100) {
+        expect(wrapper.text()).not.toContain('totals cover the first')
+        expect(wrapper.text()).not.toContain('not loaded')
+      } else {
+        expect(wrapper.text()).toContain('totals cover the first 100 of 101 workflows')
+        expect(bodyRows[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+      }
+    }
+  )
+
+  it('lets users load omitted rows instead of leaving them waiting forever', async () => {
+    const list = rows(101)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    expect(statsCallCount()).toBe(100)
+    expect(wrapper.findAll('tbody tr')[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+
+    const loadMore = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Load stats for the next workflow'))
+    expect(loadMore).toBeDefined()
+    await loadMore!.trigger('click')
+    await settle()
+
+    expect(statsCallCount()).toBe(101)
+    expect(wrapper.findAll('tbody tr')[100]!.findAll('td')[3]!.text().trim()).toBe('0')
+    expect(wrapper.text()).not.toContain('totals cover the first')
+    expect(wrapper.text()).not.toContain('not loaded')
+  })
+
+  it('loads wider coverage one bounded batch at a time', async () => {
+    const list = rows(201)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    expect(statsCallCount()).toBe(100)
+
+    const loadMore = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Load stats for the next 100 workflows'))
+    expect(loadMore).toBeDefined()
+    await loadMore!.trigger('click')
+    await settle()
+
+    expect(statsCallCount()).toBe(200)
+    expect(wrapper.text()).toContain('totals cover the first 200 of 201 workflows')
+    expect(wrapper.findAll('tbody tr')[200]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+  })
+
+  it('keeps same-cell stats visible while refreshed coverage reloads', async () => {
+    const list = rows(1)
+    let statsRequests = 0
+    let resolveReload: ((stats: ReturnType<typeof zeroStats>) => void) | undefined
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: [...list] }
+      if (path.endsWith('/stats')) {
+        statsRequests++
+        if (statsRequests === 1) return { ...zeroStats(), instances: 5 }
+        return new Promise<ReturnType<typeof zeroStats>>((resolve) => {
+          resolveReload = resolve
+        })
+      }
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    const cell = () => wrapper.findAll('tbody tr')[0]!.findAll('td')[3]!.text().trim()
+    expect(cell()).toBe('5')
+
+    void refreshPage!()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    expect(statsRequests).toBe(2)
+    expect(resolveReload).toBeDefined()
+    expect(cell()).toBe('5')
+    resolveReload!({ ...zeroStats(), instances: 6 })
+    await settle()
+    expect(cell()).toBe('6')
+  })
+
+  it('distinguishes failed requests, unloaded rows and actual zero values', async () => {
+    const list = rows(101)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.includes('/workflows/wf-0/stats')) throw new Error('stats unavailable')
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+
+    const bodyRows = wrapper.findAll('tbody tr')
+    expect(bodyRows).toHaveLength(101)
+    expect(bodyRows[0]!.findAll('td')[3]!.text().trim()).toBe('unavailable')
+    expect(bodyRows[1]!.findAll('td')[3]!.text().trim()).toBe('0')
+    expect(bodyRows[100]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+    expect(bodyRows[100]!.text()).not.toContain('unavailable')
+    expect(wrapper.text()).toContain('1 workflow excluded from totals — stats unavailable')
+    expect(wrapper.text()).toContain('totals cover the first 100 of 101 workflows')
   })
 })

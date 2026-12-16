@@ -6,7 +6,7 @@ const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8')
 
 describe('repeated row-menu buttons name their row', () => {
   const cases: [string, string][] = [
-    ['app/pages/kv/index.vue', 'n.title || n.namespace_id'],
+    ['app/pages/kv/index.vue', 'n.title || n.namespaceId'],
     ['app/pages/d1/index.vue', 'db.name'],
     ['app/pages/queues/index.vue', 'q.name'],
     ['app/pages/r2/index.vue', 'b.bucket_name'],

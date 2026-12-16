@@ -153,7 +153,7 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 - 每 N 小时，或每天 UTC 某个整点；
 - **停止容器**：数据库在复制期间仍在写，归档可能不一致；停止容器能得到一致副本，代价是短暂停机。postgres/redis 模板默认开启，其它默认关闭；
 - **部署前备份**：可选「每次部署前」或「仅镜像主版本变化时」先备份，部署请求会等待备份完成（默认超时 15 分钟，`PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS`）；备份失败、被拒绝或超时会**阻止部署**，已完成的备份记录在该部署的 history 里；
-- 保留份数 + 保留天数（0 = 不按天数），任一命中即删除 S3 对象，**最新一份成功备份永远不删**，**受保护的备份永远不会被保留策略删除**；保护/取消保护都会写审计日志；
+- 保留份数 + 保留天数（0 = 不按天数），任一命中即删除 S3 对象，**最新一份成功备份永远不删**，**受保护的备份永远不会被保留策略删除**，**restore prepare 待定或进行中的来源备份同样不会被裁剪**（prepare 成功、失败或过期后保留策略照常生效；若保留策略已先删除归档，restore 创建会返回 404 而不是接受一个没有来源的请求）；保护/取消保护都会写审计日志；
 - 目的地：指定一个，或使用第一个启用的目的地。
 
 **对象布局**：`<prefix>/volumes/<teamId>/<volumeId>/<时间>-<backupId>.tar.zst.age`。卷被删除后其备份仍保留并标注「Volume deleted」，直到保留策略清理。
@@ -162,18 +162,18 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 
-| 方法与路径                                                           | 作用                                 |
-| -------------------------------------------------------------------- | ------------------------------------ |
-| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态     |
-| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）         |
-| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）         |
-| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                             |
-| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）      |
-| `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`   | 在目标 cell prepare 一个 staged 恢复 |
-| `GET /api/v1/backups/volumes/:volumeId/restores`                     | 恢复列表                             |
-| `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId`          | 恢复状态/验证证据                    |
-| `POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`   | 显式确认后 apply staged 恢复         |
-| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计）    |
+| 方法与路径                                                           | 作用                                                                                        |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态                                                            |
+| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）                                                                |
+| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）                                                                |
+| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                                                                                    |
+| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（`limit`/`cursor` 分页、`filter=recoverable\|protected`，每页含 1 小时有效的下载链接） |
+| `POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore`   | 在目标 cell prepare 一个 staged 恢复                                                        |
+| `GET /api/v1/backups/volumes/:volumeId/restores`                     | 恢复列表                                                                                    |
+| `GET /api/v1/backups/volumes/:volumeId/restores/:restoreId`          | 恢复状态/验证证据                                                                           |
+| `POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply`   | 显式确认后 apply staged 恢复                                                                |
+| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计）                                                           |
 
 ### 恢复一个卷
 

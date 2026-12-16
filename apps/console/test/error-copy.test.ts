@@ -341,6 +341,9 @@ describe('error-copy: app detail load failure', () => {
 
 describe('error-copy: worker domains per-host errors', () => {
   beforeEach(() => {
+    vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+  })
+  beforeEach(() => {
     stubVueGlobals()
   })
   it('attributes a verify failure to its hostname row only', async () => {

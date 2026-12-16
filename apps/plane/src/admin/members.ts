@@ -256,7 +256,7 @@ export async function authorizeMemberRoute(
       (read && /^versions\/[^/]+\/source$/.test(action))
     if (
       deployer ||
-      (read && ['metrics', 'usage/series', 'deployment-state', 'limits'].includes(action))
+      (read && ['metrics', 'usage/series', 'deployment-state', 'limits', 'logs'].includes(action))
     ) {
       cell = route[1]
       worker = route[2] + ':' + route[3]

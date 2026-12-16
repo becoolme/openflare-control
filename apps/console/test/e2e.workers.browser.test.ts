@@ -824,9 +824,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the active row has no Review; another row opens the dialog comparing
     // the active version (From) to that row's version (To)
     expect(
-      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Review' }).count()
+      await page
+        .locator('tr', { hasText: v3 })
+        .getByRole('button', { name: 'Review', exact: true })
+        .count()
     ).toBe(0)
-    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Review' }).click()
+    await page
+      .locator('tr', { hasText: v1 })
+      .getByRole('button', { name: 'Review', exact: true })
+      .click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected
@@ -1217,7 +1223,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
   it('bindings: resource links navigate to each resource', async () => {
     const name = 'bind-w'
     await createWorker(name)
-    const kv = await ok<{ namespace: { namespace_id: string } }>(
+    const kv = await ok<{ namespace: { namespaceId: string } }>(
       'POST',
       `/api/v1/cells/${cell}/kv/namespaces`,
       {
@@ -1252,7 +1258,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(dbId && queueId).toBeTruthy()
     await deploy(name, src('bind'), cell, {
       bindings: [
-        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespaceId },
         { name: 'BUCKET', type: 'R2', resourceId: 'bind-bucket' },
         { name: 'DB', type: 'D1', resourceId: dbId },
         { name: 'Q', type: 'QUEUE', resourceId: queueId },
@@ -1262,7 +1268,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
     await page.getByText('5 on the active version').waitFor()
     const targets: [string, string, RegExp][] = [
-      ['KV', kv.namespace.namespace_id, new RegExp(`/kv/${kv.namespace.namespace_id}$`)],
+      ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
       ['DB', 'bind-db', /\/d1\/bind-db$/],
       ['Q', 'bind-queue', /\/queues\/bind-queue$/],
@@ -1285,7 +1291,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const doSampled = '2026-12-12T10:00:05.000Z'
     const r2Sampled = '2026-12-12T10:01:00.000Z'
     await createWorker(name)
-    const kv = await ok<{ namespace: { namespace_id: string } }>(
+    const kv = await ok<{ namespace: { namespaceId: string } }>(
       'POST',
       `/api/v1/cells/${cell}/kv/namespaces`,
       { teamId: team, title: 'size-kv' }
@@ -1330,7 +1336,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
         { name: 'BUCKET', type: 'R2', resourceId: 'size-bucket' },
         { name: 'DB', type: 'D1', resourceId: dbId },
         { name: 'DOB', type: 'DO', resourceId: `${team}:${name}:Counter` },
-        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespaceId },
         { name: 'Q', type: 'QUEUE', resourceId: queueId },
         { name: 'SVC', type: 'SERVICE', resourceId: `${team}:${main}` },
       ],

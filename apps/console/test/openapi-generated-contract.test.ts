@@ -134,7 +134,15 @@ const recordedFixtures = [
   {
     file: 'kv-list.recorded.v1.json',
     collection: 'namespaces',
-    required: ['namespace_id', 'physical_id', 'team_id', 'cluster_id', 'title', 'created_at'],
+    required: [
+      'namespaceId',
+      'physicalId',
+      'teamId',
+      'clusterId',
+      'title',
+      'sharedStorage',
+      'createdAt',
+    ],
   },
   {
     file: 'queue-list.recorded.v1.json',
@@ -211,6 +219,7 @@ describe('generated Console/OpenAPI contract types', () => {
       'Queue',
       'R2Bucket',
       'Team',
+      'VersionPreview',
       'Worker',
       'WorkerBinding',
     ])
@@ -253,10 +262,10 @@ describe('generated Console/OpenAPI contract types', () => {
       'database_id: string',
       'team_id: string',
       'cluster_id: string',
-      'namespace_id: string',
-      'physical_id: string',
+      'namespaceId: string',
+      'physicalId: string',
       'title: string',
-      'created_at: string',
+      'createdAt: string',
     ]) {
       expect(generatedSource).toContain(field)
     }

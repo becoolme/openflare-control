@@ -217,12 +217,16 @@ async function run() {
           </caption>
           <thead><tr><th v-for="c in columns" :key="c" style="text-align:left">{{ c }}</th></tr></thead><tbody><tr v-for="(row,i) in rows" :key="i"><td v-for="c in columns" :key="c" class="mono">{{ row[c] == null ? 'null' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td></tr></tbody></table>
         <div v-else-if="running" class="muted" style="padding:18px">Waiting for the cell to finish the query…</div>
+        <div v-else-if="completed?.truncated" data-testid="ae-truncated-empty-result" role="status" style="padding:18px;display:flex;flex-direction:column;gap:6px">
+          <strong>Query completed — result exceeded the cell's size limit.</strong>
+          <span class="muted" style="font-size:13px">The first row exceeds the cell's output byte budget, so it was dropped and no rows are available to display. Dataset <span class="mono">{{ completed.dataset }}</span> on cell <span class="mono">{{ completed.cell }}</span> for team <span class="mono">{{ completed.team }}</span>, query <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. Select fewer columns or smaller fields and run the query again.</span>
+        </div>
         <div v-else-if="completed" data-testid="ae-empty-result" style="padding:18px;display:flex;flex-direction:column;gap:6px">
           <strong>Query completed — 0 rows.</strong>
           <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> on cell <span class="mono">{{ completed.cell }}</span> for team <span class="mono">{{ completed.team }}</span> has no matching data points for <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
         </div>
         <div v-else class="muted" style="padding:18px">Run a query to see results.</div>
-        <div v-if="completed?.truncated && rows.length" class="muted" style="padding:8px 18px;font-size:12px">Result truncated by the cell's row/size limit.</div>
+        <div v-if="completed?.truncated && rows.length" data-testid="ae-result-truncated" role="status" class="muted" style="padding:8px 18px;font-size:12px">Result truncated by the cell's row/size limit.</div>
       </section>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
         <strong style="font-size:13.5px">Writing data</strong>
