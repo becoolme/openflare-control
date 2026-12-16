@@ -31,7 +31,7 @@ export default defineNuxtConfig({
         {
           tagPosition: 'head',
           innerHTML:
-            "try{var l=localStorage.getItem('openflare-locale');if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}",
+            "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}",
         },
       ],
       link: [

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
@@ -114,6 +116,75 @@ describe('documentTitle', () => {
     expect(fallbackTitleKey('/invite')).toBeNull()
     expect(fallbackTitleKey('/sign-in/extra')).toBeNull()
     expect(fallbackTitleKey('/workers')).toBeNull()
+
+    for (const key of [
+      fallbackTitleKey('/sign-in'),
+      fallbackTitleKey('/setup'),
+      fallbackTitleKey('/forgot-password'),
+      fallbackTitleKey('/workspace'),
+      fallbackTitleKey('/invite/ofi_123'),
+      fallbackTitleKey('/reset-password/ofr_123'),
+    ]) {
+      expect(key).not.toBeNull()
+      expect(en(key!), key).not.toBe(key)
+      expect(zh(key!), key).not.toBe(key)
+    }
+  })
+
+  it('the app metrics page declares a metrics crumb so its title differs from the overview', () => {
+    const source = readFileSync(join(process.cwd(), 'app/pages/apps/[name]/metrics.vue'), 'utf8')
+    expect(source).toContain("{ label: 'metrics' }")
+  })
+})
+
+describe('pre-paint language bootstrap in nuxt.config', () => {
+  function langBootstrap(): string {
+    const config = readFileSync(join(process.cwd(), 'nuxt.config.ts'), 'utf8')
+    const scripts = [...config.matchAll(/innerHTML:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => {
+      try {
+        return JSON.parse(`"${m[1]}"`) as string
+      } catch {
+        return m[1]!
+      }
+    })
+    const found = scripts.find((script) => script.includes('openflare-locale'))
+    expect(found, 'language bootstrap script in nuxt.config.ts').toBeTruthy()
+    return found!
+  }
+
+  function runLangBootstrap(opts: {
+    stored: string | null
+    languages: string[]
+    storageThrows?: boolean
+  }): string {
+    const doc = { documentElement: { lang: 'unset' } }
+    const nav = { languages: opts.languages, language: opts.languages[0] ?? 'en' }
+    const storage = {
+      getItem() {
+        if (opts.storageThrows) throw new Error('storage blocked')
+        return opts.stored
+      },
+    }
+    new Function('localStorage', 'navigator', 'document', langBootstrap())(storage, nav, doc)
+    return doc.documentElement.lang
+  }
+
+  it('prefers a valid saved locale over the browser language', () => {
+    expect(runLangBootstrap({ stored: 'zh-CN', languages: ['en-US'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: 'en', languages: ['zh-CN'] })).toBe('en')
+  })
+
+  it('falls back to a Chinese browser language, then to English', () => {
+    expect(runLangBootstrap({ stored: null, languages: ['en-US', 'zh-Hant-TW'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: 'fr', languages: ['zh'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: null, languages: ['de-DE'] })).toBe('en')
+  })
+
+  it('still follows the browser language when storage is blocked', () => {
+    expect(runLangBootstrap({ stored: null, languages: ['zh-CN'], storageThrows: true })).toBe(
+      'zh-CN'
+    )
+    expect(runLangBootstrap({ stored: null, languages: ['en-US'], storageThrows: true })).toBe('en')
   })
 })
 
