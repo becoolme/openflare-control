@@ -11475,7 +11475,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts and apps/plane/src/cellReport.e2e.test.ts exercises the route via real HTTP.",
+          "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts exercises the route via real HTTP.",
           "fields": [
             "expectedEpoch",
             "expectedLsn",
@@ -19859,7 +19859,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production zod schema patchRegistryCredentialInput in apps/plane/src/admin/registryCredentials.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/authz.e2e.test.ts and apps/plane/src/registryCredentialTeamCascade.e2e.test.ts exercises the route via real HTTP.",
+          "evidence": "Production zod schema patchRegistryCredentialInput in apps/plane/src/admin/registryCredentials.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/imageBuilds.e2e.test.ts proves the hidden system row answers 404 to PATCH through the real route, and the console registry-credentials page (apps/console/app/pages/apps/registry-credentials.vue) patches user credentials through the same route.",
           "fields": [
             "password",
             "repositoryPrefix",
@@ -19947,7 +19947,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/registryCredentials.ts; apps/plane/src/registryCredentialTeamCascade.e2e.test.ts patches username/password scope through the real route and reads the narrowed credential back; apps/plane/src/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/registryCredentials.ts; apps/plane/src/imageBuilds.e2e.test.ts proves the hidden system row answers 404 to PATCH through the real route, and the console registry-credentials page (apps/console/app/pages/apps/registry-credentials.vue) patches and reads back user credentials; apps/plane/src/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "createdAt",
             "credentialRef",
@@ -20218,7 +20218,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production zod schema hyperdriveConnectionInput in apps/plane/src/admin/services/hyperdrive.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/hyperdriveCredentials.e2e.test.ts exercises the route via real HTTP.",
+          "evidence": "Production zod schema hyperdriveConnectionInput in apps/plane/src/admin/services/hyperdrive.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/adminRoutes.test.ts exercises the route via real HTTP.",
           "fields": [
             "origin",
             "password",
@@ -20234,7 +20234,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production zod schema pgCredentialInput in apps/plane/src/admin/services/pg.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/hyperdriveCredentials.e2e.test.ts and apps/plane/src/services.e2e.test.ts exercises the route via real HTTP.",
+          "evidence": "Production zod schema pgCredentialInput in apps/plane/src/admin/services/pg.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/services.e2e.test.ts exercises the route via real HTTP.",
           "fields": [
             "token"
           ],
@@ -20264,7 +20264,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/hyperdrive.ts; apps/plane/src/hyperdriveCredentials.e2e.test.ts replaces the connection through the real route and reads back the masked public configuration; apps/plane/src/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/hyperdrive.ts; apps/plane/src/adminRoutes.test.ts replaces the connection through the real route and reads back the masked public configuration; apps/plane/src/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "hyperdrive.cluster_id",
             "hyperdrive.credentialConfigured",
@@ -20282,7 +20282,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/pg.ts; apps/plane/src/hyperdriveCredentials.e2e.test.ts sets the tenant token through the real route and proves only credentialConfigured answers; apps/plane/src/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/pg.ts; apps/plane/src/services.e2e.test.ts sets the tenant token through the real route and proves only credentialConfigured answers; apps/plane/src/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "credentialConfigured"
           ],
@@ -24184,6 +24184,7 @@
             "bindings[].installCommand",
             "bindings[].latestCommitSha",
             "bindings[].latestDeploymentId",
+            "bindings[].overrides.*",
             "bindings[].provider",
             "bindings[].repository",
             "bindings[].repositoryName",
@@ -24228,6 +24229,7 @@
             "binding.installCommand",
             "binding.latestCommitSha",
             "binding.latestDeploymentId",
+            "binding.overrides.*",
             "binding.provider",
             "binding.repository",
             "binding.repositoryName",
@@ -24272,6 +24274,7 @@
             "binding.installCommand",
             "binding.latestCommitSha",
             "binding.latestDeploymentId",
+            "binding.overrides.*",
             "binding.provider",
             "binding.repository",
             "binding.repositoryName",

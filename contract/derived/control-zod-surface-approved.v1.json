@@ -10962,6 +10962,13 @@
           "defaulted": false
         },
         {
+          "path": "bindings[].overrides.*",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "bindings[].provider",
           "type": "enum",
           "optional": false,
@@ -21408,6 +21415,13 @@
           "type": "string",
           "optional": true,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.*",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -65143,6 +65157,13 @@
           "type": "string",
           "optional": true,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "binding.overrides.*",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {

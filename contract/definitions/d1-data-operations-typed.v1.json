@@ -50,7 +50,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts and apps/plane/src/cellReport.e2e.test.ts exercises the route via real HTTP."
+      "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts exercises the route via real HTTP."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",

@@ -65787,7 +65787,9 @@
           },
           "overrides": {
             "type": "object",
-            "properties": {}
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "installCommand": {
             "type": [

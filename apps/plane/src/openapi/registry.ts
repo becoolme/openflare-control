@@ -2229,7 +2229,7 @@ export const WorkerGitBinding = named(
     dockerfilePath: z.string().nullable(),
     buildTarget: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
-    overrides: z.looseObject({}),
+    overrides: z.record(z.string(), z.unknown()),
     installCommand: z.string().nullable(),
     buildCommand: z.string().nullable(),
     status: z.enum(['ACTIVE', 'DISABLED']),
