@@ -43,8 +43,10 @@ export interface BundleStore {
   /** T22/G6: cheap existence probe (S3 HEAD / in-memory map). Optional —
    * a backend without it returns `undefined` and callers must put. */
   has?(key: string): Promise<boolean>
-  /** T22/G5: remove an object (asset GC). Optional — backends without
-   * delete keep orphan bytes (registry row removal is still logged).
+  /** T22/G5: remove an object. Optional — backends without delete keep
+   * orphan bytes (registry row removal is still logged). Deleting a key
+   * that is already absent must settle successfully: retention recovery can
+   * retry a delete after the first attempt already removed the object.
    * `opts.signal` is honored end-to-end (GC1-r2: the GC's abort reaches
    * the SDK request itself — a timed-out delete must stop in flight,
    * not land late). Callers await the promise to a REAL settle, never

@@ -505,15 +505,7 @@
       ]
     },
     "GET /api/v1/cells/{cellId}/kv/namespaces": {
-      "query": ["teamId"],
-      "response": [
-        "namespaces[].cluster_id",
-        "namespaces[].created_at",
-        "namespaces[].namespace_id",
-        "namespaces[].physical_id",
-        "namespaces[].team_id",
-        "namespaces[].title"
-      ]
+      "query": ["teamId"]
     },
     "GET /api/v1/cells/{cellId}/ops/{id}": {
       "query": ["waitMs"],
@@ -1208,15 +1200,7 @@
       ]
     },
     "POST /api/v1/cells/{cellId}/kv/namespaces": {
-      "body": ["teamId", "title"],
-      "response": [
-        "namespace.cluster_id",
-        "namespace.created_at",
-        "namespace.namespace_id",
-        "namespace.physical_id",
-        "namespace.team_id",
-        "namespace.title"
-      ]
+      "body": ["teamId", "title"]
     },
     "POST /api/v1/cells/{cellId}/queues": {
       "body": ["name", "teamId"],

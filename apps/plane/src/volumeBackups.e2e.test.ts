@@ -77,6 +77,7 @@ maybe('container volume backups e2e', () => {
   let s3Url: string
   const s3Calls: S3Call[] = []
   let s3Fail = false
+  const s3DeleteFailPaths = new Set<string>()
   // SSE-KMS-style bucket: part and object ETags are opaque, not md5s.
   let s3OpaqueEtags = false
   // Fail this many HEAD requests with a 503 before answering normally.
@@ -385,6 +386,11 @@ maybe('container volume backups e2e', () => {
             res.end(object.bytes)
             return
           }
+          if (req.method === 'DELETE' && s3DeleteFailPaths.has(u.pathname)) {
+            res.writeHead(500)
+            res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
+            return
+          }
           if (req.method === 'DELETE' && s3DeleteHook) await s3DeleteHook(u.pathname)
           if (req.method === 'DELETE' && u.searchParams.has('uploadId')) {
             s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
@@ -433,6 +439,7 @@ maybe('container volume backups e2e', () => {
   beforeEach(async () => {
     s3Calls.length = 0
     s3Fail = false
+    s3DeleteFailPaths.clear()
     s3OpaqueEtags = false
     s3HeadFailures = 0
     s3WrongEtag = false
@@ -1520,12 +1527,139 @@ maybe('container volume backups e2e', () => {
     await pool.query(
       `update plane_volume_backup_policies set next_run_at=now() - interval '1 minute'`
     )
+    // The busy volume is counted as refused but gets no new failed row; the
+    // unsupported volume's refusal is recorded as a visible failed attempt.
     const busy = await scheduleDueVolumeBackups(deps())
-    expect(busy.scheduled).toBe(0)
+    expect(busy).toEqual({ scheduled: 0, refused: 2 })
     const { rows: count } = await pool.query(
       `select count(*)::int as n from plane_volume_backups where volume_id='vol_pg'`
     )
     expect(count[0].n).toBe(1)
+    const { rows: failedAttempts } = await pool.query(
+      `select volume_id, status, error from plane_volume_backups
+        where volume_id='vol_other' order by id`
+    )
+    expect(failedAttempts).toHaveLength(2)
+    for (const attempt of failedAttempts) {
+      expect(attempt).toMatchObject({ volume_id: 'vol_other', status: 'FAILED' })
+      expect(attempt.error).toMatch(/^OF_VOLUME_BACKUP_UNSUPPORTED:/)
+    }
+  })
+
+  it('keeps scheduling the rest of the batch when one policy fails to enqueue', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg', 'vol_app'],
+      enabled: true,
+      intervalHours: 6,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    // The failing policy is the oldest, so it heads every batch while due.
+    await pool.query(
+      `update plane_volume_backup_policies
+          set next_run_at = case when volume_id='vol_pg' then now() - interval '2 minutes'
+                                 else now() - interval '1 minute' end`
+    )
+    await pool.query(
+      `create or replace function test_fail_vbk_insert() returns trigger language plpgsql as $$
+       begin
+         if new.volume_id = 'vol_pg' then
+           raise exception 'injected volume backup insert failure';
+         end if;
+         return new;
+       end $$`
+    )
+    await pool.query(
+      `create trigger test_fail_vbk_insert before insert on plane_volume_backups
+         for each row execute function test_fail_vbk_insert()`
+    )
+    try {
+      await expect(scheduleDueVolumeBackups(deps())).rejects.toThrow(
+        /injected volume backup insert failure/
+      )
+    } finally {
+      await pool.query('drop trigger if exists test_fail_vbk_insert on plane_volume_backups')
+      await pool.query('drop function if exists test_fail_vbk_insert()')
+    }
+    // The failed slot stays due; the policy behind it was still minted.
+    const { rows: policies } = await pool.query(
+      `select volume_id, next_run_at <= now() as due
+         from plane_volume_backup_policies order by volume_id`
+    )
+    expect(policies).toEqual([
+      { volume_id: 'vol_app', due: false },
+      { volume_id: 'vol_pg', due: true },
+    ])
+    const { rows: backups } = await pool.query(
+      `select volume_id, status, kind from plane_volume_backups order by volume_id`
+    )
+    expect(backups).toEqual([{ volume_id: 'vol_app', status: 'PENDING', kind: 'scheduled' }])
+  })
+
+  it('keeps a due slot retryable when enqueueing fails, and claims it once after recovery', async () => {
+    // A failure on the backup insert also models a process stopping after
+    // the policy advance would have run in the old split transactions.
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: true,
+      intervalHours: 6,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    await pool.query(
+      `update plane_volume_backup_policies set next_run_at=now() - interval '1 minute'`
+    )
+    await pool.query(
+      `create or replace function test_fail_vbk_insert() returns trigger language plpgsql as $$
+       begin
+         raise exception 'injected volume backup insert failure';
+       end $$`
+    )
+    await pool.query(
+      `create trigger test_fail_vbk_insert before insert on plane_volume_backups
+         for each row execute function test_fail_vbk_insert()`
+    )
+    try {
+      await expect(scheduleDueVolumeBackups(deps())).rejects.toThrow(
+        /injected volume backup insert failure/
+      )
+    } finally {
+      await pool.query('drop trigger if exists test_fail_vbk_insert on plane_volume_backups')
+      await pool.query('drop function if exists test_fail_vbk_insert()')
+    }
+    // The failed enqueue rolled back the policy advance: the slot is still
+    // due and no backup row or op was left behind.
+    const due = await pool.query(
+      `select next_run_at <= now() as due from plane_volume_backup_policies where volume_id='vol_pg'`
+    )
+    expect(due.rows[0].due).toBe(true)
+    const left = await pool.query(
+      `select
+         (select count(*)::int from plane_volume_backups where volume_id='vol_pg') as backups,
+         (select count(*)::int from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP') as ops`
+    )
+    expect(left.rows[0]).toEqual({ backups: 0, ops: 0 })
+
+    // Two scheduler replicas race for the recovered slot: only one claims
+    // and mints it. A following sweep after the advance mints nothing.
+    const results = await Promise.all([
+      scheduleDueVolumeBackups(deps()),
+      scheduleDueVolumeBackups(deps()),
+    ])
+    expect(results.reduce((n, r) => n + r.scheduled, 0)).toBe(1)
+    expect(results.reduce((n, r) => n + r.refused, 0)).toBe(0)
+    const again = await scheduleDueVolumeBackups(deps())
+    expect(again).toEqual({ scheduled: 0, refused: 0 })
+    const { rows: backups } = await pool.query(
+      `select status, kind, op_id from plane_volume_backups where volume_id='vol_pg'`
+    )
+    expect(backups).toHaveLength(1)
+    expect(backups[0]).toMatchObject({ status: 'PENDING', kind: 'scheduled' })
+    expect(backups[0].op_id).toBeTruthy()
+    const advanced = await pool.query(
+      `select next_run_at > now() as advanced from plane_volume_backup_policies where volume_id='vol_pg'`
+    )
+    expect(advanced.rows[0].advanced).toBe(true)
   })
 
   it('prunes by count and age but never the newest successful backup', async () => {
@@ -1664,6 +1798,129 @@ maybe('container volume backups e2e', () => {
       `select upload_id from plane_volume_backups where id='vbk_release_old'`
     )
     expect(rows[0].upload_id).toBeNull()
+  })
+
+  const seedFailedUploads = (prefix: string, count: number, opts: { tied?: boolean } = {}) =>
+    pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, destination_endpoint, destination_bucket, destination_region,
+          object_key, upload_id, upload_completed_at, sha256, bytes, finished_at)
+       select $1 || '_' || lpad(n::text, 3, '0'),
+              'vol_pg', 'vbteam', $2, 'ctr_pg', 'manual', 'FAILED',
+              'dest1', $3, 'bk', 'auto',
+              'ofb/volumes/' || $1 || '_' || lpad(n::text, 3, '0'),
+              'up-' || $1 || '_' || lpad(n::text, 3, '0'),
+              now(), $4, 1,
+              case when $5 then '2026-01-01T00:00:00Z'::timestamptz
+                   else now() + make_interval(secs => n) end
+         from generate_series(1, $6) n`,
+      [prefix, CELL, s3Url, SHA, opts.tied === true, count]
+    )
+
+  const failUploadDeletes = (prefix: string, count: number, skip = 0) => {
+    for (let n = 1; n <= count; n++) {
+      if (n === skip) continue
+      s3DeleteFailPaths.add(`/bk/ofb/volumes/${prefix}_${String(n).padStart(3, '0')}`)
+    }
+  }
+
+  it('releases a healthy failed upload within bounded passes past 50 persistent errors', async () => {
+    await seedFailedUploads('vbk_rot', 51)
+    failUploadDeletes('vbk_rot', 50)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toContain(
+      '/bk/ofb/volumes/vbk_rot_051'
+    )
+    const { rows } = await pool.query(
+      `select id, upload_id from plane_volume_backups where id like 'vbk_rot_%' order by id`
+    )
+    expect(rows.find((r) => r.id === 'vbk_rot_051').upload_id).toBeNull()
+    expect(rows.filter((r) => r.id !== 'vbk_rot_051').every((r) => r.upload_id !== null)).toBe(true)
+  })
+
+  it('keeps failed uploads tracked and releases them after S3 recovers', async () => {
+    await seedFailedUploads('vbk_rec', 50)
+    failUploadDeletes('vbk_rec', 50)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    const before = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_rec_%' and upload_id is not null`
+    )
+    expect(before.rows[0].remaining).toBe(50)
+    s3DeleteFailPaths.clear()
+    expect(await releaseFailedUploads(deps())).toBe(50)
+    const after = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_rec_%' and upload_id is not null`
+    )
+    expect(after.rows[0].remaining).toBe(0)
+  })
+
+  it('rotates through tied finished_at rows using the id tie-breaker', async () => {
+    await seedFailedUploads('vbk_tied', 60, { tied: true })
+    failUploadDeletes('vbk_tied', 60, 60)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    const { rows } = await pool.query(
+      `select id, upload_id from plane_volume_backups where id like 'vbk_tied_%' order by id`
+    )
+    expect(rows.find((r) => r.id === 'vbk_tied_060').upload_id).toBeNull()
+    expect(rows.filter((r) => r.id !== 'vbk_tied_060').every((r) => r.upload_id !== null)).toBe(
+      true
+    )
+  })
+
+  it('keeps concurrent sweeps from duplicating an in-flight release batch', async () => {
+    await seedFailedUploads('vbk_conc', 60)
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let signalFirst!: () => void
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve
+    })
+    let held = false
+    s3DeleteHook = async () => {
+      if (held) return
+      held = true
+      signalFirst()
+      await gate
+    }
+    const first = releaseFailedUploads(deps())
+    try {
+      await firstStarted
+      // The in-flight batch is fenced off; the second sweep claims the rest.
+      expect(await releaseFailedUploads(deps())).toBe(10)
+    } finally {
+      releaseFirst()
+    }
+    expect(await first).toBe(50)
+    const deletes = s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)
+    expect(deletes).toHaveLength(60)
+    expect(new Set(deletes).size).toBe(60)
+    const { rows } = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_conc_%' and upload_id is not null`
+    )
+    expect(rows[0].remaining).toBe(0)
+  })
+
+  it('reclaims a failed upload after an abandoned release claim expires', async () => {
+    await seedFailedUploads('vbk_lease', 1)
+    await pool.query(
+      `update plane_volume_backups
+          set upload_release_claimed_at=now() - interval '2 hours'
+        where id='vbk_lease_001'`
+    )
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    const { rows } = await pool.query(
+      `select upload_id, upload_release_claimed_at
+         from plane_volume_backups where id='vbk_lease_001'`
+    )
+    expect(rows[0]).toMatchObject({ upload_id: null, upload_release_claimed_at: null })
   })
 
   it('prunes through a single-connection pool', async () => {
@@ -1882,6 +2139,145 @@ maybe('container volume backups e2e', () => {
     )
     expect(rows.map((r) => r.action)).toEqual(['backup.volume.protect', 'backup.volume.unprotect'])
     expect(rows[0].details).toMatchObject({ volumeId: 'vol_pg', protected: true })
+  })
+
+  it('paginates history stably across equal timestamps, new arrivals and deleted rows', async () => {
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, object_key, sha256, bytes, created_at, finished_at, deleted_at)
+       values
+         ('vbk_m1','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/m1',$2,1,'2026-03-01T12:00:00.123457Z','2026-03-01T12:00:01Z',null),
+         ('vbk_eq_b','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/eqb',$2,1,'2026-03-01T12:00:00.123456Z','2026-03-01T12:00:01Z',null),
+         ('vbk_eq_a','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/eqa',$2,1,'2026-03-01T12:00:00.123456Z','2026-03-01T12:00:01Z',null),
+         ('vbk_m0','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/m0',$2,1,'2026-03-01T12:00:00.123455Z','2026-03-01T12:00:01Z',null),
+         ('vbk_del','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/del',$2,1,'2026-03-01T12:00:00.123454Z','2026-03-01T12:00:01Z',now()),
+         ('vbk_old','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/old',$2,1,'2026-02-01T00:00:00.000000Z','2026-02-01T00:00:01Z',null)`,
+      [CELL, SHA]
+    )
+    const pageIds = async (path: string) => {
+      const res = await call('GET', path)
+      expect(res.status).toBe(200)
+      return res.body.data as { backups: any[]; nextCursor: string | null }
+    }
+    const page1 = await pageIds('/api/v1/backups/volumes/vol_pg/history?limit=2')
+    expect(page1.backups.map((b) => b.id)).toEqual(['vbk_m1', 'vbk_eq_b'])
+    expect(page1.nextCursor).toBeTruthy()
+    expect(page1.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    // A newer attempt inserted between page reads lands ahead of the cursor
+    // and must not shift, duplicate or drop rows from the older pages.
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status, created_at)
+       values ('vbk_new','vol_pg','vbteam',$1,'ctr_pg','manual','FAILED','2026-03-01T13:00:00Z')`,
+      [CELL]
+    )
+    const page2 = await pageIds(
+      `/api/v1/backups/volumes/vol_pg/history?limit=2&cursor=${encodeURIComponent(page1.nextCursor!)}`
+    )
+    expect(page2.backups.map((b) => b.id)).toEqual(['vbk_eq_a', 'vbk_m0'])
+    expect(page2.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+    expect(page2.nextCursor).toBeTruthy()
+    const page3 = await pageIds(
+      `/api/v1/backups/volumes/vol_pg/history?limit=2&cursor=${encodeURIComponent(page2.nextCursor!)}`
+    )
+    expect(page3.backups.map((b) => b.id)).toEqual(['vbk_del', 'vbk_old'])
+    expect(page3.nextCursor).toBeNull()
+    expect(page3.backups[0].deletedAt).toBeTruthy()
+    expect(page3.backups[0].downloadUrl).toBeNull()
+    expect(page3.backups[1].downloadUrl).toContain('X-Amz-Signature=')
+
+    const fresh = await pageIds('/api/v1/backups/volumes/vol_pg/history?limit=2')
+    expect(fresh.backups.map((b) => b.id)).toEqual(['vbk_new', 'vbk_m1'])
+
+    expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/history?cursor=not-valid!')).status
+    ).toBe(400)
+    expect((await call('GET', '/api/v1/backups/volumes/vol_pg/history?limit=1001')).status).toBe(
+      400
+    )
+    expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/history?filter=unknown')).status
+    ).toBe(400)
+    const badDate = Buffer.from(
+      JSON.stringify({ createdAt: '2026-02-30T00:00:00.000000Z', id: 'vbk_m1' }),
+      'utf8'
+    ).toString('base64url')
+    expect(
+      (await call('GET', `/api/v1/backups/volumes/vol_pg/history?cursor=${badDate}`)).status
+    ).toBe(400)
+  })
+
+  it('keeps a protected backup reachable beyond 100 newer failures and filters history', async () => {
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, object_key, sha256, bytes, created_at, finished_at, deleted_at)
+       values
+         ('vbk_oldprotected','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/protected',$2,1,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z',null),
+         ('vbk_newerdeleted','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/pruned',$2,1,'2026-01-02T00:00:00Z','2026-01-02T00:00:01Z',now())`,
+      [CELL, SHA]
+    )
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status, error, created_at)
+       select 'vbk_fail_' || lpad(n::text, 3, '0'), 'vol_pg', 'vbteam', $1, 'ctr_pg',
+              'manual', 'FAILED', 'E_VOLUME_BACKUP_IO: failed',
+              '2026-02-01T00:00:00Z'::timestamptz + (n * interval '1 second')
+         from generate_series(1, 120) n`,
+      [CELL]
+    )
+    const protect = await call(
+      'PUT',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_oldprotected/protection',
+      { protected: true }
+    )
+    expect(protect.status).toBe(200)
+
+    // Walking the unfiltered pages reaches the old protected row after 100+ newer failures.
+    const seen: string[] = []
+    let cursor: string | null = null
+    for (let pages = 0; pages < 10; pages++) {
+      const query = new URLSearchParams({ limit: '50' })
+      if (cursor) query.set('cursor', cursor)
+      const res = await call('GET', `/api/v1/backups/volumes/vol_pg/history?${query}`)
+      expect(res.status).toBe(200)
+      seen.push(...res.body.data.backups.map((b: any) => b.id))
+      cursor = res.body.data.nextCursor
+      if (!cursor) break
+    }
+    expect(cursor).toBeNull()
+    expect(seen).toHaveLength(122)
+    expect(new Set(seen).size).toBe(122)
+    expect(seen).toContain('vbk_oldprotected')
+
+    const filtered = await call('GET', '/api/v1/backups/volumes/vol_pg/history?filter=protected')
+    expect(filtered.status).toBe(200)
+    expect(filtered.body.data.backups.map((b: any) => b.id)).toEqual(['vbk_oldprotected'])
+    expect(filtered.body.data.nextCursor).toBeNull()
+    expect(filtered.body.data.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    const recoverable = await call(
+      'GET',
+      '/api/v1/backups/volumes/vol_pg/history?filter=recoverable'
+    )
+    expect(recoverable.body.data.backups.map((b: any) => b.id)).toEqual(['vbk_oldprotected'])
+    expect(recoverable.body.data.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    // The row found through history can still be acted on directly.
+    const unprotect = await call(
+      'PUT',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_oldprotected/protection',
+      { protected: false }
+    )
+    expect(unprotect.status).toBe(200)
+    const emptyProtected = await call(
+      'GET',
+      '/api/v1/backups/volumes/vol_pg/history?filter=protected'
+    )
+    expect(emptyProtected.body.data.backups).toEqual([])
+    expect(emptyProtected.body.data.nextCursor).toBeNull()
   })
 
   it('waits for a pre-deploy backup and records it on the deployment', async () => {

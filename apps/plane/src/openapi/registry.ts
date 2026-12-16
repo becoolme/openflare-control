@@ -1,3 +1,4 @@
+import { cloudflareTokenInput, cloudflareDnsStatus } from '../admin/cloudflareDns.js'
 import { settingsInput, settingsResponse } from '../runtimeSettings.js'
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
@@ -195,6 +196,7 @@ import { deploySourceInput } from '../admin/workerVersionSchemas.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
 import {
   backupSettingsInput,
+  volumeBackupHistoryQuery,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
   volumeBackupProtectionInput,
@@ -877,12 +879,13 @@ export const WorkerVersionState = named(
 export const KvNamespace = named(
   'KvNamespace',
   z.looseObject({
-    namespace_id: z.string(),
-    physical_id: z.string(),
-    team_id: z.string(),
-    cluster_id: z.string(),
+    namespaceId: z.string(),
+    physicalId: z.string(),
+    teamId: z.string(),
+    clusterId: z.string(),
     title: z.string(),
-    created_at: z.string(),
+    sharedStorage: z.boolean(),
+    createdAt: z.string(),
   })
 )
 
@@ -1163,6 +1166,26 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
+})
+
+const WorkerHostname = z.looseObject({
+  hostname: z.string(),
+  status: z.string(),
+  kind: z.string(),
+  preemption: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
+    ),
+  verificationToken: z
+    .string()
+    .optional()
+    .describe(
+      'TXT value the caller must publish at `_openflare.<hostname>` while verification is pending.'
+    ),
+  verificationExpiresAt: timestamp.optional(),
   ...tlsHostnameFields,
 })
 
@@ -2620,6 +2643,7 @@ export const MetricSeries = named(
   'One metric time series with its label set.'
 )
 
+const cloudflareTokenView = z.object({ id: z.string(), name: z.string() })
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
 const statusUrl = z
@@ -2925,9 +2949,13 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes/:volumeId/history': {
     summary: 'List the backups of a container volume',
     description:
-      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.',
+      'Pages by `(createdAt desc, id desc)` with an opaque `cursor`; the response is stable across equal timestamps and new arrivals. ' +
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read) on every page. ' +
+      '`filter=recoverable` returns only intact successful backups; `filter=protected` returns protected backups.',
+    query: volumeBackupHistoryQuery,
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
+      nextCursor: z.string().nullable(),
     }),
   },
   'POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore': {
@@ -3221,27 +3249,7 @@ export const contracts: Record<string, OperationContract> = {
       secretKeys: z.array(z.string()),
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
-      hostnames: z.array(
-        z.looseObject({
-          hostname: z.string(),
-          status: z.string(),
-          kind: z.string(),
-          preemption: z
-            .boolean()
-            .optional()
-            .describe(
-              'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
-            ),
-          verificationToken: z
-            .string()
-            .optional()
-            .describe(
-              'TXT value the caller must publish at `_openflare.<hostname>` while verification is pending.'
-            ),
-          verificationExpiresAt: timestamp.optional(),
-          ...tlsHostnameFields,
-        })
-      ),
+      hostnames: z.array(WorkerHostname),
     }),
   },
   [`GET ${W}/bindings/sizes`]: {
@@ -3481,12 +3489,21 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   // ------------------------------------------------------------ hostnames
+  [`GET ${W}/hostnames`]: {
+    summary: 'List a worker’s hostnames',
+    description:
+      'The read-back for `POST .../hostnames` on the same path: stored claims plus any live preemption challenges, with the same entry shape the worker detail payload embeds.',
+    response: z.looseObject({
+      hostnames: z.array(WorkerHostname),
+    }),
+  },
   [`POST ${W}/hostnames`]: {
     summary: 'Attach a hostname',
     description: 'Custom hostnames start `PENDING` and return a DNS TXT `verification` challenge.',
     body: addHostnameInput,
     status: 201,
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       status: z.string(),
       preemption: z
@@ -3702,6 +3719,7 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     alsoStatus: [200],
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       status: z.enum(['PENDING', 'VERIFIED']),
       kind: z.enum(['CUSTOM', 'MANAGED']),
@@ -5555,6 +5573,7 @@ export const contracts: Record<string, OperationContract> = {
     body: domainEntry,
     status: 201,
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       portName: z.string(),
       status: z.enum(['PENDING', 'VERIFIED']),
@@ -6911,6 +6930,13 @@ export const contracts: Record<string, OperationContract> = {
     query: z.object({ windowMs: windowMsQuery }),
     response: MetricsAggregate,
   },
+  [`GET ${W}/logs`]: {
+    summary: 'Query the ingested logs of one Worker',
+    description:
+      'The per-Worker shape of the cell log route: the owner is pinned to this Worker and a `workerId` query parameter is ignored. A per-Worker API token with the `logs:read` scope can read this route for its own Worker.',
+    query: logQuery,
+    response: LogPage,
+  },
   // ---------------------------------------------------- workflow reads
   [`GET ${W}/workflows`]: {
     summary: 'List workflows owned by a Worker',
@@ -7659,6 +7685,20 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
     response: z.looseObject({ removed: z.literal(true) }),
+  },
+  'GET /api/v1/teams/:teamId/cloudflare-tokens': {
+    summary: 'List team Cloudflare DNS tokens',
+    response: z.object({ tokens: z.array(cloudflareTokenView) }),
+  },
+  'POST /api/v1/teams/:teamId/cloudflare-tokens': {
+    summary: 'Validate and seal a team Cloudflare DNS token',
+    body: cloudflareTokenInput,
+    response: cloudflareTokenView,
+    status: 201,
+  },
+  'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': {
+    summary: 'Disconnect a team Cloudflare DNS token',
+    response: deleted,
   },
   'GET /api/v1/teams/:teamId/registry-credentials': {
     summary: 'List team registry credentials',

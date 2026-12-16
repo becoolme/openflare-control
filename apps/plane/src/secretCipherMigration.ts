@@ -188,6 +188,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_cloudflare_tokens',
+    primaryKey: ['team_id', 'id'],
+    columns: [
+      {
+        column: 'sealed',
+        context: (row) => secretContexts.cloudflareToken(value(row, 'team_id'), value(row, 'id')),
+      },
+    ],
+  },
+  {
     table: 'plane_registry_credentials',
     primaryKey: ['credential_ref'],
     columns: [

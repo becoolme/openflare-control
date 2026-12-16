@@ -48,6 +48,8 @@ export const secretContexts = {
     context('plane_containers', key({ container_id: containerId }), 'build_environment'),
   containerSecret: (containerId: string, secretKey: string) =>
     context('plane_container_secrets', key({ container_id: containerId, key: secretKey }), 'value'),
+  cloudflareToken: (team: string, id: string) =>
+    context('plane_cloudflare_tokens', key({ team_id: team, id }), 'sealed'),
   registryCredentialPassword: (credentialRef: string) =>
     context('plane_registry_credentials', key({ credential_ref: credentialRef }), 'password'),
   gitPreviewSettingsEnvironment: (bindingId: string) =>

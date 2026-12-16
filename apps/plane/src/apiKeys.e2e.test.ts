@@ -298,7 +298,7 @@ maybe('api keys e2e', () => {
         cell,
         team,
         base,
-        namespaceId: kv.body.data.namespace.namespace_id,
+        namespaceId: kv.body.data.namespace.namespaceId,
         bucket: r2.body.data.bucket.bucket_name,
         databaseId: d1.body.data.database.database_id,
         queueId: queue.body.data.queue.queue_id,

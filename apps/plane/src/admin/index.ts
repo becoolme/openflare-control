@@ -26,6 +26,7 @@ import { registerContainerUploads } from './containerUploads.js'
 import { registerContainerBuildEnvironment } from './containerBuildEnvironment.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
+import { registerCloudflareDns } from './cloudflareDns.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
@@ -247,6 +248,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerContainerUploads(app, normalizedDeps)
   registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
+  registerCloudflareDns(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)

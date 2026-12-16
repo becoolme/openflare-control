@@ -1556,12 +1556,13 @@ export type K2Subscription = {
 }
 
 export type KvNamespace = {
-  namespace_id: string
-  physical_id: string
-  team_id: string
-  cluster_id: string
+  namespaceId: string
+  physicalId: string
+  teamId: string
+  clusterId: string
   title: string
-  created_at: string
+  sharedStorage: boolean
+  createdAt: string
 }
 
 export type ListedCertificate = {

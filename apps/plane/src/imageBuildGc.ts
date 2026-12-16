@@ -158,6 +158,42 @@ export function validateBuildImageCandidate(
   return { registry: configured, repository, tag, digest: candidate.digest }
 }
 
+/**
+ * SQL predicate that is true when `digest` is protected in `containerId` at
+ * the current scan point. Shared by the candidate filter and the final
+ * pre-delete check so both use the same protection rules.
+ */
+function digestProtectedSql(containerId: string, digest: string, keep: string): string {
+  return `(
+    exists (
+      select 1
+        from plane_containers pc
+        join plane_container_deployments d
+          on d.deployment_id = pc.active_deployment_id
+       where pc.container_id = ${containerId} and ${DEPLOYMENT_DIGEST_SQL} = ${digest}
+    )
+    or exists (
+      select 1 from (
+        select ${DEPLOYMENT_DIGEST_SQL} as digest,
+               row_number() over (
+                 partition by d.container_id
+                 order by coalesce(d.activated_at, d.finished_at, d.created_at) desc,
+                          d.deployment_id desc
+               ) as rn
+          from plane_container_deployments d
+         where d.container_id = ${containerId} and d.status = 'ACTIVE'
+      ) ranked
+       where ranked.rn <= ${keep} and ranked.digest = ${digest}
+    )
+    or exists (
+      select 1 from plane_image_builds pb
+       where pb.container_id = ${containerId}
+         and pb.status in (${NON_TERMINAL_BUILD_STATUSES})
+         and pb.digest = ${digest}
+    )
+  )`
+}
+
 /** Whether this container's digest is protected from GC right now. */
 async function isDigestProtected(
   db: Queryable,
@@ -165,37 +201,11 @@ async function isDigestProtected(
   digest: string,
   keep: number
 ): Promise<boolean> {
-  const { rows } = await db.query(
-    `select (
-       exists (
-         select 1
-           from plane_containers c
-           join plane_container_deployments d
-             on d.deployment_id = c.active_deployment_id
-          where c.container_id = $1 and ${DEPLOYMENT_DIGEST_SQL} = $2
-       )
-       or exists (
-         select 1 from (
-           select ${DEPLOYMENT_DIGEST_SQL} as digest,
-                  row_number() over (
-                    partition by d.container_id
-                    order by coalesce(d.activated_at, d.finished_at, d.created_at) desc,
-                             d.deployment_id desc
-                  ) as rn
-             from plane_container_deployments d
-            where d.container_id = $1 and d.status = 'ACTIVE'
-         ) ranked
-          where ranked.rn <= $3 and ranked.digest = $2
-       )
-       or exists (
-         select 1 from plane_image_builds b
-          where b.container_id = $1
-            and b.status in (${NON_TERMINAL_BUILD_STATUSES})
-            and b.digest = $2
-       )
-     ) as protected`,
-    [containerId, digest, keep]
-  )
+  const { rows } = await db.query(`select ${digestProtectedSql('$1', '$2', '$3')} as protected`, [
+    containerId,
+    digest,
+    keep,
+  ])
   return rows[0]?.protected === true
 }
 
@@ -209,7 +219,10 @@ interface TeamCredentials {
  * keep set. Deletions are bounded by `opts.batchSize` (per pass) and by the
  * batched-delete time budget; a digest is recorded as collected only after
  * the registry confirms the tag is gone, so a registry outage leaves the
- * image rollback-able and retries on the next pass.
+ * image rollback-able and retries on the next pass. Protected candidates are
+ * filtered before the batch limit so a stable set of protected rows cannot
+ * starve later eligible builds, and protection is re-checked immediately
+ * before each delete to close the race with a new activation or build.
  */
 export async function pruneBuildImageTags(
   pool: Pool,
@@ -241,6 +254,7 @@ export async function pruneBuildImageTags(
         and b.image_ref is not null
         and c.deleted_at is null
         and b.image_ref = $1::text || '/' || b.team_id || '/' || c.name || ':build-' || b.build_id
+        and not ${digestProtectedSql('b.container_id', 'b.digest', '$3')}
         and not exists (
           select 1 from plane_collected_build_images g
            where g.registry = $1::text
@@ -249,7 +263,7 @@ export async function pruneBuildImageTags(
         )
       order by b.finished_at asc nulls first, b.build_id asc
       limit $2`,
-    [registry, batchSize]
+    [registry, batchSize, keep]
   )
   const candidates = rows as SqlRow[]
   if (candidates.length === batchSize) report.truncated = true

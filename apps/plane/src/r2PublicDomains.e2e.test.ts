@@ -105,7 +105,9 @@ maybe('R2 public bucket domain ownership', () => {
   }
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
+    // One connection is a supported pool size, and the public-access sync must
+    // not need a second connection while its transaction holds the only one.
+    pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 400 })
     await applySchema(pool)
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey(SIGNING_SECRET)
@@ -151,6 +153,40 @@ maybe('R2 public bucket domain ownership', () => {
     ])
     expect(domains.rows).toEqual([])
     expect(await claim(`console.${BASE_DOMAIN}`)).toBeUndefined()
+  })
+
+  it('creates Cloudflare records for a custom domain without bypassing TXT verification', async () => {
+    const name = 'cf-' + suffix
+    expect((await createBucket(teamA, name)).status).toBe(201)
+    const teamId = teamA
+    const target = name + '.' + BASE_DOMAIN
+    const hostname = name + '.external.test'
+    const path = '/api/v1/teams/' + teamId + '/cloudflare-tokens'
+    const saved = globalThis.fetch
+    const writes: Record<string, string>[] = []
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/client/v4/zones')
+        return Response.json({
+          success: true,
+          result: [{ id: 'external', name: 'external.test', status: 'active' }],
+        })
+      if (init?.method === 'POST') writes.push(JSON.parse(String(init.body)))
+      return Response.json({ success: true, result: [] })
+    }
+    try {
+      const created = await call('POST', path, { name: 'DNS', token: 'example-key' })
+      expect(created.status).toBe(201)
+      const attached = await attachDomain(name, hostname)
+      expect(attached.body.data).toMatchObject({ cloudflareDns: 'configured', status: 'PENDING' })
+      expect(writes).toEqual([
+        expect.objectContaining({ type: 'TXT', name: '_openflare.' + hostname }),
+        expect.objectContaining({ type: 'CNAME', name: hostname, content: target }),
+      ])
+    } finally {
+      globalThis.fetch = saved
+      await pool.query('delete from plane_cloudflare_tokens where team_id=$1', [teamId])
+    }
   })
 
   it('holds caller-supplied hostnames pending until the TXT challenge passes', async () => {
@@ -347,6 +383,71 @@ maybe('R2 public bucket domain ownership', () => {
       (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
     ).toBe(200)
     expect(await versionStatuses()).toEqual(['ACTIVE'])
+  })
+
+  it('takes the version admission locks before the cell lock during a toggle', async () => {
+    const locker = new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 400 })
+    try {
+      for (const kind of ['bundle', 'bucket'] as const) {
+        const bucket = `locks-${kind}-${suffix}`
+        expect((await createBucket(teamA, bucket)).status).toBe(201)
+        const lockKey = kind === 'bundle' ? 'plane-bundles' : `r2:${bucket}`
+        const blocker = await locker.connect()
+        let pending: ReturnType<typeof call> | undefined
+        try {
+          await blocker.query('select pg_advisory_lock(hashtextextended($1,0))', [lockKey])
+          pending = call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })
+          // Wait until the toggle is blocked on the admission lock held by
+          // the simulated concurrent deployment.
+          let waiting = false
+          for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+            const { rows: waiters } = await locker.query(
+              `select 1 from pg_locks
+                where locktype='advisory' and not granted
+                  and database=(select oid from pg_database where datname=current_database())
+                  and ((classid::bigint << 32) | objid::bigint)=hashtextextended($1,0)
+                limit 1`,
+              [lockKey]
+            )
+            waiting = waiters.length > 0
+            if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          expect(waiting).toBe(true)
+          // Because the toggle waits for the admission lock before taking the
+          // cell lock, a concurrent deployment can still lock the cell without
+          // waiting behind the toggle in an inverted order.
+          const cellClient = await locker.connect()
+          try {
+            await cellClient.query('begin')
+            await cellClient.query("set local lock_timeout='300ms'")
+            const locked = await cellClient.query(
+              'select 1 from plane_cells where cluster_id=$1 for update',
+              [cell]
+            )
+            expect(locked.rowCount).toBe(1)
+            await cellClient.query('rollback')
+          } finally {
+            cellClient.release()
+          }
+          await blocker.query('select pg_advisory_unlock(hashtextextended($1,0))', [lockKey])
+          const enabled = await pending
+          expect(enabled.status).toBe(200)
+        } finally {
+          await blocker
+            .query('select pg_advisory_unlock(hashtextextended($1,0))', [lockKey])
+            .catch(() => undefined)
+          blocker.release()
+          await pending?.catch(() => undefined)
+        }
+        const { rows } = await pool.query(
+          'select public_access from plane_r2_buckets where bucket_name=$1',
+          [bucket]
+        )
+        expect(rows[0]?.public_access).toBe(true)
+      }
+    } finally {
+      await locker.end()
+    }
   })
 
   it('rolls back the public-access toggle when the sync fails, and the retry succeeds', async () => {

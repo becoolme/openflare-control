@@ -7,10 +7,11 @@
  * The key-id derivation (first 24 hex chars of sha256 over the base64 SPKI
  * text) and the canonical JSON form (`canonicalControlPlaneSnapshotV2`, which is
  * byte-equivalent to the protocol crate's `StrictValue::canonical`), and the
- * same payload-digest rule (sha256 of the canonical payload). What differs is
- * only the envelope member set: the protocol crate binds `kind`/`scope`
- * (`compute.desired` / `cell:<cellId>`) rather than the gateway's
- * `channel`/`clusterId` — a different addressing form on the same
+ * same payload-digest rule (sha256 of the canonical payload). The `V2` suffix
+ * names the canonicalization rule set, not the envelope's `canonicalVersion`
+ * wire field value. What differs is only the envelope member set: the protocol
+ * crate binds `kind`/`scope` (`compute.desired` / `cell:<cellId>`) rather than
+ * the gateway's `channel`/`clusterId` — a different addressing form on the same
  * crypto+canonical base, which is exactly what the snapshot-protocol doc
  * prescribes.
  *

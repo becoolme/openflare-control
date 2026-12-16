@@ -767,6 +767,19 @@
       "runtimeSchemas": []
     },
     {
+      "id": "cloudflare-tokens",
+      "owner": "cloudflare-tokens",
+      "api": [
+        "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+        "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+        "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "registry-credentials",
       "owner": "registry-credentials",
       "api": [
@@ -1010,8 +1023,10 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
@@ -1162,6 +1177,7 @@
       "users": ["users"],
       "tls-verification": ["workers", "containers"],
       "hostname-preemption": ["workers", "containers"],
+      "cloudflare-dns": ["cloudflare-tokens", "workers", "containers", "r2"],
       "domain-connect": ["workers", "containers"],
       "worker-binding-sizes": ["workers"],
       "metrics-alert-rules": ["metrics"],

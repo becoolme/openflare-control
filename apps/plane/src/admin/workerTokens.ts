@@ -62,13 +62,19 @@ export async function authorizeWorkerToken(
   const worker = cell + '/teams/' + grant.team_id + '/workers/' + grant.name
   const path = url.pathname
   let scope: Scope | undefined
+  let cellLogsWorkerMismatch = false
   if (c.req.method === 'GET') {
-    if (
-      path === cell + '/logs' &&
-      url.searchParams.getAll('workerId').length === 1 &&
-      url.searchParams.get('workerId') === grant.worker_id
-    )
+    if (path === cell + '/logs') {
       scope = 'logs:read'
+      // The cell-wide log route is only granted narrowed to this token's own
+      // worker; the per-worker route below is pinned by its path instead.
+      if (!(
+        url.searchParams.getAll('workerId').length === 1 &&
+        url.searchParams.get('workerId') === grant.worker_id
+      ))
+        cellLogsWorkerMismatch = true
+    }
+    if (path === worker + '/logs') scope = 'logs:read'
     if (path === worker + '/metrics' || path === worker + '/usage/series') scope = 'metrics:read'
     if (path === worker + '/deployment-state') scope = 'code:deploy'
     if (path.startsWith('/api/v1/observability/')) scope = 'logs:read'
@@ -77,8 +83,18 @@ export async function authorizeWorkerToken(
     (path === worker + '/deploy-source' || path === worker + '/deploy-hook')
   )
     scope = 'code:deploy'
-  if (!scope || !grant.scopes.includes(scope))
-    throw new OfControlError(403, 'Worker token does not grant this operation')
+  if (cellLogsWorkerMismatch)
+    throw new OfControlError(
+      403,
+      `Worker token does not grant this operation (logs:read on the cell logs route requires exactly workerId=${grant.worker_id}; use the worker logs route instead)`
+    )
+  if (!scope)
+    throw new OfControlError(
+      403,
+      'Worker token does not grant this operation (no worker-token scope grants this route)'
+    )
+  if (!grant.scopes.includes(scope))
+    throw new OfControlError(403, `Worker token does not grant this operation (requires ${scope})`)
   c.set('workerToken', { id: grant.id, workerId: grant.worker_id })
 }
 

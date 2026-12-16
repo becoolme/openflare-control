@@ -291,6 +291,16 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('does not grant Cloudflare token administration to team or wildcard keys', async () => {
+      const path = '/api/v1/teams/authz-a/cloudflare-tokens'
+      for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
+        const auth = await key(scopes)
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('POST', path, auth, {})).status).toBe(403)
+        expect((await call('DELETE', path + '/missing', auth)).status).toBe(403)
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,
@@ -1309,8 +1319,13 @@ maybe('authorization negative matrix e2e', () => {
       })
       const auth = bearer(minted.data.token)
       expect([401, 403]).not.toContain((await call('GET', own + '/metrics', auth)).status)
+      // logs:read also grants the per-worker logs route for its own worker.
+      const ownLogs = await call('GET', own + '/logs', auth)
+      expect(ownLogs.status).toBe(200)
+      expect(ownLogs.body.data).toMatchObject({ logs: expect.any(Array) })
       const sibling = worker('authz-a', 'kv')
       for (const [method, path, body] of [
+        ['GET', sibling + '/logs'],
         ['GET', sibling + '/metrics'],
         ['GET', sibling + '/deployment-state'],
         ['POST', sibling + '/deploy-source', { modules: [] }],

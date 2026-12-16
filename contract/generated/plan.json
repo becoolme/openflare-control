@@ -2358,6 +2358,112 @@
     },
     {
       "schemaVersion": 1,
+      "id": "cloudflare-dns",
+      "version": 1,
+      "owner": "cloudflare-tokens",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+          "fields": [
+            "name",
+            "token"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema.",
+          "io": "body"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+          "fields": [
+            "id",
+            "name"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+          "fields": [
+            "tokens[].id",
+            "tokens[].name"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        },
+        {
+          "operation": "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+          "method": "DELETE",
+          "path": "/api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "fields": [
+            "cloudflareDns"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+          "fields": [
+            "cloudflareDns"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+          "fields": [
+            "cloudflareDns"
+          ],
+          "owner": "cloudflare-tokens",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+        }
+      ],
+      "file": "cloudflare-dns.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "compose-import-typed",
       "version": 1,
       "owner": "containers",
@@ -7516,7 +7622,7 @@
                   "name": "KV",
                   "type": "KV",
                   "resourceId": {
-                    "$ref": "kv.namespace.namespace_id"
+                    "$ref": "kv.namespace.namespaceId"
                   }
                 }
               ],
@@ -10902,6 +11008,44 @@
       "owner": "kv",
       "responseCoverage": [
         {
+          "operation": "GET /api/v1/cells/{cellId}/kv/namespaces",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/kv/namespaces",
+          "fields": [
+            "namespaces[].clusterId",
+            "namespaces[].createdAt",
+            "namespaces[].namespaceId",
+            "namespaces[].physicalId",
+            "namespaces[].sharedStorage",
+            "namespaces[].teamId",
+            "namespaces[].title"
+          ],
+          "owner": "kv",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/services/kv.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape (camelCase, like the rest of the management API). apps/plane/src/services.e2e.test.ts drives the authenticated routes against Postgres and pins the exact camelCase key set on both the create and list responses. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/kv/namespaces",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/kv/namespaces",
+          "fields": [
+            "namespace.clusterId",
+            "namespace.createdAt",
+            "namespace.namespaceId",
+            "namespace.physicalId",
+            "namespace.sharedStorage",
+            "namespace.teamId",
+            "namespace.title"
+          ],
+          "owner": "kv",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/services/kv.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape (camelCase, like the rest of the management API). apps/plane/src/services.e2e.test.ts drives the authenticated routes against Postgres and pins the exact camelCase key set on both the create and list responses. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
@@ -11733,6 +11877,32 @@
           "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+          "fields": [
+            "hostnames[].certExpiresAt",
+            "hostnames[].hostname",
+            "hostnames[].kind",
+            "hostnames[].preemption",
+            "hostnames[].status",
+            "hostnames[].tlsActionRequired",
+            "hostnames[].tlsCheckedAt",
+            "hostnames[].tlsError",
+            "hostnames[].tlsErrorKind",
+            "hostnames[].tlsNextRetryAt",
+            "hostnames[].tlsStale",
+            "hostnames[].tlsStatus",
+            "hostnames[].verificationExpiresAt",
+            "hostnames[].verificationToken"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts (listWorkerHostnames, shared with the worker detail payload); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres, including the pending TXT read-back and the unknown-worker 404. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
@@ -11755,6 +11925,32 @@
             "kind": "status-quo"
           },
           "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+          "fields": [
+            "hasMore",
+            "logs[].bootId",
+            "logs[].code",
+            "logs[].id",
+            "logs[].kind",
+            "logs[].level",
+            "logs[].message",
+            "logs[].outcome",
+            "logs[].seq",
+            "logs[].status",
+            "logs[].truncated",
+            "logs[].tsMs",
+            "logs[].workerId",
+            "nextCursor"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/logs.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/workerTokens.unit.test.ts drives the route with a logs:read worker token and pins the owner to the path worker. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
@@ -11909,6 +12105,30 @@
             "kind": "status-quo"
           },
           "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+          "io": "query",
+          "fields": [
+            "afterId",
+            "before",
+            "includeInternal",
+            "kind",
+            "level",
+            "limit",
+            "outcome",
+            "q",
+            "since",
+            "until",
+            "workerId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query handling in apps/plane/src/admin/logs.ts (the shared logQuery schema, pinned to the path worker); the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/admin/workerTokens.unit.test.ts drives the route and proves a forged workerId query parameter is ignored. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         }
       ],
       "file": "management-reads-workers.v1.json"
@@ -17977,6 +18197,22 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts covers protect, unprotect, a non-protectable FAILED backup and a 404 for the wrong volume."
+        },
+        {
+          "operation": "backups.volumes.history",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/history",
+          "io": "query",
+          "fields": [
+            "cursor",
+            "filter",
+            "limit"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod query schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers cursor pagination across equal timestamps and new arrivals, deleted rows, protected/recoverable filters and invalid query values; src/volumeBackups.test.ts covers cursor encoding and rejection."
         }
       ],
       "responseCoverage": [
@@ -18174,13 +18410,14 @@
             "backups[].stoppedContainer",
             "backups[].teamId",
             "backups[].volumeId",
-            "backups[].volumeName"
+            "backups[].volumeName",
+            "nextCursor"
           ],
           "owner": "backups",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts pagination nextCursor, history filters, deleted rows and presigned download URLs on every loaded page."
         },
         {
           "operation": "backups.volumes.backups.restore.prepare",
@@ -56368,6 +56605,690 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.cursor.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.cursor.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.cursor.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.cursor.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{1,512}$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.filter.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "filter",
+      "derivedField": {
+        "path": "filter",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recoverable",
+            "protected"
+          ]
+        },
+        "values": [
+          "recoverable",
+          "protected"
+        ]
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.filter.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "filter",
+      "derivedField": {
+        "path": "filter",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recoverable",
+            "protected"
+          ]
+        },
+        "values": [
+          "recoverable",
+          "protected"
+        ]
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.filter.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "filter",
+      "derivedField": {
+        "path": "filter",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recoverable",
+            "protected"
+          ]
+        },
+        "values": [
+          "recoverable",
+          "protected"
+        ]
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.filter.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "filter",
+      "derivedField": {
+        "path": "filter",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recoverable",
+            "protected"
+          ]
+        },
+        "values": [
+          "recoverable",
+          "protected"
+        ]
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 1001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 1000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_backups_volumes_volumeId_history.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "filter": "recoverable",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_cells_cellId_analytics_ops.query.teamId.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -74735,6 +75656,2881 @@
       "base": {
         "limit": "10",
         "state": "live"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.afterId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "afterId",
+      "derivedField": {
+        "path": "afterId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 38,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "2025-01-01:1111111111111111111111111111",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.afterId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "afterId",
+      "derivedField": {
+        "path": "afterId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 38,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "2025-01-01:111111111111111111111111111"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "2025-01-01:111111111111111111111111111"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.afterId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "afterId",
+      "derivedField": {
+        "path": "afterId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 38,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.afterId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "afterId",
+      "derivedField": {
+        "path": "afterId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 38,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.afterId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "afterId",
+      "derivedField": {
+        "path": "afterId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 38,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.before.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 48,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "2025-01-01:11111111111111111111111111111111111111",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.before.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 48,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "2025-01-01:1111111111111111111111111111111111111"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "2025-01-01:1111111111111111111111111111111111111"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.before.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 48,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.before.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 48,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.before.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "before",
+      "derivedField": {
+        "path": "before",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 48,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.includeInternal.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "includeInternal",
+      "derivedField": {
+        "path": "includeInternal",
+        "type": "pipe",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": {},
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.level.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "level",
+      "derivedField": {
+        "path": "level",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.outcome.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "outcome",
+      "derivedField": {
+        "path": "outcome",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.q.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "q",
+      "derivedField": {
+        "path": "q",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.q.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "q",
+      "derivedField": {
+        "path": "q",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.q.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "q",
+      "derivedField": {
+        "path": "q",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.q.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "q",
+      "derivedField": {
+        "path": "q",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.q.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "q",
+      "derivedField": {
+        "path": "q",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.since.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.since.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.since.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.since.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.since.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.until.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.until.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.until.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.until.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.until.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "until",
+      "derivedField": {
+        "path": "until",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_logs.query.workerId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
+      "operationPart": "query",
+      "path": "workerId",
+      "derivedField": {
+        "path": "workerId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "before": "1:1",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "outcome": "valid",
+        "q": "valid",
+        "since": 0,
+        "until": 0,
+        "workerId": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -462516,6 +466312,710 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_cloudflare_tokens.body.token.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "operationPart": "body",
+      "path": "token",
+      "derivedField": {
+        "path": "token",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_teams_teamId_notifications_channels.body.root-union.invalid-discriminant",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -496135,7 +500635,7 @@
               "name": "KV",
               "type": "KV",
               "resourceId": {
-                "$ref": "kv.namespace.namespace_id"
+                "$ref": "kv.namespace.namespaceId"
               }
             }
           ],

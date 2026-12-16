@@ -62,6 +62,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('app domains loading', () => {
+  beforeEach(() => {
+    vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+  })
   it('shows loading until the first domains load completes instead of a false empty state', async () => {
     const pending = deferred<{ domains: unknown[] }>()
     api.mockReturnValue(pending.promise)

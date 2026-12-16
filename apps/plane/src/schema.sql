@@ -1220,10 +1220,22 @@ create table if not exists plane_bundle_objects (
 create index if not exists plane_bundle_objects_last_referenced
   on plane_bundle_objects (last_referenced_at);
 
+-- Physical byte deletions that remain after the registry row and all quota
+-- claims were removed atomically. There is deliberately no foreign key to
+-- plane_bundle_objects: the registry row must already be gone. Retention
+-- retries the object-store delete while this row survives, then removes it;
+-- a crash after a successful byte delete is therefore safe because backends
+-- treat deleting an absent content-addressed object as idempotent.
+create table if not exists plane_bundle_object_deletions (
+  digest text primary key,
+  created_at timestamptz not null default now()
+);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
--- bundle retention deletes the registry row, so the sum tracks the bytes
--- the team still keeps in the shared store, grace window included.
+-- bundle retention atomically removes the registry row and its claims. The
+-- physical byte delete can finish asynchronously after that commit, but those
+-- bytes are already unreachable and are no longer charged.
 create table if not exists plane_team_bundles (
   team_id text not null,
   digest text not null,
@@ -4559,6 +4571,15 @@ alter table plane_volume_backups
   add column if not exists protected boolean not null default false;
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
+-- Failed-upload release sweeps claim a bounded batch and rotate through
+-- rows whose S3 cleanup keeps failing. The attempt marker orders the next
+-- sweep (never-attempted first, then least recently attempted); the claim
+-- marker fences concurrent sweeps off a batch already in flight and doubles
+-- as a crash lease.
+alter table plane_volume_backups
+  add column if not exists upload_release_attempted_at timestamptz;
+alter table plane_volume_backups
+  add column if not exists upload_release_claimed_at timestamptz;
 -- The original table shipped with manual/scheduled only; widen the check
 -- in place so existing installs accept pre-deploy and host-change backups on
 -- next boot. Skip the drop/rebuild when the current definition already
@@ -4588,11 +4609,17 @@ create index if not exists plane_volume_backups_protected
   on plane_volume_backups (volume_id) where protected;
 create index if not exists plane_volume_backups_volume
   on plane_volume_backups (volume_id, created_at desc);
+-- History keyset pagination orders by the full (created_at, id) tuple.
+create index if not exists plane_volume_backups_history
+  on plane_volume_backups (volume_id, created_at desc, id desc);
 create unique index if not exists plane_volume_backups_op
   on plane_volume_backups (op_id) where op_id is not null;
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+create index if not exists plane_volume_backups_failed_upload
+  on plane_volume_backups (upload_release_attempted_at nulls first, finished_at nulls first, id)
+  where upload_id is not null and status in ('FAILED','EXPIRED');
 
 -- Staged, cell-executed volume restores. The plane stores immutable object
 -- identity and validation evidence, never a presigned URL or decryption secret.
@@ -5381,3 +5408,12 @@ from plane_workers w
 where v.worker_id=w.id
   and v.status='ACTIVE'
   and w.active_version_id is distinct from v.version_id;
+
+create table if not exists plane_cloudflare_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null,
+  sealed text not null,
+  created_at timestamptz not null default now(),
+  unique(team_id, name)
+);
