@@ -93,6 +93,18 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "io": "body",
+      "fields": ["activate", "baseVersionId", "jsonVars"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema workerJsonVarsInput in apps/plane/src/admin/workers.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/versionFields.e2e.test.ts and apps/plane/src/containers.e2e.test.ts exercises the route via real HTTP."
     }
   ],
   "responseCoverage": [
@@ -306,6 +318,17 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "fields": ["activated", "revision", "versionId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/workers.ts; apps/plane/src/versionFields.e2e.test.ts and apps/plane/src/containers.e2e.test.ts derive a new version through the real route and read back its versionId and activation state; apps/plane/src/openapi.unit.test.ts pins the generated document."
     }
   ]
 }

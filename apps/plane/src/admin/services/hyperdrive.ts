@@ -43,6 +43,23 @@ function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown>
 // a bare host/database URL — the cap only exists to keep payloads sane.
 const ORIGIN_MAX_LENGTH = 16384
 
+/** Body of `PUT .../hyperdrive/{hyperdriveId}/credential`. Write-only. */
+export const hyperdriveCredentialInput = z
+  .object({
+    user: z.string().min(1).max(128),
+    password: z.string().min(1).max(1024),
+  })
+  .strict()
+
+/** Body of `PUT .../hyperdrive/{hyperdriveId}/connection`. Write-only. */
+export const hyperdriveConnectionInput = z
+  .object({
+    origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
+    user: z.string().min(1).max(128),
+    password: z.string().min(1).max(1024),
+  })
+  .strict()
+
 export const createHyperdriveInput = z
   .object({
     teamId,
@@ -191,15 +208,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential', async (c) => {
-    const body = parse(
-      z
-        .object({
-          user: z.string().min(1).max(128),
-          password: z.string().min(1).max(1024),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(hyperdriveCredentialInput, await readJson(c))
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const [existing] = await rows(
       deps,
@@ -236,16 +245,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   // credentials that came embedded in the connection URL. Bumping the
   // credential version makes the provider drop sessions on the old target.
   app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection', async (c) => {
-    const body = parse(
-      z
-        .object({
-          origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
-          user: z.string().min(1).max(128),
-          password: z.string().min(1).max(1024),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(hyperdriveConnectionInput, await readJson(c))
     assertOriginNoCredentials(body.origin)
     const connectionShape = parseTcpOrigin(body.origin)
     if (!connectionShape.ok) {

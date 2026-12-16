@@ -106,6 +106,8 @@ import {
   assertContainerSpec,
   assertCustomDomainCapacity,
   containerImageRef,
+  containerSecretValueInput,
+  containerVarValueInput,
   createContainerInput,
   createWarnings,
   domainEntry,
@@ -4675,7 +4677,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.put(`${base}/:name/vars/:key`, async (c) => {
     const k = parse(envName, c.req.param('key'))
-    const body = parse(z.object({ value: envValue }).strict(), await readJson(c))
+    const body = parse(containerVarValueInput, await readJson(c))
     const mutation = await redeploy(
       c,
       'CONFIG',
@@ -4823,10 +4825,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.put(`${base}/:name/secrets/:key`, async (c) => {
     const k = parse(envName, c.req.param('key'))
-    const body = parse(
-      z.object({ value: envValue, asFile: z.boolean().optional() }).strict(),
-      await readJson(c)
-    )
+    const body = parse(containerSecretValueInput, await readJson(c))
     const mutation = await redeploy(
       c,
       'SECRETS',

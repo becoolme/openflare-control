@@ -96,6 +96,9 @@ export const createPgTenantInput = z
   })
   .strict()
 
+/** Body of `PUT .../pg/{pgId}/credential`. Write-only. */
+export const pgCredentialInput = z.object({ token: z.string().min(1).max(4096) }).strict()
+
 export const patchPgTenantInput = z
   .object({
     endpoint: z.string().min(1).max(512).optional(),
@@ -233,7 +236,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/pg/:pgId/credential', async (c) => {
-    const body = parse(z.object({ token: z.string().min(1).max(4096) }).strict(), await readJson(c))
+    const body = parse(pgCredentialInput, await readJson(c))
     const pgId = parse(resourceId, c.req.param('pgId'))
     const [existing] = await rows(
       deps,
