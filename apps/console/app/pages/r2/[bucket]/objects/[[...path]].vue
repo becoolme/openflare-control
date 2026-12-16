@@ -83,30 +83,56 @@ const backendBadge = computed(() => {
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
+async function postOp(
+  kind: string,
+  payload: Record<string, unknown>,
+  cell = activeCell.value
+): Promise<{ opId: string }> {
+  return consoleApi<{ opId: string }>(
+    `/api/v1/cells/${encodeURIComponent(cell)}/r2/buckets/${encodeURIComponent(bucket.value)}/ops`,
+    { method: 'POST', body: { kind, payload } }
+  )
+}
 async function submitOp(
   kind: string,
   payload: Record<string, unknown>,
   cell = activeCell.value
 ): Promise<OpInfo> {
-  const submitted = await consoleApi<{ opId: string }>(
-    `/api/v1/cells/${encodeURIComponent(cell)}/r2/buckets/${encodeURIComponent(bucket.value)}/ops`,
-    { method: 'POST', body: { kind, payload } }
-  )
+  const submitted = await postOp(kind, payload, cell)
   return waitForOp(cell, submitted.opId, 15_000)
 }
 /** A write the cell has not picked up yet: keep waiting in the background
  *  and refresh the listing once it lands. */
-function followPendingOp(op: OpInfo, cell: string) {
+function followPendingOp(
+  op: Pick<OpInfo, 'id' | 'kind'>,
+  cell: string,
+  hooks: {
+    terminal?: (latest: OpInfo) => void
+    unknown?: () => void
+    settled?: () => void
+  } = {}
+) {
   void (async () => {
-    for (let i = 0; i < 4; i++) {
-      const latest = await waitForOp(cell, op.id, 30_000).catch(() => null)
-      if (!latest || cell !== activeCell.value) return
-      if (latest.status === 'PENDING') continue
-      if (latest.status !== 'DONE')
-        toasts.err(`${latest.kind} ${latest.status}: ${latest.error ?? 'op did not complete'}`)
-      statsChangedAt.value = Date.now()
-      await load()
-      return
+    try {
+      for (let i = 0; i < 4; i++) {
+        let latest: OpInfo
+        try {
+          latest = await waitForOp(cell, op.id, 30_000)
+        } catch {
+          if (cell === activeCell.value) hooks.unknown?.()
+          return
+        }
+        if (cell !== activeCell.value) return
+        if (latest.status === 'PENDING') continue
+        hooks.terminal?.(latest)
+        if (latest.status !== 'DONE')
+          toasts.err(`${latest.kind} ${latest.status}: ${latest.error ?? 'op did not complete'}`)
+        statsChangedAt.value = Date.now()
+        await load()
+        return
+      }
+    } finally {
+      hooks.settled?.()
     }
   })()
 }
@@ -269,11 +295,16 @@ function removeLocal(keys: string[], folder?: string) {
 /* ---------- upload ---------- */
 interface UploadItem {
   file: File
-  status: 'ready' | 'too-large' | 'uploading' | 'done' | 'pending' | 'error'
+  status: 'ready' | 'too-large' | 'uploading' | 'done' | 'pending' | 'unknown' | 'error'
   error?: string
+  opId?: string
+  submittedKey?: string
+  submittedContentType?: string
+  followOpId?: string
 }
 const uploadOpen = ref(false)
 const uploadKey = ref('')
+const uploadKeyCustom = ref(false)
 const uploadText = ref('')
 const uploadContentType = ref('text/plain')
 const uploadItems = ref<UploadItem[]>([])
@@ -296,10 +327,25 @@ const uploadBlocked = computed(
 function openUpload() {
   uploadItems.value = []
   uploadKey.value = ''
+  uploadKeyCustom.value = false
   uploadText.value = ''
   uploadContentType.value = 'text/plain'
   customMetadata.value = ''
   uploadOpen.value = true
+}
+function markUploadKeyCustom(event: Event) {
+  uploadKeyCustom.value = !!(event.target as HTMLInputElement).value.trim()
+}
+function syncSingleFileSelection() {
+  if (uploadItems.value.length > 1) return
+  const only = uploadItems.value[0]
+  if (!only) {
+    if (!uploadKeyCustom.value) uploadKey.value = ''
+    uploadContentType.value = 'text/plain'
+    return
+  }
+  if (!uploadKeyCustom.value) uploadKey.value = only.file.name
+  uploadContentType.value = only.file.type || 'application/octet-stream'
 }
 function addFiles(list: FileList | File[] | null | undefined, replace: boolean) {
   const files = [...(list ?? [])]
@@ -311,11 +357,7 @@ function addFiles(list: FileList | File[] | null | undefined, replace: boolean) 
   uploadItems.value = replace
     ? items
     : [...uploadItems.value.filter((i) => i.status !== 'done'), ...items]
-  if (uploadItems.value.length === 1) {
-    const only = uploadItems.value[0]!.file
-    if (!uploadKey.value.trim()) uploadKey.value = only.name
-    uploadContentType.value = only.type || 'application/octet-stream'
-  }
+  syncSingleFileSelection()
 }
 function chooseFiles(event: Event) {
   const input = event.target as HTMLInputElement
@@ -328,7 +370,67 @@ function dropFiles(event: DragEvent) {
 }
 function removeUploadItem(item: UploadItem) {
   uploadItems.value = uploadItems.value.filter((i) => i !== item)
-  if (!uploadItems.value.length) uploadContentType.value = 'text/plain'
+  syncSingleFileSelection()
+}
+function refreshUploadItems() {
+  uploadItems.value = [...uploadItems.value]
+}
+function applyUploadOp(item: UploadItem, op: OpInfo) {
+  if (!uploadItems.value.includes(item) || item.opId !== op.id) return
+  const key = item.submittedKey ?? prefixPath.value + item.file.name
+  const contentType =
+    item.submittedContentType ?? (item.file.type || 'application/octet-stream')
+  if (op.status === 'DONE') {
+    Object.assign(item, { status: 'done' as const, error: undefined })
+    upsertLocal({
+      key,
+      size: item.file.size,
+      uploaded: new Date().toISOString(),
+      httpMetadata: { contentType },
+    })
+  } else if (op.status === 'PENDING') {
+    Object.assign(item, { status: 'pending' as const, error: undefined })
+  } else {
+    Object.assign(item, {
+      status: 'error' as const,
+      error: op.error ?? `op ${op.status}`,
+    })
+  }
+  refreshUploadItems()
+}
+function markUploadUnknown(item: UploadItem, opId: string) {
+  if (!uploadItems.value.includes(item) || item.opId !== opId) return
+  Object.assign(item, {
+    status: 'unknown' as const,
+    error: `Outcome unknown — not resubmitted (op ${opId})`,
+  })
+  refreshUploadItems()
+}
+function followPendingUpload(op: Pick<OpInfo, 'id' | 'kind'>, cell: string, item: UploadItem) {
+  if (item.followOpId === op.id) return
+  item.followOpId = op.id
+  followPendingOp(op, cell, {
+    terminal: (latest) => applyUploadOp(item, latest),
+    unknown: () => markUploadUnknown(item, op.id),
+    settled: () => {
+      if (item.followOpId === op.id) item.followOpId = undefined
+    },
+  })
+}
+async function reconcileUploadItem(item: UploadItem, cell: string) {
+  const opId = item.opId
+  if (!opId) return
+  let latest: OpInfo
+  try {
+    latest = await waitForOp(cell, opId, 1_000)
+  } catch {
+    markUploadUnknown(item, opId)
+    return
+  }
+  if (cell !== activeCell.value) return
+  applyUploadOp(item, latest)
+  if (latest.status === 'DONE') statsChangedAt.value = Date.now()
+  else if (latest.status === 'PENDING') followPendingUpload(latest, cell, item)
 }
 async function putObject(
   key: string,
@@ -338,62 +440,111 @@ async function putObject(
   cell: string
 ) {
   const body = file ? { bodyBase64: await encodeObject(file) } : { body: uploadText.value }
-  return submitOp('R2_PUT', { key, ...body, contentType, customMetadata: metadata }, cell)
+  return postOp('R2_PUT', { key, ...body, contentType, customMetadata: metadata }, cell)
 }
 async function submitUpload() {
   if (uploadBlocked.value || !metadataCheck.value.ok) return
   const metadata = metadataCheck.value.value
   const cell = activeCell.value
-  const jobs: { item: UploadItem | null; key: string; contentType: string }[] = multiUpload.value
-    ? uploadItems.value
-        .filter((i) => i.status !== 'done')
-        .map((item) => ({
+  uploading.value = true
+  const written: string[] = []
+  const pending: string[] = []
+  const unknown: string[] = []
+  let failed = 0
+  let jobs: { item: UploadItem | null; key: string; contentType: string }[] = []
+  try {
+    for (const item of uploadItems.value) {
+      if ((item.status === 'pending' || item.status === 'unknown') && item.opId)
+        await reconcileUploadItem(item, cell)
+    }
+    const retryable = (item: UploadItem) => item.status === 'ready' || item.status === 'error'
+    jobs = multiUpload.value
+      ? uploadItems.value.filter(retryable).map((item) => ({
           item,
           key: prefixPath.value + item.file.name,
           contentType: item.file.type || 'application/octet-stream',
         }))
-    : [
-        {
-          item: uploadItems.value[0] ?? null,
-          key: prefixPath.value + trimmedKey.value,
-          contentType: uploadContentType.value.trim() || 'application/octet-stream',
-        },
-      ]
-  uploading.value = true
-  const written: string[] = []
-  const pending: string[] = []
-  let failed = 0
-  for (const job of jobs) {
-    if (job.item) job.item.status = 'uploading'
-    try {
-      const op = await putObject(job.key, job.item?.file ?? null, job.contentType, metadata, cell)
+      : !uploadItems.value.length || retryable(uploadItems.value[0]!)
+        ? [
+            {
+              item: uploadItems.value[0] ?? null,
+              key: prefixPath.value + trimmedKey.value,
+              contentType: uploadContentType.value.trim() || 'application/octet-stream',
+            },
+          ]
+        : []
+    for (const job of jobs) {
+      if (job.item) {
+        Object.assign(job.item, {
+          status: 'uploading' as const,
+          error: undefined,
+          opId: undefined,
+          submittedKey: job.key,
+          submittedContentType: job.contentType,
+        })
+        refreshUploadItems()
+      }
+      let submitted: { opId: string }
+      try {
+        submitted = await putObject(
+          job.key,
+          job.item?.file ?? null,
+          job.contentType,
+          metadata,
+          cell
+        )
+      } catch (e) {
+        failed++
+        if (job.item) Object.assign(job.item, { status: 'error', error: errorMessage(e) })
+        else toasts.err(`upload failed: ${errorMessage(e)}`)
+        refreshUploadItems()
+        continue
+      }
+      if (job.item) {
+        job.item.opId = submitted.opId
+        refreshUploadItems()
+      }
+      let op: OpInfo
+      try {
+        op = await waitForOp(cell, submitted.opId, 15_000)
+      } catch (e) {
+        if (job.item) {
+          unknown.push(job.key)
+          markUploadUnknown(job.item, submitted.opId)
+          followPendingUpload({ id: submitted.opId, kind: 'R2_PUT' }, cell, job.item)
+        } else {
+          failed++
+          toasts.err(`upload failed: ${errorMessage(e)}`)
+        }
+        continue
+      }
       if (op.status === 'DONE') {
         written.push(job.key)
-        if (job.item) job.item.status = 'done'
-        upsertLocal({
-          key: job.key,
-          size: job.item ? job.item.file.size : new TextEncoder().encode(uploadText.value).length,
-          uploaded: new Date().toISOString(),
-          httpMetadata: { contentType: job.contentType },
-        })
+        if (job.item) applyUploadOp(job.item, op)
+        else
+          upsertLocal({
+            key: job.key,
+            size: new TextEncoder().encode(uploadText.value).length,
+            uploaded: new Date().toISOString(),
+            httpMetadata: { contentType: job.contentType },
+          })
       } else if (op.status === 'PENDING') {
         pending.push(job.key)
-        if (job.item) job.item.status = 'pending'
-        followPendingOp(op, cell)
+        if (job.item) {
+          applyUploadOp(job.item, op)
+          followPendingUpload(op, cell, job.item)
+        } else followPendingOp(op, cell)
       } else {
         failed++
         const msg = op.error ?? `op ${op.status}`
-        if (job.item) Object.assign(job.item, { status: 'error', error: msg })
+        if (job.item) applyUploadOp(job.item, op)
         else toasts.err(`upload ${op.status}: ${msg}`)
       }
-    } catch (e) {
-      failed++
-      if (job.item) Object.assign(job.item, { status: 'error', error: errorMessage(e) })
-      else toasts.err(`upload failed: ${errorMessage(e)}`)
+      refreshUploadItems()
     }
-    uploadItems.value = [...uploadItems.value]
+  } finally {
+    uploading.value = false
   }
-  uploading.value = false
   if (written.length) {
     statsChangedAt.value = Date.now()
     toasts.ok(
@@ -404,7 +555,13 @@ async function submitUpload() {
     toasts.ok(
       `${pending.length === 1 ? `upload of ${pending[0]}` : `${pending.length} uploads`} submitted, waiting for a cell to run it`
     )
-  if (!failed) uploadOpen.value = false
+  if (unknown.length)
+    toasts.err(
+      `${unknown.length === 1 ? `upload of ${unknown[0]}` : `${unknown.length} uploads`} submitted, but the outcome is unknown — not resubmitted`
+    )
+  const hasPending = uploadItems.value.some((i) => i.status === 'pending')
+  const hasUnknown = uploadItems.value.some((i) => i.status === 'unknown')
+  if (!failed && !hasUnknown && (jobs.length > 0 || !hasPending)) uploadOpen.value = false
 }
 
 /* ---------- view (HEAD first, GET only for preview/download) ---------- */
@@ -998,7 +1155,13 @@ const publicObjectLinks = computed(() => {
       <form class="dlg-body" @submit.prevent="submitUpload">
         <label v-if="!multiUpload">
           Key
-          <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="inp mono" />
+          <input
+            v-model="uploadKey"
+            placeholder="notes/hello.txt"
+            autofocus
+            class="inp mono"
+            @input="markUploadKeyCustom"
+          />
           <span v-if="prefixPath" class="dlg-hint"
             >Stored under <span class="mono">/{{ prefixPath }}</span></span
           >
@@ -1041,9 +1204,11 @@ const publicObjectLinks = computed(() => {
                     ? 'Written'
                     : item.status === 'pending'
                       ? 'Waiting for cell'
-                      : item.status === 'error'
-                        ? item.error
-                        : ''
+                      : item.status === 'unknown'
+                        ? (item.error ?? 'Outcome unknown — not resubmitted')
+                        : item.status === 'error'
+                          ? item.error
+                          : ''
             }}</span>
             <UiIconButton
               v-if="item.status !== 'uploading'"
@@ -1407,6 +1572,7 @@ const publicObjectLinks = computed(() => {
   color: var(--t3);
 }
 .r2o-fstate.too-large,
+.r2o-fstate.unknown,
 .r2o-fstate.error {
   color: var(--err);
 }
