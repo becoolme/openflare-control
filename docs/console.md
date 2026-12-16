@@ -352,7 +352,7 @@ For a first deployment, `release.json` can contain:
 }
 ```
 
-For subsequent releases, use the returned active version as `baseVersionId`. A stale base returns 409. To follow a publication, read `/deployment-state?revision={revision}` on that Worker.
+For subsequent releases, use the returned active version as `baseVersionId` (either its `versionId` or its `rowId` UUID). A stale base returns 409. To follow a publication, read `/deployment-state?revision={revision}` on that Worker.
 
 ## Run it
 

@@ -49,6 +49,7 @@ import {
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import { workerVersionWire } from './workerVersionIdentifiers.js'
 import { hostnamePreemptionChallenges } from '../hostnames.js'
 
 export const createWorkerInput = z
@@ -338,6 +339,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     ])
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
+    const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
     const versions = await deps.store.listVersions(id, {
       limit: 50,
       alwaysIncludeVersionId: activeVersionId,
@@ -378,7 +380,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     return c.json({
       data: {
         worker: mapWorker(worker),
-        versions,
+        versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
         vars,
         activeCompatibility: activeVersion
           ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }

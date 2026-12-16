@@ -414,6 +414,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const res = await deploy(fixture.jobId, body)
     expect(res.status).toBe(201)
     expect(res.body.data.versionId).toBe(versionId)
+    expect(res.body.data.version.rowId).toBe(res.body.data.version.id)
     expect(res.body.data.artifactDigest).toBe(artifactDigest)
     expect(res.body.data.activated).toBe(true)
     expect(res.body.data.planeRevision).toBeGreaterThan(0)

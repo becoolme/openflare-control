@@ -432,6 +432,11 @@ export async function syncR2PublicAccess(
         await client.query('update plane_workers set active_version_id=null where id=$1', [
           workerId,
         ])
+        await client.query(
+          `update plane_versions set status='SUPERSEDED'
+             where worker_id=$1 and status='ACTIVE'`,
+          [workerId]
+        )
       }
       // Hostname reconciliation always runs: domain rows are the desired
       // state, claims materialize them. Only the automatic bucket hostname is

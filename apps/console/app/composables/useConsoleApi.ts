@@ -252,6 +252,8 @@ export interface VersionInfo {
   [field: string]: unknown
   changeNote?: string
   createdById?: string
+  rowId?: string
+  isActive?: boolean
   versionId: string
   status: string
   createdAt: string
