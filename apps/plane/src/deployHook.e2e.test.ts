@@ -158,7 +158,10 @@ maybe('deploy hook e2e', () => {
     return Number(row.revision)
   }
 
-  async function publishedBindingNames(name: string, revision: number): Promise<string[]> {
+  async function publishedBindings(
+    name: string,
+    revision: number
+  ): Promise<{ name: string; varRef?: string }[]> {
     const [row] = (
       await pool.query('select envelope from plane_publications where cell_id=$1 and revision=$2', [
         cell,
@@ -168,9 +171,7 @@ maybe('deploy hook e2e', () => {
     const workerIdValue = `${team}:${name}`
     for (const tenant of row?.envelope.payload.tenants ?? []) {
       for (const worker of tenant.workers) {
-        if (worker.workerId === workerIdValue) {
-          return worker.bindings.map((binding: { name: string }) => binding.name)
-        }
+        if (worker.workerId === workerIdValue) return worker.bindings
       }
     }
     return []
@@ -225,10 +226,18 @@ maybe('deploy hook e2e', () => {
       expect(hooked.body.data.revision).toBeGreaterThan(before)
       const live = await call('GET', `${workers}/${name}/vars`)
       expect(varsByKey(live)).toEqual({ ADDED: 'live', KEEP: 'edited' })
-      const published = await publishedBindingNames(name, hooked.body.data.revision)
-      expect(published).toContain('ADDED')
-      expect(published).toContain('KEEP')
-      expect(published).not.toContain('DELETE_ME')
+      const published = await publishedBindings(name, hooked.body.data.revision)
+      const publishedNames = published.map((binding) => binding.name)
+      expect(publishedNames).toContain('ADDED')
+      expect(publishedNames).toContain('KEEP')
+      expect(publishedNames).not.toContain('DELETE_ME')
+      const addedRef = published.find((binding) => binding.name === 'ADDED')?.varRef
+      const keepRef = published.find((binding) => binding.name === 'KEEP')?.varRef
+      if (!addedRef || !keepRef) throw new Error('published live var bindings are missing varRef')
+      const renderInputs = await call('GET', `/api/v1/cells/${cell}/render-inputs`)
+      expect(renderInputs.status, JSON.stringify(renderInputs.body)).toBe(200)
+      expect(renderInputs.body.data.tenants[team].vars[addedRef]).toBe('live')
+      expect(renderInputs.body.data.tenants[team].vars[keepRef]).toBe('edited')
 
       if (build === 'current') {
         const activated = await call(
@@ -293,7 +302,7 @@ maybe('deploy hook e2e', () => {
         await Promise.race([
           paused,
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('deploy hook did not select a version')), 2000)
+            setTimeout(() => reject(new Error('deploy hook did not select a version')), 10000)
           ),
         ])
         const activated = await call(

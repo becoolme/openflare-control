@@ -143,6 +143,28 @@ async function assertVersionActivationReferences(
   return referenceTx
 }
 
+async function assertActivationEnvBudget(
+  referenceTx: ReferenceActivationTx,
+  workerIdToActivate: string,
+  varValues: Readonly<Record<string, string>>,
+  jsonVars: Readonly<Record<string, unknown>> | null | undefined
+): Promise<void> {
+  if (typeof referenceTx.workerSecretCount !== 'function') {
+    throw new OfControlError(501, 'store does not support worker env budgets')
+  }
+  const activationEnvEntries =
+    Object.keys(varValues).length +
+    Object.keys(jsonVars ?? {}).length +
+    (await referenceTx.workerSecretCount(workerIdToActivate))
+  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
+      409,
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
+    )
+  }
+}
+
 /**
  * Activate inside a caller-supplied cell transaction. This is the exact
  * operation sequence used by the management API; exporting the primitive lets
@@ -167,23 +189,15 @@ export async function activateVersionInTransaction(
   if (typeof referenceTx.applyVersionVars !== 'function') {
     throw new OfControlError(501, 'store does not support version vars')
   }
-  if (typeof referenceTx.workerSecretCount !== 'function') {
-    throw new OfControlError(501, 'store does not support worker env budgets')
-  }
   // Secrets can be created after a candidate version was saved, and legacy
   // versions can predate this budget. Re-validate at activation time because
   // activation atomically replaces the worker's text vars.
-  const activationEnvEntries =
-    Object.keys(version.varValues ?? {}).length +
-    Object.keys(version.jsonVars ?? {}).length +
-    (await referenceTx.workerSecretCount(workerIdToActivate))
-  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
-    throw new OfControlError(
-      409,
-      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'OF_WORKER_ENV_LIMIT'
-    )
-  }
+  await assertActivationEnvBudget(
+    referenceTx,
+    workerIdToActivate,
+    version.varValues ?? {},
+    version.jsonVars
+  )
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
 }
 
@@ -211,20 +225,7 @@ export async function activateVersionPreservingLiveVarsInTransaction(
     true
   )
   await tx.activateVersion(workerIdToActivate, version.versionId)
-  if (typeof referenceTx.workerSecretCount !== 'function') {
-    throw new OfControlError(501, 'store does not support worker env budgets')
-  }
-  const activationEnvEntries =
-    Object.keys(liveVarValues).length +
-    Object.keys(version.jsonVars ?? {}).length +
-    (await referenceTx.workerSecretCount(workerIdToActivate))
-  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
-    throw new OfControlError(
-      409,
-      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'OF_WORKER_ENV_LIMIT'
-    )
-  }
+  await assertActivationEnvBudget(referenceTx, workerIdToActivate, liveVarValues, version.jsonVars)
 }
 
 export async function activateVersionWithVarsAndPublish(
