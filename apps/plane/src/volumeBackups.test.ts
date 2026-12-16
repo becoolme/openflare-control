@@ -166,6 +166,34 @@ describe('resolveRecordedDestination', () => {
     })
   })
 
+  it('keeps current rotated credentials and region with the recorded bucket', () => {
+    const rotated: LoadedDestination = {
+      ...live,
+      dest: {
+        ...live.dest,
+        accessKey: 'ak-rotated',
+        secretKey: 'sk-rotated',
+        region: 'us-east-1',
+      },
+    }
+    const resolved = resolveRecordedDestination(
+      row({
+        destination_endpoint: 'https://s3.example/',
+        destination_bucket: 'old-bucket',
+        destination_region: 'eu-west-1',
+      }),
+      rotated
+    )
+    expect(resolved).toEqual({
+      kind: 'recorded-bucket',
+      dest: {
+        ...rotated.dest,
+        bucket: 'old-bucket',
+        region: 'eu-west-1',
+      },
+    })
+  })
+
   it('flags the copy orphaned when the endpoint changed', () => {
     const resolved = resolveRecordedDestination(
       row({
