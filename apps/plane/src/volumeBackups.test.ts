@@ -16,6 +16,10 @@ import {
   volumeBackupDoneRef,
 } from './cellVolumeBackups.js'
 import { S3RequestError, type S3Destination } from './s3Client.js'
+import {
+  decodeVolumeBackupHistoryCursor,
+  encodeVolumeBackupHistoryCursor,
+} from './admin/volumeBackups.js'
 
 const R1 = 'age1' + 'q'.repeat(58)
 const R2 = 'age1' + 'z'.repeat(58)
@@ -392,6 +396,55 @@ describe('verifyCompletedObject', () => {
       expect(error).toMatchObject({ status: 502, errorCode: 'OF_VOLUME_BACKUP_S3' })
       expect(fake.getObjectSha256).not.toHaveBeenCalled()
       expect(fake.deleteObject).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe('volume backup history cursor', () => {
+  it('round-trips the microsecond timestamp and id tuple', () => {
+    const encoded = encodeVolumeBackupHistoryCursor({
+      createdAt: '2026-03-01T12:00:00.123456Z',
+      id: 'vbk_abc',
+    })
+    expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(decodeVolumeBackupHistoryCursor(encoded)).toEqual({
+      createdAt: '2026-03-01T12:00:00.123456Z',
+      id: 'vbk_abc',
+    })
+  })
+
+  it('rejects malformed base64url, JSON and timestamp shapes with 400', () => {
+    const bad = [
+      'not valid!',
+      Buffer.from('nope', 'utf8').toString('base64url'),
+      Buffer.from(JSON.stringify({ createdAt: 'yesterday', id: 'vbk_abc' }), 'utf8').toString(
+        'base64url'
+      ),
+      Buffer.from(
+        JSON.stringify({ createdAt: '2026-02-30T00:00:00.000000Z', id: 'vbk_abc' }),
+        'utf8'
+      ).toString('base64url'),
+      Buffer.from(
+        JSON.stringify({ createdAt: '0000-01-01T00:00:00.000000Z', id: 'vbk_abc' }),
+        'utf8'
+      ).toString('base64url'),
+      Buffer.from(
+        JSON.stringify({ createdAt: '2026-03-01T12:00:00Z', id: 'vbk_abc' }),
+        'utf8'
+      ).toString('base64url'),
+      Buffer.from(
+        JSON.stringify({ createdAt: '2026-03-01T12:00:00.123456Z', id: '' }),
+        'utf8'
+      ).toString('base64url'),
+      Buffer.from(
+        JSON.stringify({ createdAt: '2026-03-01T12:00:00.123456Z', id: 'vbk_abc', extra: 1 }),
+        'utf8'
+      ).toString('base64url'),
+    ]
+    for (const value of bad) {
+      expect(() => decodeVolumeBackupHistoryCursor(value), value).toThrowError(
+        expect.objectContaining({ status: 400 })
+      )
     }
   })
 })

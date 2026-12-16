@@ -587,6 +587,129 @@ describe('Backups → Apps', () => {
     expect(failed.text()).not.toContain('Copy prepare command')
   })
 
+  it('loads older history pages and filters without dropping signed links', async () => {
+    const historyPaths: string[] = []
+    api.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        historyPaths.push(path)
+        if (path.includes('cursor=cur1')) {
+          return {
+            backups: [
+              backup({
+                id: 'vbk_2',
+                createdAt: '2026-12-01T10:00:00.000Z',
+                downloadUrl: 'https://s3.example/older?X-Amz-Signature=old',
+              }),
+              backup({ id: 'vbk_1', downloadUrl: 'https://s3.example/new?X-Amz-Signature=new' }),
+            ],
+            nextCursor: null,
+          }
+        }
+        if (path.includes('filter=protected')) {
+          return {
+            backups: [
+              backup({
+                id: 'vbk_protected',
+                protected: true,
+                downloadUrl: 'https://s3.example/protected?X-Amz-Signature=prot',
+              }),
+            ],
+            nextCursor: null,
+          }
+        }
+        return {
+          backups: [
+            backup({ id: 'vbk_1', downloadUrl: 'https://s3.example/new?X-Amz-Signature=new' }),
+          ],
+          nextCursor: 'cur1',
+        }
+      }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(historyPaths[1]).toContain('cursor=cur1')
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+    expect(w.get('[data-backup="vbk_2"]').exists()).toBe(true)
+    expect(w.findAll('[data-backup="vbk_1"]')).toHaveLength(1)
+    await w
+      .get('[data-backup="vbk_2"]')
+      .findAll('button')
+      .find((b) => b.text().includes('Copy prepare command'))!
+      .trigger('click')
+    expect(copy.mock.calls[0]![0]).toContain("'https://s3.example/older?X-Amz-Signature=old'")
+
+    await w.get('select[aria-label="Filter backup history"]').setValue('protected')
+    await flushPromises()
+    expect(historyPaths.at(-1)).toContain('filter=protected')
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+    expect(w.find('[data-backup="vbk_1"]').exists()).toBe(false)
+    expect(w.get('[data-backup="vbk_protected"]').text()).toContain('protected')
+  })
+
+  it('ignores a stale older-page response after the filter changes', async () => {
+    const more = deferred<{ backups: VolumeBackup[]; nextCursor: string | null }>()
+    const filtered = deferred<{ backups: VolumeBackup[]; nextCursor: string | null }>()
+    api.mockImplementation((path: string) => {
+      if (path.includes('filter=protected')) return filtered.promise
+      if (path.includes('cursor=cur1')) return more.promise
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        return Promise.resolve({
+          backups: [backup({ id: 'vbk_1' })],
+          nextCursor: 'cur1',
+        })
+      }
+      return Promise.resolve(listing([volume()]))
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    expect(
+      w
+        .findAll('button')
+        .find((b) => b.text().includes('Loading older backups'))!
+        .attributes('disabled')
+    ).toBeDefined()
+
+    await w.get('select[aria-label="Filter backup history"]').setValue('protected')
+    await flushPromises()
+    filtered.resolve({
+      backups: [backup({ id: 'vbk_protected', protected: true })],
+      nextCursor: null,
+    })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+
+    more.resolve({
+      backups: [backup({ id: 'vbk_stale', createdAt: '2026-11-01T00:00:00.000Z' })],
+      nextCursor: null,
+    })
+    await flushPromises()
+    expect(w.find('[data-backup="vbk_stale"]').exists()).toBe(false)
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+  })
+
   it('keeps only the latest history response when switching volumes rapidly', async () => {
     const requests: Array<{
       volumeId: string
