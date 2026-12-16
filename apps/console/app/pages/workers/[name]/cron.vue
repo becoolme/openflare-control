@@ -196,7 +196,8 @@ async function runAdhoc() {
     <div v-else-if="!triggers.length" class="muted" style="padding: 16px">
       {{ t('worker.cron.noTriggers') }}
     </div>
-    <table v-else class="tbl">
+    <div v-else class="cron-table-wrap">
+    <table class="tbl">
       <thead>
         <tr>
           <th style="width: 180px">{{ t('worker.cron.schedule') }}</th>
@@ -244,8 +245,9 @@ async function runAdhoc() {
           </tr>
       </tbody>
     </table>
+    </div>
     <div v-if="activeVersion" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
-      <div class="sm dim" style="margin-bottom: 8px">
+      <div class="sm dim cron-adhoc-hint" style="margin-bottom: 8px">
         {{ t('worker.cron.adhocBefore') }} <span class="mono">scheduled()</span> {{ t('worker.cron.adhocAfter') }}
       </div>
       <form style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
@@ -267,4 +269,25 @@ async function runAdhoc() {
     <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
   </section>
 </template>
+
+<style scoped>
+/* Wide schedule table scrolls inside its own region on narrow viewports so
+   the page never widens and the row actions stay reachable. */
+.cron-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+/* Anchor the sr-only actions label in its header cell: as an absolutely
+   positioned descendant of a static cell it would escape the scroll
+   region's clipping and stretch the document to the cell's offset. */
+.cron-table-wrap th {
+  position: relative;
+}
+/* Multi-line help text: override the shared .sm no-wrap style so the hint
+   wraps instead of stretching the whole document past the viewport. */
+.cron-adhoc-hint {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>
 

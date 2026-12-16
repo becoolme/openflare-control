@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright'
 import {
   adminCookie,
   api,
@@ -176,8 +176,12 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await h?.close()
   })
 
-  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
-    const ctx = await signedInContext(browser, h.consolePort)
+  async function openPage(
+    path: string,
+    beforeOpen?: (page: Page) => Promise<void>,
+    contextOptions: BrowserContextOptions = {}
+  ): Promise<Page> {
+    const ctx = await signedInContext(browser, h.consolePort, contextOptions)
     const page = await ctx.newPage()
     if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
@@ -302,6 +306,52 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await page.waitForURL((u) => u.pathname === '/durable-objects', T)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Durable Objects')
     await page.context().close()
+  }, 60_000)
+
+  it('DO detail fits a narrow viewport in both locales; the unique key wraps and stays copyable', async () => {
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const page = await openPage(
+        `/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`,
+        undefined,
+        // The context locale drives the browser language the app detects.
+        { viewport: { width: 375, height: 800 }, locale }
+      )
+      try {
+        await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
+        const keySpan = page.locator('.do-facts .do-id')
+        await keySpan.waitFor()
+        // The eyebrow proves the requested locale took effect (the static
+        // html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('.do-head .gl').textContent())
+          .toContain(locale === 'zh-CN' ? '存储与数据库' : 'Storage & Databases')
+        // The printed key is the full value (also in title and on the copy
+        // button), even though it now wraps instead of overflowing.
+        const title = await keySpan.getAttribute('title')
+        expect(title, locale).toBeTruthy()
+        expect(await keySpan.textContent(), locale).toBe(title)
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        const keyBox = await keySpan.boundingBox()
+        expect(keyBox, locale).not.toBeNull()
+        expect(keyBox!.x + keyBox!.width, locale).toBeLessThanOrEqual(376)
+        expect(await keySpan.evaluate((el) => getComputedStyle(el).whiteSpace), locale).toBe(
+          'normal'
+        )
+        // The copy affordance sits inside the viewport too, carrying the
+        // full key in its accessible name.
+        const copyButton = page.locator('.do-facts .do-copy').first()
+        const copyBox = await copyButton.boundingBox()
+        expect(copyBox, locale).not.toBeNull()
+        expect(copyBox!.x + copyBox!.width, locale).toBeLessThanOrEqual(376)
+        expect(await copyButton.getAttribute('aria-label'), locale).toContain(title!)
+      } finally {
+        await page.context().close()
+      }
+    }
   }, 60_000)
 
   it('/do-alarms: loads the cell snapshot and Refresh shows the newer one', async () => {

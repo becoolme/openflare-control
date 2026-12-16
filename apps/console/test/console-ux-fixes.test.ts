@@ -53,6 +53,10 @@ const read = {
   containerClass: src('app/components/WorkerContainerClass.vue'),
   logsExplorer: src('app/components/observability/LogsExplorer.vue'),
   browserRunPage: src('app/pages/browser-run.vue'),
+  usersPage: src('app/pages/users.vue'),
+  doClassPage: src('app/pages/durable-objects/[class].vue'),
+  doCss: src('app/assets/css/pages/durable-objects.css'),
+  cronPage: src('app/pages/workers/[name]/cron.vue'),
 }
 
 async function setDetailsOpen(wrapper: ReturnType<typeof mount>, open: boolean) {
@@ -123,6 +127,44 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.browserRunPage).toMatch(
       /@media \(max-width: 720px\) \{[\s\S]*?\.br-search \{\s*width: 100%;/
     )
+  })
+
+  it('keeps both Users tables scrolling inside their own region on narrow screens', () => {
+    /* Both the accounts and the open-invites tables share the tbl-wrap class;
+     * the wrapper (not the document) must absorb the horizontal overflow. */
+    const wraps = read.usersPage.match(/class="tbl-wrap"/g) ?? []
+    expect(wraps.length).toBe(2)
+    expect(read.usersPage).toMatch(/\.tbl-wrap \{\s*overflow-x: auto;/)
+    /* The sections are flex items of .pnl, so they must be allowed to shrink
+     * below the tables' min-content for the wrappers to contain them. */
+    expect(read.usersPage).toMatch(/\.users-section \{[\s\S]*?min-width: 0;/)
+  })
+
+  it('lets the Durable Object unique key wrap while keeping its full value copyable', () => {
+    /* The scoped override beats .do-id's shared nowrap only inside the
+     * facts list, where the full key is printed. */
+    expect(read.doCss).toMatch(
+      /:where\(\.pg-durable-objects\) \.do-facts \.do-id \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
+    )
+    /* The full value stays available as text, as a title, and via the copy
+     * button whose accessible name carries the whole key. */
+    expect(read.doClassPage).toContain(':title="meta.uniqueKey"')
+    expect(read.doClassPage).toContain("t('doClass.copyUniqueKey', { id: meta.uniqueKey })")
+    expect(read.doClassPage).toContain('@click="copy(meta.uniqueKey)"')
+  })
+
+  it('wraps the Cron ad hoc hint and scrolls the schedule table locally', () => {
+    expect(read.cronPage).toContain('class="sm dim cron-adhoc-hint"')
+    expect(read.cronPage).toMatch(
+      /\.cron-adhoc-hint \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
+    )
+    expect(read.cronPage).toContain('class="cron-table-wrap"')
+    expect(read.cronPage).toMatch(/\.cron-table-wrap \{\s*overflow-x: auto;/)
+    /* The sr-only actions label must be anchored in its cell, or its
+     * absolutely positioned box escapes the scroll region and re-expands
+     * the document width to the header's offset inside the wide table. */
+    expect(read.cronPage).toMatch(/\.cron-table-wrap th \{\s*position: relative;/)
+    expect(read.cronPage).toContain('class="sr-only"')
   })
 })
 

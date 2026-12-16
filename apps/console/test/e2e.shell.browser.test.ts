@@ -470,6 +470,54 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
+  it('users page fits a narrow viewport in both locales; table actions stay reachable in their scroll region', async () => {
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const page = await openPage('/users', {
+        // The context locale drives the browser language the app detects.
+        context: { viewport: { width: 375, height: 800 }, locale },
+      })
+      try {
+        await page.locator('[data-test="users-table"] .tbl-wrap table').waitFor()
+        await page.locator('[data-test="open-invites"] .tbl-wrap table').waitFor()
+        // The heading proves the requested locale took effect (the static
+        // html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('h2.pnl-t').textContent())
+          .toBe(locale === 'zh-CN' ? '用户' : 'Users')
+        // The document itself must not widen past the viewport…
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        // …instead each table's own wrapper absorbs the overflow.
+        for (const section of ['users-table', 'open-invites']) {
+          const wrap = page.locator(`[data-test="${section}"] .tbl-wrap`)
+          const info = await wrap.evaluate((el) => ({
+            overflowX: getComputedStyle(el).overflowX,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          }))
+          expect(info.overflowX, `${locale} ${section}`).toBe('auto')
+          expect(info.scrollWidth, `${locale} ${section}`).toBeGreaterThan(info.clientWidth)
+          expect(info.clientWidth, `${locale} ${section}`).toBeLessThanOrEqual(375)
+        }
+        // The row action is reachable by scrolling the region to its end.
+        const action = page.locator('[data-test="users-table"] tbody .tbl-acts button').first()
+        await action.waitFor()
+        await page.locator('[data-test="users-table"] .tbl-wrap').evaluate((el) => {
+          el.scrollLeft = el.scrollWidth
+        })
+        const box = await action.boundingBox()
+        expect(box, locale).not.toBeNull()
+        expect(box!.x, locale).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width, locale).toBeLessThanOrEqual(376)
+      } finally {
+        await page.context().close()
+      }
+    }
+  }, 60_000)
+
   it('error toast stays until Dismiss is clicked', async () => {
     const page = await openPage('/cells')
     try {
