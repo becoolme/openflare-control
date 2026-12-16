@@ -2,7 +2,7 @@
 
 ## 2026-12-16 — 0.18.0: console users, first-run setup and a hardening sweep
 
-0.18.0 carries 145 reviewed fixes and features since 0.17.0. The headline additions are multi-user console sign-in, a first-run setup flow, and a broad stability and security sweep across the plane, console, runners and installer. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first.
+0.18.0 carries 147 reviewed fixes and features since 0.17.0. The headline additions are multi-user console sign-in, a first-run setup flow, and a broad stability and security sweep across the plane, console, runners and installer. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first.
 
 ### Upgrade notes
 
@@ -11,7 +11,7 @@
 - **Owners and admins stay enrolled in a second factor** once setup turns enrollment on (#1754). Management-API step-up is also enforced for member bearers through MCP (#1814).
 - **Upgrade the console with or before the plane** when legacy Basic auth is enabled and the admin has a second factor. A newer plane refuses console-marked mutations from older consoles, but those consoles do not mark reads (#1809).
 - **Direct-compose installs verify a signed bundle.** The quickstart and manual Compose docs now download the signed `openflare-compose.tar.gz` and its digest record instead of using tag-only defaults (#1852).
-- **OpenAPI documentation corrections.** Untyped management routes are now typed in the registry (#1726, #1756, #1760). Some documented response codes and request bodies changed to match what the handlers already return. Runtime behavior is unchanged.
+- **OpenAPI documentation corrections.** Untyped management routes are now typed in the registry (#1726, #1756, #1760, #1868). Some documented response codes and request bodies changed to match what the handlers already return. Runtime behavior is unchanged.
 
 ### Console users and access
 
@@ -36,6 +36,7 @@
 - New worker templates: workflow, queue, Analytics Engine and R2 (#1796, #1816). Multi-service app catalog stacks, starting with Plausible (#1792).
 - D1 databases and K2 streams can be renamed in place (#1725).
 - Op-acceptance responses include a status pointer (#1842). Worker version identifiers and active state are clearer, and publish/activate responses carry a deployment-state pointer (#1864).
+- Validation errors name the offending keys, never their values (#1867).
 - Template and deployment readiness are signalled (#1860). Container creates that claim no hostname are flagged (#1863).
 - K2 streams, vectorize indexes, flagship apps and legacy cell logs are scoped to their own resource kinds (#1670, #1674, #1678, #1668).
 
