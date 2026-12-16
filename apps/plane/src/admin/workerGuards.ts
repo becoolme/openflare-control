@@ -9,7 +9,7 @@ export function assertNotSystemWorker(name: string): void {
   assertNotPreviewWorker(name)
 }
 
-/** Preview Workers (`pr-<n>--<worker>` and `vp-...--<worker>`) are owned by
+/** Preview Workers (`pr-<n>--<worker>` and `vp-<slug>-<digest>-<worker>`) are owned by
  * the previews lifecycle: their bindings are gated at deploy time, so direct
  * uploads, activation, edits and deletes through the general Worker routes
  * are refused. Use the previews API to delete one. */

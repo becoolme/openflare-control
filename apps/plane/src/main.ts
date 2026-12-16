@@ -1146,28 +1146,36 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing, metrics })
-        const versionReport = await sweepVersionPreviews({ pool, signing, metrics })
-        if (
-          report.marked ||
-          report.idleStopped ||
-          report.tornDown ||
-          report.failed ||
-          versionReport.marked ||
-          versionReport.tornDown ||
-          versionReport.failed
-        ) {
-          logPlaneEvent('info', 'preview sweep', {
-            details: {
-              marked: report.marked,
-              idleStopped: report.idleStopped,
-              tornDown: report.tornDown,
-              failed: report.failed,
-              versionMarked: versionReport.marked,
-              versionTornDown: versionReport.tornDown,
-              versionFailed: versionReport.failed,
-            },
-          })
+        // Each sweep runs on its own so a pull request preview sweep failure
+        // never stops saved-version preview expiry, and vice versa.
+        try {
+          const report = await sweepPreviews({ pool, signing, metrics })
+          if (report.marked || report.idleStopped || report.tornDown || report.failed) {
+            logPlaneEvent('info', 'preview sweep', {
+              details: {
+                marked: report.marked,
+                idleStopped: report.idleStopped,
+                tornDown: report.tornDown,
+                failed: report.failed,
+              },
+            })
+          }
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
+        }
+        try {
+          const report = await sweepVersionPreviews({ pool, signing, metrics })
+          if (report.marked || report.tornDown || report.failed) {
+            logPlaneEvent('info', 'version preview sweep', {
+              details: {
+                marked: report.marked,
+                tornDown: report.tornDown,
+                failed: report.failed,
+              },
+            })
+          }
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
         }
       },
       { intervalMs: previewIntervalMs }

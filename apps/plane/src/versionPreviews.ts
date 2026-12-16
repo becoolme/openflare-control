@@ -3,10 +3,11 @@
  *
  * A saved version can be smoke-tested at its own short-lived preview URL
  * without moving production traffic. The preview is a plane-owned Worker
- * (`vp-<version-slug>-<digest>--<worker>`) pinned to a clone of the chosen
- * version, claimed as a managed hostname under the preview zone, and served
- * through the same cell-router token gate as pull request previews. The base
- * Worker's active version is never changed.
+ * (`vp-<version-slug>-<digest>-<worker>`, the digest covering team, worker
+ * and version) pinned to a clone of the chosen version, claimed as a managed
+ * hostname under the preview zone, and served through the same cell-router
+ * token gate as pull request previews. The base Worker's active version is
+ * never changed.
  *
  * Preview-only isolation: crons, queue consumers and tail consumers are not
  * copied so a preview cannot duplicate production side effects. The version's
@@ -26,7 +27,7 @@ import {
   versionNotFoundError,
 } from './admin/workerVersionIdentifiers.js'
 import type { VersionBody } from './admin/workerVersionSchemas.js'
-import { claimHostname, validateManagedHostname } from './hostnames.js'
+import { assertReleaseCooldownClear, claimHostname, validateManagedHostname } from './hostnames.js'
 import { insertAuditEvent } from './audit.js'
 import { mutateCellAndPublish, publishCellInTransaction } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
@@ -72,10 +73,11 @@ const lockPreviewKey = (client: PoolClient, key: string) =>
 
 export function versionPreviewHostname(
   previewDomain: string,
+  teamId: string,
   versionId: string,
   workerName: string
 ): string {
-  return `${versionPreviewWorkerName(versionId, workerName)}.${previewDomain}`.toLowerCase()
+  return `${versionPreviewWorkerName(teamId, versionId, workerName)}.${previewDomain}`.toLowerCase()
 }
 
 export interface VersionPreviewDto {
@@ -200,10 +202,14 @@ export async function createVersionPreview(
   const resolved = await resolveVersionByIdentifier(deps, baseWorkerId, input.versionIdentifier)
   if (!resolved) throw versionNotFoundError()
   const sourceVersionId = resolved.versionId
-  const previewWorkerName = versionPreviewWorkerName(sourceVersionId, input.workerName)
+  const previewWorkerName = versionPreviewWorkerName(
+    input.teamId,
+    sourceVersionId,
+    input.workerName
+  )
   const previewWorkerId = `${input.teamId}:${previewWorkerName}`
   const hostname = validateManagedHostname(
-    versionPreviewHostname(input.previewDomain, sourceVersionId, input.workerName),
+    versionPreviewHostname(input.previewDomain, input.teamId, sourceVersionId, input.workerName),
     input.previewDomain,
     input.reservedWorkerLabels
   ).hostname
@@ -315,6 +321,9 @@ export async function createVersionPreview(
           text(baseRow.compatibility_date) || '2025-01-01',
         ]
       )
+      // The preview hostname routes without a DNS proof, so a name another
+      // team released within the cooldown is refused, as for custom hostnames.
+      await assertReleaseCooldownClear(client, hostname, input.teamId)
       await claimHostname(client, {
         workerId: previewWorkerId,
         hostname,

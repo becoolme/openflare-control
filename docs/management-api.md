@@ -788,7 +788,8 @@ reads, `workers:write` for mutations):
 | POST   | `/version-previews/{previewId}/link`       | Share URL carrying the preview access token                              |
 | DELETE | `/version-previews/{previewId}`            | Tear down a preview and revoke its token                                 |
 
-The preview URL is `https://vp-[<version-slug>-]<digest>-<worker>.<preview zone>/`.
+The preview URL is `https://vp-<version-slug>-<digest>-<worker>.<preview zone>/`,
+with the digest covering the team, the Worker name and the version id.
 Creating a preview never changes production traffic. `ttlSeconds` defaults to
 24 hours (5 minutes to 30 days); `accessMode` defaults to `TOKEN` and can be
 `PUBLIC`. The preview shares the team `previewsMax` quota with pull request

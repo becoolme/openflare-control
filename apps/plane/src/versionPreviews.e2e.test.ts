@@ -15,7 +15,11 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { createVersionPreview, sweepVersionPreviews } from './versionPreviews.js'
+import {
+  createVersionPreview,
+  sweepVersionPreviews,
+  versionPreviewHostname,
+} from './versionPreviews.js'
 import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
@@ -116,8 +120,9 @@ maybe('saved Worker version previews', () => {
     return (await res.json()) as any
   }
 
-  async function createFixture() {
+  async function createFixture(opts: { v2Id?: string } = {}) {
     const suffix = randomBytes(5).toString('hex')
+    const v2Id = opts.v2Id ?? `v2-${suffix}`
     const cell = `vpcell-${suffix}`
     const team = `vpteam-${suffix}`
     const worker = 'edge'
@@ -171,7 +176,7 @@ maybe('saved Worker version previews', () => {
     })
     expect(v1.status).toBe(201)
     const v2 = await api('POST', `${base}/versions`, {
-      versionId: `v2-${suffix}`,
+      versionId: v2Id,
       bundleSha256: digestTwo,
       bundleBytes: bundleTwo.byteLength,
       compatibilityDate: '2025-01-01',
@@ -194,7 +199,7 @@ maybe('saved Worker version previews', () => {
       digestTwo,
       productionHostname,
       v1Id: `v1-${suffix}`,
-      v2Id: `v2-${suffix}`,
+      v2Id,
     }
   }
 
@@ -490,5 +495,64 @@ maybe('saved Worker version previews', () => {
     expect(
       (await pool.query('select 1 from plane_workers where id=$1', [preview.previewWorkerId])).rows
     ).toHaveLength(0)
+  })
+
+  it('gives two teams with the same worker name and version id different preview hosts', async () => {
+    // Version ids are client-chosen and Worker names are per team, while
+    // preview hostnames are global: the derived host must be team-scoped.
+    const sharedVersionId = `vshared-${randomBytes(4).toString('hex')}`
+    const first = await createFixture({ v2Id: sharedVersionId })
+    const firstCreated = await api('POST', `${first.base}/versions/${sharedVersionId}/preview`, {})
+    expect(firstCreated.status).toBe(201)
+    const firstPreview = firstCreated.body.data.preview
+    // Free the globally unique version id so the second team can reuse it;
+    // the first team's preview hostname has just been released.
+    const removed = await api('DELETE', `${first.base}/version-previews/${firstPreview.previewId}`)
+    expect(removed.status).toBe(200)
+    await pool.query('delete from plane_workers where id=$1', [first.workerId])
+
+    const second = await createFixture({ v2Id: sharedVersionId })
+    expect(second.worker).toBe(first.worker)
+    expect(second.team).not.toBe(first.team)
+    const secondCreated = await api(
+      'POST',
+      `${second.base}/versions/${sharedVersionId}/preview`,
+      {}
+    )
+    expect(secondCreated.status).toBe(201)
+    const secondPreview = secondCreated.body.data.preview
+    expect(secondPreview.previewWorkerName).not.toBe(firstPreview.previewWorkerName)
+    expect(secondPreview.hostname).not.toBe(firstPreview.hostname)
+    expect(secondPreview.previewWorkerName).toMatch(
+      new RegExp(`^vp-${sharedVersionId}-[0-9a-f]{8}-edge$`)
+    )
+  })
+
+  it('refuses a preview host another team released within the cooldown', async () => {
+    const fixture = await createFixture()
+    const hostname = versionPreviewHostname(
+      PREVIEW_DOMAIN,
+      fixture.team,
+      fixture.v2Id,
+      fixture.worker
+    )
+    await pool.query(
+      `insert into plane_hostname_releases (hostname, team_id, kind, released_at)
+       values ($1, $2, 'MANAGED', now())
+       on conflict (hostname) do update set team_id=excluded.team_id, released_at=now()`,
+      [hostname, `other-${fixture.team}`]
+    )
+    try {
+      const created = await api('POST', `${fixture.base}/versions/${fixture.v2Id}/preview`, {})
+      expect(created.status).toBe(409)
+      expect(created.body.error.code).toBe('OF_HOSTNAME_COOLDOWN')
+      const rows = await pool.query(
+        'select 1 from plane_version_previews where base_worker_id=$1',
+        [fixture.workerId]
+      )
+      expect(rows.rows).toHaveLength(0)
+    } finally {
+      await pool.query('delete from plane_hostname_releases where hostname=$1', [hostname])
+    }
   })
 })

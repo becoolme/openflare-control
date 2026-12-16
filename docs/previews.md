@@ -152,8 +152,11 @@ previews** once the Worker has a git binding.
 Any saved Worker version (not only git-sourced versions) can be smoke-tested
 at its own preview URL before production traffic is moved to it. Creating a
 preview clones the chosen version into a plane-owned Worker named
-`vp-[<version-slug>-]<digest>-<worker>` and serves it at
-`https://vp-[<version-slug>-]<digest>-<worker>.<preview zone>/`. Production
+`vp-<version-slug>-<digest>-<worker>` and serves it at
+`https://vp-<version-slug>-<digest>-<worker>.<preview zone>/`. The slug is the
+version id reduced to `[a-z0-9-]` (`v` when nothing is left), and the 8-hex
+digest covers the team, the Worker name and the version id, so two teams with
+the same Worker name and version id get different hostnames. Production
 hostnames and the active version pointer are never changed.
 
 - **Access and lifetime.** Previews are token-gated by default
