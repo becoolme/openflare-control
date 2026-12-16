@@ -272,6 +272,85 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
+  it('document language, localized title and skip link follow the active page', async () => {
+    const page = await openPage('/workers', { cookies: { 'openflare-cell': cellA } })
+    const lang = () => page.evaluate(() => document.documentElement.lang)
+    try {
+      await expect.poll(lang).toBe('en')
+      await expect.poll(() => page.title()).toBe('workers · OpenFlare')
+
+      // Switch language through the real picker: <html lang> and the title
+      // follow immediately, without a reload.
+      await page.getByLabel('Language', { exact: true }).selectOption('zh-CN')
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('Workers · OpenFlare')
+      expect(await page.evaluate(() => localStorage.getItem('openflare-locale'))).toBe('zh-CN')
+
+      // Reload: the saved locale is bound again, not reverted to the static
+      // head default.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('Workers · OpenFlare')
+
+      // Client navigation keeps both in sync.
+      const nav = page.getByRole('navigation', { name: '\u5bfc\u822a' })
+      await nav.getByRole('link', { name: 'KV', exact: true }).click()
+      await page.waitForURL((u) => u.pathname === '/kv')
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('\u5b58\u50a8 · KV · OpenFlare')
+
+      // A direct link (fresh load) to a list page and to a resource settings
+      // page keeps the language and names the resource in the title.
+      await page.goto('/users', { waitUntil: 'domcontentloaded' })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('\u7528\u6237 · OpenFlare')
+
+      await page.goto(`/workers/${memberWorker}/settings?team=${team}`, {
+        waitUntil: 'domcontentloaded',
+      })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect
+        .poll(() => page.title())
+        .toBe(`Workers · ${memberWorker} · \u8bbe\u7f6e · OpenFlare`)
+
+      // Keyboard: the first Tab stop is the skip link, it becomes visible,
+      // activating it moves focus into the main region, and the next Tab
+      // reaches a control inside main rather than the shared navigation.
+      await page.evaluate(() => {
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        window.scrollTo(0, 0)
+      })
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.textContent?.trim() ?? ''))
+        .toBe('\u8df3\u5230\u4e3b\u8981\u5185\u5bb9')
+      const skipBox = await page.locator('.skip-link').boundingBox()
+      expect(skipBox).not.toBeNull()
+      expect(skipBox!.width).toBeGreaterThan(50)
+
+      await page.keyboard.press('Enter')
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+        .toBe('main-content')
+
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const active = document.activeElement
+            const main = document.getElementById('main-content')
+            return !!active && active !== main && !!main?.contains(active)
+          })
+        )
+        .toBe(true)
+    } finally {
+      await page.context().close()
+    }
+  })
+
   it('cell selector switches the active cell', async () => {
     const page = await openPage('/usage', { cookies: { 'openflare-cell': cellA } })
     try {

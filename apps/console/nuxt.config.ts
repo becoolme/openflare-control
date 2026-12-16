@@ -19,11 +19,19 @@ export default defineNuxtConfig({
       htmlAttrs: { lang: 'en' },
       meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
       // Runs before first paint so a saved (or system) light theme never flashes dark.
+      // The language script mirrors useI18n's resolution (saved choice, then a
+      // Chinese browser language) so <html lang> is correct even before the
+      // app bundle loads and binds it reactively through useHead.
       script: [
         {
           tagPosition: 'head',
           innerHTML:
             "try{var t=localStorage.getItem('openflare-theme');if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}",
+        },
+        {
+          tagPosition: 'head',
+          innerHTML:
+            "try{var l=localStorage.getItem('openflare-locale');if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}",
         },
       ],
       link: [
