@@ -14,11 +14,11 @@ This guide walks through the full lifecycle of a worker on a self-hosted OpenFla
 ```sh
 # quickstart layout, from the checkout that contains .env
 export PLANE_ADMIN_TOKEN="$(sed -n 's/^PLANE_ADMIN_TOKEN=//p' .env)"
+# one-click install instead:
+# export PLANE_ADMIN_TOKEN="$(sudo sed -n 's/^PLANE_ADMIN_TOKEN=//p' /var/lib/openflare/.env)"
 printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url http://127.0.0.1:8787 --team acme
 of whoami
 ```
-
-For a one-click install, read the same key from `/var/lib/openflare/.env` instead.
 
 You should see your saved profile, its plane URL, cell and team. Everything below assumes you run the `of` commands from the worker's project directory (the one containing the config file from step 1), so `.` means that directory.
 
@@ -73,7 +73,7 @@ id = "hello-kv"
 An explicit identifier that cannot be resolved fails the deploy before anything changes. You can also create resources in the [console](/guides/console/) or through the [management API](/guides/management-api/).
 
 :::note
-`of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources. On those releases use a static `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` file and the explicit-resource path above. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
+`of-v0.1.21` and earlier predate deploy-time resource provisioning: those releases require pre-created explicit resources. `of-v0.1.21` and earlier predate the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*`. On those releases use a static `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` file and the explicit-resource path above. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
 :::
 
 ## 3. Build and check offline
