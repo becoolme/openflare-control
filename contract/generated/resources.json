@@ -6608,6 +6608,9 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.null",
+        "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_metrics.query.windowMs.above-max-length",
         "derived.operation.GET_api_v1_cells_cellId_metrics.query.windowMs.max-length",
         "derived.operation.GET_api_v1_cells_cellId_metrics.query.windowMs.null",
