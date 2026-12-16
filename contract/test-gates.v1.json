@@ -75,6 +75,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.resource-list-filters.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.setup-validation.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
