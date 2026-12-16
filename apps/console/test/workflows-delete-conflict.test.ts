@@ -330,6 +330,29 @@ describe('workflows list stats coverage', () => {
     expect(wrapper.text()).not.toContain('not loaded')
   })
 
+  it('loads wider coverage one bounded batch at a time', async () => {
+    const list = rows(201)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: list }
+      if (path.endsWith('/stats')) return zeroStats()
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    expect(statsCallCount()).toBe(100)
+
+    const loadMore = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Load stats for the next 100 workflows'))
+    expect(loadMore).toBeDefined()
+    await loadMore!.trigger('click')
+    await settle()
+
+    expect(statsCallCount()).toBe(200)
+    expect(wrapper.text()).toContain('totals cover the first 200 of 201 workflows')
+    expect(wrapper.findAll('tbody tr')[200]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+  })
+
   it('distinguishes failed requests, unloaded rows and actual zero values', async () => {
     const list = rows(101)
     api.mockImplementation(async (path: string) => {

@@ -96,9 +96,10 @@ async function loadNextStatsBatch() {
   const seq = ++statsSeq
   const cell = activeCell.value
   const start = statsCoveredCount.value
-  statsLimit.value += STATS_BATCH_SIZE
-  const rowsToLoad = workflows.value.slice(start, statsCoveredCount.value)
+  const end = Math.min(workflows.value.length, start + STATS_BATCH_SIZE)
+  const rowsToLoad = workflows.value.slice(start, end)
   if (!cell || rowsToLoad.length === 0) return
+  statsLimit.value = end
   statsLoading.value = true
   const entries = await Promise.all(rowsToLoad.map((w) => fetchStats(cell, w)))
   if (seq !== statsSeq) return
