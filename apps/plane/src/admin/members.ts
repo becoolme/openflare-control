@@ -142,58 +142,58 @@ export async function authorizeMemberRoute(
 ): Promise<void> {
   const member: Member = { login: identity.login, credentialHash: identity.credentialHash }
   c.set('member', member)
-  const url = new URL(c.req.url)
+  // Every route rule matches the path Hono dispatches on (`c.req.path`,
+  // percent-decoded the same way the router decodes it), never the raw
+  // request URL: a rule must see exactly the route the handler serves.
+  const pathname = c.req.path
+  const query = new URL(c.req.url).searchParams
   const read = c.req.method === 'GET'
   // The member's own console sessions; the handlers scope to the caller.
   // An explicit list: a new `/api/v1/auth/` route stays admin-only until it
   // is added here on purpose.
-  if (memberAuthRoute(c.req.method, url.pathname)) return
+  if (memberAuthRoute(c.req.method, pathname)) return
   if (
     read &&
-    ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(url.pathname)
+    ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(pathname)
   )
     return
   // The report query checks the current team grant in its own snapshot.
-  if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
+  if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(pathname)) return
   // Traffic analytics: any grant reads; only deployers may change the Top
   // Paths opt-in.
-  const analyticsPath = url.pathname.match(
-    /^\/api\/v1\/teams\/([a-z0-9-]+)\/analytics(?:\/settings)?$/
-  )
+  const analyticsPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/analytics(?:\/settings)?$/)
   if (analyticsPath) {
     const role = await teamRole(deps, member.login, analyticsPath[1]!)
     if (role && (read || role === 'deployer')) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Alert list: the route filters to the member's own teams.
-  if (read && url.pathname === '/api/v1/metrics/alerts') return
+  if (read && pathname === '/api/v1/metrics/alerts') return
   // Observability reads fan out over the member's team grants in the handler.
-  if (read && url.pathname.startsWith('/api/v1/observability/')) return
+  if (read && pathname.startsWith('/api/v1/observability/')) return
   // User-defined alert rules: the routes authorize with full context — the
   // target team is in the body on create and in the row on mutation, so a
   // path-level check here could not see it. Members may attempt, the route
   // decides (viewer reads own teams, deployer writes own teams).
-  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(url.pathname)) return
+  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(pathname)) return
   // Team-scoped project surface: any grant reads, deployers write.
-  const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
+  const projectPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {
     const role = await teamRole(deps, member.login, projectPath[1]!)
     if (role && (read || role === 'deployer')) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Event catalog is static and secret-free.
-  if (read && url.pathname === '/api/v1/notifications/event-types') return
+  if (read && pathname === '/api/v1/notifications/event-types') return
   // Release advisories are platform-wide and carry no tenant data. Every
   // authenticated member may read them and record their own acknowledgement.
   if (
-    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(
-      url.pathname
-    )
+    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(pathname)
   )
     return
   // Team notification channels: any grant reads (masked URLs only), deployers
   // write. Global channels (/api/v1/notifications/channels) stay master/key only.
-  const notificationPath = url.pathname.match(
+  const notificationPath = pathname.match(
     /^\/api\/v1\/teams\/([a-z0-9-]+)\/notifications(?:\/[^]*)?$/
   )
   if (notificationPath) {
@@ -205,9 +205,8 @@ export async function authorizeMemberRoute(
   // (never the password); deployers write only when the team owner enabled
   // `allow_member_container_deploy`.
   const containerPath =
-    url.pathname.match(
-      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
-    ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
+    pathname.match(/^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/) ??
+    pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
   if (containerPath) {
     // Upload detection preview has the upload's write authorization even
     // though it is a GET: it exposes source-derived build metadata. App
@@ -217,11 +216,11 @@ export async function authorizeMemberRoute(
     // write, so it needs the deploy authorization too.
     const uploadDetection =
       /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/[^/]+\/uploads\/[^/]+\/detection-preview$/.test(
-        url.pathname
+        pathname
       )
     const sourceDiscovery =
       /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/git-deploy\/installations(?:\/[0-9]+\/(?:catalog|detection-preview))?$/.test(
-        url.pathname
+        pathname
       )
     const writeLikeRead = uploadDetection || sourceDiscovery
     const [grant] = await rows(
@@ -241,13 +240,13 @@ export async function authorizeMemberRoute(
   let cell: string | undefined
   let worker: string | undefined
   let deployer = false
-  const logPath = url.pathname.match(/^\/api\/v1\/cells\/([a-z0-9-]+)\/logs$/)
-  const route = url.pathname.match(
+  const logPath = pathname.match(/^\/api\/v1\/cells\/([a-z0-9-]+)\/logs$/)
+  const route = pathname.match(
     /^\/api\/v1\/cells\/([a-z0-9-]+)\/teams\/([a-z0-9-]+)\/workers\/([a-z0-9-]+)\/(.+)$/
   )
-  if (read && logPath && url.searchParams.getAll('workerId').length === 1) {
+  if (read && logPath && query.getAll('workerId').length === 1) {
     cell = logPath[1]
-    worker = url.searchParams.get('workerId')!
+    worker = query.get('workerId')!
   } else if (route) {
     const action = route[4]!
     deployer =
