@@ -221,6 +221,20 @@ describe('RowMenu keyboard interaction', () => {
     w.unmount()
   })
 
+  it('restores focus to the opener when an item is picked', async () => {
+    const w = mount(Host, { attachTo: document.body })
+    const opener = w.get<HTMLButtonElement>('.opener')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+
+    document.body.querySelector<HTMLElement>('[role="menuitem"]')?.click()
+    await flushPromises()
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(opener.element)
+    w.unmount()
+  })
+
   it('closes on Tab and continues focus from the opener', async () => {
     const TabHost = defineComponent({
       setup() {

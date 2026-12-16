@@ -626,6 +626,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect.poll(() => menu.count()).toBe(0)
     expect(await focused(page.getByRole('link', { name: 'Overview', exact: true }))).toBe(true)
 
+    await more.focus()
+    await page.keyboard.press('Enter')
+    await item.waitFor()
+    await expect.poll(() => focused(item)).toBe(true)
+    await page.keyboard.press('Enter')
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${main}?` })
+    await confirm.waitFor()
+    expect(await menu.count()).toBe(0)
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await confirm.waitFor({ state: 'detached' })
+    expect(await focused(more)).toBe(true)
+
     await more.click()
     await item.waitFor()
     await page.mouse.click(8, 8)

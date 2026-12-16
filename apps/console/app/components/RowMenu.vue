@@ -44,6 +44,10 @@ function closeAndRestore() {
   restoreFocus()
   emit('close')
 }
+function pick(key: string) {
+  restoreFocus()
+  emit('pick', key)
+}
 const focusableSelector = [
   'a[href]',
   'button:not([disabled])',
@@ -61,10 +65,14 @@ function visible(el: HTMLElement) {
   const style = window.getComputedStyle(el)
   return style.display !== 'none' && style.visibility !== 'hidden'
 }
+function negativeTabIndex(el: HTMLElement) {
+  const value = el.getAttribute('tabindex')
+  return value !== null && Number(value) < 0
+}
 function nextFocusable() {
   if (!returnFocus?.isConnected) return null
   const all = Array.from(document.querySelectorAll<HTMLElement>(focusableSelector)).filter(
-    (el) => el.tabIndex >= 0 && menu.value?.contains(el) !== true && visible(el)
+    (el) => !negativeTabIndex(el) && menu.value?.contains(el) !== true && visible(el)
   )
   const current = all.indexOf(returnFocus)
   if (current < 0) return null
@@ -143,7 +151,7 @@ onBeforeUnmount(restoreFocus)
         :tabindex="index === activeIndex ? 0 : -1"
         :class="{ danger: a.danger }"
         @focus="activeIndex = index"
-        @click.prevent="emit('pick', a.key)"
+        @click.prevent="pick(a.key)"
       >
         <UiIcon v-if="a.icon" :name="a.icon as never" :size="14" />{{ a.label }}
       </a>
