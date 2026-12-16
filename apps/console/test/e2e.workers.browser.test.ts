@@ -94,10 +94,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await h?.close()
   })
 
-  async function openPage(path: string, c = cell): Promise<Page> {
+  async function openPage(
+    path: string,
+    c = cell,
+    opts: {
+      locale?: string
+      viewport?: { width: number; height: number }
+    } = {}
+  ): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
     const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
+      ...(opts.viewport ? { viewport: opts.viewport } : {}),
+      // The context locale drives the browser language the app detects.
+      ...(opts.locale ? { locale: opts.locale } : {}),
     })
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     await ctx.addCookies([
@@ -989,6 +999,83 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(Math.max(...widths)).toBeLessThanOrEqual(8)
     if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
+  }, 60_000)
+
+  it('cron page fits a narrow viewport in both locales, with and without schedules', async () => {
+    // No schedules: the ad hoc hint alone used to stretch the document.
+    const emptyName = 'cronnarrow-w'
+    await createWorker(emptyName)
+    await deploy(emptyName, src('cronnarrow'))
+    // One schedule: the wide table must scroll in its own region instead.
+    const tableName = 'cronnarrow2-w'
+    await createWorker(tableName)
+    await deploy(tableName, src('cronnarrow'), cell, {
+      crons: [{ scheduleId: 'five', expression: '*/5 * * * *' }],
+    })
+
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const narrow = { locale, viewport: { width: 375, height: 800 } }
+      let page = await openPage(`/workers/${emptyName}/cron?team=${team}`, cell, narrow)
+      try {
+        const hint = page.locator('.cron-adhoc-hint')
+        await hint.waitFor()
+        // The section title proves the requested locale took effect (the
+        // static html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('section.card .sec-t').first().textContent())
+          .toBe(locale === 'zh-CN' ? '\u5b9a\u65f6\u89e6\u53d1\u5668' : 'Cron triggers')
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        expect(await hint.evaluate((el) => getComputedStyle(el).whiteSpace), locale).toBe('normal')
+        const hintBox = await hint.boundingBox()
+        expect(hintBox, locale).not.toBeNull()
+        expect(hintBox!.x + hintBox!.width, locale).toBeLessThanOrEqual(376)
+        // The ad hoc form below the hint stays inside the viewport.
+        const inputBox = await page.locator('section.card form input').boundingBox()
+        expect(inputBox, locale).not.toBeNull()
+        expect(inputBox!.x + inputBox!.width, locale).toBeLessThanOrEqual(376)
+      } finally {
+        await page.context().close()
+      }
+
+      page = await openPage(`/workers/${tableName}/cron?team=${team}`, cell, narrow)
+      try {
+        await page.locator('.cron-table-wrap tbody tr').first().waitFor()
+        // The section title proves the requested locale took effect (the
+        // static html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('section.card .sec-t').first().textContent())
+          .toBe(locale === 'zh-CN' ? '\u5b9a\u65f6\u89e6\u53d1\u5668' : 'Cron triggers')
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        const wrap = page.locator('.cron-table-wrap')
+        const info = await wrap.evaluate((el) => ({
+          overflowX: getComputedStyle(el).overflowX,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }))
+        expect(info.overflowX, locale).toBe('auto')
+        expect(info.scrollWidth, locale).toBeGreaterThan(info.clientWidth)
+        // Row actions are reachable by scrolling the region to its end.
+        const action = page.locator('.cron-table-wrap tbody .tbl-acts button').first()
+        await action.waitFor()
+        await wrap.evaluate((el) => {
+          el.scrollLeft = el.scrollWidth
+        })
+        const box = await action.boundingBox()
+        expect(box, locale).not.toBeNull()
+        expect(box!.x, locale).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width, locale).toBeLessThanOrEqual(376)
+      } finally {
+        await page.context().close()
+      }
+    }
   }, 60_000)
 
   it('cron Run now: enqueues a CRON_RUN op and reports the executed outcome honestly', async () => {
