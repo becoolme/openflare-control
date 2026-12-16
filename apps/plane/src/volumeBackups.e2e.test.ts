@@ -206,6 +206,17 @@ maybe('container volume backups e2e', () => {
     }
   }
 
+  async function hasWaitingQuery(fragment: string): Promise<boolean> {
+    const { rows } = await pool.query(
+      `select count(*)::int as n from pg_stat_activity
+        where datname=current_database() and pid<>pg_backend_pid()
+          and wait_event_type is not null
+          and query ilike '%' || $1 || '%'`,
+      [fragment]
+    )
+    return rows[0].n > 0
+  }
+
   const containerPath = (name = 'ctr-pg') => `/api/v1/cells/${CELL}/teams/vbteam/containers/${name}`
 
   /** Upload real part bytes through the presigned URL flow, exactly as the
@@ -1717,6 +1728,176 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('retains a restore source while prepare is active and releases it after failure', async () => {
+    const first = await completedBackup()
+    await completedBackup()
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const blocker = await pool.connect()
+    let prunePromise: Promise<number> | undefined
+    try {
+      await blocker.query('begin')
+      await blocker.query('lock table plane_volume_restores in exclusive mode')
+      const preparedPromise = call(
+        'POST',
+        `/api/v1/backups/volumes/vol_pg/backups/${first.id}/restore`,
+        {
+          recipientPublicKey: RECIPIENT,
+        }
+      )
+      await waitFor(() => hasWaitingQuery('insert into plane_volume_restores'))
+      prunePromise = pruneVolumeBackups(deps())
+      await waitFor(() => hasWaitingQuery('plane_volume_backups'))
+      await blocker.query('rollback')
+      const prepared = await preparedPromise
+      expect(prepared.status, JSON.stringify(prepared.body)).toBe(202)
+      expect(prepared.body.data.restore.status).toBe('PREPARE_PENDING')
+    } finally {
+      await blocker.query('rollback').catch(() => undefined)
+      blocker.release()
+    }
+
+    expect(await prunePromise).toBe(0)
+    expect(s3Calls.filter((c) => c.method === 'DELETE')).toEqual([])
+
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    const failed = await ack(op.seq, 'FAILED', undefined, 'E_VOLUME_RESTORE_INVALID: bad archive')
+    expect(failed.body.data).toEqual({ acked: 1, malformed: 0 })
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      `/bk/${first.objectKey}`,
+    ])
+    const { rows } = await pool.query(
+      `select b.deleted_at, r.status as restore_status
+         from plane_volume_backups b join plane_volume_restores r on r.backup_id=b.id
+        where b.id=$1`,
+      [first.id]
+    )
+    expect(rows[0].deleted_at).not.toBeNull()
+    expect(rows[0].restore_status).toBe('FAILED')
+  })
+
+  it('reports an unavailable source when retention wins restore admission', async () => {
+    const first = await completedBackup()
+    await completedBackup()
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const restorePath = `/api/v1/backups/volumes/vol_pg/backups/${first.id}/restore`
+    const restoreWhileDeleting: Promise<any>[] = []
+    s3DeleteHook = async (path) => {
+      if (!path.includes(first.id)) return
+      restoreWhileDeleting.push(call('POST', restorePath, { recipientPublicKey: RECIPIENT }))
+      await waitFor(async () => ((await hasWaitingQuery('plane_volume_backups')) ? true : null))
+    }
+
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    expect(restoreWhileDeleting).toHaveLength(1)
+    const restore = await restoreWhileDeleting[0]!
+    expect(restore.status, JSON.stringify(restore.body)).toBe(404)
+    expect(restore.body.error.code).toBe('OF_VOLUME_BACKUP_NOT_FOUND')
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      `/bk/${first.objectKey}`,
+    ])
+    const { rows } = await pool.query(
+      `select
+         (select count(*)::int from plane_volume_restores where backup_id=$1) as restores,
+         (select deleted_at from plane_volume_backups where id=$1) as deleted_at`,
+      [first.id]
+    )
+    expect(rows[0].restores).toBe(0)
+    expect(rows[0].deleted_at).not.toBeNull()
+  })
+
+  it('releases a restore source after prepare expiry', async () => {
+    const first = await completedBackup()
+    await completedBackup()
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const prepared = await call(
+      'POST',
+      `/api/v1/backups/volumes/vol_pg/backups/${first.id}/restore`,
+      {
+        recipientPublicKey: RECIPIENT,
+      }
+    )
+    expect(prepared.status).toBe(202)
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    await pool.query(
+      `update plane_cell_ops set expires_at=now() - interval '1 second' where id=$1`,
+      [op.id]
+    )
+
+    const tick = await runVolumeBackupTick(deps())
+    expect(tick.restoresExpired).toBe(1)
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      `/bk/${first.objectKey}`,
+    ])
+    const { rows } = await pool.query('select status from plane_volume_restores where id=$1', [
+      prepared.body.data.restore.id,
+    ])
+    expect(rows[0].status).toBe('EXPIRED')
+  })
+
+  it('keeps manual protection when restore preparation fails', async () => {
+    const first = await completedBackup()
+    await completedBackup()
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 1,
+      retentionDays: 0,
+    })
+    const protect = await call(
+      'PUT',
+      `/api/v1/backups/volumes/vol_pg/backups/${first.id}/protection`,
+      {
+        protected: true,
+      }
+    )
+    expect(protect.status).toBe(200)
+    const prepared = await call(
+      'POST',
+      `/api/v1/backups/volumes/vol_pg/backups/${first.id}/restore`,
+      {
+        recipientPublicKey: RECIPIENT,
+      }
+    )
+    expect(prepared.status).toBe(202)
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    expect(
+      (await ack(op.seq, 'FAILED', undefined, 'E_VOLUME_RESTORE_INVALID: bad archive')).body.data
+    ).toEqual({ acked: 1, malformed: 0 })
+
+    expect(await pruneVolumeBackups(deps())).toBe(0)
+    expect(s3Calls.filter((c) => c.method === 'DELETE')).toEqual([])
+    const { rows } = await pool.query(
+      'select protected, protected_by, deleted_at from plane_volume_backups where id=$1',
+      [first.id]
+    )
+    expect(rows[0]).toMatchObject({
+      protected: true,
+      protected_by: 'admin:master',
+      deleted_at: null,
+    })
   })
 
   it('prunes a copy from its recorded bucket when the destination bucket changed at the same endpoint', async () => {
