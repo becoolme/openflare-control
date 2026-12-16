@@ -42,10 +42,49 @@ import {
   type GitDeploymentTargetLock,
 } from './gitDeploymentPersistence.js'
 
+const CLAIM_CANDIDATE_RACED = Symbol('git-claim-candidate-raced')
+
+// Jobs whose connection is no longer ACTIVE stay queued (like a paused
+// source) until the connection is reactivated or the job is superseded.
+// Shared by the unlocked candidate scan and the revalidation under the target
+// queue lock so both apply the same eligibility predicates.
+const CLAIMABLE_GIT_DEPLOYMENT_SQL = `
+  from plane_git_deployments d
+  left join plane_git_connections gc on gc.connection_id=d.connection_id
+  left join plane_git_repositories b on b.binding_id=d.binding_id
+  left join plane_github_installations i on i.installation_id=b.installation_id
+ where d.status='QUEUED' and (d.build_environment is null or $1::boolean)
+   and (
+     (d.provider='github' and d.connection_id is null)
+     or (d.provider = any($2::text[]) and gc.status='ACTIVE' and gc.provider=d.provider)
+   )
+   -- Stale-authorization fence: enqueue required an ACTIVE binding and
+   -- an ACTIVE installation/connection, and revocation after queueing
+   -- must not silently re-authorize the queued commit at claim time.
+   -- A deleted binding nulls binding_id (on delete set null), so the
+   -- join misses and the row stays queued exactly like a paused source.
+   and b.status='ACTIVE'
+   and coalesce(i.status, gc.status)='ACTIVE'
+   and not exists (
+     select 1
+       from plane_git_deployments active
+      where active.target_type=d.target_type
+        and coalesce(active.container_id, active.worker_id)=coalesce(d.container_id, d.worker_id)
+        and active.status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
+   )
+`
+
 /**
  * Atomically claim the oldest runnable queued job for a trusted runner.
  * The claim first reconciles expired leases in the same transaction, then
  * fences the new execution with a fresh lease expiration.
+ *
+ * Candidate discovery is deliberately unlocked. Every queue mutation takes
+ * the per-target advisory lock before locking job rows, and this claim follows
+ * the same order: it locks the target queue before locking and revalidating
+ * the candidate row. If a concurrent webhook supersedes the candidate (or
+ * another runner claims it) before that lock is granted, the claim retries in
+ * a fresh transaction so the next runnable job can still be claimed.
  */
 export async function claimNextGitDeployment(
   pool: Pool,
@@ -68,84 +107,76 @@ export async function claimNextGitDeployment(
   const forgeProviders = options.connectionCipher
     ? (options.providers ?? []).filter((p) => p !== 'github')
     : []
-  return inTransaction(pool, async (client) => {
-    await expireGitDeploymentLeasesWithClient(client)
-    // Jobs whose connection is no longer ACTIVE stay queued (like a paused
-    // source) until the connection is reactivated or the job is superseded.
-    const selected = await client.query(
-      `select d.*
-         from plane_git_deployments d
-         left join plane_git_connections gc on gc.connection_id=d.connection_id
-         left join plane_git_repositories b on b.binding_id=d.binding_id
-         left join plane_github_installations i on i.installation_id=b.installation_id
-        where d.status='QUEUED' and (d.build_environment is null or $1::boolean)
-          and (
-            (d.provider='github' and d.connection_id is null)
-            or (d.provider = any($2::text[]) and gc.status='ACTIVE' and gc.provider=d.provider)
-          )
-          -- Stale-authorization fence: enqueue required an ACTIVE binding and
-          -- an ACTIVE installation/connection, and revocation after queueing
-          -- must not silently re-authorize the queued commit at claim time.
-          -- A deleted binding nulls binding_id (on delete set null), so the
-          -- join misses and the row stays queued exactly like a paused source.
-          and b.status='ACTIVE'
-          and coalesce(i.status, gc.status)='ACTIVE'
-          and not exists (
-            select 1
-              from plane_git_deployments active
-             where active.target_type=d.target_type
-               and coalesce(active.container_id, active.worker_id)=coalesce(d.container_id, d.worker_id)
-               and active.status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
-          )
-        order by d.created_at asc, d.deployment_id asc
-        limit 1
-        for update of d skip locked`,
-      [Boolean(options.buildCipher), forgeProviders]
-    )
-    const row = selected.rows[0] as SqlRow | undefined
-    if (!row) return null
-    // Serialize against webhook enqueue/supersede for the same target before
-    // publishing the executing state that grants the target lease.
-    await lockGitDeploymentQueue(client, gitDeploymentTargetKey(row))
-    const deploymentId = text(row.deployment_id)
-    const updated = await client.query(
-      `update plane_git_deployments
-          set status='CLONING', runner_id=$2, claimed_at=now(),
-              heartbeat_at=now(),
-              lease_expires_at=now() + ($3::int * interval '1 millisecond'),
-              baseline_active_version_id=(
-                select active_version_id from plane_workers where id=plane_git_deployments.worker_id
-              ),
-              attempt_count=attempt_count+1, updated_at=now()
-        where deployment_id=$1 and status='QUEUED'
-        returning *`,
-      [deploymentId, runnerId, leaseMs]
-    )
-    const claimed = updated.rows[0] as SqlRow | undefined
-    if (!claimed) return null
-    await insertDeploymentEvent(client, deploymentId, {
-      state: 'CLONING',
-      step: 'claim',
-      message: 'deployment claimed',
-      metadata: { runnerId, leaseExpiresAt: timestamp(claimed.lease_expires_at) },
+  const canClaimSealedBuild = Boolean(options.buildCipher)
+  for (;;) {
+    const outcome = await inTransaction(pool, async (client) => {
+      await expireGitDeploymentLeasesWithClient(client)
+      const selected = await client.query(
+        `select d.*
+           ${CLAIMABLE_GIT_DEPLOYMENT_SQL}
+          order by d.created_at asc, d.deployment_id asc
+          limit 1`,
+        [canClaimSealedBuild, forgeProviders]
+      )
+      const candidate = selected.rows[0] as SqlRow | undefined
+      if (!candidate) return null
+      const target = gitDeploymentTargetKey(candidate)
+      // Serialize against webhook enqueue/supersede for the same target before
+      // locking or publishing the executing state that grants the lease.
+      await lockGitDeploymentQueue(client, target)
+      const revalidated = await client.query(
+        `select d.*
+           ${CLAIMABLE_GIT_DEPLOYMENT_SQL}
+            and d.deployment_id=$3
+            and d.target_type=$4
+            and coalesce(d.container_id, d.worker_id)=$5
+          limit 1
+          for update of d`,
+        [canClaimSealedBuild, forgeProviders, text(candidate.deployment_id), target.type, target.id]
+      )
+      const row = revalidated.rows[0] as SqlRow | undefined
+      if (!row) return CLAIM_CANDIDATE_RACED
+      const deploymentId = text(row.deployment_id)
+      const updated = await client.query(
+        `update plane_git_deployments
+            set status='CLONING', runner_id=$2, claimed_at=now(),
+                heartbeat_at=now(),
+                lease_expires_at=now() + ($3::int * interval '1 millisecond'),
+                baseline_active_version_id=(
+                  select active_version_id from plane_workers where id=plane_git_deployments.worker_id
+                ),
+                attempt_count=attempt_count+1, updated_at=now()
+          where deployment_id=$1 and status='QUEUED'
+          returning *`,
+        [deploymentId, runnerId, leaseMs]
+      )
+      const claimed = updated.rows[0] as SqlRow | undefined
+      if (!claimed) return null
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'CLONING',
+        step: 'claim',
+        message: 'deployment claimed',
+        metadata: { runnerId, leaseExpiresAt: timestamp(claimed.lease_expires_at) },
+      })
+      const job = mapGitDeployment(claimed)
+      const connection =
+        claimed.connection_id && options.connectionCipher
+          ? await readJobConnection(client, options.connectionCipher, String(claimed.connection_id))
+          : undefined
+      const withConnection = connection ? { ...job, connection } : job
+      return claimed.build_environment && options.buildCipher
+        ? {
+            ...withConnection,
+            buildEnvironment: readBuildEnvironment(
+              options.buildCipher,
+              String(claimed.build_environment),
+              secretContexts.gitDeploymentBuildEnvironment(String(claimed.deployment_id))
+            ),
+          }
+        : withConnection
     })
-    const job = mapGitDeployment(claimed)
-    const connection =
-      claimed.connection_id && options.connectionCipher
-        ? await readJobConnection(client, options.connectionCipher, String(claimed.connection_id))
-        : undefined
-    const withConnection = connection ? { ...job, connection } : job
-    return claimed.build_environment && options.buildCipher
-      ? {
-          ...withConnection,
-          buildEnvironment: readBuildEnvironment(
-            options.buildCipher,
-            String(claimed.build_environment),
-            secretContexts.gitDeploymentBuildEnvironment(String(claimed.deployment_id))
-          ),
-        }
-      : withConnection
-  })
+    if (outcome !== CLAIM_CANDIDATE_RACED) return outcome
+  }
 }
 
 /**
