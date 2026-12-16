@@ -108,9 +108,14 @@ const dialogButton = (wrapper: Wrapper, text: string) =>
 /** A fake plane/cell behind the page's consoleApi+waitForOp globals: an
  *  in-memory object store, R2_LIST from the store, and R2_DELETE behaviour
  *  supplied per test (accept-and-delete, drop the response, refuse, …). */
-function fakeBackend(store: Set<string>, onDelete: (batch: string[], callIndex: number) => void) {
+function fakeBackend(
+  store: Set<string>,
+  onDelete: (batch: string[], callIndex: number) => void,
+  onDeleteWait?: (batch: string[], opId: string, waitCountForOp: number) => void
+) {
   const ops = new Map<string, { kind: string; payload: Record<string, unknown> }>()
   const deleteCalls: string[][] = []
+  const deleteWaits = new Map<string, number>()
   let seq = 0
   api.mockImplementation(async (path: string, options: { method?: string; body?: never } = {}) => {
     if (path.endsWith('/r2/buckets') && !options.method)
@@ -161,6 +166,11 @@ function fakeBackend(store: Set<string>, onDelete: (batch: string[], callIndex: 
         kind: op.kind,
         result: { objects, truncated: false, cursor: null },
       }
+    }
+    if (op.kind === 'R2_DELETE' && onDeleteWait) {
+      const count = (deleteWaits.get(opId) ?? 0) + 1
+      deleteWaits.set(opId, count)
+      onDeleteWait([...(op.payload.keys as string[])], opId, count)
     }
     return { id: opId, status: 'DONE', kind: op.kind, result: {} }
   })
@@ -316,5 +326,55 @@ describe('R2 object delete confirmation', () => {
     expect(store.size).toBe(0)
     expect(toastOk).toHaveBeenCalledWith('object hello.txt deleted')
     wrapper.unmount()
+  })
+
+  it('a poll refusal after acceptance stays unknown with its op id, survives a remount, and resolves via Check operation', async () => {
+    const store = new Set(['docs/a.txt', 'docs/b.txt'])
+    const { deleteCalls } = fakeBackend(
+      store,
+      () => {
+        // Accepted by the plane; the cell has not run it yet.
+      },
+      (batch, _opId, count) => {
+        if (count === 1) throw new ConsoleApiError(403, 'poll refused')
+        for (const key of batch) store.delete(key)
+      }
+    )
+    const wrapper = await mountPage()
+    await openFolderDelete(wrapper)
+    await folderTypedInput(wrapper).setValue('docs/')
+    await dialogButton(wrapper, 'Delete folder').trigger('click')
+    await flushPromises()
+
+    expect(deleteCalls).toEqual([['docs/a.txt', 'docs/b.txt']])
+    // The submit POST succeeded, so a poll refusal can never be reported as
+    // "refused before acceptance": the op id is kept as outcome-unknown.
+    expect(toastErr).toHaveBeenCalledWith(expect.stringContaining('2 outcome unknown (op op-'))
+    expect(toastErr.mock.calls.flat().join(' ')).not.toContain('refused before acceptance')
+    expect(folderTypedInput(wrapper).exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Delete outcome unresolved.')
+    wrapper.unmount()
+
+    // Remount (navigation back to this bucket in the same tab): the gate is
+    // restored from session storage and still blocks a fresh delete.
+    const remounted = await mountPage()
+    expect(remounted.get('[role="alert"]').text()).toContain('Delete outcome unresolved.')
+    toastErr.mockClear()
+    await openFolderDelete(remounted)
+    await flushPromises()
+    expect(folderTypedInput(remounted).exists()).toBe(false)
+    expect(toastErr).toHaveBeenCalledWith(expect.stringContaining('still unresolved'))
+    expect(deleteCalls).toHaveLength(1)
+
+    // Checking the kept op id resolves it (the cell deletes now) and lifts
+    // the gate only after the listing refreshes.
+    await buttonByText(remounted, 'Check operation').trigger('click')
+    await flushPromises()
+    expect(store.size).toBe(0)
+    expect(toastOk).toHaveBeenCalledWith(
+      expect.stringContaining('completed — its outcome is confirmed')
+    )
+    expect(remounted.find('[role="alert"]').exists()).toBe(false)
+    remounted.unmount()
   })
 })

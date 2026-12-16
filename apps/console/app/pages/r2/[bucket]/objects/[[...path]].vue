@@ -23,6 +23,7 @@ import {
   runR2DeleteBatches,
 } from '~/utils/r2Delete'
 import { relativeAge } from '~/utils/hostnames'
+import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import type { OpInfo, R2BucketInfo } from '~/composables/useConsoleApi'
 import type { RowMenuAction } from '~/components/RowMenu.vue'
 /** Real R2 object browser: lists with prefix+delimiter folder semantics,
@@ -639,7 +640,12 @@ function deleteRecoveryKey(cell: string, bucketName: string): string {
   return `openflare-r2-delete-recovery:${cell}:${bucketName}`
 }
 function storeDeleteRecovery(recovery: DeleteRecovery) {
-  deleteRecovery.value = recovery
+  // Persist always, but only surface the banner for the cell/bucket being
+  // viewed: a delete that lands after the operator switched cells must not
+  // block (or be reconciled against) the new cell's listing. Switching back
+  // restores it from storage.
+  if (recovery.cell === activeCell.value && recovery.bucket === bucket.value)
+    deleteRecovery.value = recovery
   try {
     sessionStorage.setItem(deleteRecoveryKey(recovery.cell, recovery.bucket), JSON.stringify(recovery))
   } catch {
@@ -702,6 +708,15 @@ function restoreDeleteRecovery() {
   }
 }
 watch([activeCell, bucket], restoreDeleteRecovery, { immediate: true })
+/** A recovery recorded for another cell/bucket must be reconciled there,
+ *  never against this listing (which a scan/refresh would silently credit). */
+function deleteRecoveryMismatch(recovery: DeleteRecovery): boolean {
+  if (recovery.cell === activeCell.value && recovery.bucket === bucket.value) return false
+  toasts.err(
+    `This unresolved delete belongs to cell ${recovery.cell} bucket ${recovery.bucket}. Switch back there to check or re-list it.`
+  )
+  return true
+}
 function deleteBlockedByRecovery(): boolean {
   if (!deleteRecovery.value) return false
   toasts.err(
@@ -775,7 +790,7 @@ function closeDelete() {
  *  listing. The recovery gate lifts only once that succeeded. */
 async function reconcileDeleteRecovery() {
   const recovery = deleteRecovery.value
-  if (!recovery || reconcilingDelete.value) return
+  if (!recovery || reconcilingDelete.value || deleteRecoveryMismatch(recovery)) return
   reconcilingDelete.value = true
   try {
     if (recovery.folder) {
@@ -793,7 +808,7 @@ async function reconcileDeleteRecovery() {
 async function checkDeleteRecoveryOp() {
   const recovery = deleteRecovery.value
   const opId = recovery?.pendingOpId ?? recovery?.unknownOpId
-  if (!recovery || !opId || checkingRecoveryOp.value) return
+  if (!recovery || !opId || checkingRecoveryOp.value || deleteRecoveryMismatch(recovery)) return
   checkingRecoveryOp.value = true
   try {
     const op = await waitForOp(recovery.cell, opId, 15_000)
@@ -803,22 +818,43 @@ async function checkDeleteRecoveryOp() {
       )
       return
     }
+    await load()
+    // The outcome is known now, but only lift the gate once the listing
+    // actually refreshed; otherwise the banner stays for another attempt.
+    if (listState.value !== 'error') clearDeleteRecovery()
+    const refreshed =
+      listState.value !== 'error'
+        ? 'The listing was refreshed; review the current objects before deleting anything again.'
+        : 'The listing could not be refreshed — use Refresh and review before deleting anything again.'
     if (op.status === 'DONE')
-      toasts.ok(
-        `Operation ${op.id} completed. The listing was refreshed — review the current objects before deleting anything again.`
-      )
+      toasts.ok(`Operation ${op.id} completed — its outcome is confirmed. ${refreshed}`)
     else
       toasts.err(
-        `Operation ${op.id} ${op.status}: ${op.error ?? 'did not complete'} — those objects were not confirmed deleted. The listing was refreshed; review it before deleting again.`
+        `Operation ${op.id} ${op.status}: ${op.error ?? 'did not complete'} — those objects were not confirmed deleted. ${refreshed}`
       )
-    clearDeleteRecovery()
-    await load()
   } catch (e) {
     toasts.err(
       `Could not check operation ${opId}: ${errorMessage(e)} — its outcome is still unknown. Do not delete again yet.`
     )
   } finally {
     checkingRecoveryOp.value = false
+  }
+}
+/** One delete batch: submit, then poll. The phases must stay distinguishable
+ *  for the accounting in `runR2DeleteBatches`: a refusal from the submit
+ *  POST itself proves non-acceptance, but any failure while polling an
+ *  already-accepted op is outcome-unknown with the op id preserved — never
+ *  a "refused" verdict. */
+async function submitDeleteBatch(batch: string[], cell: string): Promise<OpInfo> {
+  const submitted = await consoleApi<{ opId: string }>(
+    `/api/v1/cells/${encodeURIComponent(cell)}/r2/buckets/${encodeURIComponent(bucket.value)}/ops`,
+    { method: 'POST', body: { kind: 'R2_DELETE', payload: { keys: batch } } }
+  )
+  try {
+    return await waitForOp(cell, submitted.opId, 15_000)
+  } catch (e) {
+    if (e instanceof OpOutcomeUnknownError) throw e
+    throw new OpOutcomeUnknownError(cell, submitted.opId, e)
   }
 }
 async function submitDelete() {
@@ -833,12 +869,19 @@ async function submitDelete() {
   const keys = [...req.keys]
   const folder = req.folder
   const accounting = await deleteAction.run(
-    () => runR2DeleteBatches(keys, (batch) => submitOp('R2_DELETE', { keys: batch }, cell)),
+    () => runR2DeleteBatches(keys, (batch) => submitDeleteBatch(batch, cell)),
     { silent: true }
   )
-  // The runner only comes back empty when another delete was already in
-  // flight — nothing was submitted then, so the armed confirmation stands.
-  if (!accounting) return
+  // The runner comes back empty only on a concurrent-run guard or an
+  // unexpected throw outside the per-batch accounting. Either way the safe
+  // move after a submit was entered is to drop the armed confirmation: the
+  // operator reopens a fresh one, and no stale key list can be replayed.
+  // (A plain double-click never reaches here — the pending guard above
+  // returns first.)
+  if (!accounting) {
+    invalidateDeleteConfirmation()
+    return
+  }
   // A submission was attempted (possibly several batches): the armed
   // confirmation is stale from here on, whatever each batch's outcome was.
   // In particular a thrown/lost response must never leave the original key
