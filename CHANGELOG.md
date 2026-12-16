@@ -2,12 +2,12 @@
 
 ## 2026-12-16 — 0.18.1: per-request deploy hooks, a team bundle quota and console fixes
 
-0.18.1 replaces 0.18.0, whose release images were never published: the 0.18.0 release run stopped at its security gate. Everything listed under 0.18.0 ships for the first time in 0.18.1, so read the 0.18.0 upgrade notes below as well as the notes here. 0.18.1 adds 17 reviewed fixes and features on top. The shipped Runtime CLI is still OpenFlare `10e3f08` (`of-v0.1.21`); the contract the plane validates against moved to OpenFlare `d204603` (#1873).
+0.18.1 replaces 0.18.0, whose release images were never published: the 0.18.0 release run stopped at its security gate. Everything listed under 0.18.0 ships for the first time in 0.18.1, so read the 0.18.0 upgrade notes below as well as the notes here. 0.18.1 adds 19 reviewed fixes and features on top. The shipped Runtime CLI is still OpenFlare `10e3f08` (`of-v0.1.21`); the contract the plane validates against moved to OpenFlare `d204603` (#1873).
 
 ### Upgrade notes
 
 - **All 0.18.0 upgrade notes apply**, including the stop-the-world plane upgrade for `enc:v2` sealed secrets.
-- **Per-team bundle quota.** Bundle ingestion is now charged against a per-team quota on distinct stored bundle bytes, `PLANE_TEAM_BUNDLE_QUOTA_BYTES` (default 4 GiB). Direct bundle uploads that no version references yet are bounded plane-wide by `PLANE_STAGED_BUNDLE_QUOTA_BYTES` (default 16 GiB). Existing bundles are counted the first time a team deploys after the upgrade, so a team that already holds more than the quota has further new bundles refused until bundle retention frees space. Raise the limit, or set `0` to turn the check off, before upgrading if a team is near it (#1709).
+- **Per-team bundle quota.** Bundle ingestion is now charged against a per-team quota on distinct stored bundle bytes, `PLANE_TEAM_BUNDLE_QUOTA_BYTES` (default 4 GiB). Direct bundle uploads that no version references yet are bounded plane-wide by `PLANE_STAGED_BUNDLE_QUOTA_BYTES` (default 16 GiB). Existing bundles are counted the first time a team deploys after the upgrade, so a team that already holds more than the quota has further new bundles refused until bundle retention frees space. Raise the limit, or set `0` to turn the check off, before upgrading if a team is near it (#1709) The first deploy records a per-team backfill marker, so later deploys skip the backfill scan (#1921).
 
 ### Features
 
@@ -16,7 +16,7 @@
 ### Fixes
 
 - Browser binding clones snapshot live variables (#1889). Cell-ops ordering is preserved beyond scan windows (#1892). Workflow pending starts are tracked and their ops validated (#1899).
-- R2 uploads no longer reuse stale object keys or write twice (#1898).
+- R2 uploads no longer reuse stale object keys or write twice (#1898) R2 folder deletes reconcile after a lost response (#1897).
 - The command palette isolates results by cell and guards keys (#1885). Analytics results are scoped and edited SQL is kept (#1894). Composing Enter is ignored and in-flight drafts are kept (#1891).
 - Resource list filters come back after navigation (#1893). The document language and title follow the active page (#1890). The worker header menu works from the keyboard (#1900).
 - Live tail reports closed streams as stopped instead of retrying forever (#1896). Mobile overflow is contained on the users, Durable Object detail and cron pages (#1895).
