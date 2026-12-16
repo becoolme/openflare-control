@@ -16,6 +16,11 @@ let seq = 0
 export function useToasts() {
   const toasts = useState<Toast[]>('console-toasts', () => [])
   function push(kind: Toast['kind'], text: string) {
+    // Identical feedback (e.g. repeatedly clicking an action that a recovery
+    // gate refuses) must not stack copies: error toasts stay until dismissed,
+    // so duplicates would pile over the page indefinitely.
+    const existing = toasts.value.find((t) => t.kind === kind && t.text === text)
+    if (existing) return existing.id
     const id = ++seq
     toasts.value = [...toasts.value, { id, kind, text }]
     if (kind === 'ok') {

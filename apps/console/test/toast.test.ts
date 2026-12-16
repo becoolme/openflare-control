@@ -22,4 +22,18 @@ describe('useToasts', () => {
     first.dismiss(firstId)
     expect(first.toasts.value.some((toast) => toast.id === secondId)).toBe(true)
   })
+
+  it('does not stack a duplicate toast with the same kind and text', () => {
+    const toasts = useToasts()
+    const text = 'still unresolved — dedupe probe'
+    const firstId = toasts.err(text)
+    expect(toasts.err(text)).toBe(firstId)
+    expect(toasts.toasts.value.filter((t) => t.text === text)).toHaveLength(1)
+    // The same text as a different kind is a different toast.
+    const okId = toasts.ok(text)
+    expect(okId).not.toBe(firstId)
+    expect(toasts.toasts.value.filter((t) => t.text === text)).toHaveLength(2)
+    toasts.dismiss(firstId)
+    toasts.dismiss(okId)
+  })
 })
