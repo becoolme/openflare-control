@@ -149,7 +149,11 @@ async function copyToken() {
           Scoped credentials for the management API — plural, labeled, expirable, revocable. Use
           them for CI, scripts and integrations instead of the master admin token. Keys are shown
           once at creation; only the hash is stored. Key management itself always requires the
-          master token, so a leaked key can never mint new credentials.
+          master token, so a leaked key can never mint new credentials. The
+          <span class="mono">workers:write</span> and
+          <span class="mono">containers:write</span> scopes also authorize the per-request deploy
+          hooks (<span class="mono">POST …/deploy-hook?env=…&amp;build=…&amp;cache=…</span>) shown on
+          Worker and app settings pages.
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">

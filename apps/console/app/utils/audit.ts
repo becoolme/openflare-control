@@ -9,6 +9,7 @@ export const AUDIT_ACTOR_KINDS = [
   'cell',
   'git_runner',
   'system',
+  'deploy_hook',
 ] as const
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const
 

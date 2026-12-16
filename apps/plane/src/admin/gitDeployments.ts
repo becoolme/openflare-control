@@ -679,6 +679,12 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
         }
         const buildArgs = stringRecord(job.build_args)
         const overrides = jsonRecord(job.build_overrides) as AppBuildOverrides
+        // A deploy hook that queued this job with `cache=0` recorded the
+        // choice in the job metadata; the image build honors it at enqueue.
+        const hookCache =
+          job.metadata != null && typeof job.metadata === 'object'
+            ? (job.metadata as { deployHook?: { cache?: unknown } }).deployHook?.cache
+            : undefined
         const result = await enqueueContainerBuildWithClient(
           deps,
           c,
@@ -695,6 +701,7 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
             strategyPreference:
               (job.strategy_preference as 'auto' | 'dockerfile' | 'generated' | null) ?? undefined,
             overrides,
+            ...(hookCache === false ? { cachePolicy: { mode: 'off' as const } } : {}),
             createdBy: `git_runner:${runnerIdValue}`,
             auditActor: { kind: 'git_runner', id: runnerIdValue },
           },
@@ -1067,7 +1074,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     parse(emptyBody, await readJsonOrEmpty(c, 1024))
-    const result = await redeployGitDeployment(deps.pool, workerIdValue, deps.secrets)
+    const result = await redeployGitDeployment(deps.pool, workerIdValue, {}, deps.secrets)
     return c.json({ data: result }, 201)
   })
 

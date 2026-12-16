@@ -38,6 +38,7 @@ export const AUDIT_ACTOR_KINDS = [
   'cell',
   'git_runner',
   'system',
+  'deploy_hook',
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const
@@ -464,10 +465,14 @@ export function deriveAuditAction(method: string, template: string, path: string
 }
 
 function resourceIdOf(params: Record<string, string>): string {
-  return Object.entries(params)
-    .filter(([name]) => name !== 'teamId')
-    .map(([, value]) => value)
-    .join('/')
+  return (
+    Object.entries(params)
+      // `secret` is a credential path segment (deploy-hook secret URLs), never
+      // an identifier to persist into the audit log.
+      .filter(([name]) => name !== 'teamId' && name !== 'secret')
+      .map(([, value]) => value)
+      .join('/')
+  )
 }
 
 // --------------------------------------------------------------- middleware

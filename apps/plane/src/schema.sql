@@ -599,6 +599,27 @@ create table if not exists plane_worker_tokens (
 );
 create index if not exists plane_worker_tokens_owner on plane_worker_tokens(worker_id,created_at desc);
 
+-- Deploy-hook secret URLs: one row per issued hook token. Only the SHA-256
+-- hash of the secret is stored; the plaintext secret is returned once at
+-- creation and thereafter exists only in the caller's hands (the URL is the
+-- credential). Revocation is a timestamp, never a delete, so usage history
+-- survives. target_id is the Worker id (`team:name`) or container id.
+create table if not exists plane_deploy_hooks (
+  id text primary key,
+  target_kind text not null check (target_kind in ('worker', 'app')),
+  target_id text not null,
+  team_id text not null,
+  cell_id text not null,
+  label text not null,
+  token_hash text not null unique,
+  created_by text,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+create index if not exists plane_deploy_hooks_target
+  on plane_deploy_hooks(target_kind, target_id, created_at desc);
+
 create table if not exists plane_versions (
   version_id text primary key,
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -3595,10 +3616,11 @@ begin
     alter table plane_audit_events add constraint plane_audit_events_outcome
       check (outcome in ('success', 'denied', 'failed'));
   end if;
-  if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_actor_kind') then
-    alter table plane_audit_events add constraint plane_audit_events_actor_kind
-      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
-  end if;
+  -- Recreate unconditionally so a database created before 'deploy_hook'
+  -- existed gains it on the next boot; the window is startup-only.
+  alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
+  alter table plane_audit_events add constraint plane_audit_events_actor_kind
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook'));
 end
 $$;
 drop index if exists plane_audit_events_team;

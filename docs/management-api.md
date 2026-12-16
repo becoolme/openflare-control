@@ -783,6 +783,77 @@ its second factor within the grace window before the token is revealed. A
 `PUBLIC` preview's URL is also returned by the preview reads themselves and
 needs no link minting from the console.
 
+### Deploy hooks
+
+A deploy hook is a per-request redeploy trigger for external callers (CI,
+chatops, uptime tooling), addressed like a Cloudflare deploy hook but with
+its parameters in the query string of each request instead of stored hook
+configuration:
+
+```http
+POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hook?env=prod&build=latest&cache=0
+POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hook?env=prod&build=latest&cache=0
+```
+
+| Method | Path                                                              | Auth              | Purpose                                                                                                    |
+| ------ | ----------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger`          | secret URL only   | Trigger the Worker hook the secret was minted for.                                                         |
+| POST   | `/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger`       | secret URL only   | Trigger the container app hook the secret was minted for.                                                  |
+| GET    | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | List hook token metadata (label, creation, last use, revocation); never a secret.                          |
+| POST   | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | Mint a token from `{label}`; returns `{hook, secret, path}` once — only the SHA-256 hash is stored.        |
+| DELETE | `.../workers/{name}/deploy-hooks/{hookId}` (and container equiv.) | master token only | Revoke a token; its URL stops working immediately. Unknown/revoked ids are `404 OF_DEPLOY_HOOK_NOT_FOUND`. |
+| POST   | `.../workers/{name}/deploy-hook` (and container equivalent)       | management API    | Authenticated alias of the trigger (scoped API key, Worker token `code:deploy`, session, or master token). |
+
+Secret-URL triggers are rate-limited per hook (30/minute, then
+`429 OF_DEPLOY_HOOK_RATE_LIMITED`), return an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID` for unknown/wrong/revoked secrets, update the
+token's `lastUsedAt`, and are audited under the `deploy_hook` actor kind
+(the secret itself is never written to the audit log).
+
+| Parameter | Values                            | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env`     | environment slug                  | Selects the project environment when the same Worker name exists in several (missing `env` with several candidates is `409 OF_DEPLOY_HOOK_ENV_REQUIRED`; a non-matching `env` is `409 OF_DEPLOY_HOOK_ENV_MISMATCH`). For containers, whose names are unique per team and cell, `env` is a guard: a mismatch is the same 409 instead of deploying the wrong environment.                                                                                                                                                                                         |
+| `build`   | `latest` (default), `current`     | `latest` redeploys the newest available source: for git-bound targets the newest commit already known for the binding (the branch head is not fetched again, exactly like `git-deploy/redeploy`); for a build-backed container a rebuild from its last build context; for a direct-image container a re-resolution of its image reference; for a Worker without a git binding a re-activation of its active version. `current` redeploys exactly what is active now (active Worker version or active container spec) without fetching or building anything new. |
+| `cache`   | `1`/`true` (default), `0`/`false` | `0` records an image-build cache policy of `off` for any build the hook enqueues (including the git-to-image-build handoff for apps), instead of the default per-project policy. It has no effect when no build runs.                                                                                                                                                                                                                                                                                                                                           |
+
+Unknown or repeated parameters are a `400 OF_DEPLOY_HOOK_PARAM_INVALID`
+naming the key. The same trigger is also reachable through the ordinary
+management API authentication (a scoped API key with `workers:write` or
+`containers:write`, or a Worker token with the `code:deploy` scope limited
+to its own Worker), which is what the console's in-page Trigger button
+uses.
+
+For credential-free external callers, mint a secret URL instead (master
+token only, like Worker API tokens):
+
+```http
+POST   /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hooks   {"label":"ci"}
+POST   /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hooks
+GET    .../deploy-hooks            (metadata only; never the secret)
+DELETE .../deploy-hooks/{hookId}   (revoke; the URL dies immediately)
+```
+
+Creation returns `{hook, secret, path}` once — only the secret's SHA-256
+hash is stored. Triggering needs no header or session, because the URL
+itself is the credential, scoped to the one target it was minted for:
+
+```http
+POST /api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+```
+
+Unknown, wrong, or revoked secrets are an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID`; triggers are rate-limited per hook
+(30/minute, then `429 OF_DEPLOY_HOOK_RATE_LIMITED`) and audited under the
+`deploy_hook` actor. The response echoes the normalized
+`hook: {env, build, cache}` plus an `action` (`git-redeploy`, `rebuild`,
+`image-redeploy`, `redeploy-current`, `reactivate`) and `built`, and
+returns `202` when an image build was enqueued, `201` when a deployment or
+git job was queued immediately. A build-backed container whose last build
+context has expired fails `build=latest` with
+`409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED`; upload a new context or use the
+deployments API to build again.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
@@ -1025,7 +1096,7 @@ reads (recent ops for that resource); there is no per-resource GET-by-id alias
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
 | Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
-| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                                                                                                                                               |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
@@ -1070,7 +1141,20 @@ before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游�
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,
-delete/purge) need `k2:write`. The wrangler-facing
+delete/purge) need `k2:write`. Consumption runs through subscriptions,
+executed on the cell as `K2_OP` cell ops (`POST .../k2/streams/{id}/subscriptions`
+with `{name, startAt: earliest|latest}`, `GET .../subscriptions[/{subscriptionId}]`,
+`DELETE .../subscriptions/{subscriptionId}`, `POST .../subscriptions/{id}/consume`
+with `{workerId, maxRecords?}` leasing a batch for five minutes,
+`POST .../subscriptions/{id}/batches/{batchId}/ack|nack|extend`, and
+`GET/PUT .../k2/streams/{id}/config` for retention). Handlers wait briefly
+server-side (`?waitMs=` 0–10000, default 5000) and otherwise return the
+standard `202 {opId, channel, statusUrl}`; consume responses carry
+worker-facing base64 record content. Subscription/config reads need
+`k2:read`; subscribe/unsubscribe/configure and the lease operations need
+`k2:write` (consume leases, like queue pull). Typed backend failures keep
+their codes (`OF_K2_CONFLICT` 422, `OF_K2_SLOTS_FULL` 429,
+`OF_K2_LEASE_LOST` 409, `OF_K2_SUBSCRIPTION_NOT_FOUND` 404). The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns

@@ -130,7 +130,20 @@ import {
   estimateBuildMinutes,
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
-import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
+import { DEFAULT_IMAGE_BUILD_CACHE_POLICY, type ImageBuildCachePolicy } from '../imageBuilds.js'
+import {
+  assertDeployHookEnv,
+  createDeployHookToken,
+  deployHookCachePolicy,
+  deployHookEcho,
+  deployHookTriggerLimiter,
+  listDeployHookTokens,
+  loadDeployHookBySecret,
+  parseDeployHookParams,
+  revokeDeployHookToken,
+  type DeployHookParams,
+} from './deployHook.js'
+import { redeployAppGitDeployment } from '../gitDeployments.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -500,6 +513,8 @@ function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boole
 }
 
 export function actorOf(c: Context): string {
+  const auditActor = c.get('auditActor') as { kind?: string; id?: string } | undefined
+  if (auditActor?.kind === 'deploy_hook' && auditActor.id) return `deploy_hook:${auditActor.id}`
   const member = c.get('member') as { login?: string } | undefined
   if (member?.login) return member.login
   const apiKey = c.get('apiKey') as { id?: string } | undefined
@@ -1373,6 +1388,9 @@ export interface EnqueueContainerBuildInput {
   overrides?: AppBuildOverrides | null
   createdBy: string
   auditActor?: AuditActor
+  /** Cache policy recorded on the build row; omitted means the default
+   * per-project policy. Deploy hooks pass `off` for `cache=0`. */
+  cachePolicy?: ImageBuildCachePolicy
   /** Create the container with this build in the same transaction instead of
    * requiring an existing container (§9.3). */
   create?: CreateContainerWithBuild
@@ -1835,7 +1853,7 @@ export async function enqueueContainerBuildWithClient(
       s(upload.sha256),
       input.sourceCommit,
       Number(upload.bytes),
-      JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
+      JSON.stringify(input.cachePolicy ?? DEFAULT_IMAGE_BUILD_CACHE_POLICY),
     ]
   )
   const deploymentRows = await client.query(
@@ -1884,6 +1902,7 @@ export async function enqueueContainerBuildWithClient(
       strategy: strategyPreference,
       strategyVersion,
       strategyPreference,
+      cacheMode: (input.cachePolicy ?? DEFAULT_IMAGE_BUILD_CACHE_POLICY).mode,
       // Override values (commands included) are never audited; only which
       // fields were set.
       ...(overrides.framework ? { framework: overrides.framework } : {}),
@@ -2510,61 +2529,71 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       row: Row
     ) => Promise<ContainerSpec> | ContainerSpec,
     audit: { action: string; detail?: (spec: ContainerSpec) => Record<string, unknown> },
-    opts: { preDeploy?: PreDeployBackupResult | null } = {}
+    opts: {
+      preDeploy?: PreDeployBackupResult | null
+      /** Explicit target for callers whose request params do not carry the
+       * container name (the public deploy-hook trigger). */
+      target?: { cell: string; team: string; name: string }
+    } = {}
   ) {
-    const team = c.req.param('teamId')!
-    return mutateContainer(c, cause, async (client, row) => {
-      const id = s(row.container_id)
-      // Restart means "replace the running deployment"; a stopped
-      // container has nothing to restart — start it first. Other
-      // redeploys (patch/deploy/rollback) stay allowed while stopped
-      // and keep the stopped desired state.
-      if (cause === 'RESTART' && s(row.status) === 'STOPPED')
-        throw new OfControlError(
-          409,
-          'Container is stopped; start it before restarting',
-          'OF_CONTAINER_STOPPED'
+    const team = opts.target?.team ?? c.req.param('teamId')!
+    return mutateContainer(
+      c,
+      cause,
+      async (client, row) => {
+        const id = s(row.container_id)
+        // Restart means "replace the running deployment"; a stopped
+        // container has nothing to restart — start it first. Other
+        // redeploys (patch/deploy/rollback) stay allowed while stopped
+        // and keep the stopped desired state.
+        if (cause === 'RESTART' && s(row.status) === 'STOPPED')
+          throw new OfControlError(
+            409,
+            'Container is stopped; start it before restarting',
+            'OF_CONTAINER_STOPPED'
+          )
+        const transformed = await next(row.spec as ContainerSpec, client, row)
+        // Every redeploy (patch, restart, rollback, vars, secrets) also
+        // carries a legacy PostgreSQL template spec forward to the current
+        // template command, so its next start migrates the data volume
+        // instead of keeping the pre-hardening setup.
+        const migration = migrateTemplateSpec(
+          row.template_id == null ? null : s(row.template_id),
+          transformed
         )
-      const transformed = await next(row.spec as ContainerSpec, client, row)
-      // Every redeploy (patch, restart, rollback, vars, secrets) also
-      // carries a legacy PostgreSQL template spec forward to the current
-      // template command, so its next start migrates the data volume
-      // instead of keeping the pre-hardening setup.
-      const migration = migrateTemplateSpec(
-        row.template_id == null ? null : s(row.template_id),
-        transformed
-      )
-      const spec = migration.spec
-      if (migration.migrated) await provisionMigratedPostgresTls(client, row, transformed, spec)
-      await assertDeployableSpec(client, row, spec, team)
-      const dep = await insertContainerDeployment(
-        client,
-        deps.secrets,
-        id,
-        spec,
-        cause,
-        actorOf(c),
-        opts.preDeploy?.backups ?? []
-      )
-      await writeAudit(client, c, {
-        teamId: team,
-        action: audit.action,
-        targetKind: 'container',
-        targetId: id,
-        detail: {
-          deploymentId: s(dep.deployment_id),
-          ...(opts.preDeploy
-            ? {
-                preDeployBackups: opts.preDeploy.backups,
-                preDeployDurationMs: opts.preDeploy.durationMs,
-              }
-            : {}),
-          ...(migration.migrated ? { templateSpecMigrated: 'postgres-application-role' } : {}),
-          ...(audit.detail?.(spec) ?? {}),
-        },
-      })
-      return dep
-    })
+        const spec = migration.spec
+        if (migration.migrated) await provisionMigratedPostgresTls(client, row, transformed, spec)
+        await assertDeployableSpec(client, row, spec, team)
+        const dep = await insertContainerDeployment(
+          client,
+          deps.secrets,
+          id,
+          spec,
+          cause,
+          actorOf(c),
+          opts.preDeploy?.backups ?? []
+        )
+        await writeAudit(client, c, {
+          teamId: team,
+          action: audit.action,
+          targetKind: 'container',
+          targetId: id,
+          detail: {
+            deploymentId: s(dep.deployment_id),
+            ...(opts.preDeploy
+              ? {
+                  preDeployBackups: opts.preDeploy.backups,
+                  preDeployDurationMs: opts.preDeploy.durationMs,
+                }
+              : {}),
+            ...(migration.migrated ? { templateSpecMigrated: 'postgres-application-role' } : {}),
+            ...(audit.detail?.(spec) ?? {}),
+          },
+        })
+        return dep
+      },
+      opts.target ? { target: opts.target } : {}
+    )
   }
 
   /**
@@ -3862,13 +3891,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     c: Context,
     cause: string,
     action: string,
-    input?: PatchContainerInput
+    input?: PatchContainerInput,
+    target?: { cell: string; team: string; name: string }
   ) {
-    const {
-      cellId: cell,
-      teamId: team,
-      name,
-    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const params = c.req.param() as { cellId: string; teamId: string; name: string }
+    const cell = target?.cell ?? params.cellId
+    const team = target?.team ?? params.teamId
+    const name = target?.name ?? params.name
     const patch = input ?? parse(patchContainerInput, await readJsonOrEmpty(c))
     const current = await loadContainer(deps, team, cell, name)
     const currentSpec = current.spec as ContainerSpec | null
@@ -3957,7 +3986,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           ...(credentialMigration ? { templateCredentialMigration: credentialMigration } : {}),
         }),
       },
-      { preDeploy }
+      { preDeploy, ...(target ? { target } : {}) }
     )
     scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
     const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
@@ -3979,6 +4008,266 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       return c.json({ data: await deployFromUpload(c, body.source) }, 202)
     }
     return c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy', body) }, 201)
+  })
+
+  // Deploy hook: per-request redeploy trigger (see deployHook.ts). Container
+  // names are unique per team+cell, so `?env=` is a guard here rather than a
+  // selector: a mismatch is a 409 instead of deploying the wrong environment.
+  app.post(`${base}/:name/deploy-hook`, async (c) => {
+    const params = parseDeployHookParams(new URL(c.req.url).searchParams)
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const current = await loadContainer(deps, team, cell, name)
+    return runContainerDeployHook(c, params, current)
+  })
+
+  async function runContainerDeployHook(c: Context, params: DeployHookParams, current: Row) {
+    const cell = s(current.cluster_id)
+    const team = s(current.team_id)
+    const name = s(current.name)
+    const hookTarget = { cell, team, name }
+    const currentEnv = current.environment_name == null ? null : s(current.environment_name)
+    assertDeployHookEnv(currentEnv, params, `Container "${name}"`)
+    const hook = deployHookEcho(params, currentEnv)
+    const containerId = s(current.container_id)
+    const noActive = () =>
+      new OfControlError(
+        409,
+        'Container has no active deployment to redeploy; create or deploy it first',
+        'OF_DEPLOY_HOOK_NO_ACTIVE_DEPLOYMENT'
+      )
+
+    if (params.build === 'current') {
+      if (!current.spec) throw noActive()
+      const data = await deployFromPatch(c, 'DEPLOY', 'container.deploy_hook', {}, hookTarget)
+      return c.json({ data: { ...data, hook, action: 'redeploy-current', built: false } }, 201)
+    }
+
+    // build=latest, in source-of-truth order: an ACTIVE git binding, then
+    // the active deployment's build context, then the direct image.
+    const [binding] = await rows(
+      deps,
+      `select binding_id from plane_git_repositories
+        where target_type='app' and container_id=$1 and status='ACTIVE' limit 1`,
+      [containerId]
+    )
+    if (binding) {
+      const result = await redeployAppGitDeployment(
+        deps.pool,
+        containerId,
+        { deployHook: hook },
+        deps.secrets
+      )
+      const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+      return c.json(
+        {
+          data: {
+            container,
+            hook,
+            action: 'git-redeploy',
+            built: true,
+            job: result.job,
+            supersededDeploymentIds: result.supersededDeploymentIds,
+          },
+        },
+        201
+      )
+    }
+
+    const activeId = current.active_deployment_id == null ? null : s(current.active_deployment_id)
+    let buildRow: Row | undefined
+    if (activeId) {
+      const [active] = await rows(
+        deps,
+        `select build_id, source from plane_container_deployments where deployment_id=$1`,
+        [activeId]
+      )
+      if (
+        active?.build_id != null &&
+        (s(active.source) === 'upload' || s(active.source) === 'github')
+      ) {
+        const [build] = await rows(deps, 'select * from plane_image_builds where build_id=$1', [
+          s(active.build_id),
+        ])
+        buildRow = build
+      }
+    }
+    if (!buildRow && !activeId) {
+      // Never activated (e.g. a first build that failed): rebuild the newest
+      // build context rather than reporting nothing to redeploy.
+      const [build] = await rows(
+        deps,
+        `select * from plane_image_builds where container_id=$1
+          order by created_at desc, build_id desc limit 1`,
+        [containerId]
+      )
+      buildRow = build
+    }
+    if (buildRow) {
+      const [upload] = await rows(
+        deps,
+        `select upload_id, expires_at from plane_container_uploads
+          where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
+          order by created_at desc limit 1`,
+        [team, cell, name, s(buildRow.source_ref)]
+      )
+      if (
+        !upload ||
+        s(upload.expires_at) === '' ||
+        new Date(String(upload.expires_at)).getTime() <= Date.now()
+      ) {
+        throw new OfControlError(
+          409,
+          'The last build context has expired; upload a new context or use git/deployments to build again',
+          'OF_DEPLOY_HOOK_CONTEXT_EXPIRED'
+        )
+      }
+      const buildArgs =
+        buildRow.build_args != null && typeof buildRow.build_args === 'object'
+          ? (buildRow.build_args as Record<string, string>)
+          : {}
+      const outcome = await enqueueContainerBuild(deps, c, {
+        team,
+        cell,
+        name,
+        uploadId: s(upload.upload_id),
+        sourceKind: s(buildRow.source_kind) === 'github' ? 'github' : 'upload',
+        sourceCommit: buildRow.source_commit == null ? null : s(buildRow.source_commit),
+        dockerfile: s(buildRow.dockerfile_path) || 'Dockerfile',
+        target: buildRow.target == null ? null : s(buildRow.target),
+        buildArgs,
+        strategyPreference:
+          (s(buildRow.strategy_preference) as 'auto' | 'dockerfile' | 'generated') || undefined,
+        overrides:
+          buildRow.build_overrides != null && typeof buildRow.build_overrides === 'object'
+            ? (buildRow.build_overrides as AppBuildOverrides)
+            : null,
+        createdBy: actorOf(c),
+        cachePolicy: deployHookCachePolicy(params),
+      })
+      const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+      return c.json(
+        {
+          data: {
+            container,
+            deployment: mapDeployment(
+              outcome.deployment,
+              container.activeDeploymentId,
+              outcome.build
+            ),
+            build: mapContainerBuild(outcome.build),
+            hook,
+            action: 'rebuild',
+            built: true,
+          },
+        },
+        202
+      )
+    }
+
+    if (!current.spec) throw noActive()
+    const spec = current.spec as ContainerSpec
+    const data = await deployFromPatch(
+      c,
+      'DEPLOY',
+      'container.deploy_hook',
+      {
+        image: spec.imageRef ?? spec.image,
+      },
+      hookTarget
+    )
+    return c.json({ data: { ...data, hook, action: 'image-redeploy', built: false } }, 201)
+  }
+
+  // ---------------------------------------------------------- token management
+  // Master-token-only (enforced in the shared helpers), like Worker tokens.
+  app.get(`${base}/:name/deploy-hooks`, async (c) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const current = await loadContainer(deps, team, cell, name)
+    return listDeployHookTokens(deps, c, 'app', s(current.container_id))
+  })
+  app.post(`${base}/:name/deploy-hooks`, async (c) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const current = await loadContainer(deps, team, cell, name)
+    return createDeployHookToken(deps, c, 'app', {
+      targetId: s(current.container_id),
+      teamId: team,
+      cellId: cell,
+    })
+  })
+  app.delete(`${base}/:name/deploy-hooks/:hookId`, async (c) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    const current = await loadContainer(deps, team, cell, name)
+    return revokeDeployHookToken(deps, c, 'app', s(current.container_id), c.req.param('hookId')!)
+  })
+
+  // ---------------------------------------------------------- public trigger
+  // Secret-URL entry point: the hook token in the path is the authorization,
+  // scoped to exactly the container it was minted for.
+  app.post('/api/v1/deploy-hooks/containers/:hookId/:secret/trigger', async (c) => {
+    const params = parseDeployHookParams(new URL(c.req.url).searchParams)
+    const hook = await loadDeployHookBySecret(
+      deps,
+      'app',
+      c.req.param('hookId')!,
+      c.req.param('secret')!
+    )
+    if (!hook) {
+      throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+    }
+    if (!deployHookTriggerLimiter.allow(hook.id)) {
+      throw new OfControlError(
+        429,
+        'Deploy hook trigger rate limit exceeded; retry shortly',
+        'OF_DEPLOY_HOOK_RATE_LIMITED'
+      )
+    }
+    // loadContainer resolves by name; resolve the name from the hook's
+    // container id so a recreated namesake can never receive the trigger.
+    const [byId] = await rows(
+      deps,
+      `select c.team_id, c.cluster_id, c.name from plane_containers c
+        where c.container_id=$1 and c.deleted_at is null`,
+      [hook.targetId]
+    )
+    if (!byId || s(byId.team_id) !== hook.teamId || s(byId.cluster_id) !== hook.cellId) {
+      throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+    }
+    const resolved = await loadContainer(deps, s(byId.team_id), s(byId.cluster_id), s(byId.name))
+    await deps.pool.query('update plane_deploy_hooks set last_used_at=now() where id=$1', [hook.id])
+    c.set('auditActor', { kind: 'deploy_hook', id: hook.id })
+    return runContainerDeployHook(c, params, resolved)
   })
 
   async function cancelDeploymentBuild(c: Context) {

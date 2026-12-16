@@ -674,6 +674,19 @@ export interface GitDeploymentRedeployResult {
   supersededDeploymentIds: string[]
 }
 
+/** Per-request deploy-hook parameters recorded on the queued job. The app
+ * handoff reads `cache` back when it enqueues the image build; Worker jobs
+ * carry it as audit metadata (the git-runner builds in a fresh workspace). */
+export interface GitRedeployDeployHook {
+  env: string | null
+  build: string
+  cache: boolean
+}
+
+export interface GitRedeployOptions {
+  deployHook?: GitRedeployDeployHook
+}
+
 /**
  * Queue an explicit redeployment of the newest commit known for the Worker's
  * current repository+branch binding.
@@ -681,9 +694,10 @@ export interface GitDeploymentRedeployResult {
 export async function redeployGitDeployment(
   pool: Pool,
   workerId: string,
+  options: GitRedeployOptions = {},
   secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
-  return redeployGitTarget(pool, { type: 'worker', id: workerId }, secrets)
+  return redeployGitTarget(pool, { type: 'worker', id: workerId }, options, secrets)
 }
 
 /**
@@ -695,9 +709,10 @@ export async function redeployGitDeployment(
 export async function redeployAppGitDeployment(
   pool: Pool,
   containerId: string,
+  options: GitRedeployOptions = {},
   secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
-  return redeployGitTarget(pool, { type: 'app', id: containerId }, secrets)
+  return redeployGitTarget(pool, { type: 'app', id: containerId }, options, secrets)
 }
 
 /**
@@ -710,6 +725,7 @@ export async function redeployAppGitDeployment(
 async function redeployGitTarget(
   pool: Pool,
   target: GitDeploymentTargetLock,
+  options: GitRedeployOptions = {},
   secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
   const targetColumn = target.type === 'app' ? 'container_id' : 'worker_id'
@@ -811,8 +827,9 @@ async function redeployGitTarget(
 
     const deliveryId = `operator-redeploy:${deploymentId}`
     const metadata = {
-      trigger: 'OPERATOR_REDEPLOY',
+      trigger: options.deployHook ? 'DEPLOY_HOOK' : 'OPERATOR_REDEPLOY',
       sourceDeploymentId: text(source.deployment_id),
+      ...(options.deployHook ? { deployHook: options.deployHook } : {}),
     }
     const isApp = target.type === 'app'
     const inserted = await client.query(
@@ -892,7 +909,9 @@ async function redeployGitTarget(
     await insertDeploymentEvent(client, deploymentId, {
       state: 'QUEUED',
       step: 'queue',
-      message: 'operator redeployment queued',
+      message: options.deployHook
+        ? 'deploy hook redeployment queued'
+        : 'operator redeployment queued',
       metadata: { ...metadata, deliveryId },
     })
     return {

@@ -626,7 +626,8 @@
                 "worker_token",
                 "cell",
                 "git_runner",
-                "system"
+                "system",
+                "deploy_hook"
               ]
             }
           },
@@ -12859,6 +12860,1302 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/config": {
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_config",
+        "summary": "Read K2 stream configuration",
+        "description": "Returns {name, retentionSeconds} or null before the stream is configured.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "retentionSeconds": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "retentionSeconds"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "retentionSeconds": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "retentionSeconds"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_k2_streams_by_streamId_config",
+        "summary": "Set K2 stream retention",
+        "description": "Sets the stream retention window (1 hour to 30 days) on the cell.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "retentionSeconds": {
+                    "type": "integer",
+                    "minimum": 3600,
+                    "maximum": 2592000
+                  }
+                },
+                "required": [
+                  "retentionSeconds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "retentionSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "retentionSeconds"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "config": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "retentionSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "retentionSeconds"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "config"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions": {
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_subscriptions",
+        "summary": "List K2 subscriptions of a stream",
+        "description": "Oldest first, executed on the cell as a K2_OP cell op (202 {opId, statusUrl} when the wait budget expires).",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscriptions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/K2Subscription"
+                          }
+                        }
+                      },
+                      "required": [
+                        "subscriptions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscriptions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/K2Subscription"
+                          }
+                        }
+                      },
+                      "required": [
+                        "subscriptions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions",
+        "summary": "Create a K2 subscription",
+        "description": "Creates an independent read pointer on the stream at `earliest` or `latest`. Immutable after creation; re-creating with the same name and startAt returns the existing subscription, a different startAt is 409 OF_K2_CONFLICT. Runs as a cell op: normally completed inline, or 202 {opId, statusUrl} when the wait budget expires (append ?waitMs=0..10000 to control it).",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                  },
+                  "startAt": {
+                    "type": "string",
+                    "enum": [
+                      "earliest",
+                      "latest"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "startAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/K2Subscription"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/K2Subscription"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId",
+        "summary": "Delete a K2 subscription",
+        "description": "Deletes the subscription and its leases/delivery coverage on the cell. Unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId",
+        "summary": "Get one K2 subscription",
+        "description": "Looks the subscription up in the cell-side list; unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "$ref": "#/components/schemas/K2Subscription"
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "subscription": {
+                          "$ref": "#/components/schemas/K2Subscription"
+                        }
+                      },
+                      "required": [
+                        "subscription"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_ack",
+        "summary": "Acknowledge a K2 batch",
+        "description": "Marks the batch processed and releases the lease. Idempotent: unknown or already-acked batches succeed.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "acked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "acked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "acked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "acked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_extend",
+        "summary": "Extend a K2 lease",
+        "description": "Sets the lease to expire five minutes from now (never shortens). The workerId must hold the lease, else 409 OF_K2_LEASE_LOST.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "workerId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "leasedUntilMs": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "leasedUntilMs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "leasedUntilMs": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "leasedUntilMs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_batches_by_batchId_nack",
+        "summary": "Release a K2 batch without acking",
+        "description": "Releases the lease immediately; the records are redelivered in the next batch with a new batch id.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "released": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "released"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "batchId": {
+                          "type": "string"
+                        },
+                        "released": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "batchId",
+                        "released"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume": {
+      "post": {
+        "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions_by_subscriptionId_consume",
+        "summary": "Consume a leased K2 batch",
+        "description": "Leases up to maxRecords records to workerId for five minutes (at-least-once: nack/expiry redelivers). Re-consuming as the lease holder replays the same batch and refreshes the lease. An empty result is {batchId: null, leasedUntilMs: null, records: []}. Record content is base64, matching Cloudflare K2. Lease-slot exhaustion is 429 OF_K2_SLOTS_FULL.",
+        "tags": [
+          "cells",
+          "k2"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "streamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxRecords": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "workerId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/K2Batch"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/K2Batch"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "k2:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "k2:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/kv/namespaces": {
       "get": {
         "operationId": "get_cells_by_cellId_kv_namespaces",
@@ -20992,6 +22289,514 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deploy_hook",
+        "summary": "Trigger a standalone app deploy hook",
+        "description": "Per-request redeploy trigger for CI and other external callers. Query parameters: `env` must match the app environment when given (409 OF_DEPLOY_HOOK_ENV_MISMATCH otherwise); `build=latest` (default) queues a git redeploy for apps with an ACTIVE git binding, rebuilds the active build-backed deployment from its last build context (409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED when that context is gone), or re-resolves the direct image reference, while `build=current` redeploys the active spec unchanged; `cache=0` records an image-build cache policy of `off` for any build the hook enqueues, including the git handoff. Unknown or repeated parameters are a 400 naming the key. Returns 202 when an image build was enqueued, 201 when a deployment or git job was queued immediately. Credential-free external callers can instead mint a secret URL (POST deploy-hooks) and trigger it directly.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          },
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "latest",
+                "current"
+              ]
+            }
+          },
+          {
+            "name": "cache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuildSummary"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "rebuild",
+                            "image-redeploy",
+                            "redeploy-current"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuildSummary"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "rebuild",
+                            "image-redeploy",
+                            "redeploy-current"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_deploy_hooks",
+        "summary": "List a container deploy-hook tokens",
+        "description": "Master-token-only. Returns token metadata (label, creation, last use, revocation) for this app; secrets and hashes are never returned.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hooks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/DeployHookToken"
+                          }
+                        }
+                      },
+                      "required": [
+                        "hooks"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deploy_hooks",
+        "summary": "Create a container deploy-hook token",
+        "description": "Master-token-only. Mints a secret URL scoped to this app: whoever holds it can trigger this app deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookToken"
+                        },
+                        "secret": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "secret",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks/{hookId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_deploy_hooks_by_hookId",
+        "summary": "Revoke a container deploy-hook token",
+        "description": "Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hookId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments": {
@@ -31630,6 +33435,526 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_hook",
+        "summary": "Trigger a Worker deploy hook",
+        "description": "Per-request redeploy trigger for CI and other external callers. Query parameters: `env` selects the project environment when the same Worker name exists in several (a missing `env` with several candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); `build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or re-activates the active version otherwise, while `build=current` always re-activates the active version; `cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 naming the key. Authentication is the ordinary management API authentication; a Worker token needs only the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead mint a secret URL (POST deploy-hooks) and trigger it directly.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          },
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "latest",
+                "current"
+              ]
+            }
+          },
+          {
+            "name": "cache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "env": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "reactivate"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "env",
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "env": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "reactivate"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "env",
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_hooks",
+        "summary": "List a Worker deploy-hook tokens",
+        "description": "Master-token-only. Returns token metadata (label, creation, last use, revocation) for this Worker; secrets and hashes are never returned.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hooks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/DeployHookToken"
+                          }
+                        }
+                      },
+                      "required": [
+                        "hooks"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_hooks",
+        "summary": "Create a Worker deploy-hook token",
+        "description": "Master-token-only. Mints a secret URL scoped to this Worker: whoever holds it can trigger this Worker deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookToken"
+                        },
+                        "secret": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "secret",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_hooks_by_hookId",
+        "summary": "Revoke a Worker deploy-hook token",
+        "description": "Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hookId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
@@ -42078,6 +44403,444 @@
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": true
+      }
+    },
+    "/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger": {
+      "post": {
+        "operationId": "post_deploy_hooks_containers_by_hookId_by_secret_trigger",
+        "summary": "Trigger a container deploy hook by secret URL",
+        "description": "Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one app the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated container deploy-hook endpoint (`env` guards the app environment, `build=latest|current`, `cache=0` bypasses the build cache for enqueued image builds). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.",
+        "tags": [
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "hookId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          },
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "latest",
+                "current"
+              ]
+            }
+          },
+          {
+            "name": "cache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuildSummary"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "rebuild",
+                            "image-redeploy",
+                            "redeploy-current"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeploymentWithBuild"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuildSummary"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/AppGitSourceJob"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "rebuild",
+                            "image-redeploy",
+                            "redeploy-current"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger": {
+      "post": {
+        "operationId": "post_deploy_hooks_workers_by_hookId_by_secret_trigger",
+        "summary": "Trigger a Worker deploy hook by secret URL",
+        "description": "Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one Worker the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated Worker deploy-hook endpoint (`env` guards the Worker environment, `build=latest|current`, `cache=0` bypasses the build cache). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.",
+        "tags": [
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "hookId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          },
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "latest",
+                "current"
+              ]
+            }
+          },
+          {
+            "name": "cache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "env": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "reactivate"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "env",
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "env": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hook": {
+                          "$ref": "#/components/schemas/DeployHookParams"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "git-redeploy",
+                            "reactivate"
+                          ]
+                        },
+                        "built": {
+                          "type": "boolean"
+                        },
+                        "job": {
+                          "$ref": "#/components/schemas/WorkerGitDeployment"
+                        },
+                        "supersededDeploymentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "env",
+                        "hook",
+                        "action",
+                        "built"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/edge/tokens": {
@@ -61084,6 +63847,90 @@
         ],
         "description": "One normalized query shape aggregated over the requested window."
       },
+      "DeployHookParams": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "current"
+            ]
+          },
+          "cache": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "env",
+          "build",
+          "cache"
+        ],
+        "description": "Normalized deploy-hook parameters echoed in a deploy-hook response: the resolved environment, the requested build mode, and whether image builds may use the cache."
+      },
+      "DeployHookToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "targetKind": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "app"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "targetKind",
+          "targetId",
+          "teamId",
+          "cellId",
+          "createdAt",
+          "lastUsedAt",
+          "revokedAt"
+        ],
+        "description": "One deploy-hook secret URL token (metadata only; the secret itself is returned once at creation and never stored)."
+      },
       "DeploymentStatePointer": {
         "type": "object",
         "properties": {
@@ -62045,6 +64892,61 @@
         ],
         "description": "The authenticated principal. `key` is present only for API-key callers."
       },
+      "K2Batch": {
+        "type": "object",
+        "properties": {
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leasedUntilMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "number"
+                },
+                "timestampMs": {
+                  "type": "number"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "headers": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "seq",
+                "timestampMs",
+                "content",
+                "headers"
+              ]
+            }
+          }
+        },
+        "required": [
+          "batchId",
+          "leasedUntilMs",
+          "records"
+        ],
+        "description": "One leased K2 batch. Record content is standard base64, matching the Cloudflare K2 consume response."
+      },
       "K2Stream": {
         "type": "object",
         "properties": {
@@ -62071,6 +64973,34 @@
           "name",
           "created_at"
         ]
+      },
+      "K2Subscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string",
+            "enum": [
+              "earliest",
+              "latest"
+            ]
+          },
+          "createdMs": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "startAt",
+          "createdMs"
+        ],
+        "description": "One K2 subscription: an independent read pointer over a stream, immutable after creation."
       },
       "KvNamespace": {
         "type": "object",

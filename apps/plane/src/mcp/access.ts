@@ -84,6 +84,17 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens/:tokenId': authUnavailable,
+  // Deploy-hook secret tokens and the secret-URL trigger itself: minting or
+  // invoking a durable URL credential is never an MCP operation.
+  'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-hooks': authUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-hooks': authUnavailable,
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-hooks/:hookId': authUnavailable,
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks': authUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks': authUnavailable,
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks/:hookId':
+    authUnavailable,
+  'POST /api/v1/deploy-hooks/workers/:hookId/:secret/trigger': authUnavailable,
+  'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger': authUnavailable,
 
   // Member credentials, team authorization grants and authentication/session
   // configuration. Reads are included as well as mutations: an agent must not

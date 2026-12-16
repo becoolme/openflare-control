@@ -225,6 +225,16 @@ curl -sS -H "Authorization: Bearer $OFW_TOKEN" \
 
 On a worker's first deploy there is no active version, so send `"baseVersionId": null`. Create tokens in the console under the worker's Settings tab.
 
+### Triggering a redeploy from CI (deploy hook)
+
+When CI only needs to redeploy what is already configured — the newest known git commit, or the currently active version — mint a **deploy hook** secret URL for the worker (Settings tab, **Deploy hook** card, or `POST .../workers/{name}/deploy-hooks` with the master token) and call it with no credential:
+
+```sh
+curl -sS -X POST "$PLANE/api/v1/deploy-hooks/workers/<hookId>/<secret>/trigger?env=prod&build=latest&cache=0"
+```
+
+`build=latest` (default) queues a git redeploy or re-activates the active version; `build=current` republishes exactly what is live. `cache=0` bypasses the build cache for builds the call enqueues. Anyone holding the URL can trigger this one worker, so treat it as a secret and revoke it from the same card when done. Full parameter and error reference: [Trigger a redeploy with a deploy hook](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
+
 ## Deploying from GitHub
 
 OpenFlare can build and deploy a worker from a GitHub repository on push. See [Git push deploy](/docker/git-push-deploy/). In the console the flow is:

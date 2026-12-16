@@ -466,4 +466,14 @@ max_instances = 1
 
 Deploy it from the directory containing this config with `of deploy .`; on a containers-capable cell you should see the deploy succeed and the worker's **Containers** tab appear in the console. Before that first deploy, [check the cell](#check-whether-a-cell-can-run-containers) — if it lacks `containers`, the deploy is refused (see [What you see on a cell without containers](#what-you-see-on-a-cell-without-containers)).
 
+## Redeploying a standalone app from CI (deploy hook)
+
+Standalone apps (the **Apps** surface) accept the same per-request deploy hook as Workers. Mint a secret URL under the app's **Settings > Deploy hook** card — or with the master token via `POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hooks` — and trigger it credential-free:
+
+```sh
+curl -sS -X POST "$PLANE/api/v1/deploy-hooks/containers/<hookId>/<secret>/trigger?build=latest&cache=0"
+```
+
+With `build=latest` (default) the plane queues a git redeploy for apps with an active git binding, rebuilds a build-backed app from its last build context, or re-resolves a direct image reference; `build=current` redeploys the active spec unchanged. `?env=` must match the app's environment when given, and `cache=0` bypasses the image-build cache for builds the call enqueues. The secret is shown once at creation (only its hash is stored); revoke it from the same card to kill the URL. Parameters and errors: [Trigger a redeploy with a deploy hook](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
+
 **Next:** [Deploy a worker](/guides/deploy-a-worker/) for the general deploy flow, and [Bindings](/guides/bindings/#durable-objects) for how the Durable Object class above is declared.

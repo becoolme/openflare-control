@@ -1307,6 +1307,24 @@ export type D1Insight = {
   lastSeenMs: number
 }
 
+export type DeployHookParams = {
+  env: string | null
+  build: 'latest' | 'current'
+  cache: boolean
+}
+
+export type DeployHookToken = {
+  id: string
+  label: string
+  targetKind: 'worker' | 'app'
+  targetId: string
+  teamId: string
+  cellId: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
 export type DeploymentStatePointer = {
   revision: number
   path: string
@@ -1509,12 +1527,32 @@ export type Identity = {
   }
 }
 
+export type K2Batch = {
+  batchId: string | null
+  leasedUntilMs: number | null
+  records: Array<{
+    seq: number
+    timestampMs: number
+    content: string
+    headers: {
+      [key: string]: string
+    }
+  }>
+}
+
 export type K2Stream = {
   stream_id: string
   team_id: string
   cluster_id: string
   name: string
   created_at: string
+}
+
+export type K2Subscription = {
+  id: string
+  name: string
+  startAt: 'earliest' | 'latest'
+  createdMs: number
 }
 
 export type KvNamespace = {
