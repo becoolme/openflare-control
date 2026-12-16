@@ -2269,8 +2269,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
       title: `kd-${suffix}`,
     })
     expect(created.status).toBe(201)
-    const nsId = (created.body.data as never as { namespace: { namespace_id: string } }).namespace
-      .namespace_id
+    const nsId = (created.body.data as never as { namespace: { namespaceId: string } }).namespace
+      .namespaceId
     const page = await openPage(`/kv/${encodeURIComponent(nsId)}`)
     await waitText(page, 'body', new RegExp(`kd-${suffix}`))
     // open the write dialog and submit a key

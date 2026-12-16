@@ -1128,7 +1128,7 @@ describe('destructive confirmations', () => {
       async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
         if (path.endsWith('/kv/namespaces'))
           return {
-            namespaces: [{ namespace_id: 'ns1', title: 'ns1', created_at: '2026-01-01T00:00:00Z' }],
+            namespaces: [{ namespaceId: 'ns1', title: 'ns1', createdAt: '2026-01-01T00:00:00Z' }],
           }
         if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
         return {}

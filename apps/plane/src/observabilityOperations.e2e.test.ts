@@ -139,7 +139,7 @@ maybe('management operation observability e2e', () => {
       title: kvTitle,
     })
     expect(kv.status).toBe(201)
-    namespaceId = kv.body.data.namespace.namespace_id
+    namespaceId = kv.body.data.namespace.namespaceId
     const r2 = await call('POST', `${base}/r2/buckets`, {
       teamId: team,
       bucketName: r2Name,
@@ -452,7 +452,7 @@ maybe('management operation observability e2e', () => {
     expect(otherKv.status).toBe(201)
     const otherOp = await call(
       'POST',
-      `${base}/kv/namespaces/${otherKv.body.data.namespace.namespace_id}/ops`,
+      `${base}/kv/namespaces/${otherKv.body.data.namespace.namespaceId}/ops`,
       { kind: 'KV_PUT', payload: { key: 'other-team-key', value: 'other-team-secret' } }
     )
     expect(otherOp.status).toBe(202)
@@ -496,7 +496,7 @@ maybe('management operation observability e2e', () => {
     const {
       rows: [otherNamespaceRow],
     } = await pool.query('select physical_id from plane_kv_namespaces where namespace_id=$1', [
-      otherKv.body.data.namespace.namespace_id,
+      otherKv.body.data.namespace.namespaceId,
     ])
     await pool.query(
       `insert into plane_cell_ops (id, cell_id, resource_key, kind, payload, status)

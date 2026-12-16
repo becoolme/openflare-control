@@ -38495,6 +38495,170 @@
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames",
+        "summary": "List a worker’s hostnames",
+        "description": "The read-back for `POST .../hostnames` on the same path: stored claims plus any live preemption challenges, with the same entry shape the worker detail payload embeds.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostnames": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "hostname": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "preemption": {
+                                "type": "boolean"
+                              },
+                              "verificationToken": {
+                                "type": "string"
+                              },
+                              "verificationExpiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsStatus": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACTIVE",
+                                      "PENDING",
+                                      "FAILED"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "tlsError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsErrorKind": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsCheckedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "certExpiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsActionRequired": {
+                                "type": "boolean"
+                              },
+                              "tlsNextRetryAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsStale": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "hostname",
+                              "status",
+                              "kind"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "hostnames"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames",
         "summary": "Attach a hostname",
@@ -39444,6 +39608,194 @@
         ],
         "x-openflare-scope": [
           "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_logs",
+        "summary": "Query the ingested logs of one Worker",
+        "description": "The per-Worker shape of the cell log route: the owner is pinned to this Worker and a `workerId` query parameter is ignored. A per-Worker API token with the `logs:read` scope can read this route for its own Worker.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 48
+            }
+          },
+          {
+            "name": "afterId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 38
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "includeInternal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LogPage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "observability:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
@@ -65420,32 +65772,36 @@
       "KvNamespace": {
         "type": "object",
         "properties": {
-          "namespace_id": {
+          "namespaceId": {
             "type": "string"
           },
-          "physical_id": {
+          "physicalId": {
             "type": "string"
           },
-          "team_id": {
+          "teamId": {
             "type": "string"
           },
-          "cluster_id": {
+          "clusterId": {
             "type": "string"
           },
           "title": {
             "type": "string"
           },
-          "created_at": {
+          "sharedStorage": {
+            "type": "boolean"
+          },
+          "createdAt": {
             "type": "string"
           }
         },
         "required": [
-          "namespace_id",
-          "physical_id",
-          "team_id",
-          "cluster_id",
+          "namespaceId",
+          "physicalId",
+          "teamId",
+          "clusterId",
           "title",
-          "created_at"
+          "sharedStorage",
+          "createdAt"
         ]
       },
       "ListedCertificate": {

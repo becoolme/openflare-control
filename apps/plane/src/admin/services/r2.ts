@@ -40,13 +40,38 @@ export const r2OpsInput = z
   .strict()
 
 /**
+ * Canonicalize a client-supplied `bodyBase64` to the standard padded form
+ * the cell protocol expects. Clients hand-write these strings from many
+ * tools, so the common variants are accepted — unpadded standard base64 and
+ * base64url (`-`/`_`, with or without padding) — and normalized before the
+ * round-trip re-encoding check, which still rejects garbage and
+ * non-canonical trailing bits. The rejection names the expected form so a
+ * caller can fix the encoding without reading this source.
+ */
+export function normalizeBodyBase64(value: string): string {
+  const invalid = () =>
+    new OfControlError(
+      400,
+      'Invalid bodyBase64: expected standard padded base64 (unpadded standard base64 and base64url input are also accepted)'
+    )
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(value)) throw invalid()
+  const unpadded = value.replace(/=+$/, '')
+  // Padding alone (or a lone trailing character) encodes nothing.
+  if (unpadded.length === 0 ? value.length > 0 : unpadded.length % 4 === 1) throw invalid()
+  const standard = unpadded.replaceAll('-', '+').replaceAll('_', '/')
+  const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4)
+  if (Buffer.from(padded, 'base64').toString('base64') !== padded) throw invalid()
+  return padded
+}
+
+/**
  * Same boundary rule as the KV ops: the cell deserializes payloads with
  * `deny_unknown_fields` and expects camelCase keys, base64 bodies and
  * plural `keys` for deletes. The plane API speaks friendly shapes — text
  * `body`, singular `key` — and owns the wire encoding here so browser
  * clients never hand-assemble cell contracts.
  */
-function r2CellPayload(
+export function r2CellPayload(
   kind: (typeof R2_KINDS)[number],
   payload: Record<string, unknown>
 ): Record<string, unknown> {
@@ -65,12 +90,9 @@ function r2CellPayload(
           throw new OfControlError(413, 'Maximum object size is 4 MiB')
         bodyBase64 = Buffer.from(payload.body, 'utf8').toString('base64')
       } else if (typeof payload.bodyBase64 === 'string') {
-        const bytes = Buffer.from(payload.bodyBase64, 'base64')
-        if (bytes.length > maxObjectBytes)
+        bodyBase64 = normalizeBodyBase64(payload.bodyBase64)
+        if (Buffer.from(bodyBase64, 'base64').length > maxObjectBytes)
           throw new OfControlError(413, 'Maximum object size is 4 MiB')
-        if (bytes.toString('base64') !== payload.bodyBase64)
-          throw new OfControlError(400, 'Invalid bodyBase64')
-        bodyBase64 = payload.bodyBase64
       } else {
         throw new OfControlError(400, 'body (text) or bodyBase64 is required')
       }

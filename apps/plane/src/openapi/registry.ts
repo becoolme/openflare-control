@@ -879,12 +879,13 @@ export const WorkerVersionState = named(
 export const KvNamespace = named(
   'KvNamespace',
   z.looseObject({
-    namespace_id: z.string(),
-    physical_id: z.string(),
-    team_id: z.string(),
-    cluster_id: z.string(),
+    namespaceId: z.string(),
+    physicalId: z.string(),
+    teamId: z.string(),
+    clusterId: z.string(),
     title: z.string(),
-    created_at: z.string(),
+    sharedStorage: z.boolean(),
+    createdAt: z.string(),
   })
 )
 
@@ -1165,6 +1166,26 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
+})
+
+const WorkerHostname = z.looseObject({
+  hostname: z.string(),
+  status: z.string(),
+  kind: z.string(),
+  preemption: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
+    ),
+  verificationToken: z
+    .string()
+    .optional()
+    .describe(
+      'TXT value the caller must publish at `_openflare.<hostname>` while verification is pending.'
+    ),
+  verificationExpiresAt: timestamp.optional(),
   ...tlsHostnameFields,
 })
 
@@ -3228,27 +3249,7 @@ export const contracts: Record<string, OperationContract> = {
       secretKeys: z.array(z.string()),
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
-      hostnames: z.array(
-        z.looseObject({
-          hostname: z.string(),
-          status: z.string(),
-          kind: z.string(),
-          preemption: z
-            .boolean()
-            .optional()
-            .describe(
-              'True when this is the caller’s unverified preemption challenge against an existing pending claim, not a held hostname claim.'
-            ),
-          verificationToken: z
-            .string()
-            .optional()
-            .describe(
-              'TXT value the caller must publish at `_openflare.<hostname>` while verification is pending.'
-            ),
-          verificationExpiresAt: timestamp.optional(),
-          ...tlsHostnameFields,
-        })
-      ),
+      hostnames: z.array(WorkerHostname),
     }),
   },
   [`GET ${W}/bindings/sizes`]: {
@@ -3488,6 +3489,14 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   // ------------------------------------------------------------ hostnames
+  [`GET ${W}/hostnames`]: {
+    summary: 'List a worker’s hostnames',
+    description:
+      'The read-back for `POST .../hostnames` on the same path: stored claims plus any live preemption challenges, with the same entry shape the worker detail payload embeds.',
+    response: z.looseObject({
+      hostnames: z.array(WorkerHostname),
+    }),
+  },
   [`POST ${W}/hostnames`]: {
     summary: 'Attach a hostname',
     description: 'Custom hostnames start `PENDING` and return a DNS TXT `verification` challenge.',
@@ -6920,6 +6929,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Read aggregated request metrics of a Worker',
     query: z.object({ windowMs: windowMsQuery }),
     response: MetricsAggregate,
+  },
+  [`GET ${W}/logs`]: {
+    summary: 'Query the ingested logs of one Worker',
+    description:
+      'The per-Worker shape of the cell log route: the owner is pinned to this Worker and a `workerId` query parameter is ignored. A per-Worker API token with the `logs:read` scope can read this route for its own Worker.',
+    query: logQuery,
+    response: LogPage,
   },
   // ---------------------------------------------------- workflow reads
   [`GET ${W}/workflows`]: {

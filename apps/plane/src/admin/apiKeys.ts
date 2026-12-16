@@ -480,6 +480,21 @@ export function staticScopeRequirement(
     return anyOf(['observability:read'])
   }
 
+  // The per-worker log route serves the same store as the cell log route
+  // above, pinned to one worker by its path. Without this override the path
+  // fallback would classify it as a plain `workers` read, so the same log
+  // data would need a different scope depending on which route shape was
+  // used.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 9 &&
+    segments[6] === 'workers' &&
+    segments[8] === 'logs'
+  ) {
+    return anyOf(['observability:read'])
+  }
+
   // The low-level D1 channel accepts only mutating kinds. Unlike `/d1-ops`'s
   // accidental path classification as `cells`, the object of the operation is
   // unambiguously the database identified in the validated request body.

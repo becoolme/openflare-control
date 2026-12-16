@@ -232,6 +232,42 @@ maybe('hostname API correctness', () => {
       status: 'VERIFIED',
       verifiedAt: expect.any(String),
     })
+    // The collection GET on the POST path reads the same entries back,
+    // including the managed default hostname created with the worker.
+    const listed = await call('GET', path)
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.hostnames).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          hostname: host,
+          status: 'VERIFIED',
+          kind: 'CUSTOM',
+          verifiedAt: expect.any(String),
+        }),
+        expect.objectContaining({ hostname: `${name}.example.com`, kind: 'MANAGED' }),
+      ])
+    )
+  })
+
+  it('serves the pending TXT challenge from the collection GET and 404s unknown workers', async () => {
+    const name = `list${suffix}`
+    await createWorker(teamA, name)
+    const host = `${name}-custom.example.net`
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const post = await call('POST', path, { hostname: host })
+    expect(post.status).toBe(201)
+    const listed = await call('GET', path)
+    expect(listed.status).toBe(200)
+    expect(
+      listed.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verificationToken: post.body.data.verification.value,
+      verificationExpiresAt: expect.any(String),
+    })
+    const missing = await call('GET', `${base}/teams/${teamA}/workers/nope${suffix}/hostnames`)
+    expect(missing.status).toBe(404)
   })
 
   it('keeps repeated claims by the same worker idempotent', async () => {
@@ -287,6 +323,11 @@ maybe('hostname API correctness', () => {
     })
     expect(listed).not.toHaveProperty('workerId')
     expect(listed).not.toHaveProperty('containerId')
+    // The collection GET returns the identical entries the detail embeds,
+    // preemption challenge included.
+    const collectionB = await call('GET', pathB)
+    expect(collectionB.status).toBe(200)
+    expect(collectionB.body.data.hostnames).toEqual(detailB.body.data.hostnames)
 
     const abandoner = `ab${suffix}`
     await createWorker(teamA, abandoner)

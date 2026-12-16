@@ -95,7 +95,7 @@ export default {
         {
           name: 'CRON_OUT',
           type: 'KV',
-          resourceId: namespace.namespace_id,
+          resourceId: namespace.namespaceId,
           permissionRead: true,
           permissionWrite: true,
         },
