@@ -78,7 +78,12 @@ maybe('cell-ops pull page contract e2e', () => {
     return id
   }
 
-  async function insertDeliveredPrefix(cell: string, label: string, count: number): Promise<void> {
+  async function insertPrefixOps(
+    cell: string,
+    label: string,
+    count: number,
+    delivered: boolean
+  ): Promise<void> {
     await pool.query(
       `insert into plane_cell_ops
         (id, cell_id, worker_id, resource_key, kind, payload, delivered_at, last_delivered_at)
@@ -89,10 +94,10 @@ maybe('cell-ops pull page contract e2e', () => {
         $3 || '-' || g,
         'KV_PUT',
         '{}'::jsonb,
-        now() - interval '1 minute',
-        now() - interval '1 minute'
+        case when $5 then now() - interval '1 minute' else null end,
+        case when $5 then now() - interval '1 minute' else null end
        from generate_series(1, $4) as g`,
-      [cell, `pull-prefix-${suffix}-${label}`, `ns-prefix-${label}`, count]
+      [cell, `pull-prefix-${suffix}-${label}`, `ns-prefix-${label}`, count, delivered]
     )
   }
 
@@ -124,7 +129,7 @@ maybe('cell-ops pull page contract e2e', () => {
     limit: number
   ): Promise<void> {
     const cell = await freshCell(label)
-    await insertDeliveredPrefix(cell, label, prefixCount)
+    await insertPrefixOps(cell, label, prefixCount, true)
     const resourceKey = `ns-scan-boundary-${label}`
     const earlierId = await insertOp(cell, 'KV_PUT', resourceKey)
     await pool.query(
@@ -296,6 +301,25 @@ maybe('cell-ops pull page contract e2e', () => {
 
   it('keeps per-resource order beyond the scan window on a one-op page', async () => {
     await expectScanBoundaryOrder('boundary-limit-1', cellOpsPullScanLimit(1), 1)
+  })
+
+  it('keeps per-resource order across the first-claim scan boundary', async () => {
+    const cell = await freshCell('first-claim-boundary')
+    const prefixCount = cellOpsPullScanLimit(2)
+    await insertPrefixOps(cell, 'first-claim-boundary', prefixCount, false)
+    const resourceKey = `ns-first-claim-boundary-${suffix}`
+    await insertOp(cell, 'KV_PUT', resourceKey)
+    const laterId = await insertOp(cell, 'KV_PUT', resourceKey)
+    await pool.query(
+      `update plane_cell_ops set delivered_at = now(), last_delivered_at = now()
+       where cell_id=$1 and id=$2`,
+      [cell, laterId]
+    )
+
+    const page = await pull(cell, '?limit=2')
+    expect(page.status).toBe(200)
+    expect(page.ops).toHaveLength(2)
+    expect(page.ops.map((op) => op.id)).not.toContain(laterId)
   })
 
   it('stamps delivered_at on the d1-ops pull and never offers expired ops (#1774)', async () => {

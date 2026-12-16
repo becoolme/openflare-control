@@ -390,16 +390,27 @@ export function registerCellOpsReadRoutes(
       }
 
       // The prefix rule is only sound when every predecessor of a scanned op
-      // is itself in the candidate union. The bounded scans can cut through a
-      // resource's history (for example a delivered write just beyond 512
-      // older re-checks while its never-delivered successor is the first row
-      // in the first-claim scan). Check the immediate database predecessor of
-      // every scoped candidate before selecting. This remains metadata-only
-      // and bounded by the scan union; unscoped ops form one-op groups and
-      // have no plane-known predecessor to check.
+      // is itself in the candidate union. The two seq-ordered scans are
+      // prefixes of their delivery buckets: rows outside a saturated scan have
+      // a higher seq than its cutoff, so only a candidate beyond one of those
+      // cutoffs can have a predecessor missing from the union. Check the
+      // immediate database predecessor of just those scoped candidates before
+      // selecting. This remains metadata-only and bounded by the scan union;
+      // unscoped ops form one-op groups and have no plane-known predecessor.
+      const seqScanCutoff = (rows: { seq?: unknown }[]): number | null => {
+        if (rows.length < scanLimit) return null
+        return Number(rows[rows.length - 1]?.seq)
+      }
+      const firstClaimsCutoff = seqScanCutoff(firstClaims.rows)
+      const rechecksCutoff = seqScanCutoff(rechecksBySeq.rows)
       const scopedCandidates = candidateRows.filter((r) => r.workerId || r.resourceKey)
+      const predecessorCheckCandidates = scopedCandidates.filter(
+        (r) =>
+          (firstClaimsCutoff !== null && r.seq > firstClaimsCutoff) ||
+          (rechecksCutoff !== null && r.seq > rechecksCutoff)
+      )
       const missingPredecessorIds = new Set<string>()
-      if (scopedCandidates.length) {
+      if (predecessorCheckCandidates.length) {
         const missing = await deps.pool.query(
           `with scanned as (
              select * from jsonb_to_recordset($2::jsonb) as x(
@@ -408,6 +419,9 @@ export function registerCellOpsReadRoutes(
                worker_id text,
                resource_key text
              )
+           ),
+           scanned_ids as (
+             select id from jsonb_array_elements_text($3::jsonb) as x(id)
            )
            select scanned.id
              from scanned
@@ -421,19 +435,20 @@ export function registerCellOpsReadRoutes(
                 order by seq desc
                 limit 1
              ) predecessor on true
-             left join scanned earlier on earlier.id = predecessor.id
+             left join scanned_ids earlier on earlier.id = predecessor.id
             where predecessor.id is not null
               and earlier.id is null`,
           [
             cellId,
             JSON.stringify(
-              scopedCandidates.map((r) => ({
+              predecessorCheckCandidates.map((r) => ({
                 id: r.id,
                 seq: r.seq,
                 worker_id: r.workerId,
                 resource_key: r.resourceKey,
               }))
             ),
+            JSON.stringify(scopedCandidates.map((r) => r.id)),
           ]
         )
         for (const row of missing.rows) missingPredecessorIds.add(String(row.id))
