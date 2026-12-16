@@ -8,9 +8,12 @@
 // from releases whose files/volumes were root-owned.
 //
 // Fixed ids (mirrored by docker-compose.all-in-one.yml and the installer):
-//   state group   10002  shared config-root/checkout/workspace group
-//   updater uid   1000   node user in the updater image
+//   state group   10002  shared config-root/checkout group (backup/updater)
+//   updater uid   1000   node user in the updater image (also plane/runner)
 //   backup uid    10003  dedicated backup-runner user
+//   edge gid      10004  cell-router token group
+//   plane uid     1000   node user in the plane image
+//   runner uid    1000   node user in the git-runner image
 
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lchownSync, lstatSync, readdirSync } from 'node:fs'
@@ -19,6 +22,7 @@ import { join, relative, resolve, sep } from 'node:path'
 export const STATE_GID = 10002
 export const UPDATER_UID = 1000
 export const PLANE_UID = 1000
+export const RUNNER_UID = 1000
 export const BACKUP_UID = 10003
 export const EDGE_TOKEN_GID = 10004
 
@@ -187,9 +191,11 @@ function normalizeWorkspace() {
   if (root.info.isSymbolicLink() || !root.info.isDirectory()) return
   walkTree(WORKSPACE_DIR, (path, info) => {
     if (info.isSymbolicLink()) return
-    bestEffort(() => lchownSync(path, info.uid, STATE_GID), `chgrp ${path}`)
+    // The runner enforces a private 0700 root owned by its uid (1000). Old
+    // installs left root-owned trees behind; hand them to the runner user.
+    bestEffort(() => lchownSync(path, RUNNER_UID, RUNNER_UID), `chown ${path}`)
     const mode = info.mode & 0o7777
-    const desired = withGroupBits(mode, { write: true }) | (info.isDirectory() ? 0o010 : 0)
+    const desired = info.isDirectory() ? 0o700 : (mode & 0o700) | 0o600
     bestEffort(() => chmodSync(path, desired), `chmod ${path}`)
   })
 }

@@ -87,7 +87,7 @@ Tuning inputs (all optional):
 | `OPENFLARE_GIT_BUILDER_TIMEOUT_MS` | `GIT_BUILDER_TIMEOUT_MS` | `600000` | 1000 to 3600000 |
 | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `GIT_RUNNER_WORKSPACE_ROOT` | `/var/lib/openflare-gitrunner/workspace` | absolute path outside `/opt/openflare` and `/var/lib/openflare` |
 
-The workspace directory is created with mode `0770` (root-owned, fixed state group `10002`) and is mounted at the **same absolute path** on the host and in the runner, because the Docker daemon resolves the builder's mounts on the host.
+The workspace directory is created with mode `0700`, owned by the runner uid `1000`, and is mounted at the **same absolute path** on the host and in the runner, because the Docker daemon resolves the builder's mounts on the host.
 
 :::tip
 Re-running the installer without `--reconfigure` resets optional inputs. To keep git deploy enabled while changing something else, use `bash install.sh --reconfigure`.

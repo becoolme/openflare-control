@@ -119,7 +119,7 @@ With the one-click installer and its defaults:
 | `/var/lib/openflare/config/traefik-dynamic/` | The rendered Traefik routes, `edge-routes.yml`, plus `github-webhook.yml` when push deploy is on. |
 | `/var/lib/openflare/acme-ca/` | Copies of custom ACME CA certificates, only if you supplied any (mode `0750`, files `0640`). |
 | `/var/lib/openflare/image-digests.txt` | The digests of the images that were pulled. |
-| `/var/lib/openflare-gitrunner/workspace` | Build workspace for push deploy (mode `0770`, root-owned with fixed state group `10002`), only when push deploy is on. |
+| `/var/lib/openflare-gitrunner/workspace` | Build workspace for push deploy (mode `0700`, owned by the runner uid `1000`), only when push deploy is on. |
 | Docker named volumes | Database, bundles, cell state, KV, object storage and certificates. See [Services and ports](/docker/services-and-ports/#named-volumes). |
 
 You can change the install directory, config root and env file location with installer flags. The env file must live inside the config root, and the config root must be outside the release checkout. See [Installer options](/docker/installer-options/).

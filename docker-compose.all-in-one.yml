@@ -321,10 +321,10 @@ services:
     secrets:
       - git_runner_token
       - github_app_private_key
-    # The runner runs as node (uid/gid 1000) and reaches the Docker socket
-    # through its group; group 10002 grants write access to the root-owned
-    # host workspace prepared by storage-init.
-    group_add: ['${OF_DOCKER_SOCKET_GID:-999}', '10002']
+    # The runner runs as node (uid 1000) and reaches the Docker socket through
+    # its group; storage-init hands the private workspace directory to that
+    # same uid so the runner needs no state-group membership.
+    group_add: ['${OF_DOCKER_SOCKET_GID:-999}']
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # The workspace bind gives the trusted runner a stable host staging area

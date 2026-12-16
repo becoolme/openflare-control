@@ -85,8 +85,7 @@ test('compose grants the fixed groups required by the unprivileged services', ()
   assert.equal(services['backup-runner'].user, undefined)
   assert.ok(services.updater.group_add.includes('${OF_DOCKER_SOCKET_GID:-999}'))
   assert.ok(services.updater.group_add.includes('10002'))
-  assert.ok(services['git-runner'].group_add.includes('${OF_DOCKER_SOCKET_GID:-999}'))
-  assert.ok(services['git-runner'].group_add.includes('10002'))
+  assert.deepEqual(services['git-runner'].group_add, ['${OF_DOCKER_SOCKET_GID:-999}'])
   for (const name of ['cell-router', 'backup-runner', 'updater', 'git-runner']) {
     const service = services[name]
     assert.notEqual(String(service.user ?? ''), '0:0', `${name} must not force root in compose`)
@@ -200,7 +199,8 @@ test('storage-init normalizes config, checkout, workspace and volume permissions
     assert.equal(mode(configFile), 0o640)
     assert.equal(mode(join(checkout, 'tracked.txt')), 0o660)
     assert.equal(mode(join(checkout, 'untracked.txt')), 0o600)
-    assert.equal(mode(join(workspace, 'old.txt')), 0o660)
+    assert.equal(mode(workspace), 0o700)
+    assert.equal(mode(join(workspace, 'old.txt')), 0o600)
     assert.equal(mode(join(state, 'job.json')), 0o600)
     assert.equal(mode(join(backups, 'artifact.tar.gz')), 0o640)
     assert.equal(mode(join(assets, 'team')), 0o2750)
@@ -215,6 +215,7 @@ test('storage-init normalizes config, checkout, workspace and volume permissions
       assert.equal(statSync(join(backups, 'artifact.tar.gz')).uid, 10003)
       assert.equal(statSync(assets).uid, 1000)
       assert.equal(statSync(bundles).uid, 1000)
+      assert.equal(statSync(workspace).uid, 1000)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

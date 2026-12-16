@@ -129,7 +129,7 @@ Git-push deployment is an opt-in profile (`gitdeploy`). Its design keeps builds 
 - The plane authenticates the runner with a **scoped** runner token (`PLANE_GIT_RUNNER_TOKEN_FILE`) rather than the admin token. The GitHub webhook secret and the GitHub App private key are mounted as files.
 - Each build runs in an **ephemeral builder container** that has no Docker socket and no plane or GitHub credentials, a read-only root filesystem, and internal-only network egress by default.
 - Builder limits are configurable: `GIT_BUILDER_EGRESS` (default internal), `GIT_BUILDER_CPUS` (default 1), `GIT_BUILDER_MEMORY` (default 512m), `GIT_BUILDER_PIDS_LIMIT` (default 128), `GIT_BUILDER_TIMEOUT_MS` (default 600000).
-- The runner workspace is under `/var/lib/openflare-gitrunner/workspace`, mode `0770` with fixed state group `10002`.
+- The runner workspace is under `/var/lib/openflare-gitrunner/workspace`, mode `0700`, owned by the runner uid `1000`.
 - At the edge, the webhook host accepts only POST to one exact path.
 
 Allowing builders outbound network access (a non-default `GIT_BUILDER_EGRESS`) lets build scripts reach the internet, which is useful for package installs and risky for untrusted repositories. Only grant it for repositories you trust. See [Git push deploy](/docker/git-push-deploy/).

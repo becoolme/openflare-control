@@ -192,7 +192,7 @@ It then generates any secret that is missing, using the character set `A-Z a-z 0
 
 Existing secrets are never rotated. If a secret file already exists with different content from what the installer would write, it stops with `E_SECRET_ROTATION`. For how containers read these values from files, see [Configuration](/docker/configuration/#secrets-as-files-_file).
 
-With `--enable-git-deploy`, it also creates the build workspace with mode `0770` and group `10002`.
+With `--enable-git-deploy`, it also creates the build workspace with mode `0700`, owned by the runner uid `1000`.
 
 ### 6. Edge configuration
 

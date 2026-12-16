@@ -6245,11 +6245,11 @@ test_config_root_exclusive_dir_contract() {
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/workspace-contract/workspace"
   mkdir -p "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
   chmod 755 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
-  expect_failure_with 'git runner workspace must be mode 0770' prepare_git_runner_workspace || return 1
+  expect_failure_with 'git runner workspace must be mode 0700' prepare_git_runner_workspace || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'pre-existing workspace mode was not chmodded' || return 1
-  chmod 770 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+  chmod 700 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
   prepare_git_runner_workspace
-  assert_eq 770 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'compliant pre-existing workspace accepted unchanged' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'compliant pre-existing workspace accepted unchanged' || return 1
 
   # Dry-run can inspect an existing path but must not create a missing one.
   use_isolated_install_paths config-contract-dry

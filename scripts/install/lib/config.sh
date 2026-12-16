@@ -1462,13 +1462,51 @@ validate_rendered_env_or_die() {
   ((line_count > 20)) || die_input 'E_ENV_RENDER' 'rendered env is unexpectedly short'
 }
 
+validate_existing_git_runner_workspace_or_die() {
+  local path=$1 owner actual euid
+  require_absolute_path_for_write "$path"
+  [[ $path != / ]] || die_input 'E_CONFIG_PATH' 'git runner workspace must not be the filesystem root'
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink git runner workspace: $path"
+  [[ -d $path ]] || die_input 'E_CONFIG_PATH' "git runner workspace is not a real directory: $path"
+  owner=$(directory_owner_uid "$path") || owner=''
+  actual=$(directory_mode_octal "$path") || actual=''
+  [[ $owner =~ ^[0-9]+$ ]] ||     die_unavailable 'E_CONFIG_PATH' "unable to determine owner for git runner workspace: $path"
+  [[ $actual =~ ^[0-7]+$ ]] ||     die_unavailable 'E_CONFIG_PATH' "unable to determine mode for git runner workspace: $path"
+  euid=${EUID:-$(id -u)}
+  # The runner runs as uid 1000 and enforces a private 0700 root owned by that
+  # uid. Legacy installs may still have it root-owned until storage-init hands
+  # it over on the next compose up; no-root unit runs keep their own uid.
+  if [[ $owner != "$euid" && ! ( $euid == 0 && ( $owner == 0 || $owner == 1000 ) ) ]]; then
+    die_input 'E_CONFIG_OWNERSHIP' "git runner workspace must be owned by the runner uid 1000 (or legacy root) when reusing an existing directory (owner uid $owner): $path"
+  fi
+  [[ $actual == 700 ]] || \
+    die_input 'E_CONFIG_MODE' "git runner workspace must be mode 0700 when reusing an existing directory (mode $actual); fix it yourself or choose a dedicated path — the installer never chmods a pre-existing directory: $path"
+}
+
 prepare_git_runner_workspace() {
-  local path=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
+  local path=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE parent
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
     return 0
   fi
-  ensure_exclusive_dir "$path" 0770 'git runner workspace'
-  chgrp_state_gid "$path"
+  if [[ -e $path || -L $path ]]; then
+    validate_existing_git_runner_workspace_or_die "$path"
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would create git runner workspace $path (mode 0700)"
+    return 0
+  fi
+  require_absolute_path_for_write "$path"
+  parent=${path%/*}
+  [[ -n $parent ]] || parent=/
+  [[ -d $parent ]] || mkdir -p -- "$parent" || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to create parent directory for git runner workspace: $parent"
+  mkdir -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create git runner workspace: $path"
+  chmod 0700 "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod git runner workspace: $path"
+  if [ "$(id -u)" = "0" ]; then
+    chown 1000:1000 "$path" || \
+      die_input 'E_CONFIG_WRITE' "cannot chown git runner workspace to the runner user (uid 1000)"
+  fi
 }
 
 prepare_config_layout() {
