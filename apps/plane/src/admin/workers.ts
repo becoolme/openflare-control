@@ -690,9 +690,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         // reason: a team at its limit is refused before its bytes land,
         // and repeated successful deploys of distinct sources cannot grow
         // the shared store without bound. The claim rolls back with the
-        // transaction on any later failure; version creation re-claims
-        // idempotently on the paths that reach it without this pre-check.
-        await claimTeamBundle(
+        // transaction on any later failure; version creation consumes the
+        // claim proof returned here and skips a duplicate claim (and its
+        // history/usage work) only for this exact team, digest and byte
+        // count. Independent admission paths claim on their own.
+        const teamBundleClaim = await claimTeamBundle(
           client,
           team,
           bundle.digest,
@@ -714,6 +716,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         const { version, created } = await createVersion(deps, id, versionInput, {
           client,
           createdById: actor,
+          teamBundleClaimProof: teamBundleClaim.proof,
         })
         let activated = false
         if (activate) {
