@@ -584,6 +584,38 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => bad.getByText('This login request is unknown').isVisible()).toBe(true)
       expect(await bad.getByRole('button', { name: 'Approve' }).count()).toBe(0)
       await bad.context().close()
+
+      // Denying a registered request sends the CLI its access_denied answer
+      // to the registered port and mints nothing.
+      const denyLabel = `cli-denied-${suffix}`
+      const denyVerifier = randomBytes(48).toString('base64url')
+      const denyRegistration = await fetch(
+        `http://127.0.0.1:${h.consolePort}/api/v1/cli-auth/requests`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            challenge: createHash('sha256').update(denyVerifier).digest('base64url'),
+            port,
+            label: denyLabel,
+          }),
+        }
+      )
+      expect(denyRegistration.status).toBe(200)
+      const denyId = ((await denyRegistration.json()) as { data: { id: string } }).data.id
+      const denyPage = await openPage(`/cli-auth?id=${denyId}&state=${state}`)
+      const before = hits.length
+      await Promise.all([
+        denyPage.waitForURL(`http://127.0.0.1:${port}/callback?**`, { timeout: 15_000 }),
+        denyPage.getByRole('button', { name: 'Deny' }).click(),
+      ])
+      expect(hits.length).toBe(before + 1)
+      const denied = hits[hits.length - 1]!
+      expect(denied.searchParams.get('error')).toBe('access_denied')
+      expect(denied.searchParams.get('state')).toBe(state)
+      expect(denied.searchParams.get('code')).toBeNull()
+      expect((await listKeys()).filter((k) => k.label === denyLabel)).toHaveLength(0)
+      await denyPage.context().close()
     } finally {
       cb.close()
     }

@@ -60,7 +60,8 @@ stable `/api/v1` operation. The running plane serves the same bytes at
   `/api/integrations/*`. Three `/api/v1` routes are also left out, each
   listed in `OPENAPI_EXCLUSIONS` with its reason:
   - `DELETE /api/v1/cli-auth/pending` (bulk revocation incident response for
-    the `of login` handshake; approve and exchange are documented)
+    the `of login` handshake; the pending-request, approve and exchange routes
+    are documented)
   - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
     decrypted inputs)
   - `GET /api/v1/cells/{cellId}/certificates` (cell-side certificate material,

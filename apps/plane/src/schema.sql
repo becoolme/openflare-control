@@ -113,7 +113,8 @@ create unique index if not exists plane_cli_auth_codes_challenge on plane_cli_au
 -- Pending login requests a CLI registers before it opens the browser. Approval
 -- names one of these rows by id, so the values the approval page shows (the
 -- loopback port and the key label) come from server state instead of the
--- approval URL. Rows are short-lived and pruned on registration.
+-- approval URL. Unused rows are short-lived and pruned on registration;
+-- approved rows are kept for the "already used" answer.
 create table if not exists plane_cli_auth_requests (
   id text primary key,
   challenge text not null,
