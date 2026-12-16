@@ -354,6 +354,78 @@ maybe('build image GC and build-row retention e2e', () => {
     ])
   })
 
+  it('reaches later eligible tags past a protected first page within a fixed budget', async () => {
+    const container = await createContainer('gcprog')
+    // Protected oldest row: the active deployment is kept with keep=0.
+    const active = await seedDeploymentBuild(container, 'gcprog', {
+      label: 'prog-active',
+      ageHours: 96,
+      active: true,
+    })
+    // Four eligible builds share a finish time; build_id breaks the tie.
+    const eligible: SeededBuild[] = []
+    for (let i = 0; i < 4; i++) {
+      eligible.push(
+        await seedDeploymentBuild(container, 'gcprog', {
+          label: `prog-${i}`,
+          ageHours: 72,
+        })
+      )
+    }
+    eligible.sort((a, b) => (a.buildId < b.buildId ? -1 : a.buildId > b.buildId ? 1 : 0))
+    await pool.query(
+      `update plane_image_builds
+          set finished_at = now() - interval '72 hours'
+        where build_id = any($1::text[])`,
+      [eligible.map((build) => build.buildId)]
+    )
+    const fake = fakeDeleter()
+
+    const first = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(first.buildImagesDeleted).toBe(1)
+    expect(first.truncated).toBe(true)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([eligible[0]!.tag])
+
+    const second = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(second.buildImagesDeleted).toBe(1)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([eligible[0]!.tag, eligible[1]!.tag])
+
+    // Exit on the time budget after the first row of a two-row page.
+    const clock = [0, 2]
+    let tick = 0
+    const third = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, {
+      batchSize: 2,
+      budgetMs: 1,
+      now: () => clock[Math.min(tick++, clock.length - 1)]!,
+    })
+    expect(third.buildImagesDeleted).toBe(1)
+    expect(third.truncated).toBe(true)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([
+      eligible[0]!.tag,
+      eligible[1]!.tag,
+      eligible[2]!.tag,
+    ])
+
+    const fourth = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(fourth.buildImagesDeleted).toBe(1)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([
+      eligible[0]!.tag,
+      eligible[1]!.tag,
+      eligible[2]!.tag,
+      eligible[3]!.tag,
+    ])
+
+    // A further sweep finds nothing and never touches the active image.
+    const settled = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(settled.buildImagesDeleted).toBe(0)
+    expect(settled.truncated).toBe(false)
+    expect(fake.calls.map((entry) => entry.tag)).not.toContain(active.tag)
+    expect(await collectedDigests(container.containerId)).not.toContain(active.digest)
+    expect((await collectedDigests(container.containerId)).sort()).toEqual(
+      eligible.map((build) => build.digest).sort()
+    )
+  })
+
   it('records already-gone tags as collected and leaves failures for retry', async () => {
     const container = await createContainer('gcfail')
     const failing = await seedDeploymentBuild(container, 'gcfail', { label: 'fail1', ageHours: 96 })
