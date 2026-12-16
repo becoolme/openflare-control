@@ -1449,6 +1449,26 @@ export interface GitPreviewInfo {
   updatedAt: string | null
   closedAt: string | null
 }
+export interface VersionPreviewInfo {
+  previewId: string
+  teamId: string
+  cellId: string
+  baseWorkerId: string
+  baseWorkerName: string
+  versionId: string
+  previewWorkerId: string
+  previewWorkerName: string
+  previewVersionId: string
+  hostname: string
+  url: string
+  accessMode: 'TOKEN' | 'PUBLIC'
+  status: 'ACTIVE' | 'TEARDOWN_PENDING' | 'DELETED' | 'EXPIRED' | 'ORPHANED'
+  statusReason: string | null
+  expiresAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  closedAt: string | null
+}
 export interface GitImportInput {
   buildEnvironment?: GitBuildVariable[]
   installationId: string

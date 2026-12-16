@@ -2064,6 +2064,27 @@ export type VectorizeIndex = {
   created_at: string
 }
 
+export type VersionPreview = {
+  previewId: string
+  teamId: string
+  cellId: string
+  baseWorkerId: string
+  baseWorkerName: string
+  versionId: string
+  previewWorkerId: string
+  previewWorkerName: string
+  previewVersionId: string
+  hostname: string
+  url: string
+  accessMode: 'TOKEN' | 'PUBLIC'
+  status: string
+  statusReason: string | null
+  expiresAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  closedAt: string | null
+}
+
 export type VolumeBackup = {
   id: string
   volumeId: string

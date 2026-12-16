@@ -23,7 +23,7 @@
  *   hostname machinery (tombstones and release cooldown apply), and the
  *   `pr-<n>--` label shape is reserved so users can never claim it.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError, type SnapshotSigningContext } from 'openflare-control'
 import { assertContainerSpec, type ContainerSpec } from './containerSpec.js'
@@ -52,6 +52,7 @@ import type { SecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
+import { previewTokenSha256, previewWorkerName } from './previewNaming.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -108,10 +109,12 @@ const PREVIEW_SETTINGS_COLUMNS = `s.enabled as preview_enabled, s.ttl_seconds, s
             s.instance_preset, s.port_name, s.volume_mode, s.ephemeral_volume_size_gb,
             s.idle_stop_after_seconds`
 
-/** Worker-name / hostname-label shape reserved for previews. */
-export const PREVIEW_LABEL = /^pr-[0-9]+--/
-
-export const isPreviewWorkerName = (name: string): boolean => PREVIEW_LABEL.test(name)
+export {
+  PREVIEW_LABEL,
+  isPreviewWorkerName,
+  previewTokenSha256,
+  previewWorkerName,
+} from './previewNaming.js'
 
 /** Query parameter, cookie and header the edge accepts for protected previews. */
 export const PREVIEW_TOKEN_PARAM = 'openflare_preview_token'
@@ -126,29 +129,12 @@ type SqlRow = Record<string, unknown>
 const text = (value: unknown): string => (value == null ? '' : String(value))
 const nullableText = (value: unknown): string | null => (value == null ? null : String(value))
 
-/**
- * `pr-<n>--<worker>` bounded to one 63-byte DNS label. A long name keeps a
- * prefix of the worker name plus an 8-hex digest of the full name, so two
- * workers sharing a long prefix never collide.
- */
-export function previewWorkerName(prNumber: number, workerName: string): string {
-  const full = `pr-${prNumber}--${workerName}`
-  if (full.length <= 63) return full
-  const digest = createHash('sha256').update(workerName).digest('hex').slice(0, 8)
-  const room = 63 - `pr-${prNumber}--`.length - 1 - digest.length
-  const prefix = workerName.slice(0, Math.max(0, room)).replace(/-+$/, '')
-  return `pr-${prNumber}--${prefix ? `${prefix}-` : ''}${digest}`
-}
-
 /** The provider ref that always points at the pull request head. */
 export function previewRef(provider: GitProviderId, prNumber: number): string {
   return provider === 'gitlab'
     ? `refs/merge-requests/${prNumber}/head`
     : `refs/pull/${prNumber}/head`
 }
-
-export const previewTokenSha256 = (token: string): string =>
-  createHash('sha256').update(token).digest('hex')
 
 export interface PreviewDeps {
   /** Zone previews are served under; undefined disables preview creation. */
@@ -718,9 +704,11 @@ async function upsertAppPreview(
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
               coalesce((select app_previews_max from plane_team_quotas where team_id=$1), $3)::int as app_max,
-              (select count(*) from plane_git_previews
-                where team_id=$1 and status in ${LIVE_SQL}
-                  and ${RESOURCE_OWNING_SQL})::int as used,
+              ((select count(*) from plane_git_previews
+                 where team_id=$1 and status in ${LIVE_SQL}
+                   and ${RESOURCE_OWNING_SQL})
+               + (select count(*) from plane_version_previews
+                   where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used,
               (select count(*) from plane_git_previews
                 where team_id=$1 and status in ${LIVE_SQL}
                   and target_type='app' and preview_container_id is not null)::int as app_used`,
@@ -1087,9 +1075,11 @@ async function createPreviewWorker(
   const quota = (
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
-              (select count(*) from plane_git_previews
-                where team_id=$1 and status in ${LIVE_SQL}
-                  and ${RESOURCE_OWNING_SQL})::int as used`,
+              ((select count(*) from plane_git_previews
+                 where team_id=$1 and status in ${LIVE_SQL}
+                   and ${RESOURCE_OWNING_SQL})
+               + (select count(*) from plane_version_previews
+                   where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used`,
       [target.teamId, DEFAULT_PREVIEWS_MAX]
     )
   ).rows[0] as { max: number; used: number }

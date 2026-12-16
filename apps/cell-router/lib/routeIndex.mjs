@@ -307,8 +307,8 @@ export function parseRouteIndex(body, incumbentVersion = null) {
   }
 }
 
-/** Preview hostnames (`pr-<n>--<worker>.<zone>`) are never served by fallback. */
-export const PREVIEW_HOST = /^pr-[0-9]+--[a-z0-9-]+\./
+/** Preview hostnames (`pr-<n>--<worker>.<zone>`, `vp-...-<digest>-<worker>.<zone>`) are never served by fallback. */
+export const PREVIEW_HOST = /^(?:pr-[0-9]+--[a-z0-9-]+|vp-[a-z0-9-]*-[0-9a-f]{8}-[a-z0-9-]+)\./
 
 /** Split a validated `host:port` endpoint into connect parameters. Bracketed IPv6 is unbracketed. */
 /** @param {string} endpoint @returns {{ host: string, port: number }} */
@@ -329,7 +329,7 @@ export function parseEndpoint(endpoint) {
  *   a distinct 503: the worker exists but cannot be reached at all;
  * - no route -> the fallback cell, so of-host itself produces the correct
  *   unknown/expired-worker answer instead of the edge inventing one;
- * - no route for a preview host (`pr-<n>--...`) -> 'denied': a preview that
+ * - no route for a preview host (`pr-<n>--...` or `vp-...--...`) -> 'denied': a preview that
  *   is not (or no longer) in the index is never handed to the fallback cell,
  *   which may still hold a stale snapshot of an unprotected route.
  * A routed host carrying a token policy reports `tokenSha256` so the proxy

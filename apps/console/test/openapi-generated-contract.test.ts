@@ -211,6 +211,7 @@ describe('generated Console/OpenAPI contract types', () => {
       'Queue',
       'R2Bucket',
       'Team',
+      'VersionPreview',
       'Worker',
       'WorkerBinding',
     ])

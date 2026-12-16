@@ -39,6 +39,7 @@ const versions = computed(() =>
 /* Compare dialog: what activating `compareWith` would change relative to
  * the active version (or the newest other version when none is active). */
 const compareWith = ref<VersionInfo | null>(null)
+const previewVersion = ref<string | null>(null)
 const compareFrom = computed(() => {
   const target = compareWith.value?.versionId
   if (!target) return null
@@ -212,13 +213,20 @@ useVisiblePolling(
             <span v-else class="muted">—</span>
           </td>
           <td>
-            <div v-if="v.isActive !== true" class="tbl-acts">
+            <div class="tbl-acts">
               <UiButton
+                v-if="v.isActive !== true"
                 variant="secondary"
                 size="sm"
                 :disabled="action.pending.value"
                 @click="compareWith = v"
               >{{ t('deployments.review') }}</UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                data-version-preview-open
+                @click="previewVersion = v.versionId"
+              >{{ t('deployments.preview') }}</UiButton>
             </div>
           </td>
         </tr>
@@ -248,6 +256,14 @@ useVisiblePolling(
         </div>
       </div>
     </UiDialog>
+    <WorkerVersionPreview
+      v-if="activeCell && detail?.worker"
+      :cell="activeCell"
+      :team="detail.worker.teamId"
+      :worker="detail.worker.name"
+      :version-id="previewVersion"
+      @close="previewVersion = null"
+    />
     <div v-if="workerPubs.length > 1" style="border-top: 1px solid var(--b1)">
       <div style="padding: 10px 16px 6px; display: flex; align-items: baseline; gap: 8px">
         <span class="sec-t" style="font-size: 13px">{{ t('deployments.publicationHistory') }}</span>

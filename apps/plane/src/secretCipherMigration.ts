@@ -218,6 +218,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_version_previews',
+    primaryKey: ['preview_id'],
+    columns: [
+      {
+        column: 'access_token',
+        context: (row) => secretContexts.versionPreviewAccessToken(value(row, 'preview_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_notification_channels',
     primaryKey: ['channel_id'],
     columns: [
@@ -480,6 +490,7 @@ export async function migrateSecretsCipherToV2(
       ['plane_git_connections', 'plane_git_connections_webhook_secret_sealed_v2'],
       ['plane_git_preview_settings', 'plane_git_preview_settings_environment_sealed_v2'],
       ['plane_git_previews', 'plane_git_previews_access_token_sealed_v2'],
+      ['plane_version_previews', 'plane_version_previews_access_token_sealed_v2'],
     ] as const) {
       await client.query(`alter table ${table} validate constraint ${constraint}`)
     }

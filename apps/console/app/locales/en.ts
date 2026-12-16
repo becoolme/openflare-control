@@ -555,6 +555,7 @@ export const en = {
   'deployments.active': 'ACTIVE',
   'deployments.inactive': 'inactive',
   'deployments.activate': 'Activate',
+  'deployments.preview': 'Preview',
   'deployments.review': 'Review',
   'deployments.compare': 'Compare',
   'deployments.compareTitle': 'Compare versions',
@@ -567,6 +568,17 @@ export const en = {
   'deployments.reason': 'Reason',
   'deployments.activateVersion': 'Activate this version',
   'deployments.activated': '{version} is now active on {name}',
+
+  'versionPreview.title': 'Preview version {version}',
+  'versionPreview.note':
+    'Runs this saved version in an isolated preview Worker. Production traffic is not changed.',
+  'versionPreview.creating': 'Creating preview…',
+  'versionPreview.url': 'Preview URL',
+  'versionPreview.status': 'Status',
+  'versionPreview.copyLink': 'Copy link',
+  'versionPreview.linkCopied': 'Preview link copied.',
+  'versionPreview.delete': 'Delete preview',
+  'versionPreview.confirmDelete': 'Confirm delete',
 
   'logs.title': 'Logs',
   'logs.rows': '{count} rows',

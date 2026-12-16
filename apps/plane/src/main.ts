@@ -62,6 +62,7 @@ import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
 import { consolePasswordProblem } from './auth/password.js'
 import { sweepPreviews } from './gitPreviews.js'
+import { sweepVersionPreviews } from './versionPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
@@ -1146,13 +1147,25 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
       'preview-sweep',
       async () => {
         const report = await sweepPreviews({ pool, signing, metrics })
-        if (report.marked || report.idleStopped || report.tornDown || report.failed) {
+        const versionReport = await sweepVersionPreviews({ pool, signing, metrics })
+        if (
+          report.marked ||
+          report.idleStopped ||
+          report.tornDown ||
+          report.failed ||
+          versionReport.marked ||
+          versionReport.tornDown ||
+          versionReport.failed
+        ) {
           logPlaneEvent('info', 'preview sweep', {
             details: {
               marked: report.marked,
               idleStopped: report.idleStopped,
               tornDown: report.tornDown,
               failed: report.failed,
+              versionMarked: versionReport.marked,
+              versionTornDown: versionReport.tornDown,
+              versionFailed: versionReport.failed,
             },
           })
         }
