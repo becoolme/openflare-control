@@ -56,7 +56,7 @@ Use the worker's actual hostname (the hello script's worker carries a random suf
 ## Change the zone
 
 1. Set `WORKERS_DOMAIN`, `WORKERS_DNS_PORT` and `OF_PORT` in `.env`.
-2. Recreate the stack: `docker compose -f docker-compose.all-in-one.yml up -d`.
+2. Recreate the stack with the same `--project-directory . -f "$compose_file"` arguments used in the Quickstart: `docker compose --project-directory . -f "$compose_file" up -d`.
 3. Re-run the script, for example `node scripts/all-in-one-local-dns.mjs --domain workers.test --port 15353`.
 
 `WORKERS_DOMAIN` also becomes the default worker domain, so new workers are named `<name>.<WORKERS_DOMAIN>`. Existing hostnames are not rewritten.

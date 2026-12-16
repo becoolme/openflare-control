@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { buildRuntimeBundle, OfControlError } from 'openflare-control'
+import { buildRuntimeBundle, OfControlError, type OfStoreVersion } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
@@ -31,6 +31,7 @@ import {
   teamId,
   workerId,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   activateVersionInTransaction,
   createVersion,
@@ -39,6 +40,7 @@ import {
   versionBody,
   type VersionBody,
 } from './workers.js'
+import { workerVersionWire } from './workerVersionIdentifiers.js'
 
 const RUNNER_COMPATIBILITY_DATE = '2025-01-01'
 export const QUICK_ACTIONS = ['content', 'screenshot', 'pdf'] as const
@@ -87,7 +89,10 @@ async function readRunnerToken(deps: AdminDeps, id: string): Promise<string | nu
   ])
   if (!row) return null
   try {
-    return deps.secrets.decrypt(String(row.value))
+    return deps.secrets.decrypt(
+      String(row.value),
+      secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)
+    )
   } catch {
     return null
   }
@@ -123,7 +128,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
     ) {
       return c.json({
         data: {
-          version: activeVersion,
+          version: workerVersionWire(activeVersion),
           created: false,
           activated: false,
           revision: null,
@@ -135,7 +140,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
     if (body.action === 'remove' && existing.length === 0) {
       return c.json({
         data: {
-          version: activeVersion,
+          version: workerVersionWire(activeVersion),
           created: false,
           activated: false,
           revision: null,
@@ -188,7 +193,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
     if (body.publish && !deps.signing) throw new OfControlError(501, 'Signing is not configured')
 
     const mutation = await mutateCellAndPublish<{
-      version: unknown
+      version: OfStoreVersion
       created: boolean
       activated: boolean
       browserBinding: typeof browserBinding
@@ -234,6 +239,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
       {
         data: {
           ...mutation.result,
+          version: workerVersionWire(mutation.result.version),
           revision: mutation.revision,
           changed: true,
         },
@@ -455,7 +461,10 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         let token: string | null = null
         if (existing.rows[0]) {
           try {
-            token = deps.secrets.decrypt(String(existing.rows[0].value))
+            token = deps.secrets.decrypt(
+              String(existing.rows[0].value),
+              secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)
+            )
           } catch {
             token = null
           }
@@ -465,7 +474,11 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
           await client.query(
             `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
              on conflict (worker_id,key) do update set value=excluded.value`,
-            [id, BROWSER_RUN_TOKEN_VAR, deps.secrets.encrypt(token)]
+            [
+              id,
+              BROWSER_RUN_TOKEN_VAR,
+              deps.secrets.encrypt(token, secretContexts.workerSecret(id, BROWSER_RUN_TOKEN_VAR)),
+            ]
           )
         }
         // Vars and secrets share one env namespace. The runner is fully
@@ -709,7 +722,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         cell,
         id,
         host,
-        { host, action, input: body.input, token: sealBrowserRunToken(deps.secrets, token) },
+        { host, action, input: body.input, token: sealBrowserRunToken(deps.secrets, token, opId) },
         expiresAt,
       ]
     )

@@ -29,6 +29,7 @@ import {
 } from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -295,14 +296,26 @@ maybe('container migration quiesce e2e', () => {
          (id, name, endpoint, bucket, access_key, secret_key, region)
        values ($1,$1,'https://s3.example.test','migq','key',$2,'auto')
        on conflict (id) do nothing`,
-      [destinationId, cipher.encrypt('migration-quiesce-s3-secret')]
+      [
+        destinationId,
+        cipher.encrypt(
+          'migration-quiesce-s3-secret',
+          secretContexts.backupDestinationSecretKey(destinationId)
+        ),
+      ]
     )
     await pool.query(
       `insert into plane_backup_destinations
          (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
        values ($1,$1,'https://s3.example.test','migq','key',$2,'auto',false)
        on conflict (id) do nothing`,
-      [disabledDestinationId, cipher.encrypt('migration-quiesce-s3-secret')]
+      [
+        disabledDestinationId,
+        cipher.encrypt(
+          'migration-quiesce-s3-secret',
+          secretContexts.backupDestinationSecretKey(disabledDestinationId)
+        ),
+      ]
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
     migrationStore = createPostgresContainerMigrationStore(pool)

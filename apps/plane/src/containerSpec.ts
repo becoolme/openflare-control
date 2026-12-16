@@ -254,6 +254,12 @@ const envEntry = z.object({ name: envName, value: envValue }).strict()
 export const secretEntry = z
   .object({ name: envName, value: envValue, asFile: z.boolean().optional() })
   .strict()
+/** Body of `PUT .../containers/{name}/vars/{key}`: the value half of one env entry. */
+export const containerVarValueInput = z.object({ value: envValue }).strict()
+/** Body of `PUT .../containers/{name}/secrets/{key}`: the value half of one secret entry. */
+export const containerSecretValueInput = z
+  .object({ value: envValue, asFile: z.boolean().optional() })
+  .strict()
 export const domainEntry = z.object({ hostname: z.string().min(1).max(253), portName }).strict()
 
 /** Fields that shape a deployment; shared by POST and PATCH. */
@@ -342,6 +348,37 @@ type SpecDraft = Omit<ContainerSpec, 'image'> & { image: string }
 /** Port names with `protocol: 'http'` (routable, HTTP-probeable). */
 export function httpPortNames(spec: Pick<ContainerSpec, 'ports'>): Set<string> {
   return new Set(spec.ports.filter((p) => p.protocol === 'http').map((p) => p.name))
+}
+
+/** Advisory note on a create response. It never blocks or changes the create. */
+export interface ContainerWarning {
+  code: string
+  message: string
+}
+
+export const CONTAINER_NO_HOSTNAME_WARNING = 'container_no_hostname'
+
+/**
+ * A create with an HTTP port but no claimed hostname leaves an ACTIVE
+ * deployment that no route can reach. The create still succeeds — the caller
+ * may attach a custom domain afterwards through `POST .../domains` — but the
+ * response must say so instead of leaving the caller to notice an empty
+ * `hostnames` list. A container without an HTTP port is internal by design and
+ * is not warned about.
+ */
+export function createWarnings(
+  spec: Pick<ContainerSpec, 'ports'>,
+  assignedHostnames: number
+): ContainerWarning[] {
+  if (assignedHostnames > 0 || !spec.ports.some((port) => port.protocol === 'http')) return []
+  return [
+    {
+      code: CONTAINER_NO_HOSTNAME_WARNING,
+      message:
+        'no hostname assigned: the container has an http port but claimed no hostname, ' +
+        'so no route reaches it. Set autoDomain or domains on create, or attach a custom domain with POST .../domains.',
+    },
+  ]
 }
 
 /** Port names with `protocol: 'tcp'` (raw TCP, may be exposed publicly). */

@@ -200,7 +200,13 @@ maybe('meter ingest e2e', () => {
       `/api/v1/cells/${cell}/teams/${TEAM}/workers/w/usage/series?windowMs=604800000`,
       { headers: json }
     )
-    expect((await series.json()).data.points).toEqual([
+    const seriesData = (await series.json()).data
+    // Freshness: the newest bucket for this worker is the second batch's
+    // minute (anchor + 60s); the next sample is due one bucket later.
+    expect(seriesData.sampledAt).toBe(new Date(anchor + 60_000).toISOString())
+    expect(seriesData.sampleIntervalMs).toBe(60_000)
+    expect(seriesData.nextExpectedSampleAt).toBe(new Date(anchor + 120_000).toISOString())
+    expect(seriesData.points).toEqual([
       {
         startMs: anchor,
         requests: 126,

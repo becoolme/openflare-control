@@ -33,6 +33,7 @@ import {
 import { normalizeRegistryHost } from './imageResolver.js'
 import type { ImageBuildPushCredentialProvider } from './imageBuilds.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 export { BUILD_REGISTRY_PULL_CREDENTIAL_KIND }
 export const BUILD_REGISTRY_PULL_CREDENTIAL_NAME = '__build_registry_pull'
@@ -158,7 +159,10 @@ export async function ensureBuildRegistryPullCredentialWithClient(
         BUILD_REGISTRY_PULL_CREDENTIAL_NAME,
         settings.registry,
         credential.username,
-        secrets.encrypt(credential.password),
+        secrets.encrypt(
+          credential.password,
+          secretContexts.registryCredentialPassword(credentialRef)
+        ),
         repositoryPrefix,
         revision,
         BUILD_REGISTRY_PULL_CREDENTIAL_KIND,
@@ -180,7 +184,10 @@ export async function ensureBuildRegistryPullCredentialWithClient(
   const expected = derived(settings, 'pull', teamId, revision)
   let storedPassword: string
   try {
-    storedPassword = secrets.decrypt(String(row.password))
+    storedPassword = secrets.decrypt(
+      String(row.password),
+      secretContexts.registryCredentialPassword(String(row.credential_ref))
+    )
   } catch {
     // ignore: a row sealed with a different PLANE_SECRETS_KEY cannot be reused,
     // so it is rotated in place below instead of failing every team build
@@ -216,7 +223,10 @@ export async function ensureBuildRegistryPullCredentialWithClient(
       teamId,
       settings.registry,
       rotated.username,
-      secrets.encrypt(rotated.password),
+      secrets.encrypt(
+        rotated.password,
+        secretContexts.registryCredentialPassword(String(row.credential_ref))
+      ),
       repositoryPrefix,
       rotatedRevision,
     ]

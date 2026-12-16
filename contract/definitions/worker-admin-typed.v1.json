@@ -93,9 +93,51 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "io": "body",
+      "fields": ["activate", "baseVersionId", "jsonVars"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema workerJsonVarsInput in apps/plane/src/admin/workers.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/versionFields.e2e.test.ts and apps/plane/src/containers.e2e.test.ts exercises the route via real HTTP."
     }
   ],
   "responseCoverage": [
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": [
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the same deploy object on create, detail and list responses."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/workers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": [
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts derives the pending-template status and exact resume call for every Worker response; apps/plane/src/versionFields.e2e.test.ts asserts the method, path and attempt id body in the template create response."
+    },
     {
       "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
       "method": "DELETE",
@@ -187,6 +229,7 @@
         "version.createdAt",
         "version.id",
         "version.mainModule",
+        "version.rowId",
         "version.status",
         "version.statusReason",
         "version.versionId",
@@ -196,7 +239,29 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings."
+      "evidence": "Production schema browserBindingInput in apps/plane/src/admin/browserRun.ts is shared by the handler and OpenAPI registry; apps/plane/src/browserRun.e2e.test.ts attaches, renames, idempotently repeats and removes Browser bindings and asserts the version rowId/id alias."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "fields": ["version.rowId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping workerVersionWire in apps/plane/src/admin/workers.ts emits rowId with the legacy id alias; apps/plane/src/versionFields.e2e.test.ts asserts the deploy response carries matching values."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "fields": ["version.rowId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping workerVersionWire in apps/plane/src/admin/workers.ts emits rowId with the legacy id alias; apps/plane/src/versionFields.e2e.test.ts asserts uploaded/deployed versions expose matching values."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
@@ -253,6 +318,17 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema workerEnvironmentInput in apps/plane/src/admin/environments.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLifecycle.e2e.test.ts assigns, reads and removes Worker project environments."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "fields": ["activated", "revision", "versionId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/workers.ts; apps/plane/src/versionFields.e2e.test.ts and apps/plane/src/containers.e2e.test.ts derive a new version through the real route and read back its versionId and activation state; apps/plane/src/openapi.unit.test.ts pins the generated document."
     }
   ]
 }

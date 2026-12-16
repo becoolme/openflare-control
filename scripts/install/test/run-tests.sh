@@ -3273,6 +3273,7 @@ write_test_ca_pem() {
 test_acme_ca_pem_copy_pipeline() {
   test_begin 'custom ACME CA PEMs are pinned in staging, copied atomically, and rendered as container paths'
   set_valid_inputs
+  use_isolated_install_paths acme-ca-copy
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem_one="$TEST_TMP/operator-pebble-ca.pem"
@@ -7313,6 +7314,80 @@ EOF_OPENSSL_HUNG
   }
 }
 
+test_docker_apt_key_fingerprint_pinning() {
+  test_begin 'Docker APT key acceptance requires the pinned primary-key fingerprint'
+  local key_file="$TEST_TMP/docker-repo.asc"
+  : >"$key_file"
+
+  if ! (
+    gpg() {
+      printf '%s\n' \
+        'pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::escaESCA::::::23::0:' \
+        "fpr:::::::::${DOCKER_APT_REPOSITORY_KEY_FINGERPRINT}:" \
+        'uid:-::::1487792064::::::::::::::::0:' \
+        'sub:-:4096:1:7EA0A9C3F273FCD8:1487788586::::::s::::::23:' \
+        'fpr:::::::::1111111111111111111111111111111111111111:'
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  ); then
+    test_fail 'the pinned Docker APT primary key was rejected'
+    return 1
+  fi
+
+  docker_key_subkey_cannot_satisfy_pin_fixture() {
+    gpg() {
+      printf '%s\n' \
+        'pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::escaESCA::::::23::0:' \
+        'fpr:::::::::2222222222222222222222222222222222222222:' \
+        'sub:-:4096:1:7EA0A9C3F273FCD8:1487788586::::::s::::::23:' \
+        "fpr:::::::::${DOCKER_APT_REPOSITORY_KEY_FINGERPRINT}:"
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  }
+  expect_failure_with 'fingerprint mismatch' docker_key_subkey_cannot_satisfy_pin_fixture || return 1
+
+  docker_key_multiple_primaries_fixture() {
+    gpg() {
+      printf '%s\n' \
+        'pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::escaESCA::::::23::0:' \
+        "fpr:::::::::${DOCKER_APT_REPOSITORY_KEY_FINGERPRINT}:" \
+        'pub:-:4096:1:AAAAAAAAAAAAAAAA:1487788586:::-:::escaESCA::::::23::0:' \
+        'fpr:::::::::3333333333333333333333333333333333333333:'
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  }
+  expect_failure_with 'exactly one is required' docker_key_multiple_primaries_fixture || return 1
+
+  docker_key_unparseable_fixture() {
+    gpg() {
+      printf '%s\n' 'gpg: error reading key: no valid OpenPGP data found' >&2
+      return 2
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  }
+  expect_failure_with 'unable to parse the downloaded Docker APT repository key' \
+    docker_key_unparseable_fixture || return 1
+
+  docker_key_malformed_fingerprint_fixture() {
+    gpg() {
+      printf '%s\n' \
+        'pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::escaESCA::::::23::0:' \
+        'fpr:::::::::not-a-fingerprint:'
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  }
+  expect_failure_with 'malformed primary-key fingerprint' \
+    docker_key_malformed_fingerprint_fixture || return 1
+
+  docker_key_gpg_missing_fixture() {
+    command_exists() {
+      [[ $1 != gpg ]]
+    }
+    verify_docker_apt_key_or_die "$key_file"
+  }
+  expect_failure_with 'gpg is required' docker_key_gpg_missing_fixture || return 1
+}
+
 test_release_image_digest_enforcement() {
   test_begin 'release digest evidence is complete, exact, enforced after pull, and all RepoDigests are recorded'
   local digest_a digest_b name asset_dir
@@ -7517,6 +7592,61 @@ test_release_image_digest_enforcement() {
     test_fail "byte-capped sink wrote $capped_size bytes — the tempdir fill the bound exists to prevent"
     return 1
   fi
+
+  assert_eq 'openflare-plane' \
+    "$(compose_image_repo_name "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION@sha256:$digest_a")" \
+    'tag+digest image basename parsing' || return 1
+
+  # Static rendering accepts the release-time tag+digest form only when the
+  # digest matches the authenticated evidence; a wrong or malformed stamped
+  # digest fails before any pull.
+  cp "$asset_dir/complete.txt" "$INSTALLER_TMPDIR/release-image-digests.txt"
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION@sha256:$digest_a" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  ); then
+    test_fail 'matching tag+digest first-party compose image was rejected'
+    return 1
+  fi
+  stamped_wrong_digest_fixture() {
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION@sha256:$digest_b" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  }
+  expect_failure_with 'does not match release evidence' stamped_wrong_digest_fixture || return 1
+  stamped_malformed_digest_fixture() {
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION@sha256:abc" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  }
+  expect_failure_with 'malformed digest suffix' stamped_malformed_digest_fixture || return 1
+  stamped_double_digest_fixture() {
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION@sha256:$digest_a@sha256:$digest_a" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  }
+  expect_failure_with 'malformed digest suffix' stamped_double_digest_fixture || return 1
 
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
@@ -10845,6 +10975,7 @@ INSTALLER_TESTS=(
   test_edge_certificate_structural_san_matching
   test_acme_ca_renderer_rejects_non_managed_paths
   test_preflight_ports_repeat_install_idempotency
+  test_docker_apt_key_fingerprint_pinning
   test_docker_engine_minimum_version
   test_compose_controlled_environment
   test_compose_up_bounded_wait

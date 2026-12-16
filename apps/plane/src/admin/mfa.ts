@@ -68,6 +68,7 @@ import {
 } from '../stepUp/enforce.js'
 import { requiredStepUp } from '../stepUp/policy.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   RECOVERY_CODE_HMAC_DOMAIN,
   generateRecoveryCodes,
@@ -628,9 +629,16 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
           [principal.kind, principal.login]
         )
         if (factor) {
-          const step = verifyTotp(deps.secrets.decrypt(String(factor.secret_sealed)), input.code, {
-            lastStep: factor.last_step == null ? null : Number(factor.last_step),
-          })
+          const step = verifyTotp(
+            deps.secrets.decrypt(
+              String(factor.secret_sealed),
+              secretContexts.mfaTotpSecret(principal.kind, principal.login)
+            ),
+            input.code,
+            {
+              lastStep: factor.last_step == null ? null : Number(factor.last_step),
+            }
+          )
           if (step !== null) {
             // Atomic: of two concurrent requests with the same code, one wins.
             const [won] = await rows(
@@ -910,7 +918,12 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
          set secret_sealed=excluded.secret_sealed, created_at=now(), last_step=null
          where plane_mfa_totp.confirmed_at is null
        returning created_at + make_interval(secs => $4::double precision) as expires_at`,
-      [principal.kind, principal.login, deps.secrets.encrypt(secret), PENDING_ENROLLMENT_SECONDS]
+      [
+        principal.kind,
+        principal.login,
+        deps.secrets.encrypt(secret, secretContexts.mfaTotpSecret(principal.kind, principal.login)),
+        PENDING_ENROLLMENT_SECONDS,
+      ]
     )
     if (!row)
       throw new OfControlError(
@@ -957,7 +970,10 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     const wait = await reserveAttempt(deps.pool, key)
     if (wait > 0) return rateLimited(c, wait)
     const sealed = String(pending.secret_sealed)
-    const step = verifyTotp(deps.secrets.decrypt(sealed), body.code)
+    const step = verifyTotp(
+      deps.secrets.decrypt(sealed, secretContexts.mfaTotpSecret(principal.kind, principal.login)),
+      body.code
+    )
     if (step === null) {
       const locked = await recordFailure(c, principal, key, 'auth.second_factor.failed', {
         method: 'totp',

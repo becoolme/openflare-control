@@ -222,6 +222,20 @@ export type AuditEvent = {
   details: Record<string, unknown>
 }
 
+export type BackupDestination = {
+  id: string
+  name: string
+  type: string
+  endpoint: string
+  bucket: string
+  accessKey: string
+  region: string | null
+  prefix: string | null
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export type BackupSettings = {
   scheduleHours: number | null
   retentionCount: number | null
@@ -1262,6 +1276,11 @@ export type ContainerUploadDetectionPreview = {
   portHintSource: 'detection' | 'dockerfile' | null
 }
 
+export type ContainerWarning = {
+  code: string
+  message: string
+}
+
 export type D1Database = {
   database_id: string
   team_id: string
@@ -1286,6 +1305,29 @@ export type D1Insight = {
   p99Approximate: true
   maxDurationMs: number
   lastSeenMs: number
+}
+
+export type DeployHookParams = {
+  env: string | null
+  build: 'latest' | 'current'
+  cache: boolean
+}
+
+export type DeployHookToken = {
+  id: string
+  label: string
+  targetKind: 'worker' | 'app'
+  targetId: string
+  teamId: string
+  cellId: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
+export type DeploymentStatePointer = {
+  revision: number
+  path: string
 }
 
 export type Environment = {
@@ -1485,12 +1527,32 @@ export type Identity = {
   }
 }
 
+export type K2Batch = {
+  batchId: string | null
+  leasedUntilMs: number | null
+  records: Array<{
+    seq: number
+    timestampMs: number
+    content: string
+    headers: {
+      [key: string]: string
+    }
+  }>
+}
+
 export type K2Stream = {
   stream_id: string
   team_id: string
   cluster_id: string
   name: string
   created_at: string
+}
+
+export type K2Subscription = {
+  id: string
+  name: string
+  startAt: 'earliest' | 'latest'
+  createdMs: number
 }
 
 export type KvNamespace = {
@@ -1591,6 +1653,9 @@ export type MetricsAggregate = {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: string
   note: string
   workers: Array<{
@@ -1808,6 +1873,22 @@ export type R2Bucket = {
   cluster_id: string
   bucket_name: string
   created_at: string
+}
+
+export type RegistryCredential = {
+  credentialRef: string
+  name: string
+  registry: string
+  username: string
+  repositoryPrefix: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+  usedBy?: Array<{
+    kind: 'container' | 'worker'
+    cellId: string
+    name: string
+  }>
 }
 
 export type RetentionReport = {
@@ -2078,16 +2159,13 @@ export type Worker = {
   clusterId: string
   name: string
   runtime: string
-  status: string
+  status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
-  pendingTemplate?: {
-    name: string
-    attemptId: string
-  }
+  pendingTemplate?: WorkerPendingTemplate
 }
 
 export type WorkerApiToken = {
@@ -2267,6 +2345,46 @@ export type WorkerBinding =
       permissionWrite?: boolean
     }
 
+export type WorkerGitBinding = {
+  hasBuildEnvironment?: boolean
+  bindingId: string
+  provider: 'github' | 'gitlab' | 'gitea'
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'worker'
+  target: {
+    type: 'worker'
+    id: string
+    name: string
+  }
+  workerId: string
+  workerName: string
+  containerId: null
+  containerName: null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  rootDirectory: string
+  watchPaths: Array<string>
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  installCommand: string | null
+  buildCommand: string | null
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string | null
+  updatedAt: string | null
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
+}
+
 export type WorkerGitDeployment = {
   deploymentId: string
   bindingId: string | null
@@ -2342,8 +2460,21 @@ export type WorkerGitDeployment = {
   updatedAt: string | null
 }
 
+export type WorkerPendingTemplate = {
+  name: string
+  attemptId: string
+  deploy: {
+    method: 'POST'
+    path: string
+    body: {
+      attemptId: string
+    }
+  }
+}
+
 export type WorkerVersion = {
   id: string
+  rowId: string
   workerId: string
   versionId: string
   bundleSha256: string
@@ -2355,6 +2486,23 @@ export type WorkerVersion = {
   statusReason: string | null
   createdAt: string
   bindings: Array<Record<string, unknown>>
+}
+
+export type WorkerVersionState = {
+  id: string
+  rowId: string
+  workerId: string
+  versionId: string
+  bundleSha256: string
+  bundleBytes: number
+  mainModule: string
+  compatibilityDate: string
+  compatibilityFlags: Array<string>
+  status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
+  statusReason: string | null
+  createdAt: string
+  bindings: Array<Record<string, unknown>>
+  isActive: boolean
 }
 
 export type Workflow = {

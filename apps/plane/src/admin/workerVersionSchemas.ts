@@ -241,11 +241,21 @@ export const jsonVariableMap = z
   )
   .superRefine((values, ctx) => {
     for (const [name, value] of Object.entries(values)) {
-      if (!key.safeParse(name).success || typeof value === 'string') {
+      if (!key.safeParse(name).success) {
         ctx.addIssue({
           code: 'custom',
           path: [name],
           message: 'Use a valid binding name and a non-string JSON value',
+        })
+        continue
+      }
+      if (typeof value === 'string') {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message:
+            'String values are text variables, not JSON variables: ' +
+            'use PUT .../vars/{key} for string values',
         })
         continue
       }

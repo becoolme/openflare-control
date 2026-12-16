@@ -16,6 +16,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher, type SecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -222,7 +223,14 @@ maybe('container sealed build environment e2e', () => {
     const stored = await storedEnvironment(container.containerId)
     expect(stored.build_environment).not.toBeNull()
     expect(stored.build_environment).not.toContain(SECRET_VALUE)
-    expect(JSON.parse(cipher.decrypt(stored.build_environment!))).toEqual([
+    expect(
+      JSON.parse(
+        cipher.decrypt(
+          stored.build_environment!,
+          secretContexts.containerBuildEnvironment(container.containerId)
+        )
+      )
+    ).toEqual([
       { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
       { name: 'RELEASE_CHANNEL', secret: false, value: 'stable' },
     ])
@@ -239,7 +247,10 @@ maybe('container sealed build environment e2e', () => {
     expect(preserved.status).toBe(200)
     expect(
       JSON.parse(
-        cipher.decrypt((await storedEnvironment(container.containerId)).build_environment!)
+        cipher.decrypt(
+          (await storedEnvironment(container.containerId)).build_environment!,
+          secretContexts.containerBuildEnvironment(container.containerId)
+        )
       )
     ).toEqual([
       { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
@@ -254,7 +265,10 @@ maybe('container sealed build environment e2e', () => {
     expect(pruned.body.data.variables).toEqual([{ name: 'NPM_TOKEN', secret: true }])
     expect(
       JSON.parse(
-        cipher.decrypt((await storedEnvironment(container.containerId)).build_environment!)
+        cipher.decrypt(
+          (await storedEnvironment(container.containerId)).build_environment!,
+          secretContexts.containerBuildEnvironment(container.containerId)
+        )
       )
     ).toEqual([{ name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE }])
 
@@ -461,7 +475,10 @@ maybe('container sealed build environment e2e', () => {
     const foreign = createSecretsCipher('container-build-env-secrets-key-rotated-0002')
     await pool.query('update plane_containers set build_environment=$2 where container_id=$1', [
       broken.containerId,
-      foreign.encrypt(JSON.stringify([{ name: 'NPM_TOKEN', secret: true, value: 'x' }])),
+      foreign.encrypt(
+        JSON.stringify([{ name: 'NPM_TOKEN', secret: true, value: 'x' }]),
+        secretContexts.containerBuildEnvironment(broken.containerId)
+      ),
     ])
 
     const claimed = await runnerCall('POST', '/api/internal/image-builds/jobs/claim', {

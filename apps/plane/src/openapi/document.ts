@@ -211,6 +211,7 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
     operationId: operationId(method, path),
     summary: contract?.summary ?? summaryFor(method, path),
     ...(contract?.description ? { description: contract.description } : {}),
+    ...(contract?.deprecated ? { deprecated: true } : {}),
     tags: tagsFor(path),
     ...(parameters.length ? { parameters } : {}),
     ...(contract?.body

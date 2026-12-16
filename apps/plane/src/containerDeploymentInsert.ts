@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg'
 import type { ContainerSpec } from './containerSpec.js'
 import { rows, s, type AdminDeps, type Row } from './admin/context.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { pruneDeploymentHistory } from './containerDeploymentHistory.js'
 import type { PreDeployBackupResult } from './preDeployBackups.js'
 import {
@@ -28,7 +29,7 @@ export async function secretValues(
   )
   return list.map((row) => ({
     name: s(row.key),
-    value: cipher.decrypt(s(row.value)),
+    value: cipher.decrypt(s(row.value), secretContexts.containerSecret(containerId, s(row.key))),
     asFile: row.as_file === true,
   }))
 }
@@ -53,7 +54,7 @@ export async function insertContainerDeployment(
   await client.query(
     `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
      values ($1,$2,$3)`,
-    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot)]
+    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot, snapshotId)]
   )
   const [dep] = await rows(
     client,

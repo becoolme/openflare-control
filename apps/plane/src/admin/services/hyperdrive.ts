@@ -24,6 +24,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import { secretContexts } from '../../secretContexts.js'
 
 function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown> {
   const {
@@ -41,6 +42,23 @@ function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown>
 // Origins may carry a percent-encoded PEM chain in ?sslrootcert=, which dwarfs
 // a bare host/database URL — the cap only exists to keep payloads sane.
 const ORIGIN_MAX_LENGTH = 16384
+
+/** Body of `PUT .../hyperdrive/{hyperdriveId}/credential`. Write-only. */
+export const hyperdriveCredentialInput = z
+  .object({
+    user: z.string().min(1).max(128),
+    password: z.string().min(1).max(1024),
+  })
+  .strict()
+
+/** Body of `PUT .../hyperdrive/{hyperdriveId}/connection`. Write-only. */
+export const hyperdriveConnectionInput = z
+  .object({
+    origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
+    user: z.string().min(1).max(128),
+    password: z.string().min(1).max(1024),
+  })
+  .strict()
 
 export const createHyperdriveInput = z
   .object({
@@ -126,7 +144,12 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         body.origin,
         body.caching ?? true,
         body.credentials?.user ?? null,
-        body.credentials ? deps.secrets.encrypt(body.credentials.password) : null,
+        body.credentials
+          ? deps.secrets.encrypt(
+              body.credentials.password,
+              secretContexts.hyperdriveCredentialPassword(id)
+            )
+          : null,
       ]
     )
     // Credentials are write-only, so returning an existing row here would be
@@ -185,15 +208,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   })
 
   app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential', async (c) => {
-    const body = parse(
-      z
-        .object({
-          user: z.string().min(1).max(128),
-          password: z.string().min(1).max(1024),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(hyperdriveCredentialInput, await readJson(c))
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const [existing] = await rows(
       deps,
@@ -213,7 +228,15 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       `update plane_hyperdrives
           set credential_user=$3, credential_password=$4, credential_version=credential_version+1
         where hyperdrive_id=$1 and cluster_id=$2`,
-      [hyperdriveId, c.req.param('cellId'), body.user, deps.secrets.encrypt(body.password)]
+      [
+        hyperdriveId,
+        c.req.param('cellId'),
+        body.user,
+        deps.secrets.encrypt(
+          body.password,
+          secretContexts.hyperdriveCredentialPassword(hyperdriveId)
+        ),
+      ]
     )
     return c.json({ data: { credentialConfigured: true } })
   })
@@ -222,16 +245,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   // credentials that came embedded in the connection URL. Bumping the
   // credential version makes the provider drop sessions on the old target.
   app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection', async (c) => {
-    const body = parse(
-      z
-        .object({
-          origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
-          user: z.string().min(1).max(128),
-          password: z.string().min(1).max(1024),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(hyperdriveConnectionInput, await readJson(c))
     assertOriginNoCredentials(body.origin)
     const connectionShape = parseTcpOrigin(body.origin)
     if (!connectionShape.ok) {
@@ -249,7 +263,10 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         c.req.param('cellId'),
         body.origin,
         body.user,
-        deps.secrets.encrypt(body.password),
+        deps.secrets.encrypt(
+          body.password,
+          secretContexts.hyperdriveCredentialPassword(hyperdriveId)
+        ),
       ]
     )
     if (updated.rowCount === 0) throw new OfControlError(404, 'Hyperdrive not found')

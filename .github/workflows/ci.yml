@@ -411,7 +411,7 @@ jobs:
       PLANE_ADMIN_TOKEN: docker-e2e-admin-token-0123456789ab
       PLANE_SIGNING_SECRET: docker-e2e-signing-secret-0123456789
       PLANE_SECRETS_KEY: docker-e2e-secrets-key-0123456789
-      CONSOLE_AUTH_PASSWORD: docker-e2e-console-password
+      CONSOLE_AUTH_PASSWORD: docker-e2e-console-7f3a91c2
       POSTGRES_PASSWORD: docker-e2e-postgres-password
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

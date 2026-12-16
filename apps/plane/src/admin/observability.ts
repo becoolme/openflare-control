@@ -26,6 +26,11 @@ const time = z
   .refine((value) => Number.isSafeInteger(value) && value >= 0)
 const cursor = z.string().min(1).max(32)
 const listValue = z.union([z.string(), z.array(z.string())])
+/** Boolean query flag spelled as a string on the wire. */
+const boolQueryParam = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((value) => value === 'true' || value === '1')
+  .optional()
 const names = (value: unknown): string[] =>
   (Array.isArray(value) ? value : typeof value === 'string' ? [value] : [])
     .flatMap((part) => part.split(','))
@@ -39,6 +44,10 @@ export const baseQuery = z.object({
   apps: listValue.optional(),
   level: z.string().min(1).max(32).optional(),
   kind: z.string().min(1).max(32).optional(),
+  // Internal runtime poll rows are excluded by default; `kind=internal`
+  // returns only those rows, `includeInternal=true` returns them mixed
+  // with application rows.
+  includeInternal: boolQueryParam,
   status: z.string().min(1).max(8).optional(),
   trigger: z.string().min(1).max(32).optional(),
   version: z.string().min(1).max(128).optional(),
@@ -78,6 +87,8 @@ export const tailQuery = z.object({
   team: listValue.optional(),
   workers: listValue.optional(),
   level: z.string().min(1).max(32).optional(),
+  kind: z.string().min(1).max(32).optional(),
+  includeInternal: boolQueryParam,
   status: z
     .string()
     .regex(/^([1-5]xx|\d{3})$/, 'status must be a three-digit status or class such as 5xx')
@@ -642,6 +653,7 @@ function queryInput(
     workerIds: scope.workerIds,
     level: q.level,
     kind: q.kind,
+    includeInternal: q.includeInternal,
     outcome: undefined,
     q: q.q,
     status: q.status,
@@ -1003,6 +1015,8 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
       teamIds: scope.teamIds,
       workerIds: scope.workerIds,
       level: q.level,
+      kind: q.kind,
+      includeInternal: q.includeInternal,
       status: q.status,
       q: q.q,
     }
@@ -1100,6 +1114,8 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
               teamIds: filter.teamIds,
               workerIds: filter.workerIds,
               level: filter.level,
+              kind: filter.kind,
+              includeInternal: filter.includeInternal,
               status: filter.status,
               q: filter.q,
               after: lastEventId,

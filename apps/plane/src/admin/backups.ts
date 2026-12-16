@@ -9,6 +9,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
 import { enqueueBackupJob } from '../backupEnqueue.js'
+import { secretContexts } from '../secretContexts.js'
 import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
@@ -85,6 +86,49 @@ export function mapBackupJob(r: Record<string, unknown>) {
     late: r.late === true,
   }
 }
+
+/** Body of `POST /api/v1/backup-destinations`. The secret key is write-only. */
+export const backupDestinationInput = z
+  .object({
+    name: z.string().min(1).max(80),
+    endpoint: z.string().url().max(300),
+    bucket: z.string().min(1).max(120),
+    accessKey: z.string().min(1).max(200),
+    secretKey: z.string().min(1).max(200),
+    region: z.string().min(1).max(60).optional(),
+    prefix: z.string().max(200).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict()
+
+/** Body of `PATCH /api/v1/backup-destinations/{id}`. The secret key is write-only. */
+export const backupDestinationPatchInput = z
+  .object({
+    name: z.string().min(1).max(80).optional(),
+    endpoint: z.string().url().max(300).optional(),
+    bucket: z.string().min(1).max(120).optional(),
+    accessKey: z.string().min(1).max(200).optional(),
+    secretKey: z.string().min(1).max(200).optional(),
+    region: z.string().min(1).max(60).optional(),
+    prefix: z.string().max(200).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict()
+
+const mapDestination = (r: Record<string, unknown>) => ({
+  id: r.id,
+  name: r.name,
+  type: r.type,
+  endpoint: maskEndpointUserinfo(r.endpoint),
+  bucket: r.bucket,
+  accessKey: r.access_key,
+  region: r.region,
+  prefix: r.prefix,
+  enabled: r.enabled,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  // secret_key deliberately absent — write-only over this API.
+})
 
 /**
  * Operator surface for backups. The plane owns the job queue and history;
@@ -256,47 +300,6 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
   // the only plaintext read path is the scoped internal backup channel the
   // runner uses at execution time.
 
-  const destinationInput = z
-    .object({
-      name: z.string().min(1).max(80),
-      endpoint: z.string().url().max(300),
-      bucket: z.string().min(1).max(120),
-      accessKey: z.string().min(1).max(200),
-      secretKey: z.string().min(1).max(200),
-      region: z.string().min(1).max(60).optional(),
-      prefix: z.string().max(200).optional(),
-      enabled: z.boolean().optional(),
-    })
-    .strict()
-
-  const destinationPatch = z
-    .object({
-      name: z.string().min(1).max(80).optional(),
-      endpoint: z.string().url().max(300).optional(),
-      bucket: z.string().min(1).max(120).optional(),
-      accessKey: z.string().min(1).max(200).optional(),
-      secretKey: z.string().min(1).max(200).optional(),
-      region: z.string().min(1).max(60).optional(),
-      prefix: z.string().max(200).optional(),
-      enabled: z.boolean().optional(),
-    })
-    .strict()
-
-  const mapDestination = (r: Record<string, unknown>) => ({
-    id: r.id,
-    name: r.name,
-    type: r.type,
-    endpoint: maskEndpointUserinfo(r.endpoint),
-    bucket: r.bucket,
-    accessKey: r.access_key,
-    region: r.region,
-    prefix: r.prefix,
-    enabled: r.enabled,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    // secret_key deliberately absent — write-only over this API.
-  })
-
   app.get('/api/v1/backup-destinations', async (c) => {
     const list = await rows(
       deps,
@@ -306,7 +309,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/backup-destinations', async (c) => {
-    const body = parse(destinationInput, await readJson(c))
+    const body = parse(backupDestinationInput, await readJson(c))
     assertBackupEndpoint(body.endpoint)
     const id = randomBytes(8).toString('hex')
     await deps.pool.query(
@@ -319,7 +322,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
         body.endpoint.replace(/\/+$/, ''),
         body.bucket,
         body.accessKey,
-        deps.secrets.encrypt(body.secretKey),
+        deps.secrets.encrypt(body.secretKey, secretContexts.backupDestinationSecretKey(id)),
         body.region ?? 'auto',
         (body.prefix ?? 'openflare-backups').replace(/^\/+|\/+$/g, ''),
         body.enabled ?? true,
@@ -335,7 +338,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     if (!existing) {
       throw new OfControlError(404, 'Backup destination not found', 'OF_BACKUP_DEST_NOT_FOUND')
     }
-    const body = parse(destinationPatch, await readJson(c))
+    const body = parse(backupDestinationPatchInput, await readJson(c))
     if (body.endpoint !== undefined) assertBackupEndpoint(body.endpoint)
     const sets: string[] = []
     const values: unknown[] = []
@@ -347,7 +350,11 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     if (body.endpoint !== undefined) push('endpoint', body.endpoint.replace(/\/+$/, ''))
     if (body.bucket !== undefined) push('bucket', body.bucket)
     if (body.accessKey !== undefined) push('access_key', body.accessKey)
-    if (body.secretKey !== undefined) push('secret_key', deps.secrets.encrypt(body.secretKey))
+    if (body.secretKey !== undefined)
+      push(
+        'secret_key',
+        deps.secrets.encrypt(body.secretKey, secretContexts.backupDestinationSecretKey(id))
+      )
     if (body.region !== undefined) push('region', body.region)
     if (body.prefix !== undefined) push('prefix', body.prefix.replace(/^\/+|\/+$/g, ''))
     if (body.enabled !== undefined) push('enabled', body.enabled)

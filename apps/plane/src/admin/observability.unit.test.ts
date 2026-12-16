@@ -218,6 +218,108 @@ describe('observability member API key team scope', () => {
   })
 })
 
+describe('observability internal poll rows', () => {
+  it('excludes runtime polls by default and returns them only on explicit request', async () => {
+    const logstore = testLogStore()
+    try {
+      const now = Date.now()
+      const at = (seq: number, overrides: Partial<LogWriteRecord>): LogWriteRecord => ({
+        workerId: `${TEAM_A}:api`,
+        teamId: TEAM_A,
+        bootId: 'boot-1',
+        seq,
+        tsMs: now,
+        level: 'info',
+        kind: 'outcome',
+        message: 'GET https://example.com/',
+        outcome: 'ok',
+        status: 200,
+        code: null,
+        truncated: false,
+        invocationId: `inv-${seq}`,
+        meta: { method: 'GET', url: 'https://example.com/' },
+        fields: null,
+        ...overrides,
+      })
+      logstore.writeBatch('cell-1', 'boot-1', [
+        at(1, {}),
+        at(2, {
+          tsMs: now + 1,
+          message: 'GET http://of-wu/of/waituntil',
+          invocationId: 'inv-poll',
+          meta: { method: 'GET', url: 'http://of-wu/of/waituntil' },
+        }),
+        at(3, {
+          tsMs: now + 2,
+          message: '',
+          invocationId: 'inv-poll-blank',
+          meta: { entrypoint: 'OfWaituntilProbe' },
+        }),
+      ])
+      const pool = {
+        query: async (sql: string) => {
+          if (sql.includes('plane_team_members')) return { rows: [{ team_id: TEAM_A }] }
+          return { rows: [] }
+        },
+      }
+      const app = new Hono()
+      app.onError((error, c) => {
+        if (!(error instanceof OfControlError)) throw error
+        return c.json(
+          { data: null, error: { code: error.errorCode, message: error.message } },
+          error.status as 400
+        )
+      })
+      registerObservability(app, {
+        pool,
+        logstore,
+        tailHub: new TailHub(),
+      } as unknown as AdminDeps)
+
+      const get = async (path: string) => {
+        const res = await app.request(path)
+        const body = JSON.parse(await res.text())
+        return { status: res.status, body }
+      }
+
+      const listed = await get(`/api/v1/observability/logs?team=${TEAM_A}`)
+      expect(listed.status).toBe(200)
+      expect(listed.body.data.logs.map((row: any) => row.seq)).toEqual([1])
+
+      const internal = await get(`/api/v1/observability/logs?team=${TEAM_A}&kind=internal`)
+      expect(internal.status).toBe(200)
+      expect(internal.body.data.logs.map((row: any) => row.seq)).toEqual([3, 2])
+      expect(internal.body.data.logs.every((row: any) => row.kind === 'internal')).toBe(true)
+      // The blank-message poll row is recognizable without its URL text.
+      expect(internal.body.data.logs.find((row: any) => row.seq === 3).message).toBe('')
+
+      const mixed = await get(`/api/v1/observability/logs?team=${TEAM_A}&includeInternal=true`)
+      expect(mixed.status).toBe(200)
+      expect(mixed.body.data.logs.map((row: any) => row.seq)).toEqual([3, 2, 1])
+
+      const invalid = await get(`/api/v1/observability/logs?team=${TEAM_A}&includeInternal=yes`)
+      expect(invalid.status).toBe(400)
+
+      const invocations = await get(`/api/v1/observability/invocations?team=${TEAM_A}`)
+      expect(invocations.status).toBe(200)
+      expect(invocations.body.data.invocations.map((row: any) => row.invocationId)).toEqual([
+        'inv-1',
+      ])
+      const pollInvocations = await get(
+        `/api/v1/observability/invocations?team=${TEAM_A}&kind=internal`
+      )
+      expect(pollInvocations.status).toBe(200)
+      expect(
+        pollInvocations.body.data.invocations.map((row: any) => row.invocationId).sort()
+      ).toEqual(['inv-poll', 'inv-poll-blank'])
+      const detail = await get(`/api/v1/observability/invocations/inv-poll?team=${TEAM_A}`)
+      expect(detail.status).toBe(404)
+    } finally {
+      logstore.close()
+    }
+  })
+})
+
 describe('observability client IP privacy', () => {
   it('does not return the raw client IP from stored log meta', async () => {
     const logstore = testLogStore({ clientIpMode: 'truncate' })

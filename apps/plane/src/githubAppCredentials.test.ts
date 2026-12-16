@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { resolveGitHubWebhookSecret } from './githubAppCredentials.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 const secrets = createSecretsCipher('github-webhook-secret-test-key-0001')
 
@@ -14,7 +15,7 @@ function appRow(appId: string, secret: string, status = 'ACTIVE'): TestAppRow {
   return {
     app_id: appId,
     status,
-    webhook_secret_enc: secrets.encrypt(secret),
+    webhook_secret_enc: secrets.encrypt(secret, secretContexts.githubAppWebhookSecret(appId)),
   }
 }
 

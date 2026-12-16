@@ -153,6 +153,17 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/token",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/token",
+      "fields": ["cellId", "token"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/cells.ts; apps/plane/src/adminRoutes.test.ts issues and rotates a cell token through the real route, proves the plaintext answers once and the previous token stops authenticating; apps/plane/src/openapi.unit.test.ts pins the generated document."
     }
   ]
 }

@@ -20,9 +20,14 @@ function mockHidden(hidden: boolean) {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
 }
 
+const authUpdaterConfigured = ref<boolean | null>(true)
+const authRefresh = vi.fn(async () => undefined)
+
 beforeEach(() => {
   vi.useFakeTimers()
   mockHidden(false)
+  authUpdaterConfigured.value = true
+  authRefresh.mockClear()
   updateApi.status.mockReset()
   updateApi.check.mockReset()
   for (const [name, value] of Object.entries({
@@ -31,6 +36,7 @@ beforeEach(() => {
     watch,
     onMounted,
     useState: <T>(_key: string, init: () => T) => ref(init()),
+    useConsoleAuth: () => ({ updaterConfigured: authUpdaterConfigured, refresh: authRefresh }),
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
   }))
     vi.stubGlobal(name, value)
@@ -132,6 +138,24 @@ describe('long-interval polling visibility', () => {
     await flushPromises()
     expect(updateApi.status).toHaveBeenCalledTimes(2)
     expect(updateApi.check).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('makes no update requests when the updater profile is not configured', async () => {
+    authUpdaterConfigured.value = false
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(updateApi.status).not.toHaveBeenCalled()
+    expect(updateApi.check).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

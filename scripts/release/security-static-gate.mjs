@@ -267,7 +267,7 @@ const requiredTokens = [
     file: 'apps/plane/src/admin/notifications.ts',
     why: 'channel targets/secrets are sealed, URLs masked, and lookups stay inside their team',
     tokens: [
-      'deps.secrets.encrypt(secret)',
+      'deps.secrets.encrypt(secret, secretContexts.notificationChannelSecret(id))',
       'maskWebhookUrl',
       'team_id is not distinct from',
       'OF_SMTP_NOT_CONFIGURED',
@@ -377,7 +377,7 @@ const requiredTokens = [
       'registerGitConnectionWebhook',
       "status <> 'REMOVED'",
       'if (!row) throw unauthorized()',
-      'deps.secrets.decrypt(row.webhook_secret)',
+      'secretContexts.gitConnectionWebhookSecret(connectionIdOf(c))',
     ],
   },
   {
@@ -413,8 +413,8 @@ const requiredTokens = [
     file: 'apps/plane/src/admin/gitConnections.ts',
     why: 'forge connection tokens and webhook secrets are sealed at rest, never returned, and connection create/patch are master-only',
     tokens: [
-      'deps.secrets.encrypt(body.accessToken)',
-      'deps.secrets.encrypt(secret)',
+      'secretContexts.gitConnectionAccessToken',
+      'secretContexts.gitConnectionWebhookSecret',
       'hasAccessToken: true',
       'OF_GIT_CONNECTION_MASTER_ONLY',
       { token: 'requireMaster(c, deps)', min: 2 },
@@ -562,9 +562,28 @@ const requiredTokens = [
       'RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS',
       'RELEASE_ASSET_MAX_BYTES',
       'signal: AbortSignal.timeout(timeoutMs)',
-      'readBoundedAssetText',
+      'readBoundedAssetBytes',
       'total > maxBytes',
       'reader.cancel',
+    ],
+  },
+  {
+    file: 'scripts/install/lib/preflight.sh',
+    why: 'automatic Docker installation accepts the APT repository key only when its parsed primary-key fingerprint equals the pinned Docker publishing key',
+    tokens: [
+      "DOCKER_APT_REPOSITORY_KEY_FINGERPRINT='9DC858229FC7DD38854AE2D88D81803C0EBFCD88'",
+      '--show-keys --with-colons',
+      'fingerprint_count',
+      'fingerprint mismatch',
+    ],
+  },
+  {
+    file: '.github/workflows/release-images.yml',
+    why: 'the direct-compose release bundle is stamped from build-time digests and its exact hash is bound into the signed digest record before signing',
+    tokens: [
+      'scripts/release/stamp-compose-digests.mjs',
+      'openflare-compose.tar.gz',
+      'compose-sha256',
     ],
   },
   {

@@ -3,7 +3,7 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others).
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `wrangler.config.ts`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). KV/R2/D1 bindings that omit their resource id, and queues that do not exist yet, are created automatically at deploy time under deterministic names.
 
 This page covers the commands you use against a **control plane** (the Docker-based OpenFlare you install in this documentation). The same binary also has a *standalone* mode (`--root <dir>`, `of init`, `of serve`, `of dev`) that runs a single-machine stack without a control plane; those commands are listed briefly [at the end](#standalone-mode-commands).
 
@@ -349,6 +349,10 @@ These commands exist in the usage text and manage control-plane rows. They follo
 | `of hyperdrive list\|create\|get\|delete\|credential` | Hyperdrive configurations. `--origin` must be a credential-less `postgres://host[:port]/db` URL; the password is read from stdin. Delete is refused while a version references the resource. |
 | `of pg list\|create\|get\|update\|delete\|credential` | Postgres tenants. |
 | `of k2 list\|create\|get\|delete` | K2 event-log streams (`--wait-ms` supported). |
+| `of k2 subscribe\|subscriptions\|unsubscribe` | Manage consumption subscriptions (`--start-at earliest\|latest` on subscribe). |
+| `of k2 consume` | Lease a batch: `consume <stream> <subscription-id> --worker <id> [--max-records <n>]`. |
+| `of k2 ack\|nack\|extend` | Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
+| `of k2 config\|configure` | Read retention, or set it with `--retention-seconds <n>`. |
 | `of vectorize list\|create\|delete` | Vectorize indexes. |
 | `of flagship list\|get\|put\|delete\|publish` | Feature-flag apps. Successful writes are published; `publish` is the manual recovery step. |
 | `of secrets-store list\|put\|delete\|publish` | Secrets Store secrets (values on stdin). |

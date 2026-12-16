@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { isAdminToken } from '../admin/context.js'
 import { memberCredentialUsable } from '../mfa/store.js'
-import type { SecretsCipher } from '../secretsCipher.js'
+import type { SecretEncryptionContext, SecretsCipher } from '../secretsCipher.js'
+import { secretContexts } from '../secretContexts.js'
 
 export type McpPrincipalType = 'admin' | 'api-key' | 'member' | 'worker-token'
 
@@ -12,7 +13,8 @@ export interface McpPrincipal {
   id: string
   /** sha256 of the bearer credential this grant was created from. */
   credentialFingerprint: string
-  /** encrypted bearer credential; absent for the master admin token. */
+  /** Bearer credential sealed for in-memory handoff only; it is resealed under
+   * the owning OAuth row before being stored. Absent for the master admin token. */
   encryptedCredential?: string
 }
 
@@ -54,7 +56,10 @@ export async function classifyManagementCredential(
       type: 'api-key',
       id: String(row.id),
       credentialFingerprint: fingerprint,
-      encryptedCredential: deps.secrets.encrypt(credential),
+      encryptedCredential: deps.secrets.encrypt(
+        credential,
+        secretContexts.mcpDelegatedCredentialTransient(fingerprint)
+      ),
     }
   }
 
@@ -70,7 +75,10 @@ export async function classifyManagementCredential(
       type: 'member',
       id: String(row.login),
       credentialFingerprint: fingerprint,
-      encryptedCredential: deps.secrets.encrypt(credential),
+      encryptedCredential: deps.secrets.encrypt(
+        credential,
+        secretContexts.mcpDelegatedCredentialTransient(fingerprint)
+      ),
     }
   }
 
@@ -87,7 +95,10 @@ export async function classifyManagementCredential(
       type: 'worker-token',
       id: String(row.id),
       credentialFingerprint: fingerprint,
-      encryptedCredential: deps.secrets.encrypt(credential),
+      encryptedCredential: deps.secrets.encrypt(
+        credential,
+        secretContexts.mcpDelegatedCredentialTransient(fingerprint)
+      ),
     }
   }
 
@@ -156,12 +167,13 @@ export async function revokeMemberCredentialGrants(
 /** Recover the delegated management bearer for an in-process API call. */
 export function credentialForPrincipal(
   deps: McpPrincipalDeps,
-  principal: Pick<McpPrincipal, 'type' | 'encryptedCredential'>
+  principal: Pick<McpPrincipal, 'type' | 'encryptedCredential'>,
+  context: SecretEncryptionContext
 ): string {
   if (principal.type === 'admin') {
     if (!deps.adminToken) throw new Error('management token is unavailable')
     return deps.adminToken
   }
   if (!principal.encryptedCredential) throw new Error('OAuth grant has no delegated credential')
-  return deps.secrets.decrypt(principal.encryptedCredential)
+  return deps.secrets.decrypt(principal.encryptedCredential, context)
 }

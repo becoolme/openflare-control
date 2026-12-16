@@ -48,6 +48,7 @@ import {
   s,
   teamId,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import { writeAudit } from './standaloneContainers.js'
 import { verifyGitHubBindingRepository } from './githubBindingCheck.js'
 
@@ -194,7 +195,11 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
       await assertGitHubInstallationOwned(client, params.team, locked)
       assertRepositoryInInstallationAccount(repository.owner, locked)
 
-      const buildEnvironment = readBuildEnvironment(deps.secrets, s(container.build_environment))
+      const buildEnvironment = readBuildEnvironment(
+        deps.secrets,
+        s(container.build_environment),
+        secretContexts.containerBuildEnvironment(containerId)
+      )
       const secretNames = secretBuildVariableNames(buildEnvironment)
       const collision = Object.keys(body.buildArgs ?? {}).find((name) => secretNames.has(name))
       if (collision) {
@@ -270,7 +275,12 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
       )
     }
     const container = await loadAppContainer(deps, params)
-    const result = await redeployAppGitDeployment(deps.pool, s(container.container_id))
+    const result = await redeployAppGitDeployment(
+      deps.pool,
+      s(container.container_id),
+      {},
+      deps.secrets
+    )
     return c.json({ data: result }, 201)
   })
 

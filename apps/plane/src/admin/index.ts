@@ -7,7 +7,7 @@ import { registerSetup } from './setup.js'
 import { isPublicRoute } from './accountLinks.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
-import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
+import { CLI_AUTH_EXCHANGE_PATH, CLI_AUTH_REGISTER_PATH, registerCliAuth } from './cliAuth.js'
 import {
   CONSOLE_REQUEST_HEADER,
   LEGACY_BASIC_HEADER,
@@ -18,6 +18,7 @@ import {
 import { registerMfa } from './mfa.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
+import { isDeployHookTriggerRoute, registerWorkerDeployHook } from './deployHook.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerContainerBuildLogs } from './containerBuildLogs.js'
@@ -164,10 +165,16 @@ export function createAdminApp(deps: AdminDeps): Hono {
     c.header('Cache-Control', 'no-store')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
+    // The CLI has no credential before login; registration only records the
+    // pending request that approval later names by id.
+    if (c.req.method === 'POST' && c.req.path === CLI_AUTH_REGISTER_PATH) return next()
     // Console sign-in is authenticated by the login + password it carries.
     if (c.req.method === 'POST' && c.req.path === SIGN_IN_PATH) return next()
     // Invitations and password reset links carry their own single-use token.
     if (isPublicRoute(c.req.method, c.req.path)) return next()
+    // Deploy-hook secret URLs carry their credential in the path; the
+    // handler verifies the stored hash (and rate-limits) before acting.
+    if (isDeployHookTriggerRoute(c.req.method, c.req.path)) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (isAdminToken(token, expected)) {
@@ -249,6 +256,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerLogs(app, normalizedDeps)
   registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerWorkerDeployHook(app, normalizedDeps)
   registerGitHubApps(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)

@@ -112,6 +112,11 @@ async function revoke(id: string) {
             ><input v-model="selected" type="checkbox" :value="scope" /> {{ title }}</label
           >
         </div>
+        <p class="muted" style="font-size: 12.5px; margin: 0">
+          The Deploy code scope also covers this Worker's deploy hook (<span class="mono"
+            >POST …/workers/{{ worker }}/deploy-hook</span
+          >).
+        </p>
         <UiButton variant="primary" type="submit" :disabled="!label || !selected.length"
           >Create token</UiButton
         >

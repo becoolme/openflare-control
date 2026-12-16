@@ -90,26 +90,56 @@
   ],
   "responseCoverage": [
     {
-      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
       "method": "POST",
-      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
-      "fields": ["activated", "bundleDigest", "created", "revision", "version"],
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "fields": ["deploymentState.path", "deploymentState.revision"],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision and bundleDigest (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP."
+      "evidence": "apps/plane/src/admin/workers.ts adds the exact revisioned deployment-state poll when deploy activates a version and publishes that cell revision; apps/plane/src/workerLifecycle.e2e.test.ts asserts the pointer, follows it before and after the cell ack, and observes readiness become true."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "fields": ["deploymentState.path", "deploymentState.revision"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts returns the exact revisioned deployment-state poll when activation publishes that cell revision; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "fields": [
+        "activated",
+        "bundleDigest",
+        "created",
+        "deploymentState.path",
+        "deploymentState.revision",
+        "revision",
+        "version"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision, bundleDigest and, when the deploy activates a version and publishes that cell revision, the exact revisioned deployment-state poll (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP, and apps/plane/src/versionFields.e2e.test.ts asserts the deployment-state pointer and its omission for publish:false."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
-      "fields": ["revision", "versionId"],
+      "fields": ["deploymentState.path", "deploymentState.revision", "revision", "versionId"],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes."
+      "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision, deploymentState} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes and the exact revisioned deployment-state path."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",

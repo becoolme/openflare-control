@@ -75,6 +75,7 @@ Multi-platform releases add comment-only evidence, which those clients ignore:
 ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
 # platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
+# compose-sha256: <compose-tarball-sha256>
 ```
 
 The `config` digest is the digest of the platform image config. It uniquely
@@ -124,6 +125,36 @@ The updater does the same in the steady-state path. It downloads the target
 release's digest record before mutating the checkout, env file, or services,
 then verifies post-pull daemon evidence before the first rollout stage. There
 is no fallback to tag re-resolution and no warning-only mode.
+
+### Direct-compose release bundle
+
+The checked-in compose files cannot carry their own release digests: the tag
+is cut before the images exist, and the tag commit is immutable by release
+policy. The release workflow therefore derives a release-time compose bundle
+after the train is published. `scripts/release/stamp-compose-digests.mjs`
+reads the build-time `image-digests.txt` record and rewrites every shipped
+compose default that uses `OPENFLARE_IMAGE_TAG` into the equivalent
+`<release-tag>@sha256:<digest>` reference, preserving the exact tag as the
+human-readable release coordinate while making the digest the pulled content. Before
+`image-digests.txt` is keyless-signed, the workflow appends exactly one
+`# compose-sha256: <64 lowercase hex>` comment recording the sha256 of the
+resulting `openflare-compose.tar.gz`. Both assets are published for stable and
+rc tags.
+
+The direct-compose quickstart downloads `image-digests.txt`, its sigstore
+bundle and `openflare-compose.tar.gz` for the same tag. It verifies the digest
+record before extraction, requires exactly one well-formed commit binding
+matching the same-tag checkout and exactly one well-formed compose hash
+binding matching the archive bytes, extracts the archive beside (not over)
+the checkout, and only then runs Compose with `--project-directory` pointing
+at the checkout and `-f` pointing at the stamped compose file. This is
+literally the same signed artifact the installer and updater authenticate:
+the quickstart uses the record as the offline pin for the compose archive,
+while installer/updater additionally compare post-pull daemon evidence
+against the record. A mutable tag moving after publication cannot select
+different content in either path. The quickstart must not override
+`OPENFLARE_IMAGE_TAG` to another release: the digest would still pin the
+original content, but the rendered tag would no longer name it honestly.
 
 Digest evidence is also the update-discovery visibility gate: mutable GHCR tag
 intersection alone is never enough to offer a release. Discovery requires a
@@ -275,7 +306,9 @@ implemented end to end:
    with GitHub Actions OIDC (`cosign sign-blob`) and publishes the
    `.sigstore.json` bundles as release assets in the same upload transaction
    as the evidence itself. The digest record additionally carries a signed
-   `# commit: <sha>` binding line recording the release commit. Every pushed
+   `# commit: <sha>` binding line recording the release commit and a signed
+   `# compose-sha256: <sha256>` binding line pinning the direct-compose
+   tarball's exact bytes. Every pushed
    platform image is signed by digest and the assembled manifest list is signed
    by digest too (`cosign sign`) as defense in depth for consumers that verify
    images directly; the installer/updater chain below does not depend on image
@@ -382,7 +415,9 @@ externally, or by the one-line bootstrap with its own pin-verified cosign —
 authenticates
 the installer; the embedded pin authenticates the cosign binary; cosign
 authenticates the sigstore bundle; the bundle authenticates the digest
-record; the digest record authenticates the pulled images. The updater image
+record; the digest record authenticates the pulled images. Its compose-hash
+binding authenticates the direct-compose tarball, whose image references carry
+those digests directly. The updater image
 is itself digest-verified release-train content, so its embedded pin is
 trusted by transitivity from the initial installation. No step vouches for
 itself, and no network transport is ever the authenticator.

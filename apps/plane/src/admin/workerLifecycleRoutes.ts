@@ -3,8 +3,8 @@ import {
   buildEnvironmentDraft,
   resolveBuildEnvironment,
   readBuildEnvironment,
-  sealBuildEnvironment,
 } from '../gitBuildEnvironment.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   isValidGitBranch,
   isValidGitHubOwner,
@@ -49,13 +49,20 @@ import {
   lockWorkerEnvAndKeysBeforeCell,
 } from './workerVersions.js'
 import { assertNotSystemWorker } from './workerGuards.js'
+import { workerVersionWire } from './workerVersionIdentifiers.js'
 import { hostnamePreemptionChallenges } from '../hostnames.js'
 
 export const createWorkerInput = z
   .object({
     teamId,
     name: workerName,
-    creationKey: z.string().uuid().optional(),
+    creationKey: z
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        'Client-generated idempotency key. Retrying worker creation with the same key and the same source returns the existing Worker (`resumed: true`) instead of creating a duplicate or reporting a name conflict.'
+      ),
     template: z.enum(templateNames).optional(),
     git: z
       .object({
@@ -238,7 +245,13 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
           if (
             (first.rows[0]?.metadata?.importDigest ?? null) !== importDigest ||
             JSON.stringify(
-              readBuildEnvironment(deps.secrets, first.rows[0]?.build_environment ?? null)
+              readBuildEnvironment(
+                deps.secrets,
+                first.rows[0]?.build_environment ?? null,
+                secretContexts.gitDeploymentBuildEnvironment(
+                  String(first.rows[0]?.deployment_id ?? '')
+                )
+              )
             ) !== JSON.stringify(buildEnvironment)
           ) {
             throw new OfControlError(409, 'Creation key was used with a different Git source')
@@ -302,7 +315,8 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
           body.git,
           body.creationKey,
           importDigest,
-          sealBuildEnvironment(deps.secrets, buildEnvironment)
+          buildEnvironment,
+          deps.secrets
         )
       }
       await client.query('commit')
@@ -325,6 +339,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     ])
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
+    const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
     const versions = await deps.store.listVersions(id, {
       limit: 50,
       alwaysIncludeVersionId: activeVersionId,
@@ -365,7 +380,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     return c.json({
       data: {
         worker: mapWorker(worker),
-        versions,
+        versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
         vars,
         activeCompatibility: activeVersion
           ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }

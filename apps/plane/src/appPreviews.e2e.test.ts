@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -94,7 +95,13 @@ maybe('standalone app preview settings', () => {
     await pool.query(
       `insert into plane_container_secrets (container_id, key, value)
        values ($1,'PROD_SECRET',$2)`,
-      [containerId, CIPHER.encrypt('prod-secret-value')]
+      [
+        containerId,
+        CIPHER.encrypt(
+          'prod-secret-value',
+          secretContexts.containerSecret(containerId, 'PROD_SECRET')
+        ),
+      ]
     )
     await pool.query(
       `insert into plane_github_installations
@@ -181,8 +188,10 @@ maybe('standalone app preview settings', () => {
       [fixture.bindingId]
     )
     const environment = String(rows[0].environment)
-    expect(environment).toMatch(/^enc:v1:/)
-    return JSON.parse(CIPHER.decrypt(environment))
+    expect(environment).toMatch(/^enc:v2:/)
+    return JSON.parse(
+      CIPHER.decrypt(environment, secretContexts.gitPreviewSettingsEnvironment(fixture.bindingId))
+    )
   }
 
   it('reports documented defaults before any settings row exists', async () => {
@@ -251,7 +260,7 @@ maybe('standalone app preview settings', () => {
       [fixture.bindingId]
     )
     const ciphertext = String(stored.rows[0].environment)
-    expect(ciphertext).toMatch(/^enc:v1:/)
+    expect(ciphertext).toMatch(/^enc:v2:/)
     expect(ciphertext).not.toContain('preview-secret-value')
     expect(ciphertext).not.toContain('prod-secret-value')
 

@@ -150,6 +150,17 @@ maybe('d1 transfer management+internal API', () => {
     ])
   }
 
+  /** The page the cell actually executes: tenant attribution rides the op
+   *  row, never the payload (transfer payloads reject unknown keys). */
+  async function pullCellOps(): Promise<Record<string, unknown>[]> {
+    const res = await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, {
+      headers: cellAuth,
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data?: { ops?: Record<string, unknown>[] } }
+    return body.data?.ops ?? []
+  }
+
   it('capability gate fails closed, then admits once d1Transfer is claimed', async () => {
     await setCaps({ d1: true, d1CellOps: true })
     const denied = await call('POST', `${base}/d1/databases/${databaseId}/export`, {})
@@ -165,6 +176,14 @@ maybe('d1 transfer management+internal API', () => {
     const ok = await call('POST', `${base}/d1/databases/${databaseId}/export`, { mode: 'full' })
     expect(ok.status).toBe(202)
     expect(ok.body.data.channel).toBe('cell')
+    // The cell reads the tenant from the op row, not the payload: the EXPORT
+    // payload schema is strictly mode/tables, so this is the only place the
+    // control-plane-attested tenant can reach of-sql's quota attribution.
+    const exportOp = (await pullCellOps()).find((op) => op.id === ok.body.data.opId)
+    expect(exportOp?.kind).toBe('EXPORT')
+    expect(exportOp?.resourceKey).toBe(databaseId)
+    expect(exportOp?.tenantId).toBe(team)
+    expect(exportOp?.payload).toEqual({ mode: 'full' })
     // Serialization: a second export on the same database is refused while pending.
     const conflict = await call('POST', `${base}/d1/databases/${databaseId}/export`, {})
     expect(conflict.status).toBe(409)
@@ -439,6 +458,11 @@ maybe('d1 transfer management+internal API', () => {
     })
     expect(dispatch.status).toBe(202)
     const opId = dispatch.body.data.opId as string
+    // IMPORT takes the same transfer path and needs the same tenant.
+    const importOp = (await pullCellOps()).find((op) => op.id === opId)
+    expect(importOp?.kind).toBe('IMPORT')
+    expect(importOp?.resourceKey).toBe(databaseId)
+    expect(importOp?.tenantId).toBe(team)
     // The payload is the server-side attestation, not client input.
     const { rows } = await pool.query('select payload from plane_cell_ops where id=$1', [opId])
     expect(rows[0]!.payload.sha256).toBe(sha256(script))

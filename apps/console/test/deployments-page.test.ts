@@ -45,7 +45,14 @@ const workerDetail: WorkerDetail = {
     statusReason: null,
     deployedAt: null,
   },
-  versions: [{ versionId: 'version-1', status: 'ACTIVE', createdAt: '2026-01-01T00:00:00.000Z' }],
+  versions: [
+    {
+      versionId: 'version-1',
+      status: 'UPLOADED',
+      isActive: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
   vars: [],
   jsonVars: null,
   observability: null,
@@ -122,6 +129,7 @@ describe('worker deployments publications', () => {
     detail.value = {
       ...workerDetail,
       worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [{ ...workerDetail.versions[0]!, status: 'ACTIVE', isActive: true }],
     }
     await flush()
     expect(consoleApiMock).toHaveBeenCalledWith(
@@ -209,6 +217,64 @@ describe('worker deployments publications', () => {
     vi.useRealTimers()
   })
 
+  it('uses the row isActive flag instead of comparing against activeVersionId', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'SUPERSEDED',
+          isActive: false,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const stale = rows.find((row) => row.text().includes('version-1'))!
+    const serving = rows.find((row) => row.text().includes('version-2'))!
+    expect(serving.text()).toContain('ACTIVE')
+    expect(stale.text()).not.toContain('ACTIVE')
+    expect(stale.findAll('button').some((button) => button.text() === 'Review')).toBe(true)
+    expect(serving.findAll('button').some((button) => button.text() === 'Review')).toBe(false)
+  })
+
+  it('falls back to activeVersionId only when rows predate the isActive field', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const serving = rows.find((row) => row.text().includes('version-1'))!
+    const inactive = rows.find((row) => row.text().includes('version-2'))!
+    expect(serving.text()).toContain('ACTIVE')
+    expect(inactive.text()).not.toContain('ACTIVE')
+    expect(serving.findAll('button').some((button) => button.text() === 'Review')).toBe(false)
+    expect(inactive.findAll('button').some((button) => button.text() === 'Review')).toBe(true)
+  })
+
   it('compares a row against the active version in a dialog, not a detached panel', async () => {
     detail.value = {
       ...workerDetail,
@@ -217,12 +283,14 @@ describe('worker deployments publications', () => {
         {
           versionId: 'version-2',
           status: 'ACTIVE',
+          isActive: true,
           createdAt: '2026-01-02T00:00:00.000Z',
           bundleSha256: 'bbb',
         },
         {
           versionId: 'version-1',
-          status: 'INACTIVE',
+          status: 'SUPERSEDED',
+          isActive: false,
           createdAt: '2026-01-01T00:00:00.000Z',
           bundleSha256: 'aaa',
         },

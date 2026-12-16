@@ -204,7 +204,7 @@ export async function loadFrozenEvidence(
     )
   let snapshot: FrozenContainerEnvSnapshot
   try {
-    snapshot = decryptEnvSnapshot(deps.secrets, row.ciphertext)
+    snapshot = decryptEnvSnapshot(deps.secrets, row.ciphertext, String(row.env_snapshot_id))
   } catch {
     throw new EvidenceError(
       'MIGRATION_ENV_SNAPSHOT_INVALID',

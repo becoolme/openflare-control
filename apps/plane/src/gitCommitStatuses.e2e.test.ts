@@ -21,6 +21,7 @@ import {
   summarizeGitCommitStatuses,
   sweepGitCommitStatusOutbox,
 } from './gitCommitStatuses.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -284,8 +285,14 @@ maybe('commit status outbox', () => {
           connection.provider,
           connection.name,
           'https://git.example.test',
-          cipher.encrypt('forge-token-0123456789abcdef'),
-          cipher.encrypt('webhook-secret-0123456789abcdef'),
+          cipher.encrypt(
+            'forge-token-0123456789abcdef',
+            secretContexts.gitConnectionAccessToken(connection.id)
+          ),
+          cipher.encrypt(
+            'webhook-secret-0123456789abcdef',
+            secretContexts.gitConnectionWebhookSecret(connection.id)
+          ),
         ]
       )
     }

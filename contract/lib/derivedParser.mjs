@@ -11,6 +11,9 @@ export function validString(field) {
   if (field.type === 'literal') return field.values?.[0]
   if (field.type === 'enum') return field.values?.[0]
   if (c.stringFormat === 'email') return 'user@example.test'
+  if (c.stringFormat === 'url') return 'https://example.test/'
+  if (pattern === '^gen-[0-9a-f]{16}-[0-9a-f]{16}\\.sqlite$')
+    return `gen-${'a'.repeat(16)}-${'a'.repeat(16)}.sqlite`
   if (pattern === '^[0-9a-z]{26}$' || pattern === '^[a-z0-9]{26}$') return 'a'.repeat(26)
   if (pattern === '^age1[02-9ac-hj-np-z]{58}$') return `age1${'q'.repeat(58)}`
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
@@ -72,6 +75,8 @@ export function validValue(field) {
 
 function semanticValidValue(field) {
   if ((field.path === 'since' || field.path === 'until') && field.type === 'pipe') return 1
+  // Boolean query flags arrive as enum strings behind a transform.
+  if (field.path === 'includeInternal' && field.type === 'pipe') return 'true'
   if (field.path === 'template.tag') return '18.7'
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') return '/assets/'
@@ -85,6 +90,8 @@ function semanticValidValue(field) {
   if (field.path === 'privateKeySecretRef' || field.path === 'webhookSecretRef')
     return 'env-file:CONTRACT_SECRET_REF'
   if (field.path === 'input.url') return 'https://example.test/'
+  if (field.path === 'writerAddr') return 'https://example.test'
+  if (field.path === 'repositoryPrefix') return 'valid/'
   if (field.path === 'templateInput.autoDomain') return false
   if (field.path === 'templateInput.services.*') return {}
   if (field.path === 'instance') return 'lite'
@@ -148,6 +155,25 @@ function boundedLengthValue(field, length) {
     if (length === 0) return ''
     if (length < 'https://a'.length) return null
     return 'https://' + 'a'.repeat(length - 'https://'.length)
+  }
+  if (field.path === 'writerAddr') {
+    // The refinement requires an http(s) URL with no trailing slash, so the
+    // shortest valid value is `https://a`; shorter lengths have no valid case.
+    if (length === 0) return ''
+    if (length < 'https://a'.length) return null
+    return 'https://' + 'a'.repeat(length - 'https://'.length)
+  }
+  if (field.constraints?.stringFormat === 'url') {
+    if (length === 0) return ''
+    if (length < 'https://a'.length) return null
+    return 'https://' + 'a'.repeat(length - 'https://'.length)
+  }
+  if (field.path === 'repositoryPrefix') {
+    // A lowercase repository path ending in `/`: the shortest valid value is
+    // `a/`, so length 1 has no valid case.
+    if (length === 0) return ''
+    if (length < 2) return null
+    return 'a'.repeat(length - 1) + '/'
   }
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') {
@@ -361,12 +387,22 @@ function operationIdPart(key) {
  * exactly one member of each group must be non-null. Members are field paths
  * (top-level or nested). The generated base keeps the first member; cases
  * that set another member drop the rest, and cases that omit or null the
- * kept member expect the refinement's rejection. */
+ * kept member expect the refinement's rejection. An operation with several
+ * independent groups lists them as nested arrays. */
 export const EXACTLY_ONE_OF = {
   'PUT /api/v1/backups/volumes/policies body': ['intervalHours', 'dailyAtUtc'],
   'POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action} body': [
     'input.url',
     'input.html',
+  ],
+  // The binding superRefine requires exactly one credential scope and one
+  // repository shape. connectionId and the owner/name pair are deferred
+  // (see OPERATION_DEFERRED_FIELDS), so only installationId/repository
+  // generate cases; the groups exist so omitting either expects the
+  // superRefine rejection instead of the optional-field acceptance.
+  'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding body': [
+    ['installationId', 'connectionId'],
+    ['repository', 'repositoryOwner', 'repositoryName'],
   ],
 }
 
@@ -379,13 +415,47 @@ export const AT_MOST_ONE_OF = {
   'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs query': ['before', 'afterId'],
 }
 
-function exactlyOneGroup(operation, source) {
+/** Fields whose valid values depend on sibling fields (or on the current
+ * time) in ways the per-field generator cannot construct: a base holding the
+ * generated value for such a field fails the cross-field refinement before
+ * any per-field case runs, and no drop-the-siblings adjustment makes the
+ * setting case valid (the field needs a specific sibling, or forbids the
+ * base's provider). These fields stay covered by the contract definitions
+ * and by handler tests, but generate no derived parser cases. Keys are
+ * `<operation key> <body|query>` as in EXACTLY_ONE_OF, with the approved
+ * snapshot's `{parameter}` spelling. */
+export const OPERATION_DEFERRED_FIELDS = {
+  'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding body': {
+    connectionId:
+      'valid only for connection providers (gitlab/gitea), where installationId is forbidden; the base fixture is a github binding',
+    repositoryOwner:
+      'valid only together with repositoryName and without repository; the base fixture uses the repository shape',
+    repositoryName:
+      'valid only together with repositoryOwner and without repository; the base fixture uses the repository shape',
+  },
+  'PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment body': {
+    '[].name': 'root-array body: the generated base cannot be an array root',
+    '[].secret': 'root-array body: the generated base cannot be an array root',
+    '[].value': 'root-array body: the generated base cannot be an array root',
+  },
+  'POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel body': {
+    atMs: 'the future-skew refinement rejects the static maximum case value at any replay time',
+  },
+}
+
+function exactlyOneGroups(operation, source) {
   const key = `${operation.key} ${source}`
-  const required = EXACTLY_ONE_OF[key]
-  if (required) return { members: required, required: true }
-  const atMost = AT_MOST_ONE_OF[key]
-  if (atMost) return { members: atMost, required: false }
-  return null
+  const groups = []
+  for (const [table, required] of [
+    [EXACTLY_ONE_OF, true],
+    [AT_MOST_ONE_OF, false],
+  ]) {
+    const value = table[key]
+    if (!value) continue
+    const lists = Array.isArray(value[0]) ? value : [value]
+    for (const members of lists) groups.push({ members, required })
+  }
+  return groups
 }
 
 function getDeepValue(target, fieldPath) {
@@ -408,17 +478,19 @@ function deleteDeepValue(target, fieldPath) {
 }
 
 function applyExactlyOneOfBase(operation, source, base) {
-  const group = exactlyOneGroup(operation, source)
-  if (!group) return base
+  const groups = exactlyOneGroups(operation, source)
+  if (!groups.length) return base
   const kept = structuredClone(base)
-  for (const member of group.members.slice(1)) deleteDeepValue(kept, member)
+  for (const group of groups) {
+    for (const member of group.members.slice(1)) deleteDeepValue(kept, member)
+  }
   return kept
 }
 
 function addOperationCase(cases, operation, source, field, base, input) {
-  const group = exactlyOneGroup(operation, source)
   let expect = expectationForDerived(field, input)
-  if (group?.members.includes(field.path)) {
+  for (const group of exactlyOneGroups(operation, source)) {
+    if (!group.members.includes(field.path)) continue
     const setsValue = input.kind !== 'omit' && input.kind !== 'null'
     if (setsValue) {
       base = structuredClone(base)
@@ -611,7 +683,19 @@ function operationInputCases(operation, source, fields, cases, deferred, rootFix
     }
     return
   }
-  const flat = constructDeepBase(fields)
+  const deferredFields = OPERATION_DEFERRED_FIELDS[`${operation.key} ${source}`] ?? {}
+  const activeFields = fields.filter((field) => {
+    const reason = deferredFields[field.path]
+    if (reason === undefined) return true
+    deferred.push({
+      surface: `zod-operation-${source}`,
+      operation: operation.key,
+      path: field.path,
+      reason,
+    })
+    return false
+  })
+  const flat = constructDeepBase(activeFields)
   flat.base = applyExactlyOneOfBase(operation, source, flat.base)
   for (const item of flat.deferred)
     deferred.push({ surface: `zod-operation-${source}`, operation: operation.key, ...item })
@@ -736,17 +820,29 @@ export function generateDerivedZodOperationCases(approved, cases, deferred, root
     )
       throw new Error(`dangling root union fixture: ${key}`)
   }
+  for (const [key, deferredFields] of Object.entries(OPERATION_DEFERRED_FIELDS)) {
+    const part = key.slice(key.lastIndexOf(' ') + 1)
+    const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
+    if (!operation) continue
+    const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
+    for (const path of Object.keys(deferredFields)) {
+      if (!paths.has(path)) throw new Error(`dangling deferred field: ${key} ${path}`)
+    }
+  }
   for (const [table, label] of [
     [EXACTLY_ONE_OF, 'exactly-one-of'],
     [AT_MOST_ONE_OF, 'at-most-one-of'],
   ])
-    for (const [key, group] of Object.entries(table)) {
+    for (const [key, value] of Object.entries(table)) {
       const part = key.slice(key.lastIndexOf(' ') + 1)
       const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
       if (!operation) continue
       const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
-      if (!group.every((member) => paths.has(member)))
-        throw new Error(`dangling ${label} group: ${key}`)
+      const groups = Array.isArray(value[0]) ? value : [value]
+      for (const group of groups) {
+        if (!group.every((member) => paths.has(member)))
+          throw new Error(`dangling ${label} group: ${key}`)
+      }
     }
   for (const operation of approved.operations ?? []) {
     operationInputCases(

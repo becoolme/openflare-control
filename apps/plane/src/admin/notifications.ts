@@ -17,6 +17,7 @@ import {
   type AdminDeps,
   type Row,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   NOTIFICATION_EVENTS,
   NOTIFICATION_EVENT_TYPES,
@@ -227,7 +228,10 @@ function mapChannel(deps: AdminDeps, r: Row) {
     try {
       url = maskChannelUrl(
         String(r.kind) as UrlChannelKind,
-        deps.secrets.decrypt(String(r.url_sealed))
+        deps.secrets.decrypt(
+          String(r.url_sealed),
+          secretContexts.notificationChannelUrl(String(r.channel_id))
+        )
       )
     } catch {
       // An undecryptable row (rotated PLANE_SECRETS_KEY) still lists.
@@ -351,8 +355,10 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
             body.kind,
             body.name,
             body.enabled ?? true,
-            deps.secrets.encrypt(url.toString()),
-            secret ? deps.secrets.encrypt(secret) : null,
+            deps.secrets.encrypt(url.toString(), secretContexts.notificationChannelUrl(id)),
+            secret
+              ? deps.secrets.encrypt(secret, secretContexts.notificationChannelSecret(id))
+              : null,
           ],
         }
       } else {
@@ -420,7 +426,10 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       if (body.url !== undefined) {
         const parsed = await assertWebhookUrl(body.url, network())
         assertChannelUrlShape(String(current.kind) as UrlChannelKind, parsed)
-        urlSealed = deps.secrets.encrypt(parsed.toString())
+        urlSealed = deps.secrets.encrypt(
+          parsed.toString(),
+          secretContexts.notificationChannelUrl(id)
+        )
       }
       const recipients = body.recipients === undefined ? null : assertRecipients(body.recipients)
       // The target and the event set commit together: a failure after the
@@ -471,7 +480,13 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       await rows(
         deps,
         'update plane_notification_channels set secret_sealed=$2, updated_at=now() where channel_id=$1',
-        [current.channel_id, deps.secrets.encrypt(secret)]
+        [
+          current.channel_id,
+          deps.secrets.encrypt(
+            secret,
+            secretContexts.notificationChannelSecret(String(current.channel_id))
+          ),
+        ]
       )
       auditHint(c, { details: { kind: 'webhook' } })
       return c.json({ data: { id: String(current.channel_id), secret } })
@@ -485,7 +500,10 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       }
       let secret: string
       try {
-        secret = deps.secrets.decrypt(String(current.secret_sealed ?? ''))
+        secret = deps.secrets.decrypt(
+          String(current.secret_sealed ?? ''),
+          secretContexts.notificationChannelSecret(String(current.channel_id))
+        )
       } catch {
         throw new OfControlError(
           409,

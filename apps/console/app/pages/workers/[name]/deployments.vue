@@ -17,10 +17,24 @@ const { activeCell } = useCellSelection()
 const action = useAction()
 onMounted(() => void refresh())
 
-const versions = computed(() =>
+const sortedVersions = computed(() =>
   [...(detail.value?.versions ?? [])].sort((a, b) => b.createdAt?.localeCompare?.(a.createdAt ?? '') ?? 0)
 )
-const activeId = computed(() => detail.value?.worker.activeVersionId ?? null)
+const activeId = computed(() => {
+  const explicit = sortedVersions.value.find((version) => version.isActive === true)?.versionId
+  if (explicit) return explicit
+  if (sortedVersions.value.some((version) => typeof version.isActive === 'boolean')) return null
+  const legacy = detail.value?.worker.activeVersionId
+  return legacy && sortedVersions.value.some((version) => version.versionId === legacy)
+    ? legacy
+    : null
+})
+const versions = computed(() =>
+  sortedVersions.value.map((version) => ({
+    ...version,
+    isActive: version.isActive ?? version.versionId === activeId.value,
+  }))
+)
 
 /* Compare dialog: what activating `compareWith` would change relative to
  * the active version (or the newest other version when none is active). */
@@ -53,9 +67,10 @@ async function activate(v: VersionInfo) {
 const fmtTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString() : '—'
 
-/* Rollout facts are separate from control-plane activation truth: ACTIVE is
- * the worker's active-version pointer, while the publication column reports
- * exactly what the cell acknowledged for the matching publication. */
+/* Rollout facts are separate from control-plane activation truth: the row's
+ * isActive flag is the worker's serving selection, while the publication
+ * column reports exactly what the cell acknowledged for the matching
+ * publication. */
 interface Publication {
   revision: number
   ackStatus: string
@@ -185,7 +200,7 @@ useVisiblePolling(
           <td class="mono sm">{{ (v.bundleSha256 ?? '').slice(0, 16) || '—' }}…</td>
           <td class="sm">{{ fmtTime(v.createdAt) }}<div v-if="v.createdById" class="muted">{{ v.createdById }}</div></td>
           <td>
-            <UiBadge v-if="v.versionId === activeId" tone="ok" dot>{{ t('deployments.active') }}</UiBadge>
+            <UiBadge v-if="v.isActive === true" tone="ok" dot>{{ t('deployments.active') }}</UiBadge>
             <span v-else class="muted sm">{{ t('deployments.inactive') }}</span>
           </td>
           <td class="sm">
@@ -197,7 +212,7 @@ useVisiblePolling(
             <span v-else class="muted">—</span>
           </td>
           <td>
-            <div v-if="v.versionId !== activeId" class="tbl-acts">
+            <div v-if="v.isActive !== true" class="tbl-acts">
               <UiButton
                 variant="secondary"
                 size="sm"

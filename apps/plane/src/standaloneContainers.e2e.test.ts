@@ -45,6 +45,7 @@ import {
 import { rotatePostgresTemplateCertificatesOnce } from './postgresTlsRotation.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { resetCatalogCacheForTests } from './appCatalog.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -276,6 +277,8 @@ maybe('standalone containers e2e', () => {
       error: null,
     })
     expect(typeof revision).toBe('number')
+    // A create that claimed a hostname has nothing to warn about.
+    expect(res.body.data.warnings).toEqual([])
     const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
     expect(hosts[`shop.${workerDomain}`]).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
     expect(hosts[`shop.${customDomainZone}`]).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
@@ -294,6 +297,38 @@ maybe('standalone containers e2e', () => {
 
     // Duplicate name → 409.
     expect((await call('POST', base, createBody('shop'))).status).toBe(409)
+  })
+
+  it('flags an http create that claims no hostname and stays unreachable until a domain is attached', async () => {
+    const name = 'unrouted'
+    // Same project/environment as `shop`: this test must not add a network.
+    const res = await call('POST', base, createBody(name, { project: 'shop' }))
+    expect(res.status).toBe(201)
+    expect(res.body.data.container).toMatchObject({ status: 'ACTIVE', hostnames: [] })
+    expect(res.body.data.warnings).toEqual([
+      { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+    ])
+    // The response is truthful: an ACTIVE container without a hostname has no route.
+    const entry = (await desired()).payload.tenants
+      .find((t: any) => t.tenantId === team)
+      .standaloneContainers.find((x: any) => x.name === name)
+    expect(entry.deploymentId).toBe(res.body.data.container.activeDeploymentId)
+    expect(entry.routes ?? []).toEqual([])
+
+    // The flagged container is fixable in place with a custom domain.
+    const host = `unrouted-${suffix}.test`
+    expect(
+      (
+        await call('POST', `${base}/${name}/domains`, {
+          hostname: host,
+          portName: 'http',
+        })
+      ).status
+    ).toBe(201)
+    const after = await call('GET', `${base}/${name}`)
+    expect(after.body.data.container.hostnames.map((h: any) => h.hostname)).toEqual([host])
+
+    expect((await call('DELETE', `${base}/${name}?purgeVolumes=1`)).status).toBe(200)
   })
 
   it('publishes networks, standalone containers and secret refs', async () => {
@@ -811,7 +846,7 @@ maybe('standalone containers e2e', () => {
       `insert into plane_registry_credentials
          (credential_ref, team_id, name, registry, username, password, repository_prefix)
        values ($1,$2,'narrow-me','ghcr.io','bot',$3,'acme/')`,
-      [ref, team2, cipher.encrypt('pat-narrow')]
+      [ref, team2, cipher.encrypt('pat-narrow', secretContexts.registryCredentialPassword(ref))]
     )
     const restarted = await call('POST', `${base2}/credroll/start`)
     expect(restarted.status).toBe(200)
@@ -1577,6 +1612,62 @@ maybe('standalone containers e2e', () => {
     const sampled = await call('GET', `${base}/shop/volumes`)
     expect(sampled.body.data.volumes[0].usedBytes).toBe(12345)
     expect(typeof sampled.body.data.volumes[0].usedBytesAt).toBe('string')
+
+    // Batch writes create one deployment per call (not one per key) and are
+    // all-or-nothing: a var named after an existing secret rejects the batch
+    // without a new deployment. (Kept at the end: the extra deployments
+    // would push `first` out of the rollback retention window above.)
+    const activeDeployment = async () =>
+      (await call('GET', `${base}/shop`)).body.data.container.activeDeploymentId as string
+    const deploymentBeforeBatch = await activeDeployment()
+    const batchVars = await call('PUT', `${base}/shop/vars`, {
+      entries: [
+        { key: 'REGION', value: 'eu' },
+        { key: 'LEVEL', value: 'verbose' },
+      ],
+    })
+    expect(batchVars.status).toBe(200)
+    expect(batchVars.body.data.keys).toEqual(['REGION', 'LEVEL'])
+    expect((await call('GET', `${base}/shop/vars`)).body.data.vars).toEqual([
+      { key: 'LEVEL', value: 'verbose' },
+      { key: 'MODE', value: 'prod' },
+      { key: 'REGION', value: 'eu' },
+    ])
+    const deploymentAfterVars = await activeDeployment()
+    expect(deploymentAfterVars).not.toBe(deploymentBeforeBatch)
+    const batchSecrets = await call('PUT', `${base}/shop/secrets`, {
+      entries: [
+        { key: 'TOKEN2', value: 's2' },
+        { key: 'TOKEN3', value: 's3', asFile: true },
+      ],
+    })
+    expect(batchSecrets.status).toBe(200)
+    expect(batchSecrets.body.data.keys).toEqual(['TOKEN2', 'TOKEN3'])
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual([
+      'DB_PASSWORD',
+      'TOKEN2',
+      'TOKEN3',
+    ])
+    const deploymentAfterSecrets = await activeDeployment()
+    expect(deploymentAfterSecrets).not.toBe(deploymentAfterVars)
+    const conflictingBatch = await call('PUT', `${base}/shop/vars`, {
+      entries: [
+        { key: 'REGION2', value: 'us' },
+        { key: 'DB_PASSWORD', value: 'x' },
+      ],
+    })
+    expect(conflictingBatch.status).toBe(400)
+    expect(await activeDeployment()).toBe(deploymentAfterSecrets)
+    expect(
+      (await call('GET', `${base}/shop/vars`)).body.data.vars.some(
+        (v: { key: string }) => v.key === 'REGION2'
+      )
+    ).toBe(false)
+    // Restore the pre-batch environment for the tests that reuse `shop`.
+    expect((await call('DELETE', `${base}/shop/vars/REGION`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/TOKEN2`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/TOKEN3`)).status).toBe(200)
   })
 
   it('lists standalone and worker-backed containers on the cell', async () => {
@@ -2207,6 +2298,11 @@ maybe('standalone containers e2e', () => {
         'The address must be the first address in the range, for example 203.0.113.0/24; ' +
         'for one IPv4 address use /32, for example 203.0.113.5/32'
     )
+    const strayKey = await call('POST', `${base}/pg/public-ports`, { ...expose, stray: true })
+    expect(strayKey.status).toBe(400)
+    expect(strayKey.body.error?.message ?? strayKey.body.message).toBe(
+      'Invalid request: unrecognized key(s) "stray"'
+    )
     const open = await call('POST', `${base}/pg/public-ports`, {
       ...expose,
       allowCidrs: ['0.0.0.0/0'],
@@ -2496,6 +2592,8 @@ maybe('standalone containers e2e', () => {
       templateInput: { database: 'shop', volumeGb: 20 },
     })
     expect(created.status).toBe(201)
+    // A template with only a TCP port is internal by design: no warning.
+    expect(created.body.data.warnings).toEqual([])
     const pw = created.body.data.generatedSecrets[0]
     expect(pw.name).toBe('POSTGRES_PASSWORD')
     expect(pw.value).toMatch(/^[A-Za-z0-9]{32}$/)
@@ -2601,7 +2699,13 @@ maybe('standalone containers e2e', () => {
     expect(tlsRows).toHaveLength(2)
     expect(tlsRows.every((row: any) => row.as_file)).toBe(true)
     const tlsSecret = new Map(
-      tlsRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+      tlsRows.map(
+        (row: any) =>
+          [
+            row.key,
+            cipher.decrypt(row.value, secretContexts.containerSecret(ctr.containerId, row.key)),
+          ] as const
+      )
     )
     const chain = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_CERT')!
     const key = tlsSecret.get('OPENFLARE_POSTGRES_SERVER_KEY')!
@@ -2618,7 +2722,10 @@ maybe('standalone containers e2e', () => {
     expect(cleanScan.rotated).toBe(0)
     const caMaterial = {
       certificatePem: caRow.certificate_pem,
-      privateKeyPem: cipher.decrypt(caRow.private_key),
+      privateKeyPem: cipher.decrypt(
+        caRow.private_key,
+        secretContexts.postgresTlsCaPrivateKey('default')
+      ),
     }
     const mismatched = await issuePostgresServerCertificate(caMaterial, [
       'tpl-db.internal',
@@ -2627,7 +2734,14 @@ maybe('standalone containers e2e', () => {
     await pool.query(
       `update plane_container_secrets set value=$3, updated_at=now()
         where container_id=$1 and key=$2`,
-      [ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY', cipher.encrypt(mismatched.privateKeyPem)]
+      [
+        ctr.containerId,
+        'OPENFLARE_POSTGRES_SERVER_KEY',
+        cipher.encrypt(
+          mismatched.privateKeyPem,
+          secretContexts.containerSecret(ctr.containerId, 'OPENFLARE_POSTGRES_SERVER_KEY')
+        ),
+      ]
     )
     const corruptedScan = await rotatePostgresTemplateCertificatesOnce(rotationDeps)
     expect(corruptedScan.errors).toEqual([])
@@ -2639,7 +2753,13 @@ maybe('standalone containers e2e', () => {
       )
     ).rows
     const rotatedSecrets = new Map(
-      rotatedRows.map((row: any) => [row.key, cipher.decrypt(row.value)] as const)
+      rotatedRows.map(
+        (row: any) =>
+          [
+            row.key,
+            cipher.decrypt(row.value, secretContexts.containerSecret(ctr.containerId, row.key)),
+          ] as const
+      )
     )
     const rotatedChain = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_CERT')!
     const rotatedKey = rotatedSecrets.get('OPENFLARE_POSTGRES_SERVER_KEY')!
@@ -2798,10 +2918,27 @@ maybe('standalone containers e2e', () => {
         ],
       }),
     ])
+    const [legacyMariaDbSecret] = (
+      await pool.query(
+        `select value from plane_container_secrets
+          where container_id=$1 and key='MARIADB_PASSWORD'`,
+        [mariadbId]
+      )
+    ).rows
+    const legacyMariaDbValue = cipher.decrypt(
+      legacyMariaDbSecret.value,
+      secretContexts.containerSecret(mariadbId, 'MARIADB_PASSWORD')
+    )
     await pool.query(
-      `update plane_container_secrets set key='MARIADB_ROOT_PASSWORD'
+      `update plane_container_secrets set key='MARIADB_ROOT_PASSWORD', value=$2
        where container_id=$1 and key='MARIADB_PASSWORD'`,
-      [mariadbId]
+      [
+        mariadbId,
+        cipher.encrypt(
+          legacyMariaDbValue,
+          secretContexts.containerSecret(mariadbId, 'MARIADB_ROOT_PASSWORD')
+        ),
+      ]
     )
     const legacyMariaDb = (await call('GET', `${base}/tpl-mariadb`)).body.data.container
     expect(legacyMariaDb.template).toMatchObject({
@@ -3146,7 +3283,12 @@ maybe('standalone containers e2e', () => {
       )
     ).rows
     expect(storedSecret.value).not.toBe(firstSecret.value)
-    expect(cipher.decrypt(storedSecret.value)).toBe(firstSecret.value)
+    expect(
+      cipher.decrypt(
+        storedSecret.value,
+        secretContexts.containerSecret(first.body.data.container.containerId, 'NOTES_SECRET_KEY')
+      )
+    ).toBe(firstSecret.value)
     const [audit] = (
       await pool.query(
         `select details from plane_audit_events where action='container.create' and resource_id=$1`,
@@ -3319,6 +3461,8 @@ maybe('standalone containers e2e', () => {
         expect(service.container.name).toBe(service.name)
         expect(service.deployment).toBeTruthy()
         expect(service).not.toHaveProperty('generatedSecrets')
+        // web has a managed hostname; db and cache are TCP-only.
+        expect(service.warnings).toEqual([])
       }
       expect(data.services[2].container.id).toBe(data.container.id)
       // Stack-level secrets, each tagged with its service; one shared password.
@@ -3343,6 +3487,29 @@ maybe('standalone containers e2e', () => {
       expect(new Set(rows.map((r: any) => `${r.project}/${r.environment}`))).toEqual(
         new Set([`${name}/production`])
       )
+      await deleteAll(name)
+    })
+
+    it('flags a stack service that has an http port but claims no hostname', async () => {
+      const name = 'ct-stack-internal'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+        templateInput: { autoDomain: false },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const byKey = Object.fromEntries(
+        created.body.data.services.map((service: any) => [service.key, service])
+      )
+      expect(byKey.web.container.hostnames).toEqual([])
+      expect(byKey.web.warnings).toEqual([
+        { code: 'container_no_hostname', message: expect.stringContaining('no hostname') },
+      ])
+      // db and cache are TCP-only, so only the web service is flagged.
+      expect(byKey.db.warnings).toEqual([])
+      expect(byKey.cache.warnings).toEqual([])
+      // The top-level response is the primary (web) service.
+      expect(created.body.data.warnings).toEqual(byKey.web.warnings)
       await deleteAll(name)
     })
 

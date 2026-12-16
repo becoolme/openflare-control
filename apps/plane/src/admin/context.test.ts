@@ -1,7 +1,15 @@
 import { Hono, type Context } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
-import { opSubmitter, requireBearerMasterToken, requireMasterToken, workerName } from './context.js'
+import { z } from 'zod'
+import {
+  opSubmitter,
+  parse,
+  requireBearerMasterToken,
+  requireMasterToken,
+  validationIssueDetail,
+  workerName,
+} from './context.js'
 
 const ADMIN = 'context-admin-token-0123456789'
 
@@ -222,5 +230,80 @@ describe('opSubmitter', () => {
       id: 'master',
       label: null,
     })
+  })
+})
+
+describe('parse validation errors', () => {
+  const memberInput = z.object({ login: z.string() }).strict()
+  const nestedInput = z.object({ outer: z.object({ inner: z.string() }).strict() }).strict()
+
+  function parseFailure(schema: z.ZodTypeAny, value: unknown): OfControlError {
+    try {
+      parse(schema, value)
+    } catch (error) {
+      if (!(error instanceof OfControlError)) throw error
+      return error
+    }
+    throw new Error('expected parse to reject the value')
+  }
+
+  it('names a single unrecognized key at the root instead of an empty suffix', () => {
+    const error = parseFailure(memberInput, { login: 'alice', password: 'do-not-echo' })
+    expect(error.status).toBe(400)
+    expect(error.message).toBe('Invalid request: unrecognized key(s) "password"')
+    expect(error.message).not.toContain('do-not-echo')
+  })
+
+  it('names every unrecognized key at the root', () => {
+    const error = parseFailure(memberInput, { login: 'alice', extra: 1, other: 2 })
+    expect(error.message).toBe('Invalid request: unrecognized key(s) "extra", "other"')
+  })
+
+  it('escapes unrecognized keys instead of splicing them raw into the message', () => {
+    const error = parseFailure(memberInput, { login: 'alice', 'a\nb': 1 })
+    expect(error.message).toBe('Invalid request: unrecognized key(s) "a\\nb"')
+    expect(error.message).not.toContain('\n')
+  })
+
+  it('keeps the parent path for a nested unrecognized key', () => {
+    const error = parseFailure(nestedInput, { outer: { inner: 'x', stray: 1 } })
+    expect(error.message).toBe('Invalid request: outer — unrecognized key(s) "stray"')
+  })
+
+  it('keeps the plain field-path shape for field-level issues', () => {
+    expect(parseFailure(memberInput, { login: 1 }).message).toBe('Invalid request: login')
+    expect(parseFailure(nestedInput, { outer: { inner: 1 } }).message).toBe(
+      'Invalid request: outer.inner'
+    )
+    expect(
+      parseFailure(z.object({ items: z.array(z.string()) }).strict(), {
+        items: [1],
+      }).message
+    ).toBe('Invalid request: items.0')
+  })
+
+  it('falls back to body for empty-path issues that are not unrecognized keys', () => {
+    expect(parseFailure(memberInput, 'not-an-object').message).toBe('Invalid request: body')
+    expect(parseFailure(memberInput, null).message).toBe('Invalid request: body')
+    expect(validationIssueDetail(undefined)).toBe('body')
+  })
+
+  it('uses the authored message for a root refinement, which has no path', () => {
+    const refined = z
+      .object({ a: z.string() })
+      .strict()
+      .refine(() => false, { message: 'root refinement failed' })
+    expect(parseFailure(refined, { a: 'x' }).message).toBe(
+      'Invalid request: root refinement failed'
+    )
+    const blank = z
+      .object({ a: z.string() })
+      .strict()
+      .refine(() => false, { message: '   ' })
+    expect(parseFailure(blank, { a: 'x' }).message).toBe('Invalid request: body')
+  })
+
+  it('returns the parsed value on success', () => {
+    expect(parse(memberInput, { login: 'alice' })).toEqual({ login: 'alice' })
   })
 })

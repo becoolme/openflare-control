@@ -49,6 +49,7 @@ Other containment decisions:
 The plane and console speak plain HTTP internally. The render-inputs channel carries worker secrets in cleartext by design, because cells must inject them as bindings. So:
 
 - Loopback and Compose-internal hops are fine without TLS.
+- In the default loopback Compose install the published ports bind `127.0.0.1`, but a host request still reaches the console container from the Docker bridge gateway (`172.31.42.1` with the default `OF_NET_SUBNET` of `172.31.42.0/24`), so session and audit records show that bridge address rather than `127.0.0.1` — read it as loopback-published traffic, and expect the per-address sign-in and second-factor limits to key on that one shared address (the per-login and account-wide ceilings still apply).
 - Any hop that leaves the host must be TLS-terminated: a reverse proxy, ingress or service mesh in front of it. Never expose a bearer-, session- or Basic-authenticated endpoint over plain HTTP to a shared network.
 
 ### Edge containment of the API surface
@@ -106,6 +107,10 @@ Issue or rotate a cell token with the management API (`POST /api/v1/cells/:cellI
 
 Use the narrowest tokens that work, scoped to the zones you use: together they need Zone Read, DNS Write/Edit, SSL and Certificates Read, and Zone Settings Read (the installer reads zone SSL mode and Universal SSL state in preflight). Certificates are issued with DNS-01 only. See [DNS and Cloudflare](/docker/dns-cloudflare/).
 
+### Deploy-hook secret URLs
+
+A deploy-hook secret URL is a capability credential: whoever holds it can trigger a redeploy of the one Worker or app it was minted for, with no other authentication. The plane stores only the secret's SHA-256 hash, shows the plaintext once at creation, rate-limits triggers per hook (30 per minute), and audits every attempt — successful, denied, and failed — under the `deploy_hook` actor with the hook id (the secret itself is never written to the audit log). Minting and revoking tokens requires the master token; scoped API keys cannot. Store hook URLs in your CI secret store, never in git, and revoke a hook as soon as a leaked URL is suspected — revocation takes effect immediately. See [Trigger a redeploy with a deploy hook](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
+
 ## Signing key
 
 The Ed25519 key is derived from `PLANE_SIGNING_SECRET` with HKDF. The plane prints the key id and public key at startup. Every cell must trust that public key. In the Docker stack the `cell-init` one-shot container derives the public key from the same secret and renders it into the cell's configuration each time it runs. To see your current key, read the plane boot log: `docker compose … logs plane | grep trustedKeys` — the line reads `trustedKeys: keyId=… publicKey=…`, which is the value every cell must have in its trusted set.
@@ -142,7 +147,7 @@ If you do not want any component with socket access, leave all of these profiles
 
 ## Supply chain
 
-Release images are published to `ghcr.io/becoolme` and pinned by tag. Every image digest and manifest list is keyless-signed with cosign under the release workflow's identity, and each release publishes a signed `image-digests.txt` (sigstore bundle) so you can compare digests; the installer writes the digest list it pulled to `/var/lib/openflare/image-digests.txt` and verifies the record's signature before trusting it. The `install.sh.sha256`-style checksum files detect corruption or a mismatched download — an integrity check, not a signature; the authenticity proof is the accompanying sigstore bundle (and GitHub build-provenance attestation) for each asset. See [Release images](/reference/release-images/).
+Release images are published to `ghcr.io/becoolme` under exact release tags, with immutable digest verification around every supported consumption path. Every image digest and manifest list is keyless-signed with cosign under the release workflow's identity, and each release publishes a signed `image-digests.txt` (sigstore bundle) so you can compare digests; the installer writes the digest list it pulled to `/var/lib/openflare/image-digests.txt` and verifies the record's signature before trusting it. The same signed record pins the sha256 of `openflare-compose.tar.gz`, the direct-compose bundle whose first-party image references are stamped as exact `release-tag@sha256` references. The `install.sh.sha256`-style checksum files detect corruption or a mismatched download — an integrity check, not a signature; the authenticity proof is the accompanying sigstore bundle (and GitHub build-provenance attestation) for each asset. See [Release images](/reference/release-images/).
 
 ## Reporting vulnerabilities
 

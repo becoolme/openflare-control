@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { envName, envValue, type ContainerSpec } from './containerSpec.js'
 import type { ContainerRollbackEnvDiff } from './containerRollbackPlanner.js'
 
@@ -52,16 +53,20 @@ export function buildEnvSnapshot(
 
 export function encryptEnvSnapshot(
   cipher: SecretsCipher,
-  snapshot: FrozenContainerEnvSnapshot
+  snapshot: FrozenContainerEnvSnapshot,
+  snapshotId: string
 ): string {
-  return cipher.encrypt(JSON.stringify(snapshot))
+  return cipher.encrypt(JSON.stringify(snapshot), secretContexts.containerEnvSnapshot(snapshotId))
 }
 
 export function decryptEnvSnapshot(
   cipher: SecretsCipher,
-  ciphertext: string
+  ciphertext: string,
+  snapshotId: string
 ): FrozenContainerEnvSnapshot {
-  return frozenContainerEnvSnapshotSchema.parse(JSON.parse(cipher.decrypt(ciphertext)))
+  return frozenContainerEnvSnapshotSchema.parse(
+    JSON.parse(cipher.decrypt(ciphertext, secretContexts.containerEnvSnapshot(snapshotId)))
+  )
 }
 
 export function envSnapshotKeys(snapshot: FrozenContainerEnvSnapshot): string[] {

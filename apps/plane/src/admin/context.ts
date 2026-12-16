@@ -38,6 +38,10 @@ export interface AdminDeps {
   setupToken?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** Test override for the unauthenticated CLI login exchange limiter. */
+  cliAuthExchangeLimit?: import('../ingressRateLimit.js').IngressLimit
+  /** Test override for the unauthenticated CLI login registration limiter. */
+  cliAuthRegisterLimit?: import('../ingressRateLimit.js').IngressLimit
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */
@@ -384,12 +388,35 @@ export function opStatusUrl(cell: string, opId: string): string {
   return `/api/v1/cells/${encodeURIComponent(cell)}/ops/${encodeURIComponent(opId)}`
 }
 
+/**
+ * Detail segment for a validation failure: the field path for ordinary
+ * field-level issues. An unrecognized-keys issue names the offending
+ * key(s) instead — at the object root its path is empty, so rendering the
+ * path alone produced `Invalid request: ` with nothing after the colon.
+ * Key names only, never values. A root refinement has no path either;
+ * its authored message is the useful detail, so it is used as-is. Any
+ * other issue without a path (a non-object body) falls back to `body`,
+ * so the rendered message never ends with an empty detail segment.
+ */
+export function validationIssueDetail(issue: z.core.$ZodIssue | undefined): string {
+  if (!issue) return 'body'
+  const path = issue.path.map((segment) => String(segment)).join('.')
+  if (issue.code === 'unrecognized_keys' && issue.keys.length > 0) {
+    const keys = issue.keys.map((key) => JSON.stringify(key)).join(', ')
+    const detail = `unrecognized key(s) ${keys}`
+    return path ? `${path} — ${detail}` : detail
+  }
+  if (path) return path
+  if (issue.code === 'custom' && issue.message.trim()) return issue.message.trim()
+  return 'body'
+}
+
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value)
   if (!result.success) {
     throw new OfControlError(
       400,
-      `Invalid request: ${result.error.issues[0]?.path.join('.') ?? 'body'}`
+      `Invalid request: ${validationIssueDetail(result.error.issues[0])}`
     )
   }
   return result.data
@@ -663,27 +690,53 @@ export function defaultHostnameFor(deps: AdminDeps, name: string) {
   }
 }
 
+export function workerApiPath(cell: string, team: string, name: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(team)}/workers/${encodeURIComponent(name)}`
+}
+
+export function workerDeploymentStatePointer(
+  cell: string,
+  team: string,
+  name: string,
+  revision: number
+): { revision: number; path: string } {
+  return {
+    revision,
+    path: `${workerApiPath(cell, team, name)}/deployment-state?revision=${revision}`,
+  }
+}
+
 export const mapWorker = (r: Row) => {
   const template = r.creation_template as {
     name: string
     attemptId: string
     receipt?: unknown
   } | null
+  const pendingTemplate =
+    template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
+      ? {
+          name: template.name,
+          attemptId: template.attemptId,
+          deploy: {
+            method: 'POST',
+            path: workerApiPath(s(r.cluster_id), s(r.team_id), s(r.name)) + '/template-deployment',
+            body: { attemptId: template.attemptId },
+          },
+        }
+      : null
   return {
     workerId: s(r.id),
     teamId: s(r.team_id),
     clusterId: s(r.cluster_id),
     name: s(r.name),
     runtime: s(r.runtime),
-    status: s(r.status),
+    status: pendingTemplate ? 'PENDING_TEMPLATE' : s(r.status),
     activeVersionId: nullableString(r.active_version_id),
     entrypoint: s(r.entrypoint),
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
-    ...(template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
-      ? { pendingTemplate: { name: template.name, attemptId: template.attemptId } }
-      : {}),
+    ...(pendingTemplate ? { pendingTemplate } : {}),
   }
 }
 
