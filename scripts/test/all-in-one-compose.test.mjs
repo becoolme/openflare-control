@@ -163,7 +163,8 @@ function writeFixture({
       `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_key')}`,
       'BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES=2147483648',
       'OF_DOCKER_SOCKET_GID=998',
-      'BUILD_RUNNER_ID=fixture-builds'
+      'BUILD_RUNNER_ID=fixture-builds',
+      'BUILD_RUNNER_RUNTIME=runsc'
     )
   }
   writeFileSync(envFile, `${envLines.join('\n')}\n`)
@@ -1030,6 +1031,7 @@ test(
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
+    assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, 'runsc')
     assert.equal(
       runner.environment?.BUILD_RUNNER_WORKSPACE_ROOT,
       '/var/lib/openflare-buildrunner/workspace'
@@ -1117,6 +1119,7 @@ test('builds compose source pins the registry and fails closed on placeholder se
 
   const runner = source.services['build-runner']
   assert.deepEqual(runner.profiles, ['builds'])
+  assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, '${BUILD_RUNNER_RUNTIME:-auto}')
   // The runner releases its in-flight lease after BUILD_RUNNER_SHUTDOWN_GRACE_MS
   // (default 30 s); the stop timeout must exceed grace plus release request.
   assert.equal(runner.stop_grace_period, '45s')

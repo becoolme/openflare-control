@@ -482,6 +482,10 @@ services:
       BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
       BUILD_RUNNER_PLANE_URL: http://plane:8787
       BUILD_RUNNER_ID: ${BUILD_RUNNER_ID:-all-in-one-builds}
+      # BuildKit daemon runtime policy: runsc requires gVisor and fails closed,
+      # auto prefers runsc and warns once before falling back to runc, runc is
+      # an explicit no-sandbox choice. Shared trust mode must use runsc.
+      BUILD_RUNNER_RUNTIME: ${BUILD_RUNNER_RUNTIME:-auto}
       # Same absolute paths inside and outside the container: cache-mode
       # BuildKit workers bind-mount their state directory, and paths in
       # that bind are interpreted by the host daemon. A custom host source

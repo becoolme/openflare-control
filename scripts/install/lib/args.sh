@@ -43,6 +43,10 @@ Common options:
   --enable-containers | --disable-containers
                                 opt-in Container template support (needs gVisor
                                 runsc registered with dockerd; see docs)
+  --enable-builds | --disable-builds
+                                opt-in first-party image-build registry and
+                                build-runner (shared trust mode requires gVisor
+                                runsc; see docs)
   --enable-standalone-containers | --disable-standalone-containers
                                 opt-in long-running Standalone containers
                                 (own domains); requires --enable-containers
@@ -170,6 +174,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
+    OPENFLARE_ENABLE_BUILDS
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
     OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
@@ -225,6 +230,7 @@ installer_init_defaults() {
   OPENFLARE_REGISTRY=${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
   OPENFLARE_UPDATER_URL=${OPENFLARE_UPDATER_URL:-http://updater:8790}
   OPENFLARE_ENABLE_CONTAINERS=${OPENFLARE_ENABLE_CONTAINERS:-0}
+  OPENFLARE_ENABLE_BUILDS=${OPENFLARE_ENABLE_BUILDS:-0}
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=${OPENFLARE_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS:-0}
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=${OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE:-$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE}
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
@@ -336,6 +342,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_GIT_DEPLOY=1 ;;
       --enable-containers|--disable-containers)
         INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=1 ;;
+      --enable-builds|--disable-builds)
+        INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS=1 ;;
       --container-interceptor-image|--container-interceptor-image=*)
         INPUT_EXPLICIT_OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=1 ;;
       --container-runtime|--container-runtime=*)
@@ -455,6 +463,10 @@ installer_apply_config_key_or_die() {
     OPENFLARE_ENABLE_CONTAINERS)
       installer_config_bool_or_die "$key" "$value"
       installer_set_config_input OPENFLARE_ENABLE_CONTAINERS "$value"
+      ;;
+    OPENFLARE_ENABLE_BUILDS)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_ENABLE_BUILDS "$value"
       ;;
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS)
       installer_config_bool_or_die "$key" "$value"
@@ -822,6 +834,12 @@ installer_parse_args() {
         ;;
       --disable-containers)
         OPENFLARE_ENABLE_CONTAINERS=0
+        ;;
+      --enable-builds)
+        OPENFLARE_ENABLE_BUILDS=1
+        ;;
+      --disable-builds)
+        OPENFLARE_ENABLE_BUILDS=0
         ;;
       --disable-containers-with-active-workers)
         INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=1

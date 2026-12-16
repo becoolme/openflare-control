@@ -32,6 +32,7 @@ test('configuration has safe defaults and reads the scoped token file first', as
     assert.equal(config.networkImage, null)
     assert.deepEqual(config.dnsServers, [...DEFAULT_DNS_SERVERS])
     assert.deepEqual(config.denyCidrs, [])
+    assert.equal(config.runtime, 'auto')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -125,6 +126,21 @@ test('cache configuration rejects bad modes, bad roots and workspace overlap', (
       }),
     /BUILD_CACHE_ROOT must not overlap BUILD_RUNNER_WORKSPACE_ROOT/
   )
+})
+
+test('BUILD_RUNNER_RUNTIME accepts runsc, auto and runc and rejects anything else', () => {
+  for (const runtime of ['runsc', 'auto', 'runc']) {
+    assert.equal(
+      loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_RUNNER_RUNTIME: runtime }).runtime,
+      runtime
+    )
+  }
+  for (const invalid of ['', 'kata', 'runsc ']) {
+    assert.throws(
+      () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_RUNNER_RUNTIME: invalid }),
+      /BUILD_RUNNER_RUNTIME must be "runsc", "auto" or "runc"/
+    )
+  }
 })
 
 test('configuration rejects missing or weak credentials', () => {
