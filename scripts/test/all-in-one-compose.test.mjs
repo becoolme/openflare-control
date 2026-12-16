@@ -1182,29 +1182,45 @@ test(
 
 test('every service drops all capabilities and forbids privilege escalation', () => {
   // Services that deliberately cannot carry no-new-privileges, with the reason.
-  // The base file has no exceptions; overlay-only production services are
-  // checked here so a new service cannot silently skip the hardening anchor.
+  // The base file has no exceptions; overlay-only production services and the
+  // dev fixture are checked here so a new service cannot silently skip the
+  // hardening anchor.
   const NO_NEW_PRIVILEGES_EXCEPTIONS = {
     'of-container-gateway':
       'the gateway binary relies on a file capability (NET_BIND_SERVICE) in the image',
   }
-  const overlayServices = [
-    [containersComposeFile, ['of-ingress-loopback', 'of-container-agent']],
-    [standaloneComposeFile, ['of-container-runner', 'of-container-gateway', 'of-tcp-ingress']],
-    [devComposeFile, ['hyperdrive-pg']],
-  ]
   const base = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  const anchor = base['x-hardened']
+  assert.deepEqual(anchor?.cap_drop, ['ALL'], 'x-hardened anchor must drop ALL capabilities')
+  assert.ok(
+    (anchor?.security_opt ?? []).some((option) =>
+      String(option).replace(/\s+/g, '').toLowerCase().startsWith('no-new-privileges:')
+    ),
+    'x-hardened anchor must set no-new-privileges'
+  )
   const serviceSources = Object.entries(base.services).map(([name, service]) => ({
     name,
     service,
     source: 'docker-compose.all-in-one.yml',
   }))
-  for (const [file, names] of overlayServices) {
+  const known = new Set(Object.keys(base.services))
+  for (const file of [containersComposeFile, standaloneComposeFile, devComposeFile]) {
     const overlay = parseYaml(readFileSync(file, 'utf8'), { merge: true })
-    for (const name of names) {
-      assert.ok(overlay.services?.[name], `${file} missing ${name}`)
-      serviceSources.push({ name, service: overlay.services[name], source: file })
+    for (const [name, service] of Object.entries(overlay.services ?? {})) {
+      if (known.has(name)) continue
+      serviceSources.push({ name, service, source: file })
     }
+    for (const name of Object.keys(overlay.services ?? {})) known.add(name)
+  }
+  for (const name of Object.keys(NO_NEW_PRIVILEGES_EXCEPTIONS)) {
+    assert.ok(
+      NO_NEW_PRIVILEGES_EXCEPTIONS[name].trim().length > 0,
+      `${name} no-new-privileges exception needs a reason`
+    )
+    assert.ok(
+      serviceSources.some((entry) => entry.name === name),
+      `${name} exception references a missing service`
+    )
   }
   const failures = []
   for (const { name, service, source } of serviceSources) {
