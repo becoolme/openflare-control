@@ -366,6 +366,14 @@
           "coveredBy": "metrics.worker.errors-and-bytes"
         },
         {
+          "path": "nextExpectedSampleAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
           "path": "note",
           "status": "covered-observation",
           "owner": "metrics",
@@ -396,6 +404,22 @@
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
           "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "sampleIntervalMs",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
           "path": "serverErrors",
@@ -581,6 +605,14 @@
           "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
+          "path": "nextExpectedSampleAt",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
           "path": "note",
           "status": "covered-observation",
           "owner": "queues",
@@ -614,6 +646,14 @@
         },
         {
           "path": "queueId",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "sampleIntervalMs",
           "status": "covered-observation",
           "owner": "queues",
           "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
@@ -898,6 +938,14 @@
           "coveredBy": "metrics.worker.errors-and-bytes"
         },
         {
+          "path": "nextExpectedSampleAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
           "path": "note",
           "status": "covered-observation",
           "owner": "metrics",
@@ -928,6 +976,22 @@
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
           "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "sampleIntervalMs",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
           "path": "serverErrors",
@@ -1041,6 +1105,14 @@
       "expands": [],
       "fields": [
         {
+          "path": "nextExpectedSampleAt",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
           "path": "points",
           "status": "covered-real",
           "owner": "metering",
@@ -1055,6 +1127,22 @@
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
           "coveredBy": "metrics.binding.subrequest-accounting"
+        },
+        {
+          "path": "sampleIntervalMs",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
           "path": "source",

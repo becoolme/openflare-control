@@ -35,6 +35,18 @@ function dialogButton(text: string) {
   )
 }
 
+async function openPaste(wrapper: ReturnType<typeof mount>) {
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Paste .env')!
+    .trigger('click')
+  await nextTick()
+  const textarea = dialogElement()!.querySelector('textarea')!
+  textarea.value = 'A=1\nB=2'
+  textarea.dispatchEvent(new Event('input'))
+  await nextTick()
+}
+
 describe('EnvVarsSecrets paste dialog', () => {
   it('confirms before discarding pasted entries on Cancel', async () => {
     const confirmDialog = vi.fn().mockReturnValue(false)
@@ -69,6 +81,51 @@ describe('EnvVarsSecrets paste dialog', () => {
     dialogButton('Cancel')!.click()
     await nextTick()
     expect(dialogElement()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('saves pasted entries with one batch request, not one per key', async () => {
+    api.mockResolvedValue({ revision: 7 })
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [], secretKeys: [] },
+      global: { components: { UiButton, UiIcon } },
+    })
+    await flushPromises()
+    await openPaste(wrapper)
+    dialogButton('Save entries')!.click()
+    await flushPromises()
+    await nextTick()
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(api).toHaveBeenCalledWith('/api/v1/x/vars', {
+      method: 'PUT',
+      body: {
+        entries: [
+          { key: 'A', value: '1' },
+          { key: 'B', value: '2' },
+        ],
+      },
+    })
+    expect(dialogElement()).toBeNull()
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('keeps the pasted text for retry when the batch request fails', async () => {
+    api.mockRejectedValue(new Error('boom'))
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [], secretKeys: [] },
+      global: { components: { UiButton, UiIcon } },
+    })
+    await flushPromises()
+    await openPaste(wrapper)
+    dialogButton('Save entries')!.click()
+    await flushPromises()
+    await nextTick()
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(dialogElement()).toBeTruthy()
+    expect(dialogElement()!.querySelector('textarea')!.value).toBe('A=1\nB=2')
+    expect(dialogElement()!.textContent).toContain('Failed: A, B')
+    expect(wrapper.emitted('changed')).toBeUndefined()
     wrapper.unmount()
   })
 })

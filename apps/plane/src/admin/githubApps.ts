@@ -15,6 +15,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import { upsertGitInstallation } from '../gitDeployments.js'
 import { loadGitHubApp, mapGitHubApp, resolveAppPrivateKey } from '../githubAppCredentials.js'
 import {
@@ -134,10 +135,21 @@ async function storeGitHubApp(
       input.identity.ownerLogin,
       input.identity.ownerType,
       input.source,
-      deps.secrets.encrypt(input.privateKey),
-      deps.secrets.encrypt(input.webhookSecret),
+      deps.secrets.encrypt(
+        input.privateKey,
+        secretContexts.githubAppPrivateKey(input.identity.appId)
+      ),
+      deps.secrets.encrypt(
+        input.webhookSecret,
+        secretContexts.githubAppWebhookSecret(input.identity.appId)
+      ),
       input.clientId ?? null,
-      input.clientSecret ? deps.secrets.encrypt(input.clientSecret) : null,
+      input.clientSecret
+        ? deps.secrets.encrypt(
+            input.clientSecret,
+            secretContexts.githubAppClientSecret(input.identity.appId)
+          )
+        : null,
     ]
   )
   return mapGitHubApp(result.rows[0] as Record<string, unknown>)
@@ -259,7 +271,7 @@ export function registerGitHubApps(app: Hono, deps: AdminDeps): void {
           set private_key_enc=$2, status='ACTIVE', updated_at=now()
         where app_id=$1
         returning *`,
-      [id, deps.secrets.encrypt(body.privateKeyPem)]
+      [id, deps.secrets.encrypt(body.privateKeyPem, secretContexts.githubAppPrivateKey(id))]
     )
     return c.json({ data: { app: mapGitHubApp(result.rows[0] as Record<string, unknown>) } })
   })

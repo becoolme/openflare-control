@@ -193,7 +193,7 @@ curl -sS -X POST \
   }'
 ```
 
-The response contains the new `version`, whether it was `created` and `activated`, the cell `revision` and the `bundleDigest`. `publish: true` requires the plane to have a signing key; otherwise it returns `501`. Create the worker first with `POST /api/v1/cells/{cell}/workers` (body `{teamId, name, ...}`). Full details are in the [Management API guide](/guides/management-api/).
+The response contains the new `version`, whether it was `created` and `activated`, the cell `revision`, the `bundleDigest` and, for an activated published deploy, a `deploymentState` readiness pointer. `publish: true` requires the plane to have a signing key; otherwise it returns `501`. Poll `deploymentState.path` after a published deploy: `readiness.hostnameReady` becomes true when the cell has applied a publication containing the Worker and an enabled verified route, and `readiness.versionId` shows which version that publication serves. On a redeploy the old version can already satisfy `hostnameReady`, so treat the rollout as converged only when `readiness.versionId` also matches the new version. Create the worker first with `POST /api/v1/cells/{cell}/workers` (body `{teamId, name, ...}`). Full details are in the [Management API guide](/guides/management-api/).
 
 Send `"activate": false, "publish": false` to save a candidate version without changing what is served; activate it later with `POST .../versions/{id}/activate`. To read a version's modules back, call `GET .../versions/{id}/source`.
 
@@ -214,7 +214,7 @@ curl -sS -X POST \
   -d '{"baseVersionId":"<active version id>","modules":[{"name":"index.js","type":"esModule","text":"..."}],"activate":true}'
 ```
 
-A token deploy preserves the worker's existing configuration (bindings, vars) and rejects any other fields with `403`. If the active version changed since your base, you get `409`; fetch `.../deployment-state` and retry. A revoked or expired token gets `401`.
+A token deploy preserves the worker's existing configuration (bindings, vars) and rejects any other fields with `403`. If the active version changed since your base, you get `409`; fetch `.../deployment-state` and retry. A revoked or expired token gets `401`. The deploy response's `deploymentState.path` is also the readiness poll for the new publication.
 
 Read the state to find the base:
 
@@ -224,6 +224,16 @@ curl -sS -H "Authorization: Bearer $OFW_TOKEN" \
 ```
 
 On a worker's first deploy there is no active version, so send `"baseVersionId": null`. Create tokens in the console under the worker's Settings tab.
+
+### Triggering a redeploy from CI (deploy hook)
+
+When CI only needs to redeploy what is already configured — the newest known git commit, or the currently active version — mint a **deploy hook** secret URL for the worker (Settings tab, **Deploy hook** card, or `POST .../workers/{name}/deploy-hooks` with the master token) and call it with no credential:
+
+```sh
+curl -sS -X POST "$PLANE/api/v1/deploy-hooks/workers/<hookId>/<secret>/trigger?env=prod&build=latest&cache=0"
+```
+
+`build=latest` (default) queues a git redeploy or re-activates the active version; `build=current` republishes exactly what is live. `cache=0` bypasses the build cache for builds the call enqueues. Anyone holding the URL can trigger this one worker, so treat it as a secret and revoke it from the same card when done. Full parameter and error reference: [Trigger a redeploy with a deploy hook](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
 
 ## Deploying from GitHub
 

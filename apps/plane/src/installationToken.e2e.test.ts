@@ -16,6 +16,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -101,7 +102,14 @@ maybe('job-bound GitHub installation tokens', () => {
          (app_id, slug, owner_login, owner_type, credential_source, status,
           private_key_enc, webhook_secret_enc)
        values ($1,'installation-token-app','octo-org','Organization','CONNECTED','ACTIVE',$2,$3)`,
-      [APP_ID, secrets.encrypt(privateKey), secrets.encrypt('installation-token-webhook')]
+      [
+        APP_ID,
+        secrets.encrypt(privateKey, secretContexts.githubAppPrivateKey(APP_ID)),
+        secrets.encrypt(
+          'installation-token-webhook',
+          secretContexts.githubAppWebhookSecret(APP_ID)
+        ),
+      ]
     )
     await pool.query(
       `insert into plane_github_installations

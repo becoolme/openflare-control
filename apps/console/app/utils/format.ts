@@ -73,6 +73,12 @@ export function durationParts(ms: NumericInput): { value: string; unit: Duration
   return null
 }
 
+/** Compact sampling cadence for freshness labels: `30000` → `30s`,
+ *  `120000` → `2m`. Whole minutes roll up; anything else rounds to seconds. */
+export function formatSampleInterval(ms: number): string {
+  return ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`
+}
+
 /** Milliseconds scaled to ms / s / min / h / d: `1389730` → `23.2 min`. */
 export function formatDuration(ms: NumericInput): string {
   const parts = durationParts(ms)

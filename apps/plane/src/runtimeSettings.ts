@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Pool } from 'pg'
 import { OfControlError } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 const scalar = z.union([z.string(), z.number(), z.boolean()])
 const values = z.record(z.string(), scalar)
@@ -92,7 +93,14 @@ export class RuntimeSettings {
       const state = this.current.get(row.name)
       if (!state || state.revision >= row.revision) continue
       try {
-        const saved = snapshot.parse(JSON.parse(this.cipher.decrypt(row.payload)))
+        const saved = snapshot.parse(
+          JSON.parse(
+            this.cipher.decrypt(
+              row.payload,
+              secretContexts.runtimeSettingsPayload(String(row.name))
+            )
+          )
+        )
         if (saved.group !== row.name || saved.revision !== row.revision)
           throw invalidSettings('Invalid snapshot')
         const group = this.groups[saved.group]!
@@ -139,7 +147,8 @@ export class RuntimeSettings {
     const group = this.groups[id]!
     const next = validateGroup(group, this.current.get(id)!.values, changes)
     const payload = this.cipher.encrypt(
-      JSON.stringify({ group: id, revision: revision + 1, values: next })
+      JSON.stringify({ group: id, revision: revision + 1, values: next }),
+      secretContexts.runtimeSettingsPayload(id)
     )
     const result =
       revision === 0

@@ -209,6 +209,7 @@ maybe('version-scoped fields', () => {
       bundleBytes: bundle.byteLength,
     })
     expect(tailVersion.status).toBe(201)
+    expect(tailVersion.body.data.version.rowId).toBe(tailVersion.body.data.version.id)
     expect(
       (
         await call(
@@ -627,7 +628,12 @@ maybe('version-scoped fields', () => {
       quotas: true,
       quotasOutboundConnections: true,
     })
-    expect((await activate('outbound')).status).toBe(200)
+    const activatedOutbound = await activate('outbound')
+    expect(activatedOutbound.status).toBe(200)
+    expect(activatedOutbound.body.data.deploymentState).toEqual({
+      revision: activatedOutbound.body.data.revision,
+      path: path + '/deployment-state?revision=' + activatedOutbound.body.data.revision,
+    })
     const current = (await peek()).body.data
     const published = await pool.query(
       'select revision::text, ack_status from plane_publications where cell_id=$1 and version_id=$2 order by revision desc limit 1',
@@ -688,6 +694,10 @@ maybe('version-scoped fields', () => {
       compatibilityFlags: ['nodejs_compat'],
     })
     expect(initial.status).toBe(201)
+    expect(initial.body.data.deploymentState).toEqual({
+      revision: initial.body.data.revision,
+      path: path + '/deployment-state?revision=' + initial.body.data.revision,
+    })
     const active = initial.body.data.version
     const count = async () =>
       Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
@@ -719,6 +729,18 @@ maybe('version-scoped fields', () => {
     }
     for (const endpoint of ['/versions', '/deploy'])
       expect((await call('POST', path + endpoint, raw)).status).toBe(422)
+    const uploaded = await call('POST', path + '/deploy', {
+      versionId: `compat-${suffix}`,
+      bundleSha256: active.bundleSha256,
+      bundleBytes: active.bundleBytes,
+      compatibilityDate: policy.maxDate,
+      compatibilityFlags: [],
+      tag: 'compat-check',
+      activate: false,
+      publish: false,
+    })
+    expect(uploaded.status).toBe(201)
+    expect(uploaded.body.data.version.rowId).toBe(uploaded.body.data.version.id)
     const saved = await call('POST', path + '/deploy-source', {
       ...source,
       baseVersionId: active.versionId,
@@ -727,6 +749,8 @@ maybe('version-scoped fields', () => {
       publish: false,
     })
     expect(saved.status).toBe(201)
+    expect(saved.body.data.revision).toBeNull()
+    expect(saved.body.data.deploymentState).toBeUndefined()
     const candidate = saved.body.data.version.versionId
     await pool.query(
       `update plane_versions set row=jsonb_set(row,'{compatibilityFlags}','["nodejs_compat","no_nodejs_compat"]') where worker_id=$1 and version_id=$2`,
@@ -836,6 +860,8 @@ maybe('version-scoped fields', () => {
     })
     expect(deploy.status).toBe(201)
     const initial = deploy.body.data.version
+    expect(initial.rowId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(initial.id).toBe(initial.rowId)
     expect((await call('PUT', path + '/vars/COLOR', { value: 'blue' })).status).toBe(200)
     expect((await call('PUT', path + '/secrets/TOKEN', { value: 'secret-value' })).status).toBe(200)
     const change = (jsonVars: unknown, activate = true, baseVersionId = initial.versionId) =>
@@ -846,7 +872,7 @@ maybe('version-scoped fields', () => {
       OFF: false,
       EMPTY: null,
     }
-    const staged = await change(vars, false)
+    const staged = await change(vars, false, initial.rowId)
     expect(staged.status, JSON.stringify(staged.body)).toBe(201)
     const candidate = staged.body.data.versionId
     expect(staged.body.data.revision).toBeNull()
@@ -879,6 +905,19 @@ maybe('version-scoped fields', () => {
     const now = await detail()
     expect(now.worker.activeVersionId).toBe(candidate)
     expect(now.jsonVars).toEqual(vars)
+    const activeRows = now.versions.filter((v: any) => v.isActive === true)
+    expect(activeRows.map((v: any) => v.versionId)).toEqual([candidate])
+    expect(now.versions.find((v: any) => v.versionId === initial.versionId)).toMatchObject({
+      rowId: initial.rowId,
+      isActive: false,
+      status: 'SUPERSEDED',
+    })
+    const listed = (await call('GET', path + '/versions')).body.data.versions
+    expect(listed.filter((v: any) => v.isActive === true).map((v: any) => v.versionId)).toEqual([
+      candidate,
+    ])
+    const candidateRowId = now.versions.find((v: any) => v.versionId === candidate)?.rowId
+    expect(candidateRowId).toMatch(/^[0-9a-f-]{36}$/)
     expect(now.vars).toEqual([{ key: 'COLOR', value: 'blue' }])
     expect(now.secretKeys).toEqual(['TOKEN'])
     expect(now.versions.find((v: any) => v.versionId === candidate)).toMatchObject({
@@ -906,9 +945,100 @@ maybe('version-scoped fields', () => {
     const remove = await change({}, true, candidate)
     expect(remove.status).toBe(201)
     expect((await detail()).jsonVars).toBeNull()
-    expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(200)
+    const rollback = await call('POST', path + '/versions/' + candidateRowId + '/activate', {})
+    expect(rollback.status).toBe(200)
+    expect(rollback.body.data.versionId).toBe(candidate)
     expect((await detail()).jsonVars).toEqual(vars)
+    const missing = await call('POST', path + '/versions/' + randomUUID() + '/activate', {})
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.message).toContain('versionId')
+    expect(missing.body.error.message).toContain('rowId')
+    const missingBase = await change({}, true, randomUUID())
+    expect(missingBase.status).toBe(409)
+    expect(missingBase.body.error.message).toContain('versionId')
+    expect(missingBase.body.error.message).toContain('rowId')
+    const stale = await change({}, true, initial.rowId)
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.message).toContain('baseVersionId')
+    expect(stale.body.error.message).toContain('versionId')
+    expect(stale.body.error.message).toContain('rowId')
   })
+  it('includes the serving row in worker detail even outside the newest-version window', async () => {
+    const name = `paged-${suffix}`
+    const id = `${team}:${name}`
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1,$2) on conflict (team_id) do nothing',
+      [team, 'E2E']
+    )
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)
+       on conflict (id) do nothing`,
+      [id, team, cell, name]
+    )
+    const make = async (versionId: string, ordinal: number) => {
+      const digest = sha256(`${versionId}-${ordinal}`)
+      return (
+        await store.createVersionWithBindings({
+          workerId: id,
+          versionId,
+          bundleSha256: digest,
+          bundleKey: `workers/v1/bundles/${digest}`,
+          bundleBytes: 1,
+          mainModule: 'index.js',
+          modules: [],
+          compatibilityDate: '2024-01-01',
+          compatibilityFlags: [],
+          crons: [],
+          quotas: { cpuMs: 1000, memoryMb: 64, subrequests: 1, outboundConnections: 1 },
+          varValues: {},
+          bindingsFingerprint: digest,
+          runtimeConfigDigest: digest,
+          bindings: [],
+          createdById: 'test',
+        })
+      ).version
+    }
+    const active = await make(`v-paged-active-${suffix}`, 0)
+    for (let ordinal = 1; ordinal <= 105; ordinal += 1) {
+      await make(`v-paged-${ordinal}-${suffix}`, ordinal)
+    }
+    await store.runCellTransaction(cell, (tx) => tx.activateVersion(id, active.versionId))
+    await pool.query(
+      `update plane_versions set created_at=clock_timestamp() - interval '1 hour'
+       where worker_id=$1 and version_id=$2`,
+      [id, active.versionId]
+    )
+
+    const detail = await call('GET', `${base}/teams/${team}/workers/${name}`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.versions).toHaveLength(51)
+    const serving = detail.body.data.versions.find((v: any) => v.versionId === active.versionId)
+    expect(serving).toMatchObject({ isActive: true, rowId: active.id })
+    expect(detail.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
+
+    const workerPath = `${base}/teams/${team}/workers/${name}`
+    const listed = await call('GET', workerPath + '/versions')
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.versions).toHaveLength(101)
+    expect(
+      listed.body.data.versions.find((v: any) => v.versionId === active.versionId)
+    ).toMatchObject({ isActive: true, rowId: active.id })
+    expect(listed.body.data.versions.filter((v: any) => v.isActive === true)).toHaveLength(1)
+
+    expect((await call('PATCH', workerPath, { status: 'SUSPENDED' })).status).toBe(200)
+    const suspended = await call('GET', workerPath)
+    expect(suspended.body.data.worker.status).toBe('SUSPENDED')
+    expect(suspended.body.data.versions.some((v: any) => v.isActive === true)).toBe(false)
+    const suspendedList = await call('GET', workerPath + '/versions')
+    expect(suspendedList.body.data.versions.some((v: any) => v.isActive === true)).toBe(false)
+
+    expect((await call('PATCH', workerPath, { status: 'ACTIVE' })).status).toBe(200)
+    const restored = await call('GET', workerPath)
+    expect(
+      restored.body.data.versions.find((v: any) => v.versionId === active.versionId)?.isActive
+    ).toBe(true)
+  })
+
   it('refuses typed variables the runtime JSON parser cannot read at every intake path', async () => {
     const target = 'jsonlim-' + suffix
     const root = '/api/v1/cells/' + target
@@ -963,15 +1093,31 @@ maybe('version-scoped fields', () => {
       [jsonVars, 'jsonVars.'],
       [patch, ''],
     ] as const) {
-      for (const [value, field] of [
-        [{ DEEP: nest(65) }, 'DEEP'],
-        [{ LONE: 'x\ud800'.split('') }, 'LONE'],
-        [{ KEY: { '\ud800': true } }, 'KEY'],
+      for (const [value, field, detail] of [
+        [{ DEEP: nest(65) }, 'DEEP', 'JSON value nests deeper than 64 levels'],
+        [
+          { LONE: 'x\ud800'.split('') },
+          'LONE',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
+        [
+          { KEY: { '\ud800': true } },
+          'KEY',
+          'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+        ],
       ] as const) {
         const refused = await send(value)
         expect(refused.status).toBe(400)
-        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}`)
+        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}: ${detail}`)
       }
+      // A string value is a text variable, not a JSON variable: the error
+      // must name the text-var endpoint instead of only the field path.
+      const stringRefused = await send({ NAME: 'text' })
+      expect(stringRefused.status).toBe(400)
+      expect(stringRefused.body.error.message).toBe(
+        `Invalid request: ${prefix}NAME: String values are text variables, not JSON variables: ` +
+          'use PUT .../vars/{key} for string values'
+      )
       // Both senders stage the same config, so the second may dedupe (200).
       const accepted = await send({ DEEP: nest(64) })
       expect([200, 201], JSON.stringify(accepted.body)).toContain(accepted.status)
@@ -1159,8 +1305,25 @@ maybe('version-scoped fields', () => {
       call('POST', root + '/workers', { ...creation, ...overrides })
     const first = await create()
     expect(first.status).toBe(201)
+    expect(first.body.data.worker.status).toBe('PENDING_TEMPLATE')
     const { attemptId } = first.body.data.worker.pendingTemplate
-    expect((await create()).body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    expect(first.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'shop/template-deployment',
+      body: { attemptId },
+    })
+    const resumedCreate = await create()
+    expect(resumedCreate.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(resumedCreate.body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    const pendingDetail = (await call('GET', path + 'shop')).body.data.worker
+    expect(pendingDetail.status).toBe('PENDING_TEMPLATE')
+    expect(pendingDetail.pendingTemplate.deploy).toEqual(
+      first.body.data.worker.pendingTemplate.deploy
+    )
+    const pendingList = await call('GET', root + '/workers?teamId=' + owner)
+    const listedShop = pendingList.body.data.workers.find((worker: any) => worker.name === 'shop')
+    expect(listedShop.status).toBe('PENDING_TEMPLATE')
+    expect(listedShop.pendingTemplate.deploy).toEqual(first.body.data.worker.pendingTemplate.deploy)
     expect((await create({ template: 'hello' })).status).toBe(409)
     const finish = (attempt = attemptId) =>
       call('POST', path + 'shop/template-deployment', { attemptId: attempt })
@@ -1176,6 +1339,14 @@ maybe('version-scoped fields', () => {
       (await create({ name: 'legacy', creationKey: legacyKey, template: 'hello' })).body.data.worker
         .pendingTemplate.name
     ).toBe('hello')
+    const patched = await call('PATCH', path + 'legacy', { compatibilityDate: '2025-01-01' })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.worker.status).toBe('PENDING_TEMPLATE')
+    expect(patched.body.data.worker.pendingTemplate.deploy).toEqual({
+      method: 'POST',
+      path: path + 'legacy/template-deployment',
+      body: { attemptId: patched.body.data.worker.pendingTemplate.attemptId },
+    })
     // Fences remain effective when the logical name is reused after deletion.
     const old = await create({ name: 'recreated', creationKey: randomUUID(), template: 'hello' })
     await call('DELETE', path + 'recreated')
@@ -1224,11 +1395,16 @@ maybe('version-scoped fields', () => {
     expect(results.map((r) => r.status).sort(), JSON.stringify(results)).toEqual([200, 201])
     const receipt = results[0]!.body.data
     expect(receipt).toEqual(results[1]!.body.data)
+    expect(receipt.deploymentState).toEqual({
+      revision: receipt.revision,
+      path: path + 'shop/deployment-state?revision=' + receipt.revision,
+    })
     expect((await finish()).body.data).toEqual(receipt)
     const kv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
     expect(kv.status).toBe(201)
     expect(kv.body.data.namespace.namespaceId).toBe((await namespaces()).rows[0].namespace_id)
     const details = (await call('GET', path + 'shop')).body.data
+    expect(details.worker.status).toBe('ACTIVE')
     expect(details.worker.pendingTemplate).toBeUndefined()
     expect(details.worker.activeVersionId).toBe(receipt.versionId)
     expect(details.versions[0].bindings).toEqual(

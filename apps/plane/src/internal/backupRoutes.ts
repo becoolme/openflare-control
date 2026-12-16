@@ -1,4 +1,5 @@
 import type { Hono } from 'hono'
+import { secretContexts } from '../secretContexts.js'
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -216,7 +217,10 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
           endpoint: r.endpoint,
           bucket: r.bucket,
           accessKey: r.access_key,
-          secretKey: deps.secrets.decrypt(String(r.secret_key)),
+          secretKey: deps.secrets.decrypt(
+            String(r.secret_key),
+            secretContexts.backupDestinationSecretKey(String(r.id))
+          ),
           region: r.region,
           prefix: r.prefix,
         })),
@@ -238,12 +242,17 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     // undici URL error echoes userinfo verbatim). Backup history is an
     // operator read surface, so the destination keys never land in it.
     const keyRows = await deps.pool.query(
-      'select access_key, secret_key from plane_backup_destinations'
+      'select id, access_key, secret_key from plane_backup_destinations'
     )
     const secrets = keyRows.rows.flatMap((r) => {
       const values = [String(r.access_key ?? '')]
       try {
-        values.push(deps.secrets.decrypt(String(r.secret_key)))
+        values.push(
+          deps.secrets.decrypt(
+            String(r.secret_key),
+            secretContexts.backupDestinationSecretKey(String(r.id))
+          )
+        )
       } catch {
         // An undecryptable row cannot have reached the runner either.
       }

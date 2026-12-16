@@ -22,6 +22,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -394,7 +395,13 @@ maybe('trusted-runner resource resolution API', () => {
     await pool.query(
       `insert into plane_secrets_store (team_id, store_id, secret_name, value, updated_at)
        values ($1,'default','STORE_KEY',$2,now())`,
-      [fixture.team, cipher.encrypt('store-value')]
+      [
+        fixture.team,
+        cipher.encrypt(
+          'store-value',
+          secretContexts.secretsStoreValue(fixture.team, 'default', 'STORE_KEY')
+        ),
+      ]
     )
 
     const res = await resolve(fixture.jobId, {
@@ -644,7 +651,13 @@ maybe('trusted-runner resource resolution API', () => {
     await pool.query(
       `insert into plane_secrets_store (team_id, store_id, secret_name, value, updated_at)
        values ($1,'default','STORE_KEY',$2,now())`,
-      [fixture.team, cipher.encrypt('store-value')]
+      [
+        fixture.team,
+        cipher.encrypt(
+          'store-value',
+          secretContexts.secretsStoreValue(fixture.team, 'default', 'STORE_KEY')
+        ),
+      ]
     )
     const res = await resolve(fixture.jobId, {
       bindings: { secretsStore: { STORE: { storeId: 'default', secretName: 'STORE_KEY' } } },

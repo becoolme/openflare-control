@@ -9,6 +9,7 @@ import {
   formatBytes,
   formatCount,
   formatDuration,
+  formatSampleInterval,
 } from '../app/utils/format'
 
 describe('formatCount', () => {
@@ -80,6 +81,16 @@ describe('formatDuration', () => {
   it('keeps the exact ms for tooltips', () => {
     expect(exactDuration(1_389_730)).toBe('1,389,730 ms')
     expect(exactDuration('42')).toBe('42 ms')
+  })
+})
+
+describe('formatSampleInterval', () => {
+  it('shows whole minutes as m and everything else in whole seconds', () => {
+    expect(formatSampleInterval(30_000)).toBe('30s')
+    expect(formatSampleInterval(45_000)).toBe('45s')
+    expect(formatSampleInterval(60_000)).toBe('1m')
+    expect(formatSampleInterval(120_000)).toBe('2m')
+    expect(formatSampleInterval(90_500)).toBe('91s')
   })
 })
 

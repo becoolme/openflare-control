@@ -9,6 +9,7 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -102,6 +103,83 @@ export const d1CsvImportQuery = z
   .object({
     table: z.string().min(1).max(D1_CSV_MAX_IDENTIFIER_CHARS),
     nullValue: z.string().max(D1_CSV_MAX_NULL_MARKER_CHARS).optional(),
+  })
+  .strict()
+
+/** Body of `POST .../d1/databases/{databaseId}/migrations`. */
+export const d1MigrationsInput = z
+  .object({
+    migrations: z
+      .array(
+        z.object({ name: z.string().min(1).max(200), sql: z.string().min(1).max(262_144) }).strict()
+      )
+      .min(1)
+      .max(512),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
+/** Body of `POST .../d1/databases/{databaseId}/promote`. */
+export const d1PromoteInput = z
+  .object({
+    expectedEpoch: z.number().int().min(1).optional(),
+    expectedLsn: z.number().int().min(1).optional(),
+    generation: z
+      .string()
+      .regex(/^gen-[0-9a-f]{16}-[0-9a-f]{16}\.sqlite$/)
+      .optional(),
+    writerAddr: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((v) => /^https?:\/\//.test(v) && !v.endsWith('/') && !/\s/.test(v), {
+        message: 'writerAddr must be an http(s) URL without a trailing slash',
+      })
+      .optional(),
+    reason: z.string().min(1).max(200).optional(),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
+/** Body of `POST .../d1/databases/{databaseId}/time-travel`. */
+export const d1TimeTravelInput = z
+  .object({
+    // Time travel targets a commit in the past: a timestamp outside the
+    // ECMAScript Date range would crash every console rendering the op
+    // history (`new Date(ms).toISOString()` throws), and one far in the
+    // future is meaningless. The static cap keeps the payload renderable
+    // even if the skew rule is ever loosened; the skew rule tolerates
+    // client clock drift while rejecting poisoned far-future targets
+    // before they are stored verbatim in the op payload.
+    atMs: z
+      .number()
+      .int()
+      .min(1)
+      .max(8640000000000000)
+      .refine((ms) => ms <= Date.now() + TIME_TRAVEL_FUTURE_SKEW_MS, {
+        message: 'atMs must not be in the future',
+      })
+      .optional(),
+    bookmark: z.string().min(1).max(512).optional(),
+    dryRun: z.boolean().optional(),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
+/** Body of `POST .../d1/databases/{databaseId}/export`. */
+export const d1ExportInput = z
+  .object({
+    mode: z.enum(['full', 'schema', 'data']).optional(),
+    tables: z.array(z.string().min(1).max(256)).min(1).max(256).optional(),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
+/** Body of `POST .../d1/databases/{databaseId}/import`. */
+export const d1ImportInput = z
+  .object({
+    assetId: z.string().regex(D1_TRANSFER_ARTIFACT_ID_SHAPE),
+    expiresAt: opExpiresAt,
   })
   .strict()
 
@@ -263,7 +341,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         lockClient
       )
       return c.json(
-        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        {
+          data: {
+            opId: op.opId,
+            seq: op.seq,
+            channel: 'cell',
+            status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, op.opId),
+          },
+        },
         202
       )
     })
@@ -491,29 +577,14 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       // this only fires if a row with the deterministic id appeared anyway.
       if (body.idempotencyKey && inserted.rows.length === 0) await replayMatches()
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json({ data: { opId, channel: 'd1', statusUrl: opStatusUrl(cellId, opId) } }, 202)
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/migrations', async (c) => {
     const id = c.req.param('databaseId')
     parse(databaseId, id)
     const cellId = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          migrations: z
-            .array(
-              z
-                .object({ name: z.string().min(1).max(200), sql: z.string().min(1).max(262_144) })
-                .strict()
-            )
-            .min(1)
-            .max(512),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1MigrationsInput, await readJson(c))
     const names = new Set<string>()
     for (const migration of body.migrations) {
       if (names.has(migration.name)) {
@@ -617,6 +688,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           opId: outcome.opId,
           seq: outcome.seq,
           channel: 'd1',
+          statusUrl: opStatusUrl(cellId, outcome.opId),
           status: 'PENDING',
           reused: outcome.reused,
           alreadyApplied: outcome.alreadyApplied,
@@ -770,29 +842,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('databaseId')
     parse(databaseId, id)
     await requireDatabase(deps, c.req.param('cellId'), id)
-    const body = parse(
-      z
-        .object({
-          expectedEpoch: z.number().int().min(1).optional(),
-          expectedLsn: z.number().int().min(1).optional(),
-          generation: z
-            .string()
-            .regex(/^gen-[0-9a-f]{16}-[0-9a-f]{16}\.sqlite$/)
-            .optional(),
-          writerAddr: z
-            .string()
-            .min(1)
-            .max(256)
-            .refine((v) => /^https?:\/\//.test(v) && !v.endsWith('/') && !/\s/.test(v), {
-              message: 'writerAddr must be an http(s) URL without a trailing slash',
-            })
-            .optional(),
-          reason: z.string().min(1).max(200).optional(),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1PromoteInput, await readJson(c))
     if ((body.expectedEpoch === undefined) !== (body.expectedLsn === undefined)) {
       throw new OfControlError(400, 'expectedEpoch and expectedLsn must be supplied together')
     }
@@ -819,39 +869,17 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json(
+      { data: { opId, channel: 'd1', statusUrl: opStatusUrl(c.req.param('cellId'), opId) } },
+      202
+    )
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/time-travel', async (c) => {
     const id = c.req.param('databaseId')
     parse(databaseId, id)
     await requireDatabase(deps, c.req.param('cellId'), id)
-    const body = parse(
-      z
-        .object({
-          // Time travel targets a commit in the past: a timestamp outside the
-          // ECMAScript Date range would crash every console rendering the op
-          // history (`new Date(ms).toISOString()` throws), and one far in the
-          // future is meaningless. The static cap keeps the payload renderable
-          // even if the skew rule is ever loosened; the skew rule tolerates
-          // client clock drift while rejecting poisoned far-future targets
-          // before they are stored verbatim in the op payload.
-          atMs: z
-            .number()
-            .int()
-            .min(1)
-            .max(8640000000000000)
-            .refine((ms) => ms <= Date.now() + TIME_TRAVEL_FUTURE_SKEW_MS, {
-              message: 'atMs must not be in the future',
-            })
-            .optional(),
-          bookmark: z.string().min(1).max(512).optional(),
-          dryRun: z.boolean().optional(),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1TimeTravelInput, await readJson(c))
     if ((body.atMs === undefined) === (body.bookmark === undefined)) {
       throw new OfControlError(400, 'provide exactly one of atMs or bookmark')
     }
@@ -878,7 +906,10 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+    return c.json(
+      { data: { opId, channel: 'd1', statusUrl: opStatusUrl(c.req.param('cellId'), opId) } },
+      202
+    )
   })
 
   // ---------- D1 transfer (EXPORT/IMPORT). Both directions ride the
@@ -912,16 +943,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     parse(databaseId, id)
     await requireDatabase(deps, cell, id)
     await transferCaps(cell)
-    const body = parse(
-      z
-        .object({
-          mode: z.enum(['full', 'schema', 'data']).optional(),
-          tables: z.array(z.string().min(1).max(256)).min(1).max(256).optional(),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1ExportInput, await readJson(c))
     if (body.tables && new Set(body.tables).size !== body.tables.length) {
       throw new OfControlError(400, 'duplicate table names')
     }
@@ -945,7 +967,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         ]
       )
     })
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Aggregate quota on the shared transfer store. Per-request caps alone
@@ -1188,15 +1210,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     parse(databaseId, id)
     await requireDatabase(deps, cell, id)
     await transferCaps(cell)
-    const body = parse(
-      z
-        .object({
-          assetId: z.string().regex(D1_TRANSFER_ARTIFACT_ID_SHAPE),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1ImportInput, await readJson(c))
     const opId = randomUUID()
     await withD1OpTransaction(deps, cell, id, async (client, database) => {
       // The op payload carries the digest attestation from the artifact row
@@ -1242,7 +1256,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'import asset is already bound to an op')
       }
     })
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   // Mint a short-lived signed download URL for a DONE export. The URL

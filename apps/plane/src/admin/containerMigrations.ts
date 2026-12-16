@@ -382,7 +382,7 @@ async function frozenActiveDeployment(
     throw notFrozen('the deployment has no sealed environment snapshot')
   let snapshot
   try {
-    snapshot = decryptEnvSnapshot(deps.secrets, dep.env_snapshot_ciphertext)
+    snapshot = decryptEnvSnapshot(deps.secrets, dep.env_snapshot_ciphertext, s(dep.env_snapshot_id))
   } catch {
     throw notFrozen('the sealed environment snapshot cannot be decrypted')
   }

@@ -6,9 +6,19 @@ import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import type { CellReportInstanceSet, CellReportResources } from '../cellReport.js'
 import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
+import { latestReportIntervalMs, sampleFreshness } from '../metrics/freshness.js'
 import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
+
+/**
+ * Meter rollups are per-minute buckets, so the bucket interval is the
+ * sampling cadence the usage series exposes: `sampledAt` is the start of
+ * the newest bucket contributing to the series and the next sample is due
+ * one bucket later. (Batches inside a bucket arrive more often; the bucket
+ * is the unit this API reads.)
+ */
+const METER_BUCKET_INTERVAL_MS = 60_000
 
 /** Query-metrics chart windows, the same periods resource history offers. */
 const queryPeriods = new Map([
@@ -83,7 +93,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (!row) return null
     return {
       resources: row.payload as CellReportResources,
-      sampledAt: row.sampled_at ? new Date(String(row.sampled_at)).toISOString() : null,
+      // pg hands timestamptz back as a Date; String(Date) drops milliseconds.
+      sampledAt: row.sampled_at
+        ? (row.sampled_at instanceof Date
+            ? row.sampled_at
+            : new Date(String(row.sampled_at))
+          ).toISOString()
+        : null,
     }
   }
 
@@ -127,8 +143,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       durationCount: 0,
       durationSumSeconds: 0,
       lastEventAt: row?.last_event_ms ? new Date(Number(row.last_event_ms)).toISOString() : null,
+      // Logs arrive continuously, not on the cell-report cadence, so there
+      // is no sampling interval to report; `sampledAt` is the newest log.
+      sampledAt: row?.last_event_ms ? new Date(Number(row.last_event_ms)).toISOString() : null,
+      sampleIntervalMs: null,
+      nextExpectedSampleAt: null,
       source: 'logs' as const,
-      note: 'fallback: request/error counts come from ingested logs; the runtime report has not arrived yet (CPU/cold starts/latency unavailable)',
+      note: 'fallback: request/error counts come from ingested logs; the runtime report has not arrived yet, so per-worker CPU, cold starts and latency are unavailable',
       workers: [],
     }
   }
@@ -217,14 +238,14 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       deps,
       `with entries as materialized (
         select floor(extract(epoch from r.bucket_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
-          r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
+          r.bucket_start,r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
         from plane_meter_usage_rollups r
         join plane_teams t on t.team_id=$5
         where r.cell_id=$1 and r.worker_id=$3
           and r.bucket_start>=date_trunc('minute',(greatest(now() - $2::bigint * interval '1 millisecond', t.created_at)) at time zone 'UTC') at time zone 'UTC'
           and r.bucket_start<=date_trunc('minute',now() at time zone 'UTC') at time zone 'UTC'
       ), totals as (
-        select start_ms,
+        select start_ms,max(bucket_start) as last_bucket_start,
           sum(requests) as requests, sum(errors) as errors,
           sum(response_bytes) as response_bytes,
           sum(cron_invocations) as crons
@@ -235,16 +256,21 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       ), kinds as (
         select start_ms,jsonb_object_agg(k,total) as subrequests from calls group by 1
       )
-      select totals.start_ms,requests,errors,response_bytes,crons,
+      select totals.start_ms,totals.last_bucket_start,requests,errors,response_bytes,crons,
         coalesce(kinds.subrequests,'{}') as subrequests
       from totals left join kinds using(start_ms) order by 1`,
       [cellId, windowMs, workerId(teamId, name), stepMs, teamId]
     )
+    const newestBucketMs = samples.reduce<number | null>((latest, row) => {
+      const ms = row.last_bucket_start ? new Date(String(row.last_bucket_start)).getTime() : NaN
+      return Number.isFinite(ms) && (latest === null || ms > latest) ? ms : latest
+    }, null)
     return c.json({
       data: {
         windowMs,
         stepMs,
         source: 'meter',
+        ...sampleFreshness(newestBucketMs, METER_BUCKET_INTERVAL_MS),
         points: samples.map((row) => ({
           startMs: Number(row.start_ms),
           requests: Number(row.requests),
@@ -566,6 +592,16 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const snapshot = await loadResources(cell)
     const stats = snapshot?.resources.queues[id]
     const oldest = stats?.oldestMessageTimestampMs ?? null
+    // Queue gauges ride the periodic cell report, so their cadence is the
+    // cell's observed report interval: anchored at this snapshot's sample
+    // time when one exists, otherwise the cell's latest observed interval
+    // (with no sample yet there is no due time to anchor, only the cadence
+    // a reader can expect the first sample on).
+    const sampledMs = stats && snapshot?.sampledAt ? new Date(snapshot.sampledAt).getTime() : NaN
+    const lookbackMs = 30 * 86_400_000
+    const sampleIntervalMs = Number.isFinite(sampledMs)
+      ? latestReportIntervalMs(deps.metrics, cell, sampledMs - lookbackMs, sampledMs + 1, sampledMs)
+      : latestReportIntervalMs(deps.metrics, cell, Date.now() - lookbackMs, Date.now() + 1)
     return c.json({
       data: {
         queueId: id,
@@ -582,10 +618,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         oldestMessageAgeMs: oldest === null ? null : Math.max(0, Date.now() - oldest),
         deadLetterDepth: stats?.dead ?? null,
         delivered: stats?.delivered ?? null,
-        sampledAt: stats ? snapshot?.sampledAt : null,
+        ...sampleFreshness(Number.isFinite(sampledMs) ? sampledMs : null, sampleIntervalMs),
         note: stats
           ? 'queue depth and cumulative successful ACKs from the queue data plane'
-          : 'the runtime has not reported queue stats yet',
+          : 'the runtime has not reported queue stats yet (it reports with each cell report; see sampleIntervalMs)',
       },
     })
   })

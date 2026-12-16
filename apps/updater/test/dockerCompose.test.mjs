@@ -326,6 +326,11 @@ test('imageTagFromReference extracts tags and ignores registry ports and digest 
   assert.equal(imageTagFromReference('localhost:5555/openflare-plane'), null)
   assert.equal(imageTagFromReference('ghcr.io/becoolme/openflare-plane@sha256:abc'), null)
   assert.equal(
+    imageTagFromReference('ghcr.io/becoolme/openflare-plane:v1.2.3@sha256:abc'),
+    'v1.2.3',
+    'the readable tag survives a release-evidence digest suffix'
+  )
+  assert.equal(
     imageTagFromReference('sha256:beef'),
     'beef',
     'only stability validation rejects ids'

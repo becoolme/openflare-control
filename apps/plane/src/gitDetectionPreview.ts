@@ -19,6 +19,7 @@ import { readSecretReference } from './secretReference.js'
 import { openGitHubSource, type GitHubSourceInput } from './gitProviders/githubContents.js'
 import type { CompareHttpOptions } from './gitProviders/compare.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 
 export interface GitDetectionPreviewInput {
   installationId: string
@@ -108,7 +109,10 @@ export async function previewGitAppBuild(
   try {
     const sealed =
       row.private_key_enc != null && deps.secrets
-        ? deps.secrets.decrypt(String(row.private_key_enc))
+        ? deps.secrets.decrypt(
+            String(row.private_key_enc),
+            secretContexts.githubAppPrivateKey(text(row.app_id))
+          )
         : null
     privateKey =
       sealed ?? (deps.readSecretReference ?? readSecretReference)(text(row.private_key_secret_ref))

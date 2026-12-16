@@ -841,6 +841,18 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/secretCipherMigration.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/deployHook.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the deploy-hook routes read and mutate plane deployment rows; run with DATABASE_URL in CI or a disposable local container"
     }
   ]
 }

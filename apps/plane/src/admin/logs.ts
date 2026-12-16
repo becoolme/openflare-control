@@ -5,7 +5,20 @@ import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows, workerId } from '
 import { pruneRetention, retentionFromEnv } from '../retention.js'
 import { createBuildRegistryPushCredentialProvider } from '../buildRegistryCredentialIssuer.js'
 import { createBuildRegistryTagDeleter } from '../imageResolver.js'
-import { LOG_CURSOR_PATTERN, LogWhereError, type LogPage } from '../logstore/index.js'
+import {
+  INTERNAL_LOG_KIND,
+  INTERNAL_POLL_HOSTS,
+  INTERNAL_POLL_PATHS,
+  LOG_CURSOR_PATTERN,
+  LogWhereError,
+  type LogPage,
+} from '../logstore/index.js'
+
+/** Boolean query flag spelled as a string on the wire. */
+const boolQueryParam = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((value) => value === 'true' || value === '1')
+  .optional()
 
 const logId = z
   .string()
@@ -47,6 +60,10 @@ export const logQuery = z
     level: z.string().min(1).max(32).optional(),
     outcome: z.string().min(1).max(64).optional(),
     kind: z.string().min(1).max(32).optional(),
+    // Internal runtime poll rows are excluded by default; `kind=internal`
+    // returns only those rows, `includeInternal=true` returns them mixed
+    // with application rows.
+    includeInternal: boolQueryParam,
     q: z.string().max(256).optional(),
   })
   .refine((q) => q.since === undefined || q.until === undefined || q.since <= q.until)
@@ -85,6 +102,7 @@ export async function listLogs(
         level: q.level,
         outcome: q.outcome,
         kind: q.kind,
+        includeInternal: q.includeInternal,
         q: q.q,
         since: q.since,
         until: q.until,
@@ -123,7 +141,28 @@ export async function listLogs(
   if (owner) where.push(`worker_id=${param(owner)}`)
   if (q.level) where.push(`level=${param(q.level)}`)
   if (q.outcome) where.push(`outcome=${param(q.outcome)}`)
-  if (q.kind) where.push(`kind=${param(q.kind)}`)
+  // Mirror the log-store default on this legacy path: internal runtime
+  // polls (relabelled `internal` at ingest, or still `outcome` with the
+  // probe URL in the rendered message) are excluded unless explicitly
+  // requested. This table has no URL column, so the message is the only
+  // legacy signal available here.
+  // Built lazily: the arms bind parameters, and the placeholder
+  // numbering must stay in step with the values array.
+  const internalSql = (): string => {
+    const arms = (['http', 'https'] as const).flatMap((scheme) =>
+      INTERNAL_POLL_HOSTS.flatMap((host) =>
+        INTERNAL_POLL_PATHS.map(
+          (path) => `lower(message) like ${param(`%${scheme}://${host}${path}%`)}`
+        )
+      )
+    )
+    return `(kind='${INTERNAL_LOG_KIND}' or (kind in ('outcome','') and (${arms.join(' or ')})))`
+  }
+  if (q.kind === INTERNAL_LOG_KIND) where.push(internalSql())
+  else {
+    if (q.kind) where.push(`kind=${param(q.kind)}`)
+    if (!q.includeInternal) where.push(`not ${internalSql()}`)
+  }
   if (q.q) where.push(`strpos(lower(message),lower(${param(q.q)}))>0`)
   if (q.since !== undefined) where.push(`ts_ms>=${param(q.since)}`)
   if (q.until !== undefined) where.push(`ts_ms<=${param(q.until)}`)

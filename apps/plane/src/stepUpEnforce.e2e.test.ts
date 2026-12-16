@@ -23,6 +23,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { clearSecondFactors } from './mfa/store.js'
 import { MEMBER_CONSENT_NEEDS_STEP_UP } from './mcp/oauth.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -331,6 +332,19 @@ maybe('step-up enforcement e2e', () => {
       code: 'OF_STEP_UP_REQUIRED',
       action: 'cli_auth.approve',
     })
+    // The registered-request approval is the same action and is protected
+    // before the id is looked up.
+    const registeredCli = await call(
+      'POST',
+      `/api/v1/cli-auth/requests/${'A'.repeat(22)}/approve`,
+      session(token),
+      {}
+    )
+    expect(registeredCli.status).toBe(403)
+    expect(registeredCli.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'cli_auth.approve',
+    })
     const log = await call('GET', '/api/v1/audit-events', session(token))
     expect(log.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action: 'audit.read' })
     const exportCell = `su-d1-${randomBytes(5).toString('hex')}`
@@ -462,7 +476,7 @@ maybe('step-up enforcement e2e', () => {
     const workerId = `su-worker-${unique}`
     const versionId = `su-version-${unique}`
     const fingerprint = randomBytes(32).toString('hex')
-    const legacyPlaintextSecret = `legacy-render-input-secret-${unique}`
+    const renderInputSecret = `render-input-secret-${unique}`
     const privateKey = `step-up-private-key-plaintext-${unique}`
     const renderPath = `/api/v1/cells/${cell}/render-inputs`
     const certificatesPath = `/api/v1/cells/${cell}/certificates`
@@ -484,7 +498,10 @@ maybe('step-up enforcement e2e', () => {
       await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
         workerId,
         'TOKEN',
-        legacyPlaintextSecret,
+        createSecretsCipher(SECRETS_KEY).encrypt(
+          renderInputSecret,
+          secretContexts.workerSecret(workerId, 'TOKEN')
+        ),
       ])
       const notBefore = new Date(Date.now() - 3_600_000)
       const notAfter = new Date(Date.now() + 180 * 86_400_000)
@@ -497,7 +514,10 @@ maybe('step-up enforcement e2e', () => {
           fingerprint,
           [`step-up-${unique}.example.test`],
           'step-up test certificate',
-          createSecretsCipher(SECRETS_KEY).encrypt(privateKey),
+          createSecretsCipher(SECRETS_KEY).encrypt(
+            privateKey,
+            secretContexts.certificatePrivateKey(fingerprint)
+          ),
           notBefore,
           notAfter,
         ]
@@ -511,7 +531,7 @@ maybe('step-up enforcement e2e', () => {
         mode: 'grace',
         resource: renderPath,
       })
-      expect(JSON.stringify(render.body)).not.toContain(legacyPlaintextSecret)
+      expect(JSON.stringify(render.body)).not.toContain(renderInputSecret)
 
       const certificates = await call('GET', certificatesPath, session(token))
       expect(certificates.status, certificates.text).toBe(403)
@@ -527,12 +547,12 @@ maybe('step-up enforcement e2e', () => {
         'select value from plane_secrets where worker_id=$1 and key=$2',
         [workerId, 'TOKEN']
       )
-      expect(stored.rows[0]?.value).toBe(legacyPlaintextSecret)
+      expect(stored.rows[0]?.value).toMatch(/^enc:v2:/)
 
       expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
       const allowedRender = await call('GET', renderPath, session(token))
       expect(allowedRender.status, allowedRender.text).toBe(200)
-      expect(JSON.stringify(allowedRender.body)).toContain(legacyPlaintextSecret)
+      expect(JSON.stringify(allowedRender.body)).toContain(renderInputSecret)
       const allowedCertificates = await call('GET', certificatesPath, session(token))
       expect(allowedCertificates.status, allowedCertificates.text).toBe(200)
       expect(JSON.stringify(allowedCertificates.body)).toContain(privateKey)
@@ -630,7 +650,12 @@ maybe('step-up enforcement e2e', () => {
         `insert into plane_notification_channels
            (channel_id, team_id, kind, name, url_sealed, secret_sealed)
          values ($1, $2, 'webhook', 'step-up rotate', $3, $4)`,
-        [channelId, team, cipher.encrypt(hookUrl), cipher.encrypt(originalSecret)]
+        [
+          channelId,
+          team,
+          cipher.encrypt(hookUrl, secretContexts.notificationChannelUrl(channelId)),
+          cipher.encrypt(originalSecret, secretContexts.notificationChannelSecret(channelId)),
+        ]
       )
       const sealedBefore = await sealedOf()
       const countBefore = await teamChannelCount()
@@ -685,7 +710,9 @@ maybe('step-up enforcement e2e', () => {
       expect(rotated.status, rotated.text).toBe(200)
       expect(rotated.body.data.secret).toMatch(/^whsec_/)
       expect(rotated.body.data.secret).not.toBe(originalSecret)
-      expect(cipher.decrypt(await sealedOf())).toBe(rotated.body.data.secret)
+      expect(
+        cipher.decrypt(await sealedOf(), secretContexts.notificationChannelSecret(channelId))
+      ).toBe(rotated.body.data.secret)
 
       // Creation works in the window too, returning its secret exactly once.
       const created = await call('POST', channelsBase, session(token), {
@@ -704,7 +731,9 @@ maybe('step-up enforcement e2e', () => {
           [createdId]
         )
       ).rows[0].secret_sealed as string
-      expect(cipher.decrypt(createdSealed)).toBe(created.body.data.secret)
+      expect(
+        cipher.decrypt(createdSealed, secretContexts.notificationChannelSecret(createdId))
+      ).toBe(created.body.data.secret)
       expect(await teamChannelCount()).toBe(countBefore + 1)
 
       const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
@@ -816,7 +845,10 @@ maybe('step-up enforcement e2e', () => {
       expect(res.status, res.text).toBe(200)
       expect(res.body.data).toMatchObject({ purpose: 'step_up', action, resource })
       expect(res.body.data.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
-      const ttl = Date.parse(res.body.data.stepUpTokenExpiresAt) - Date.now()
+      // The expiry is minted on the database clock (`now()` in SQL), so the
+      // TTL comparison must use that clock too: a containerized Postgres can
+      // sit milliseconds ahead of the test host and fail this bound spuriously.
+      const ttl = Date.parse(res.body.data.stepUpTokenExpiresAt) - (await dbNow()).getTime()
       expect(ttl).toBeGreaterThan(100_000)
       expect(ttl).toBeLessThanOrEqual(120_000)
       return res.body.data.stepUpToken as string

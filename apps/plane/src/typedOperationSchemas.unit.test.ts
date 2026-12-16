@@ -9,9 +9,34 @@ import { hostQuery, numericHostQuery } from './admin/metrics.js'
 import { metricsQuery, numericMetricsQuery } from './admin/standaloneContainers.js'
 import { listJobsQuery } from './admin/gitDeployments.js'
 import { browserRunQuickActionInput } from './admin/browserRun.js'
-import { workerEnvValueInput } from './admin/config.js'
-import { deploySourceInput } from './admin/workerVersionSchemas.js'
-import { envValue as containerEnvValue } from './containerSpec.js'
+import { workerEnvBatchInput, workerEnvValueInput } from './admin/config.js'
+import { containerEnvBatchInput, containerSecretBatchInput } from './admin/standaloneContainers.js'
+import { deploySourceInput, jsonVariableMap } from './admin/workerVersionSchemas.js'
+import {
+  containerSecretValueInput,
+  containerVarValueInput,
+  envValue as containerEnvValue,
+} from './containerSpec.js'
+import { workerGitBindingInput } from './admin/gitDeployments.js'
+import { workerJsonVarsInput } from './admin/workers.js'
+import {
+  hyperdriveConnectionInput,
+  hyperdriveCredentialInput,
+} from './admin/services/hyperdrive.js'
+import { pgCredentialInput } from './admin/services/pg.js'
+import { backupDestinationInput, backupDestinationPatchInput } from './admin/backups.js'
+import { createMemberInput, grantMemberRoleInput } from './admin/members.js'
+import {
+  createRegistryCredentialInput,
+  patchRegistryCredentialInput,
+} from './admin/registryCredentials.js'
+import {
+  d1ExportInput,
+  d1ImportInput,
+  d1MigrationsInput,
+  d1PromoteInput,
+  d1TimeTravelInput,
+} from './admin/services/d1.js'
 import { isValidGitHubOwner } from './gitDeploymentModel.js'
 
 describe('GitHub App manifest organization', () => {
@@ -97,6 +122,244 @@ describe('env value NUL rejection', () => {
   })
 })
 
+describe('jsonVars string values point at the text-variable endpoint', () => {
+  it('names PUT .../vars/{key} for a string under a valid name', () => {
+    const parsed = jsonVariableMap.safeParse({ NAME: 'text' })
+    expect(parsed.success).toBe(false)
+    if (parsed.success) return
+    expect(parsed.error.issues[0]?.path).toEqual(['NAME'])
+    expect(parsed.error.issues[0]?.message).toContain('PUT .../vars/{key}')
+  })
+
+  it('keeps the binding-name guidance for an invalid name', () => {
+    const parsed = jsonVariableMap.safeParse({ 'not a name': 1 })
+    expect(parsed.success).toBe(false)
+    if (parsed.success) return
+    expect(parsed.error.issues[0]?.message).toContain('valid binding name')
+    expect(parsed.error.issues[0]?.message).not.toContain('PUT .../vars/{key}')
+  })
+
+  it('accepts non-string JSON values', () => {
+    expect(jsonVariableMap.safeParse({ X: 1, Y: [true, null] }).success).toBe(true)
+  })
+})
+
+describe('batch var/secret inputs', () => {
+  it('accepts distinct worker entries and rejects duplicates, empty and oversized batches', () => {
+    const entries = [
+      { key: 'A', value: '1' },
+      { key: 'B', value: '2' },
+    ]
+    expect(workerEnvBatchInput.safeParse({ entries }).success).toBe(true)
+    expect(workerEnvBatchInput.safeParse({ entries: [entries[0], entries[0]] }).success).toBe(false)
+    expect(workerEnvBatchInput.safeParse({ entries: [] }).success).toBe(false)
+    expect(
+      workerEnvBatchInput.safeParse({
+        entries: Array.from({ length: 129 }, (_, i) => ({ key: `K${i}`, value: 'v' })),
+      }).success
+    ).toBe(false)
+    expect(
+      workerEnvBatchInput.safeParse({ entries: [{ key: 'A', value: 'a\u0000b' }] }).success
+    ).toBe(false)
+    expect(workerEnvBatchInput.safeParse({ entries, extra: true }).success).toBe(false)
+  })
+
+  it('accepts distinct container entries, secret file mounts, and rejects duplicates', () => {
+    const entries = [
+      { key: 'A', value: '1' },
+      { key: 'B', value: '2' },
+    ]
+    expect(containerEnvBatchInput.safeParse({ entries }).success).toBe(true)
+    expect(containerEnvBatchInput.safeParse({ entries: [entries[0], entries[0]] }).success).toBe(
+      false
+    )
+    // Environment entries have no file-mount flag; secret entries do.
+    expect(
+      containerEnvBatchInput.safeParse({ entries: [{ key: 'A', value: '1', asFile: true }] })
+        .success
+    ).toBe(false)
+    expect(
+      containerSecretBatchInput.safeParse({ entries: [{ key: 'A', value: '1', asFile: true }] })
+        .success
+    ).toBe(true)
+    expect(
+      containerSecretBatchInput.safeParse({
+        entries: [
+          { key: 'A', value: '1' },
+          { key: 'A', value: '2' },
+        ],
+      }).success
+    ).toBe(false)
+  })
+})
+
+describe('P1 typed operation input schemas', () => {
+  it('pins the container var/secret bodies exactly as the handlers parse them', () => {
+    expect(containerVarValueInput.safeParse({ value: 'plain' }).success).toBe(true)
+    expect(containerVarValueInput.safeParse({ value: 'a\u0000b' }).success).toBe(false)
+    expect(containerVarValueInput.safeParse({ value: 'x', asFile: true }).success).toBe(false)
+    expect(containerSecretValueInput.safeParse({ value: 's3cret', asFile: true }).success).toBe(
+      true
+    )
+    expect(containerSecretValueInput.safeParse({ value: 's3cret' }).success).toBe(true)
+    expect(containerSecretValueInput.safeParse({}).success).toBe(false)
+  })
+
+  it('pins the worker git binding provider and repository shapes', () => {
+    const github = {
+      installationId: '123',
+      repository: 'owner/repo',
+      branch: 'main',
+    }
+    expect(workerGitBindingInput.safeParse(github).success).toBe(true)
+    // Connection scope must not mix with the GitHub installation scope.
+    expect(
+      workerGitBindingInput.safeParse({ ...github, connectionId: 'gc' + 'a'.repeat(24) }).success
+    ).toBe(false)
+    expect(
+      workerGitBindingInput.safeParse({ repository: 'owner/repo', branch: 'main' }).success
+    ).toBe(false)
+    // The owner/name pair is the alternative repository shape, never both.
+    const { repository: _repository, ...pair } = {
+      ...github,
+      repositoryOwner: 'owner',
+      repositoryName: 'repo',
+    }
+    expect(workerGitBindingInput.safeParse(pair).success).toBe(true)
+    expect(workerGitBindingInput.safeParse(github).success).toBe(true)
+    const gitlab = {
+      provider: 'gitlab',
+      connectionId: 'gc' + 'a'.repeat(24),
+      repositoryOwner: 'group/sub',
+      repositoryName: 'repo',
+      branch: 'main',
+    }
+    expect(workerGitBindingInput.safeParse(gitlab).success).toBe(true)
+    expect(workerGitBindingInput.safeParse({ ...gitlab, installationId: '123' }).success).toBe(
+      false
+    )
+    expect(workerGitBindingInput.safeParse({ ...gitlab, repository: 'group/repo' }).success).toBe(
+      false
+    )
+  })
+
+  it('pins the json-vars snapshot body', () => {
+    expect(
+      workerJsonVarsInput.safeParse({ baseVersionId: 'v1', jsonVars: { FLAG: 1 } }).success
+    ).toBe(true)
+    // JSON variables are non-string values; text vars travel separately.
+    expect(
+      workerJsonVarsInput.safeParse({ baseVersionId: 'v1', jsonVars: { FLAG: 'x' } }).success
+    ).toBe(false)
+    expect(workerJsonVarsInput.safeParse({ jsonVars: {} }).success).toBe(false)
+    expect(
+      workerJsonVarsInput.safeParse({ baseVersionId: 'v1', jsonVars: {}, extra: 1 }).success
+    ).toBe(false)
+  })
+
+  it('pins the write-only credential bodies', () => {
+    expect(hyperdriveCredentialInput.safeParse({ user: 'db', password: 'pw' }).success).toBe(true)
+    expect(hyperdriveCredentialInput.safeParse({ user: 'db' }).success).toBe(false)
+    expect(
+      hyperdriveConnectionInput.safeParse({
+        origin: 'postgres://db.example.test:5432/app',
+        user: 'db',
+        password: 'pw',
+      }).success
+    ).toBe(true)
+    expect(
+      hyperdriveConnectionInput.safeParse({ origin: 'postgres://h/db', user: 'db' }).success
+    ).toBe(false)
+    expect(pgCredentialInput.safeParse({ token: 'tok' }).success).toBe(true)
+    expect(pgCredentialInput.safeParse({ token: '' }).success).toBe(false)
+    expect(pgCredentialInput.safeParse({ token: 'tok', user: 'db' }).success).toBe(false)
+  })
+
+  it('pins the backup destination bodies', () => {
+    const dest = {
+      name: 'offsite',
+      endpoint: 'https://acct.example.test',
+      bucket: 'backups',
+      accessKey: 'AKIDEXAMPLE',
+      secretKey: 'secret-material',
+    }
+    expect(backupDestinationInput.safeParse(dest).success).toBe(true)
+    expect(backupDestinationInput.safeParse({ ...dest, endpoint: 'not-a-url' }).success).toBe(false)
+    expect(backupDestinationPatchInput.safeParse({}).success).toBe(true)
+    expect(backupDestinationPatchInput.safeParse({ enabled: false }).success).toBe(true)
+    expect(backupDestinationPatchInput.safeParse({ nope: 1 }).success).toBe(false)
+  })
+
+  it('pins the member creation and grant bodies', () => {
+    expect(
+      createMemberInput.safeParse({ login: 'alice', teamId: 'team-1', role: 'viewer' }).success
+    ).toBe(true)
+    expect(
+      createMemberInput.safeParse({ login: 'admin', teamId: 'team-1', role: 'viewer' }).success
+    ).toBe(false)
+    expect(
+      createMemberInput.safeParse({ login: 'alice', teamId: 'team-1', role: 'owner' }).success
+    ).toBe(false)
+    expect(grantMemberRoleInput.safeParse({ role: 'deployer' }).success).toBe(true)
+    expect(grantMemberRoleInput.safeParse({ role: 'admin' }).success).toBe(false)
+  })
+
+  it('pins the registry credential bodies', () => {
+    const input = {
+      name: 'ghcr',
+      registry: 'ghcr.io',
+      username: 'robot',
+      password: 'pw',
+      repositoryPrefix: 'owner/',
+    }
+    expect(createRegistryCredentialInput.safeParse(input).success).toBe(true)
+    expect(
+      createRegistryCredentialInput.safeParse({ ...input, repositoryPrefix: 'owner' }).success
+    ).toBe(false)
+    expect(
+      createRegistryCredentialInput.safeParse({ ...input, username: 'bad\u0007name' }).success
+    ).toBe(false)
+    expect(
+      createRegistryCredentialInput.safeParse({ ...input, registry: 'not a host!' }).success
+    ).toBe(false)
+    expect(patchRegistryCredentialInput.safeParse({}).success).toBe(true)
+    expect(patchRegistryCredentialInput.safeParse({ name: 'renamed' }).success).toBe(false)
+  })
+
+  it('pins the D1 data-operation bodies', () => {
+    expect(
+      d1MigrationsInput.safeParse({
+        migrations: [{ name: '0001', sql: 'create table t (id integer)' }],
+      }).success
+    ).toBe(true)
+    expect(d1MigrationsInput.safeParse({ migrations: [] }).success).toBe(false)
+    expect(
+      d1MigrationsInput.safeParse({ migrations: [{ name: '0001', sql: 'x', extra: 1 }] }).success
+    ).toBe(false)
+    expect(d1PromoteInput.safeParse({}).success).toBe(true)
+    expect(
+      d1PromoteInput.safeParse({ generation: `gen-${'a'.repeat(16)}-${'b'.repeat(16)}.sqlite` })
+        .success
+    ).toBe(true)
+    expect(d1PromoteInput.safeParse({ generation: 'gen-nope.sqlite' }).success).toBe(false)
+    expect(d1PromoteInput.safeParse({ writerAddr: 'https://writer.example.test' }).success).toBe(
+      true
+    )
+    expect(d1PromoteInput.safeParse({ writerAddr: 'https://writer.example.test/' }).success).toBe(
+      false
+    )
+    expect(d1TimeTravelInput.safeParse({ bookmark: 'bm-1' }).success).toBe(true)
+    expect(d1TimeTravelInput.safeParse({ atMs: Date.now() - 1000 }).success).toBe(true)
+    // The far-future static cap is not a loophole: the skew refinement rejects it.
+    expect(d1TimeTravelInput.safeParse({ atMs: 8640000000000000 }).success).toBe(false)
+    expect(d1TimeTravelInput.safeParse({ atMs: 0 }).success).toBe(false)
+    expect(d1ExportInput.safeParse({ mode: 'schema', tables: ['t'] }).success).toBe(true)
+    expect(d1ExportInput.safeParse({ mode: 'everything' }).success).toBe(false)
+    expect(d1ImportInput.safeParse({ assetId: 'a'.repeat(26) }).success).toBe(true)
+    expect(d1ImportInput.safeParse({ assetId: 'not-an-asset' }).success).toBe(false)
+  })
+})
+
 describe('Browser Run quick-action input schema', () => {
   it('requires exactly one of url or html, with an http/https url', () => {
     expect(
@@ -137,6 +400,16 @@ describe('numeric query conversion for typed read operations', () => {
       expect(parsed.success, JSON.stringify(raw)).toBe(true)
     }
     expect(logQuery.parse(numericLogQuery({})).limit).toBe(100)
+  })
+
+  it('parses the includeInternal flag strictly', () => {
+    expect(logQuery.parse(numericLogQuery({ includeInternal: 'true' })).includeInternal).toBe(true)
+    expect(logQuery.parse(numericLogQuery({ includeInternal: '1' })).includeInternal).toBe(true)
+    expect(logQuery.parse(numericLogQuery({ includeInternal: 'false' })).includeInternal).toBe(
+      false
+    )
+    expect(logQuery.parse(numericLogQuery({})).includeInternal).toBeUndefined()
+    expect(logQuery.safeParse(numericLogQuery({ includeInternal: 'yes' })).success).toBe(false)
   })
 
   it('rejects non-numeric strings and NaN instead of coercing them silently', () => {

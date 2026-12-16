@@ -26,6 +26,7 @@ import {
 import { containerMigrationInputHash } from './containerMigrationDriver.js'
 import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
 import type { ContainerSpec } from './containerSpec.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -143,7 +144,7 @@ maybe('container migration management API e2e', () => {
         [
           snapshotId,
           containerId,
-          opts.corruptSnapshot ? 'not-sealed' : encryptEnvSnapshot(cipher, snapshot),
+          opts.corruptSnapshot ? 'not-sealed' : encryptEnvSnapshot(cipher, snapshot, snapshotId),
         ]
       )
     }
@@ -338,14 +339,26 @@ maybe('container migration management API e2e', () => {
          (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
        values ($1,$1,'https://s3.example.test','mig538','key',$2,'auto',true)
        on conflict (id) do nothing`,
-      [destinationId, cipher.encrypt('migration-s3-secret')]
+      [
+        destinationId,
+        cipher.encrypt(
+          'migration-s3-secret',
+          secretContexts.backupDestinationSecretKey(destinationId)
+        ),
+      ]
     )
     await pool.query(
       `insert into plane_backup_destinations
          (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
        values ($1,$1,'https://s3.example.test','mig538','key',$2,'auto',false)
        on conflict (id) do nothing`,
-      [disabledDestinationId, cipher.encrypt('migration-s3-secret')]
+      [
+        disabledDestinationId,
+        cipher.encrypt(
+          'migration-s3-secret',
+          secretContexts.backupDestinationSecretKey(disabledDestinationId)
+        ),
+      ]
     )
   }, 60_000)
 

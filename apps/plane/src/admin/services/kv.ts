@@ -7,6 +7,7 @@ import {
   generatedId,
   mapOp,
   opExpiresAt,
+  opStatusUrl,
   opSubmitter,
   opSubmitterValues,
   parse,
@@ -243,7 +244,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       ]
     )
     if (!inserted.rowCount) throw new OfControlError(404, 'KV namespace not found')
-    return c.json({ data: { opId, channel: 'cell' } }, 202)
+    return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 
   app.get('/api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops', async (c) => {

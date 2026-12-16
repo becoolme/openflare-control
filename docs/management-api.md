@@ -60,7 +60,8 @@ stable `/api/v1` operation. The running plane serves the same bytes at
   `/api/integrations/*`. Three `/api/v1` routes are also left out, each
   listed in `OPENAPI_EXCLUSIONS` with its reason:
   - `DELETE /api/v1/cli-auth/pending` (bulk revocation incident response for
-    the `of login` handshake; approve and exchange are documented)
+    the `of login` handshake; the pending-request, approve and exchange routes
+    are documented)
   - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
     decrypted inputs)
   - `GET /api/v1/cells/{cellId}/certificates` (cell-side certificate material,
@@ -113,9 +114,11 @@ The spec can feed other consumers:
 
 ### Resume a template deployment
 
-Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` and `queue`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. The `analytics-engine` template binds `ANALYTICS` to a dataset named after the Worker (hyphens become underscores); datasets are created on first write, so nothing is provisioned. The `r2` template binds `BUCKET` to a bucket named `<worker-name>-bucket`, provisioned when the template deploys. The `workflow` template declares an `OrderWorkflow` workflow (binding `ORDER_WORKFLOW`) whose first version starts instances from `POST /start` and reports them at `GET /status?id=`; the declaration is provisioned when the template deploys. The `queue` template binds `QUEUE` to a queue named `<worker-name>-queue` and registers the same Worker as its consumer on the first version: `POST /enqueue` sends the request body, and the `queue()` handler logs and acknowledges each message. A cell without the capabilities a template needs (`workflows` for `workflow`; `d1` and `queue` for `queue`) refuses the create before any Worker row exists. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
+Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect`, `cron`, `durable-object`, `container`, `kv-d1`, `analytics-engine`, `r2`, `workflow` and `queue`. The `cron` template deploys a `scheduled()` handler with an `every-5-min` cron trigger (`*/5 * * * *`). The `durable-object` template declares a `Counter` class and binds it as `COUNTER`. The `analytics-engine` template binds `ANALYTICS` to a dataset named after the Worker (hyphens become underscores); datasets are created on first write, so nothing is provisioned. The `r2` template binds `BUCKET` to a bucket named `<worker-name>-bucket`, provisioned when the template deploys. The `workflow` template declares an `OrderWorkflow` workflow (binding `ORDER_WORKFLOW`) whose first version starts instances from `POST /start` and reports them at `GET /status?id=`; the declaration is provisioned when the template deploys. The `queue` template binds `QUEUE` to a queue named `<worker-name>-queue` and registers the same Worker as its consumer on the first version: `POST /enqueue` sends the request body, and the `queue()` handler logs and acknowledges each message. A cell without the capabilities a template needs (`workflows` for `workflow`; `d1` and `queue` for `queue`) refuses the create before any Worker row exists. Worker creation snapshots the source, entrypoint and compatibility date. Unlike the worker-scoped routes, the create route carries the team in the body as `teamId`; `creationKey` is a client-generated UUID used only for create idempotency. A Worker with an unfinished template reports status `PENDING_TEMPLATE` and exposes `pendingTemplate` in the Worker list, details and create response. In addition to `name` and the server-issued `attemptId`, it includes `deploy` with the exact `{method, path, body}` needed to resume from another client.
 
-`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1/R2/queues and workflow declarations when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. It also returns `deploymentState.path`, the revisioned readiness poll for that publication. The transaction provisions KV/D1/R2/queues and workflow declarations when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+
+Deploy, deploy-source, activate and template-deployment responses use the same `deploymentState` shape: `{revision, path}`. It is present whenever the mutation activated a version and published that cell revision (activation without a configured signing key has no publication to poll); poll `path` (a `GET` on `.../deployment-state?revision=<revision>`). The response's `publication` reports the control-plane publication state for that revision, while `readiness.hostnameReady` becomes true only after the newest applied cell publication contains the Worker with at least one enabled verified route and reports no failure targeting it; `readiness.routeCount` is the number of enabled verified routes in that applied publication, so a Worker with no ingress route is distinguishable from one still waiting for its route to converge. `readiness` always describes the newest applied publication for the cell, independent of the queried revision. `readiness.versionId` is the Worker version in that publication. Because `hostnameReady` can already be true for an earlier version, a specific rollout is converged only when `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed `versionId`. Without `revision`, `publication` remains null, preserving the endpoint's original shape.
 
 ### Worker dependencies
 
@@ -495,9 +498,13 @@ keys hold no team memberships, so a key broad enough to pass its
 
 ### CLI browser login
 
-`POST /api/v1/cli-auth/approve {challenge, label}` (master token or admin console session) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+The CLI registers its pending login request before it opens the browser. `POST /api/v1/cli-auth/requests {challenge, port, label}` is unauthenticated: it records the PKCE S256 challenge, the loopback port the CLI listens on and the API key label, and returns a short-lived `id` (300 seconds) as `data.id`. Registration grants nothing; a challenge can be registered once (409 `OF_CLI_AUTH_REQUEST_EXISTS`). Registration is limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the body is parsed. The CLI opens `/cli-auth?id=<id>&state=<nonce>`, and the approval page reads `GET /api/v1/cli-auth/requests/{id}` (master token or admin console session) for the port and label it displays. An unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.
 
-The approval is only as live as the principal that granted it. A code approved through an admin console session is scoped to that session: at exchange the plane re-checks that the session is still unrevoked, unexpired and bound to the current console credential fingerprint, and revoking admin sessions (`revoke-others`, member/admin revocation paths) deletes the pending rows outright. A code approved directly with the master bearer token is scoped to the master credential family instead: rotating the admin token or the console password voids it at exchange. `DELETE /api/v1/cli-auth/pending` (master token or admin console session) drops every still-redeemable code at once for incident response; it is step-up exempt because, like session revocation, it only removes access. Rows approved before approver tracking existed carry no identity and fail closed — the operator simply reruns `of login`.
+`POST /api/v1/cli-auth/requests/{id}/approve` (master token or admin console session) approves exactly that stored request and returns a one-time `code` valid for 120 seconds for the challenge and label it recorded; only the code's hash is stored. The registration is single-use, with the same 404/410/409 answers as the read. `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Exchanges are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the code is looked up or consumed. Used by `of login --browser` and the console `/cli-auth` page.
+
+`POST /api/v1/cli-auth/approve {challenge, label}` is deprecated: it approves a challenge supplied by the approval URL, for CLI releases that predate request registration. It remains until those clients register, is marked `deprecated` in the OpenAPI document, and is not bound to a stored request. New clients must register and approve by id.
+
+The approval is only as live as the principal that granted it. A code approved through an admin console session is scoped to that session: at exchange the plane re-checks that the session is still unrevoked, unexpired and bound to the current console credential fingerprint, and revoking admin sessions (`revoke-others`, member/admin revocation paths) deletes the pending rows outright. A code approved directly with the master bearer token is scoped to the master credential family instead: rotating the admin token or the console password voids it at exchange. `DELETE /api/v1/cli-auth/pending` (master token or admin console session) drops every still-redeemable code and every not-yet-approved registration at once for incident response; it is step-up exempt because, like session revocation, it only removes access. Rows approved before approver tracking existed carry no identity and fail closed — the operator simply reruns `of login`.
 
 ### Audit log
 
@@ -581,6 +588,17 @@ Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
 | POST   | `.../versions`                                     | create a version (see below)                             |
 | POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)          |
 | POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call   |
+
+Version rows expose two immutable identifiers: `versionId` is the user-visible
+identifier normally generated as `v-<hex>`, while `rowId` is the UUID row
+identifier (`id` remains as a legacy alias of `rowId`). Worker detail and
+version-list responses also carry `isActive` on every row, so clients do not
+need to compare `versionId` with `activeVersionId` to find the serving row.
+`isActive` is false while the worker itself is suspended or deleted, even when
+`activeVersionId` still records the selected version.
+The activate path accepts either `versionId` or `rowId` and always returns the
+canonical `versionId`; `baseVersionId` on `deploy-source` and `json-vars`
+accepts either form as well.
 
 Version body:
 
@@ -765,6 +783,77 @@ its second factor within the grace window before the token is revealed. A
 `PUBLIC` preview's URL is also returned by the preview reads themselves and
 needs no link minting from the console.
 
+### Deploy hooks
+
+A deploy hook is a per-request redeploy trigger for external callers (CI,
+chatops, uptime tooling), addressed like a Cloudflare deploy hook but with
+its parameters in the query string of each request instead of stored hook
+configuration:
+
+```http
+POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hook?env=prod&build=latest&cache=0
+POST /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hook?env=prod&build=latest&cache=0
+```
+
+| Method | Path                                                              | Auth              | Purpose                                                                                                    |
+| ------ | ----------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger`          | secret URL only   | Trigger the Worker hook the secret was minted for.                                                         |
+| POST   | `/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger`       | secret URL only   | Trigger the container app hook the secret was minted for.                                                  |
+| GET    | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | List hook token metadata (label, creation, last use, revocation); never a secret.                          |
+| POST   | `.../workers/{name}/deploy-hooks` (and container equivalent)      | master token only | Mint a token from `{label}`; returns `{hook, secret, path}` once — only the SHA-256 hash is stored.        |
+| DELETE | `.../workers/{name}/deploy-hooks/{hookId}` (and container equiv.) | master token only | Revoke a token; its URL stops working immediately. Unknown/revoked ids are `404 OF_DEPLOY_HOOK_NOT_FOUND`. |
+| POST   | `.../workers/{name}/deploy-hook` (and container equivalent)       | management API    | Authenticated alias of the trigger (scoped API key, Worker token `code:deploy`, session, or master token). |
+
+Secret-URL triggers are rate-limited per hook (30/minute, then
+`429 OF_DEPLOY_HOOK_RATE_LIMITED`), return an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID` for unknown/wrong/revoked secrets, update the
+token's `lastUsedAt`, and are audited under the `deploy_hook` actor kind
+(the secret itself is never written to the audit log).
+
+| Parameter | Values                            | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env`     | environment slug                  | Selects the project environment when the same Worker name exists in several (missing `env` with several candidates is `409 OF_DEPLOY_HOOK_ENV_REQUIRED`; a non-matching `env` is `409 OF_DEPLOY_HOOK_ENV_MISMATCH`). For containers, whose names are unique per team and cell, `env` is a guard: a mismatch is the same 409 instead of deploying the wrong environment.                                                                                                                                                                                         |
+| `build`   | `latest` (default), `current`     | `latest` redeploys the newest available source: for git-bound targets the newest commit already known for the binding (the branch head is not fetched again, exactly like `git-deploy/redeploy`); for a build-backed container a rebuild from its last build context; for a direct-image container a re-resolution of its image reference; for a Worker without a git binding a re-activation of its active version. `current` redeploys exactly what is active now (active Worker version or active container spec) without fetching or building anything new. |
+| `cache`   | `1`/`true` (default), `0`/`false` | `0` records an image-build cache policy of `off` for any build the hook enqueues (including the git-to-image-build handoff for apps), instead of the default per-project policy. It has no effect when no build runs.                                                                                                                                                                                                                                                                                                                                           |
+
+Unknown or repeated parameters are a `400 OF_DEPLOY_HOOK_PARAM_INVALID`
+naming the key. The same trigger is also reachable through the ordinary
+management API authentication (a scoped API key with `workers:write` or
+`containers:write`, or a Worker token with the `code:deploy` scope limited
+to its own Worker), which is what the console's in-page Trigger button
+uses.
+
+For credential-free external callers, mint a secret URL instead (master
+token only, like Worker API tokens):
+
+```http
+POST   /api/v1/cells/{cell}/teams/{team}/workers/{name}/deploy-hooks   {"label":"ci"}
+POST   /api/v1/cells/{cell}/teams/{team}/containers/{name}/deploy-hooks
+GET    .../deploy-hooks            (metadata only; never the secret)
+DELETE .../deploy-hooks/{hookId}   (revoke; the URL dies immediately)
+```
+
+Creation returns `{hook, secret, path}` once — only the secret's SHA-256
+hash is stored. Triggering needs no header or session, because the URL
+itself is the credential, scoped to the one target it was minted for:
+
+```http
+POST /api/v1/deploy-hooks/workers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger?env=prod&build=latest&cache=0
+```
+
+Unknown, wrong, or revoked secrets are an indistinguishable
+`401 OF_DEPLOY_HOOK_INVALID`; triggers are rate-limited per hook
+(30/minute, then `429 OF_DEPLOY_HOOK_RATE_LIMITED`) and audited under the
+`deploy_hook` actor. The response echoes the normalized
+`hook: {env, build, cache}` plus an `action` (`git-redeploy`, `rebuild`,
+`image-redeploy`, `redeploy-current`, `reactivate`) and `built`, and
+returns `202` when an image build was enqueued, `201` when a deployment or
+git job was queued immediately. A build-backed container whose last build
+context has expired fails `build=latest` with
+`409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED`; upload a new context or use the
+deployments API to build again.
+
 ### Secrets Store
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
@@ -902,7 +991,9 @@ catalog mutation.
 | Method         | Path                                 | Purpose                                                                   |
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------- |
 | GET/PUT/DELETE | `.../vars[/{key}]`                   | plain vars (`{value}` on PUT)                                             |
+| PUT            | `.../vars`                           | batch-set plain vars from `{entries: [{key, value}]}`                     |
 | GET            | `.../secrets`                        | secret **names only**                                                     |
+| PUT            | `.../secrets`                        | batch-set secrets from `{entries: [{key, value}]}`                        |
 | PUT/DELETE     | `.../secrets/{key}`                  | set/remove a secret value                                                 |
 | GET            | `.../hostnames`                      | list the worker's hostnames (same entries the worker detail embeds)       |
 | POST           | `.../hostnames`                      | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
@@ -915,7 +1006,9 @@ A pending custom claim is not proof of ownership. When another Worker or standal
 
 Standalone container custom domains are budgeted: a container may hold at most 32 and a team at most 256 across its containers, enforced against the stored hostname rows on every create path and on the incremental bind route (`409 OF_CUSTOM_DOMAIN_LIMIT` past either cap; re-claiming a hostname the container already owns allocates nothing and stays allowed). The bind route is also rate-limited per team (20 attempts per minute, then `429 OF_CUSTOM_DOMAIN_RATE_LIMITED` with `Retry-After`). Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
 
-**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+**A create with an HTTP port but no hostname is flagged.** A standalone container create that declares an `http` port but ends up with no hostname — no `autoDomain`, no `domains`, or a template that assigns none — succeeds with an ACTIVE deployment that no route reaches; the container is reachable only from its environment network. The create response (image, template, upload and GitHub sources alike) then carries `warnings: [{code: "container_no_hostname", message: "..."}]`, and a stack template create repeats the warning on each affected service. The warning is advisory: it never blocks or changes the create, and a container without an HTTP port is not warned about because it is internal by design. To fix an affected container without deleting it, attach a custom domain with `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains`; the platform-managed hostname is create-time only, so that path requires recreating the container with `autoDomain: true`.
+
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId` (either its `versionId` or its `rowId` UUID), the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints; a string value submitted here is rejected with a message naming the text-variable endpoint (`PUT .../vars/{key}`). The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
 **Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
 
@@ -929,19 +1022,27 @@ KiB of UTF-8. The budget is enforced both by the direct config endpoints and
 before version activation so many small writes cannot amplify the cell
 render-inputs payload.
 
-`PUT .../vars` updates the worker-level var table immediately. Activating a
-version replaces the whole worker var set with that version's `vars` (CF
-version semantics), so direct PUT writes are for bootstrap/pre-version edits;
-put versioned configuration in the version body. Env names must be unique
-across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
+`PUT .../vars/{key}` updates the worker-level var table immediately, and
+`PUT .../vars` / `PUT .../secrets` do the same for a whole batch: every entry
+(upserted by key, at most 128, no duplicate keys) is validated and applied in
+one transaction with a single publication, so bulk imports are all-or-nothing
+instead of one revision per key. Standalone containers expose the same batch
+shape (`PUT .../containers/{name}/vars|secrets`, secrets entries may carry
+`asFile`), applied as one redeploy. Activating a version replaces the whole
+worker var set with that version's `vars` (CF version semantics), so direct
+PUT writes are for bootstrap/pre-version edits; put versioned configuration
+in the version body. Env names must be unique across vars, secrets, bindings,
+`jsonVars`, and `versionMetadata`.
 
 Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 
 The reference plane encrypts secret values in Postgres with AES-256-GCM
-(`enc:v1:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
-Values written before encryption are re-sealed on their first read. The port
-still keeps values out of `desired` and out of secret-name reads; only
-`render-inputs` reveals them.
+(`enc:v2:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
+Each ciphertext is additionally authenticated against its owning table,
+primary-key coordinates, and column. A boot-time migration reseals legacy
+`enc:v1` and pre-encryption plaintext rows; after it completes, runtime reads
+accept only `enc:v2`. The port still keeps values out of `desired` and out of
+secret-name reads; only `render-inputs` reveals them.
 
 **Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
 Traefik `acme.json` document as the raw request body, with optional
@@ -969,19 +1070,34 @@ renew before expiry. See [acme-json-import.md](acme-json-import.md).
 ### Service resources
 
 Each service has a resource table plus a data channel. Data operations are
-asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
-polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`. An op that passes its
+asynchronous cell-ops, so they return `{opId, channel, statusUrl}` (`202`) and
+the caller polls `statusUrl` — a relative URL like
+`/api/v1/cells/{cell}/ops/{opId}` — as `GET <statusUrl>?waitMs=`. The full
+submit -> poll -> result sequence is:
+
+```sh
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  "$PLANE/api/v1/cells/$CELL/d1/databases/<database-id>/query" \
+  -d '{"sql":"select 1"}'
+# {"data":{"opId":"<id>","channel":"d1","statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
+curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
+# {"data":{"channel":"d1","op":{"id":"<id>","status":"DONE","result":[...],"error":null,...}}}
+```
+
+An op that passes its
 `expiresAt` before the cell ever received it reads `EXPIRED` (the job sweeper
 writes the same transition); an op the cell did receive stays `PENDING` so a
-late ack can still land.
+late ack can still land. The per-resource `GET .../ops` routes stay collection
+reads (recent ops for that resource); there is no per-resource GET-by-id alias
+— poll the returned `statusUrl` for one operation.
 
 | Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages`; producers/consumers are worker bindings                                                                                                                                                                                                                                                         |
-| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                                                                                                                                               |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
@@ -1030,7 +1146,20 @@ before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游�
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,
-delete/purge) need `k2:write`. The wrangler-facing
+delete/purge) need `k2:write`. Consumption runs through subscriptions,
+executed on the cell as `K2_OP` cell ops (`POST .../k2/streams/{id}/subscriptions`
+with `{name, startAt: earliest|latest}`, `GET .../subscriptions[/{subscriptionId}]`,
+`DELETE .../subscriptions/{subscriptionId}`, `POST .../subscriptions/{id}/consume`
+with `{workerId, maxRecords?}` leasing a batch for five minutes,
+`POST .../subscriptions/{id}/batches/{batchId}/ack|nack|extend`, and
+`GET/PUT .../k2/streams/{id}/config` for retention). Handlers wait briefly
+server-side (`?waitMs=` 0–10000, default 5000) and otherwise return the
+standard `202 {opId, channel, statusUrl}`; consume responses carry
+worker-facing base64 record content. Subscription/config reads need
+`k2:read`; subscribe/unsubscribe/configure and the lease operations need
+`k2:write` (consume leases, like queue pull). Typed backend failures keep
+their codes (`OF_K2_CONFLICT` 422, `OF_K2_SLOTS_FULL` 429,
+`OF_K2_LEASE_LOST` 409, `OF_K2_SUBSCRIPTION_NOT_FOUND` 404). The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns
@@ -1056,7 +1185,7 @@ catalog rows; missing, cross-team/cell, or purge-pending references fail
 closed. DELETE scans every version for producer bindings and queue
 consumer/DLQ references and returns 409 while referenced. Otherwise it
 submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
-returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
+returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING", statusUrl}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
 ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
 the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
@@ -1068,7 +1197,7 @@ D1 migrations are idempotent control-plane operations rather than bare SQL
 batches. `POST .../d1/databases/{id}/migrations` filters names already present
 in the plane migration ledger before enqueueing `MIGRATIONS_APPLY`. If nothing
 remains it returns `200 {status:"NOOP", alreadyApplied}` and no op; otherwise it
-returns `202 {opId, seq, alreadyApplied, reused}`. While an unexpired migration
+returns `202 {opId, seq, channel:"d1", status:"PENDING", reused, alreadyApplied, statusUrl}`. While an unexpired migration
 op is pending for the same database, a retry of the same pending migration set
 reuses that op (`reused:true`) and a different set returns 409 instead of
 interleaving two migration chains. The ledger filter, in-flight check and op
@@ -1200,6 +1329,18 @@ sample is, and until the first sample arrives those fields are `null` with a
 `note` explaining the state while the ledger-derived counts are already real.
 All endpoints are read-only and never mutate state.
 
+Sampling freshness uses one vocabulary on the metrics, usage-series and
+queue-stats payloads: `sampledAt` is when the newest contributing sample was
+taken, `sampleIntervalMs` is the source's observed cadence (the newest cell
+report's own window for runtime sources; the per-minute bucket interval for
+the metered traffic series), and `nextExpectedSampleAt` is
+`sampledAt + sampleIntervalMs`. A `null` interval or due time means the
+cadence is not yet observed (for example a first report), never a fabricated
+default. The two measurement systems behind worker traffic — the meter
+pipeline (`source: "meter"`) and runtime cell reports (`source: "runtime"`)
+— therefore state their own freshness, so a runtime zero read shortly after
+traffic can be told apart from a report that has not landed yet.
+
 | Endpoint                                                                          | Response highlights                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/cells/{cell}/d1/databases/{id}/stats`                                | op ledger counts (`ops`/`pendingOps`/`failedOps`/`pendingMigrations`, `lastOpAt`) plus runtime `sizeBytes`, `pageCount`/`pageSize`, `tableCount`/`tables`, `indexCount`, `userVersion`                                             |
@@ -1285,6 +1426,13 @@ Structured filters use repeated or comma-separated `where` values in the form
 parameterized; raw SQL fragments are rejected. Request URL query-string
 values in log metadata are redacted before storage, and request headers are
 limited to a fixed allowlist.
+
+Internal runtime poll rows (the platform's own wait-until and Durable Object
+usage probes) are stored under the distinct kind `internal` and excluded by
+default from the log listings, invocation summaries, log stats and the live
+tail. Ask for `kind=internal` to list only those rows, or pass
+`includeInternal=true` to include them mixed with application rows; the same
+parameters select the same views on the tail (`kind`, `includeInternal`).
 
 `invocations` and `logs/stats` aggregate matching rows, so they default to
 the last 24 hours when `since` is absent and reject windows older or wider
@@ -1692,6 +1840,22 @@ a render gate (`k8s` job) plus `of-k8s-check`.
 
 ### Queues HTTP pull consumers
 
+Sending messages (the producer side) is
+`POST /api/v1/cells/{cellId}/queues/{queueId}/messages` with a body of the
+form `{"messages":[{"body":"...","contentType":"text","delaySecs":0}],"idempotencyKey":"..."}`.
+`messages` is required: a non-empty array of 1-100 entries, each with a
+`body` string (1 byte to 128 KiB; aggregate at most 256 KiB), an optional
+`contentType` (`text` default, `json`, or `bytes`), an optional `encoding`
+(`utf8` default, or `base64` for `bytes` bodies), and an optional `delaySecs`
+(integer 0-86,400). A bare `{"body":"..."}` POST is rejected with an error
+naming this envelope. `idempotencyKey` (1-256 characters, in the body or as
+the `Idempotency-Key` header — sending both with different values is a 400)
+makes a retried POST safe: the same key with the same payload replays the
+original op (same `opId`, no duplicate delivery), and the same key with a
+different payload is a `409`. Without a key every POST is a new send. The
+response is `202 {opId, channel:"cell", messages:<count>, statusUrl}`; poll
+`statusUrl` for the terminal result.
+
 Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
 an HTTP pull consumer. Conflicting configuration returns 409.
 
@@ -1702,8 +1866,9 @@ an HTTP pull consumer. Conflicting configuration returns 409.
 | POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
 
 Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
-202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
-`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+202 with `{data:{opId,channel:"cell",statusUrl}}`. Read the terminal result
+through `GET <statusUrl>?waitMs=12000` (the unified
+`GET /api/v1/cells/{cellId}/ops/{opId}` read). A pull result contains
 `messages` and `message_backlog_count`. Each message includes `id`, an opaque
 `lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
 Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.

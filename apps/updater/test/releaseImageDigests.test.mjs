@@ -402,7 +402,9 @@ test('a same-name conflicting RepoDigest remains ambiguity even when another ali
   )
 })
 
-test('first-party compose images must be exact target tag references', () => {
+test('first-party compose images must be exact target tag or release-digest references', () => {
+  const planeDigest = hex('plane')
+  const releaseEntries = new Map([['openflare-plane', `sha256:${planeDigest}`]])
   validateComposeImageSupplyChain(
     {
       services: {
@@ -410,21 +412,70 @@ test('first-party compose images must be exact target tag references', () => {
         postgres: { image: `postgres:16@sha256:${hex('postgres')}` },
       },
     },
-    'v1.2.3'
+    'v1.2.3',
+    releaseEntries
+  )
+  validateComposeImageSupplyChain(
+    {
+      services: {
+        plane: { image: `localhost:5555/openflare-plane:v1.2.3@sha256:${planeDigest}` },
+      },
+    },
+    'v1.2.3',
+    releaseEntries
   )
   assert.throws(
     () =>
       validateComposeImageSupplyChain(
         { services: { plane: { image: 'localhost:5555/openflare-plane:v1.2.2' } } },
-        'v1.2.3'
+        'v1.2.3',
+        releaseEntries
       ),
     /exact release-tag reference/
   )
   assert.throws(
     () =>
       validateComposeImageSupplyChain(
+        {
+          services: {
+            plane: { image: `localhost:5555/openflare-plane:v1.2.3@sha256:${hex('wrong')}` },
+          },
+        },
+        'v1.2.3',
+        releaseEntries
+      ),
+    /does not carry the release-evidence digest/
+  )
+  assert.throws(
+    () =>
+      validateComposeImageSupplyChain(
+        { services: { plane: { image: 'localhost:5555/openflare-plane:v1.2.3@sha256:abc' } } },
+        'v1.2.3',
+        releaseEntries
+      ),
+    /malformed first-party image digest/
+  )
+  assert.throws(
+    () =>
+      validateComposeImageSupplyChain(
+        {
+          services: {
+            plane: {
+              image: `localhost:5555/openflare-plane:v1.2.3@sha256:${planeDigest}@sha256:${planeDigest}`,
+            },
+          },
+        },
+        'v1.2.3',
+        releaseEntries
+      ),
+    /malformed first-party image digest/
+  )
+  assert.throws(
+    () =>
+      validateComposeImageSupplyChain(
         { services: { postgres: { image: 'postgres:16' } } },
-        'v1.2.3'
+        'v1.2.3',
+        releaseEntries
       ),
     /third-party image is not digest-pinned/
   )
@@ -434,6 +485,10 @@ test('imageReferenceBasename handles registry ports, tags, and digests', () => {
   assert.equal(imageReferenceBasename('localhost:5555/openflare-plane:v1.2.3'), 'openflare-plane')
   assert.equal(
     imageReferenceBasename(`ghcr.io/becoolme/openflare-plane@sha256:${hex('x')}`),
+    'openflare-plane'
+  )
+  assert.equal(
+    imageReferenceBasename(`localhost:5555/openflare-plane:v1.2.3@sha256:${hex('x')}`),
     'openflare-plane'
   )
 })

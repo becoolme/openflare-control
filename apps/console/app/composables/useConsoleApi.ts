@@ -17,6 +17,14 @@ import {
   requestStepUp,
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
+import {
+  deployHookPath,
+  type CreatedDeployHookToken,
+  type DeployHookKind,
+  type DeployHookParams,
+  type DeployHookResult,
+  type DeployHookTokenInfo,
+} from '~/utils/deployHook'
 import type {
   AppGitBindingInfo,
   AppGitBindingPayload,
@@ -252,6 +260,8 @@ export interface VersionInfo {
   [field: string]: unknown
   changeNote?: string
   createdById?: string
+  rowId?: string
+  isActive?: boolean
   versionId: string
   status: string
   createdAt: string
@@ -458,6 +468,9 @@ export interface MetricsInfo {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: 'runtime' | 'logs'
   note: string
   workers: WorkerMetricsInfo[]
@@ -508,6 +521,8 @@ export interface QueueStatsInfo {
   deadLetterDepth: number | null
   delivered: number | null
   sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   note: string
 }
 
@@ -1241,6 +1256,76 @@ export function apiAppGitRedeploy(cell: string, teamId: string, name: string) {
   return consoleApi<{ job: AppGitSourceJobInfo; supersededDeploymentIds: string[] }>(
     `${appGitDeployPath(cell, teamId, name)}/redeploy`,
     { method: 'POST', body: {} }
+  )
+}
+
+/** Per-request deploy hook for a Worker (see utils/deployHook). */
+export function apiWorkerDeployHook(
+  cell: string,
+  teamId: string,
+  name: string,
+  params: DeployHookParams
+) {
+  return consoleApi<DeployHookResult>(deployHookPath('worker', cell, teamId, name, params), {
+    method: 'POST',
+    body: {},
+  })
+}
+
+/** Per-request deploy hook for a standalone container app. */
+export function apiAppDeployHook(
+  cell: string,
+  teamId: string,
+  name: string,
+  params: DeployHookParams
+) {
+  return consoleApi<DeployHookResult>(deployHookPath('container', cell, teamId, name, params), {
+    method: 'POST',
+    body: {},
+  })
+}
+
+function deployHooksPath(kind: DeployHookKind, cell: string, teamId: string, name: string) {
+  const segment = kind === 'worker' ? 'workers' : 'containers'
+  return `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/${segment}/${enc(name)}/deploy-hooks`
+}
+
+/** List secret-URL hook tokens for one target (metadata only, master-only). */
+export function apiListDeployHooks(
+  kind: DeployHookKind,
+  cell: string,
+  teamId: string,
+  name: string
+) {
+  return consoleApi<{ hooks: DeployHookTokenInfo[] }>(deployHooksPath(kind, cell, teamId, name))
+}
+
+/** Mint a secret-URL hook token. The response carries the plaintext secret
+ * exactly once; the plane stores only its hash. */
+export function apiCreateDeployHook(
+  kind: DeployHookKind,
+  cell: string,
+  teamId: string,
+  name: string,
+  label: string
+) {
+  return consoleApi<CreatedDeployHookToken>(deployHooksPath(kind, cell, teamId, name), {
+    method: 'POST',
+    body: { label },
+  })
+}
+
+/** Revoke a hook token; its secret URL stops working immediately. */
+export function apiRevokeDeployHook(
+  kind: DeployHookKind,
+  cell: string,
+  teamId: string,
+  name: string,
+  hookId: string
+) {
+  return consoleApi<{ revoked: boolean }>(
+    `${deployHooksPath(kind, cell, teamId, name)}/${enc(hookId)}`,
+    { method: 'DELETE' }
   )
 }
 

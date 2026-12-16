@@ -22,6 +22,15 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks/{hookId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
       "scopes": [
         "cellId",
@@ -104,6 +113,15 @@
     {
       "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}",
       "scopes": [
         "cellId",
         "teamId",
@@ -285,6 +303,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks",
       "scopes": [
         "cellId",
         "teamId",
@@ -593,6 +620,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
       "scopes": [
         "cellId",
         "teamId",
@@ -1061,6 +1097,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
       "scopes": [
         "cellId",
@@ -1288,6 +1342,24 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hook",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
       "scopes": [
         "cellId",
         "teamId",
@@ -1550,12 +1622,30 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
       "scopes": [
         "cellId",
         "teamId",
         "name",
         "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
@@ -1631,12 +1721,30 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
       "scopes": [
         "cellId",
         "teamId",
         "name",
         "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
@@ -1708,12 +1816,30 @@
         },
         {
           "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
+          ]
+        },
+        {
+          "method": "PUT",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
           "scopes": [
             "cellId",
             "teamId",
             "name",
             "key"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
           ]
         },
         {

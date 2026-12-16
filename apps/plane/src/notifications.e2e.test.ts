@@ -25,6 +25,7 @@ import {
   verifyWebhookSignature,
 } from './notifications/webhook.js'
 import type { SmtpConfig } from './notifications/email.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -156,8 +157,8 @@ maybe('notifications e2e', () => {
       'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
       [id]
     )
-    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
-    expect(stored.rows[0].secret_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v2:/)
+    expect(stored.rows[0].secret_sealed).toMatch(/^enc:v2:/)
 
     const listed = await api('GET', teamChannels(TEAM_A))
     expect(listed.body.data).toHaveLength(1)
@@ -238,7 +239,14 @@ maybe('notifications e2e', () => {
       `insert into plane_notification_channels
          (channel_id, team_id, kind, name, url_sealed, secret_sealed)
        values ($1,$2,'webhook','unreadable secret',$3,'enc:v1:not-a-valid-envelope')`,
-      [channelId, TEAM_A, secrets.encrypt('https://1.1.1.1/unreadable-secret')]
+      [
+        channelId,
+        TEAM_A,
+        secrets.encrypt(
+          'https://1.1.1.1/unreadable-secret',
+          secretContexts.notificationChannelUrl(channelId)
+        ),
+      ]
     )
     try {
       const reveal = await api('POST', `${teamChannels(TEAM_A)}/${channelId}/reveal-secret`)
@@ -349,7 +357,7 @@ maybe('notifications e2e', () => {
       'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
       [id]
     )
-    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v2:/)
     expect(stored.rows[0].secret_sealed).toBeNull()
 
     const patched = await api('PATCH', `${globalChannels}/${id}`, {
@@ -398,7 +406,7 @@ maybe('notifications e2e', () => {
       'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
       [id]
     )
-    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v2:/)
     expect(stored.rows[0].secret_sealed).toBeNull()
 
     const patched = await api('PATCH', `${globalChannels}/${id}`, {
@@ -724,7 +732,7 @@ maybe('notifications e2e', () => {
       `insert into plane_backup_destinations (id, name, endpoint, bucket, access_key, secret_key)
          values ('notify-dest', 'notify-dest', 'https://s3.example.com', 'b', 'AKIANOTIFYTEST000000', $1)
          on conflict (id) do update set secret_key=excluded.secret_key returning id`,
-      [secrets.encrypt(destinationSecret)]
+      [secrets.encrypt(destinationSecret, secretContexts.backupDestinationSecretKey('notify-dest'))]
     )
     const jobId = `notify-job-${Date.now()}`
     await pool.query(`delete from plane_backup_jobs where status in ('pending','running')`)

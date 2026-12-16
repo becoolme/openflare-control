@@ -20,6 +20,7 @@ import {
   BROWSER_RUN_ARTIFACT_SHA256_HEADER,
   MemoryBrowserRunArtifactStore,
 } from './browserRunArtifacts.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -143,6 +144,7 @@ maybe('browser-run management API', () => {
     expect(attached.body.data.activated).toBe(true)
     expect(typeof attached.body.data.revision).toBe('number')
     expect(attached.body.data.version.versionId).not.toBe(originalVersion)
+    expect(attached.body.data.version.rowId).toBe(attached.body.data.version.id)
     expect(attached.body.data.version.varValues).toMatchObject({ KEEP_ME: 'yes' })
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
@@ -310,6 +312,7 @@ maybe('browser-run management API', () => {
       scoped
     )
     expect(started.status, JSON.stringify(started.body)).toBe(202)
+    expect(started.body.data.statusUrl).toBe(`/api/v1/cells/${cell}/ops/${started.body.data.opId}`)
     const [op] = await pool
       .query('select * from plane_cell_ops where id=$1', [started.body.data.opId])
       .then((r) => r.rows)
@@ -330,8 +333,11 @@ maybe('browser-run management API', () => {
         'BROWSER_RUN_TOKEN',
       ])
       .then((r) => r.rows)
-    const runnerToken = secrets.decrypt(String(runnerSecret.value))
-    expect(op.payload.token).toMatch(/^enc:v1:/)
+    const runnerToken = secrets.decrypt(
+      String(runnerSecret.value),
+      secretContexts.workerSecret(`${team}:${runner}`, 'BROWSER_RUN_TOKEN')
+    )
+    expect(op.payload.token).toMatch(/^enc:v2:/)
     expect(op.payload.token).not.toBe(runnerToken)
     expect(JSON.stringify(op.payload)).not.toContain(runnerToken)
 
@@ -371,7 +377,7 @@ maybe('browser-run management API', () => {
       .then((r) => r.rows)
     expect(afterAck.payload.token).toBeUndefined()
 
-    const completed = await call('GET', `${base}/ops/${started.body.data.opId}`, undefined, scoped)
+    const completed = await call('GET', started.body.data.statusUrl, undefined, scoped)
     expect(completed.status).toBe(200)
     expect(completed.body.data.op.status).toBe('DONE')
     const runs = await call('GET', `${base}/teams/${team}/browser-run/runs`)
@@ -393,7 +399,10 @@ maybe('browser-run management API', () => {
         'BROWSER_RUN_TOKEN',
       ])
       .then((r) => r.rows)
-    const runnerToken = secrets.decrypt(String(runnerSecret.value))
+    const runnerToken = secrets.decrypt(
+      String(runnerSecret.value),
+      secretContexts.workerSecret(`${team}:${runner}`, 'BROWSER_RUN_TOKEN')
+    )
     const opId = `expired-${suffix}`
     await pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
@@ -407,7 +416,7 @@ maybe('browser-run management API', () => {
           host: 'br-expired.browser-run.internal',
           action: 'content',
           input: { html: '<h1>stale</h1>' },
-          token: secrets.encrypt(runnerToken),
+          token: secrets.encrypt(runnerToken, secretContexts.browserRunToken(opId)),
         },
       ]
     )

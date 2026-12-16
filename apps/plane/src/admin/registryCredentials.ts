@@ -23,6 +23,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import {
   assertCredentialScope,
   normalizeRegistryHost,
@@ -64,7 +65,8 @@ const repositoryPrefix = z
     'repositoryPrefix must be a lowercase repository path ending in "/"'
   )
 
-const createInput = z
+/** Body of `POST /api/v1/teams/{teamId}/registry-credentials`. The password is write-only. */
+export const createRegistryCredentialInput = z
   .object({
     name,
     registry,
@@ -73,7 +75,8 @@ const createInput = z
     repositoryPrefix,
   })
   .strict()
-const patchInput = z
+/** Body of `PATCH /api/v1/teams/{teamId}/registry-credentials/{ref}`. The password is write-only. */
+export const patchRegistryCredentialInput = z
   .object({
     username: noControl(256).optional(),
     password: noControl(1024).optional(),
@@ -142,7 +145,10 @@ export async function loadRegistryCredential(
   return {
     registry: String(row.registry),
     username: String(row.username),
-    password: deps.secrets.decrypt(String(row.password)),
+    password: deps.secrets.decrypt(
+      String(row.password),
+      secretContexts.registryCredentialPassword(ref)
+    ),
     repositoryPrefix: String(row.repository_prefix),
   }
 }
@@ -246,7 +252,7 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
   app.post(base, async (c: Context) => {
     const team = parse(teamId, c.req.param('teamId'))
     await requireTeam(deps, team)
-    const body = parse(createInput, await readJson(c))
+    const body = parse(createRegistryCredentialInput, await readJson(c))
     const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
       const [dup] = await rows(
         client,
@@ -259,18 +265,22 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
           `Registry credential '${body.name}' already exists`,
           'OF_REGISTRY_CREDENTIAL_EXISTS'
         )
+      const credentialRef = newCredentialRef()
       const [created] = await rows(
         client,
         `insert into plane_registry_credentials
            (credential_ref, team_id, name, registry, username, password, repository_prefix)
          values ($1,$2,$3,$4,$5,$6,$7) returning *`,
         [
-          newCredentialRef(),
+          credentialRef,
           team,
           body.name,
           body.registry,
           body.username,
-          deps.secrets.encrypt(body.password),
+          deps.secrets.encrypt(
+            body.password,
+            secretContexts.registryCredentialPassword(credentialRef)
+          ),
           body.repositoryPrefix,
         ]
       )
@@ -289,7 +299,7 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
   app.patch(`${base}/:ref`, async (c: Context) => {
     const team = parse(teamId, c.req.param('teamId'))
     const ref = c.req.param('ref')!
-    const body = parse(patchInput, await readJsonOrEmpty(c))
+    const body = parse(patchRegistryCredentialInput, await readJsonOrEmpty(c))
     const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
       await load(client, team, ref)
       if (Object.keys(body).length === 0) return load(client, team, ref)
@@ -305,7 +315,9 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
           team,
           ref,
           body.username ?? null,
-          body.password === undefined ? null : deps.secrets.encrypt(body.password),
+          body.password === undefined
+            ? null
+            : deps.secrets.encrypt(body.password, secretContexts.registryCredentialPassword(ref)),
           body.repositoryPrefix ?? null,
         ]
       )

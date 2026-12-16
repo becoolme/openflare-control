@@ -202,6 +202,37 @@ describe('metricsAggregateFromStore', () => {
     expect(actual.launches).toEqual({ ready: 0, failed: 0 })
   })
 
+  it('reports sampling freshness from the newest report in the window', () => {
+    const older = report(NOW - 10 * MIN, [pod('p1', 4)])
+    const newest = { ...report(NOW - 5 * MIN, [pod('p1', 4)]), windowMs: 45_000 }
+    for (const r of [older, newest]) ingestCellReport(store, r)
+    const actual = metricsAggregateFromStore(store, { cell: CELL, from: NOW - H, to: NOW })
+    expect(actual.sampledAt).toBe(new Date(NOW - 5 * MIN).toISOString())
+    expect(actual.sampleIntervalMs).toBe(45_000)
+    expect(actual.nextExpectedSampleAt).toBe(new Date(NOW - 5 * MIN + 45_000).toISOString())
+    // The accumulator agrees, worker-filtered or not.
+    expect(expected([older, newest], NOW - H, NOW)).toMatchObject({
+      sampledAt: actual.sampledAt,
+      sampleIntervalMs: 45_000,
+      nextExpectedSampleAt: actual.nextExpectedSampleAt,
+    })
+    expect(
+      metricsAggregateFromStore(store, { cell: CELL, workerId: 'team:a', from: NOW - H, to: NOW })
+    ).toMatchObject({ sampledAt: actual.sampledAt, sampleIntervalMs: 45_000 })
+
+    // A first report has no preceding window: sampled, but no cadence yet.
+    const first = { ...report(NOW - MIN, [pod('p1', 1)]), windowMs: 0 }
+    ingestCellReport(store, first)
+    const afterFirst = metricsAggregateFromStore(store, {
+      cell: CELL,
+      from: NOW - H,
+      to: NOW,
+    })
+    expect(afterFirst.sampledAt).toBe(new Date(NOW - MIN).toISOString())
+    expect(afterFirst.sampleIntervalMs).toBeNull()
+    expect(afterFirst.nextExpectedSampleAt).toBeNull()
+  })
+
   it('returns zeros and nulls for a cell with no reports', () => {
     const actual = metricsAggregateFromStore(store, { cell: 'none', from: NOW - H, to: NOW })
     expect(withoutNotes(actual)).toEqual(expected([], NOW - H, NOW))

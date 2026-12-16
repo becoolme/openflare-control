@@ -254,6 +254,16 @@ const gitInlineError = computed(
       @redeploy="redeployGit"
       @cancel-job="cancelGitJob"
     />
+    <DeployHookCard
+      v-if="worker && activeCell"
+      kind="worker"
+      :key="'hook:' + activeCell + worker.workerId"
+      :cell="activeCell"
+      :team-id="worker.teamId"
+      :name="worker.name"
+      :deployments-to="`/workers/${encodeURIComponent(worker.name)}/deployments?team=${encodeURIComponent(worker.teamId)}`"
+      @triggered="() => { void git.refresh(); void refresh() }"
+    />
     <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <section v-if="detail?.activeCompatibility" class="card pnl" :aria-label="t('workerSettings.compatibility')">

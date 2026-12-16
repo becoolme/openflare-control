@@ -109,6 +109,9 @@ import {
   assertGitHubInstallationOwnedByTeam,
   loadActiveGitHubInstallation,
 } from './gitInstallationOwnership.js'
+import { sealBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
+import { secretContexts } from './secretContexts.js'
+import type { SecretsCipher } from './secretsCipher.js'
 
 export {
   appendGitDeploymentEvent,
@@ -177,6 +180,9 @@ export interface GitWebhookPreviewHandler {
 
 export interface GitWebhookProcessOptions {
   previews?: GitWebhookPreviewHandler
+  /** Required when a binding carries a sealed build environment, so it can
+   * be resealed for its immutable deployment row rather than copied. */
+  secrets?: SecretsCipher
 }
 
 /** @deprecated Use {@link GitWebhookProcessResult}. */
@@ -347,7 +353,7 @@ export async function processGitWebhook(
     )
     // The query orders all worker locks consistently across competing pushes.
     for (const row of candidates) {
-      const result = await enqueueBoundPush(client, row, input, metadata, route)
+      const result = await enqueueBoundPush(client, row, input, metadata, route, options.secrets)
       if (typeof result === 'string') ignored = result
       else jobs.push(result)
     }
@@ -389,7 +395,8 @@ export async function queueWorkerImport(
   source: GitWorkerImport,
   creationKey: string,
   importDigest: string,
-  sealedEnvironment: string | null
+  buildEnvironment: BuildVariable[],
+  secrets: SecretsCipher
 ): Promise<string> {
   // Serialize the first-use claim of an installation with the other binding
   // paths before checking team ownership and inserting the binding.
@@ -398,13 +405,19 @@ export async function queueWorkerImport(
   ])
   const installation = await loadActiveGitHubInstallation(client, source.installationId, true)
   await assertGitHubInstallationOwnedByTeam(client, worker.team, installation.installation_id)
+  const bindingId = newResourceId('gb')
+  const sealedEnvironment = sealBuildEnvironment(
+    secrets,
+    buildEnvironment,
+    secretContexts.gitRepositoryBuildEnvironment(bindingId)
+  )
   const binding = await client.query(
     `insert into plane_git_repositories
        (binding_id,installation_id,team_id,cell_id,target_type,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
      values ($1,$2,$3,$4,'worker',$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',$13)
      on conflict do nothing returning binding_id,worker_id`,
     [
-      newResourceId('gb'),
+      bindingId,
       source.installationId,
       worker.team,
       worker.cell,
@@ -435,7 +448,9 @@ export async function queueWorkerImport(
       eventType: 'worker-import',
       ref: 'refs/heads/' + source.branch,
     },
-    { trigger: 'WORKER_IMPORT', importDigest }
+    { trigger: 'WORKER_IMPORT', importDigest },
+    undefined,
+    secrets
   )
   if (typeof job === 'string') throw new OfControlError(409, 'Git binding changed during import')
   return job.deploymentId
@@ -794,6 +809,23 @@ async function classifyGitPushOrdering(
   })
 }
 
+function buildEnvironmentForDeployment(
+  intent: TargetDeploymentIntent,
+  deploymentId: string
+): string | null {
+  if (!intent.buildEnvironment) return null
+  if (!intent.secrets) {
+    throw new Error('git build environment cannot be resealed without the secrets cipher')
+  }
+  return intent.secrets.encrypt(
+    intent.secrets.decrypt(
+      intent.buildEnvironment,
+      secretContexts.gitRepositoryBuildEnvironment(text(intent.binding.binding_id))
+    ),
+    secretContexts.gitDeploymentBuildEnvironment(deploymentId)
+  )
+}
+
 /**
  * Record an ignored stale push as a birth-terminal SUPERSEDED deployment so
  * operators can audit why the push did not deploy, without queueing runner
@@ -807,6 +839,7 @@ async function recordStaleGitDeployment(
 ): Promise<PushJob> {
   const binding = intent.binding
   const deploymentId = newResourceId('gd')
+  const deploymentBuildEnvironment = buildEnvironmentForDeployment(intent, deploymentId)
   const metadata = assertJsonMetadata({
     ...intent.metadata,
     stalePush: {
@@ -859,7 +892,7 @@ async function recordStaleGitDeployment(
       binding.build_overrides ?? null,
       decision.headDeploymentId,
       JSON.stringify(metadata),
-      intent.buildEnvironment,
+      deploymentBuildEnvironment,
       providerValue(binding.provider),
       binding.connection_id ?? null,
     ]
@@ -888,7 +921,8 @@ async function enqueueBoundPush(
   candidate: SqlRow,
   input: GitWebhookEvent,
   metadata: JsonObject,
-  route?: ChangedFilesRoute
+  route?: ChangedFilesRoute,
+  secrets?: SecretsCipher
 ): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
   // Serialize queue mutation per target before touching job rows. The
   // advisory predicate lock also protects lease recovery, which must reason
@@ -944,6 +978,7 @@ async function enqueueBoundPush(
     commitMessage: input.commitMessage ?? null,
     commitAuthorLogin: input.commitAuthorLogin ?? null,
     buildEnvironment: nullableText(lockedBinding.build_environment),
+    ...(secrets ? { secrets } : {}),
     queueLocked: true,
   }
   // Ordering guard runs before changed-file routing: a delayed ancestor
@@ -1026,8 +1061,10 @@ export interface TargetDeploymentIntent {
   commitMessage?: string | null
   commitAuthorLogin?: string | null
   metadata: JsonObject
-  /** Sealed worker build environment, or null for none/apps. */
+  /** Sealed worker build environment owned by the binding row, or null for none/apps. */
   buildEnvironment: string | null
+  /** Reseals a non-null binding environment for the new deployment row. */
+  secrets?: SecretsCipher
   /** True when the caller already holds the target queue advisory lock. */
   queueLocked?: boolean
   supersedeMessage?: string
@@ -1096,6 +1133,7 @@ export async function enqueueGitTargetDeployment(
   }
 
   const deploymentId = newResourceId('gd')
+  const deploymentBuildEnvironment = buildEnvironmentForDeployment(intent, deploymentId)
   const insertedDeployment = await client.query(
     `insert into plane_git_deployments
          (deployment_id, binding_id, delivery_id, installation_id,
@@ -1136,7 +1174,7 @@ export async function enqueueGitTargetDeployment(
       binding.build_args ?? null,
       binding.build_overrides ?? null,
       JSON.stringify(metadata),
-      intent.buildEnvironment,
+      deploymentBuildEnvironment,
       providerValue(binding.provider),
       binding.connection_id ?? null,
     ]

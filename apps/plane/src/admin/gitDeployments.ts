@@ -112,7 +112,7 @@ export const installationBody = z
   })
   .strict()
 
-const bindingBody = z
+export const workerGitBindingInput = z
   .object({
     // Omitted means GitHub, the only provider that existed before dispatch.
     provider: z.enum(GIT_PROVIDER_IDS).default('github'),
@@ -186,7 +186,10 @@ const bindingBody = z
     }
   })
 
-function bindingRepository(body: z.output<typeof bindingBody>): { owner: string; name: string } {
+function bindingRepository(body: z.output<typeof workerGitBindingInput>): {
+  owner: string
+  name: string
+} {
   const provider = getGitProvider(body.provider)
   if (body.repository !== undefined) {
     // The project name is the last segment; only GitLab accepts `/` in owners.
@@ -212,7 +215,7 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
  */
 async function verifyBindingRepository(
   deps: AdminDeps,
-  body: z.output<typeof bindingBody>,
+  body: z.output<typeof workerGitBindingInput>,
   scope: BindingScopeStatus,
   repository: { owner: string; name: string }
 ): Promise<void> {
@@ -676,6 +679,12 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
         }
         const buildArgs = stringRecord(job.build_args)
         const overrides = jsonRecord(job.build_overrides) as AppBuildOverrides
+        // A deploy hook that queued this job with `cache=0` recorded the
+        // choice in the job metadata; the image build honors it at enqueue.
+        const hookCache =
+          job.metadata != null && typeof job.metadata === 'object'
+            ? (job.metadata as { deployHook?: { cache?: unknown } }).deployHook?.cache
+            : undefined
         const result = await enqueueContainerBuildWithClient(
           deps,
           c,
@@ -692,6 +701,7 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
             strategyPreference:
               (job.strategy_preference as 'auto' | 'dockerfile' | 'generated' | null) ?? undefined,
             overrides,
+            ...(hookCache === false ? { cachePolicy: { mode: 'off' as const } } : {}),
             createdBy: `git_runner:${runnerIdValue}`,
             auditActor: { kind: 'git_runner', id: runnerIdValue },
           },
@@ -864,7 +874,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.put(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
-    const body = parse(bindingBody, await readJson(c, 16 * 1024))
+    const body = parse(workerGitBindingInput, await readJson(c, 16 * 1024))
     const scope = await bindingScopeStatus(deps, body)
     // Disabling a binding is the disconnect path and touches no forge
     // credential or remote repository state. It must remain available even
@@ -1064,7 +1074,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     parse(emptyBody, await readJsonOrEmpty(c, 1024))
-    const result = await redeployGitDeployment(deps.pool, workerIdValue)
+    const result = await redeployGitDeployment(deps.pool, workerIdValue, {}, deps.secrets)
     return c.json({ data: result }, 201)
   })
 

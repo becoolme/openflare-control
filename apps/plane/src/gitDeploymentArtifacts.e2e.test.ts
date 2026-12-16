@@ -23,6 +23,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { cancelGitDeployment } from './gitDeployments.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -413,6 +414,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const res = await deploy(fixture.jobId, body)
     expect(res.status).toBe(201)
     expect(res.body.data.versionId).toBe(versionId)
+    expect(res.body.data.version.rowId).toBe(res.body.data.version.id)
     expect(res.body.data.artifactDigest).toBe(artifactDigest)
     expect(res.body.data.activated).toBe(true)
     expect(res.body.data.planeRevision).toBeGreaterThan(0)
@@ -1221,7 +1223,7 @@ maybe('trusted-runner artifact deployment API', () => {
     await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
       fixture.workerId,
       'API_KEY',
-      cipher.encrypt(secretValue),
+      cipher.encrypt(secretValue, secretContexts.workerSecret(fixture.workerId, 'API_KEY')),
     ])
     const deployed = await deploy(
       fixture.jobId,

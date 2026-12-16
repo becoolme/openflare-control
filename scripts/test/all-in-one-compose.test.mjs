@@ -17,6 +17,7 @@ import {
   statSync,
   readdirSync,
   truncateSync,
+  rmSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -40,6 +41,8 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
+const containersComposeFile = join(root, 'docker-compose.all-in-one.containers.yml')
+const standaloneComposeFile = join(root, 'docker-compose.all-in-one.standalone-containers.yml')
 
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
 const skipCompose = !hasCompose && 'docker compose unavailable'
@@ -167,8 +170,9 @@ function writeFixture({
   return { dir, envFile, configRoot, staticConfig, dynamicDir }
 }
 
-function renderCompose(envFile, profiles = []) {
+function renderCompose(envFile, profiles = [], overlayFiles = []) {
   const args = ['compose', '--env-file', envFile, '-f', composeFile]
+  for (const file of overlayFiles) args.push('-f', file)
   for (const profile of profiles) args.push('--profile', profile)
   args.push('config')
   const result = spawnSync('docker', args, { encoding: 'utf8' })
@@ -719,7 +723,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.17.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.18.0')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -731,7 +735,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.17.0'
+      'ghcr.io/becoolme/openflare-git-builder:v0.18.0'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -823,6 +827,112 @@ test(
 )
 
 test(
+  'manual containers, standalone and builds compose path renders together',
+  { skip: skipCompose },
+  (t) => {
+    const fixture = writeFixture({ builds: true })
+    t.after(() => rmSync(fixture.dir, { recursive: true, force: true }))
+    const workspace = join(fixture.dir, 'runner-workspace')
+    const cache = join(fixture.dir, 'runner-cache')
+    mkdirSync(workspace)
+    mkdirSync(cache)
+    const caFile = join(fixture.configRoot, 'build-registry-ca.crt')
+    writeFileSync(caFile, 'fixture CA bundle\n')
+    const overrideFile = join(fixture.dir, 'docker-compose.build-ca.local.yml')
+    writeFileSync(
+      overrideFile,
+      [
+        'services:',
+        '  plane:',
+        '    environment:',
+        '      NODE_EXTRA_CA_CERTS: ${BUILD_RUNNER_REGISTRY_CA_FILE}',
+        '    volumes:',
+        '      - ${BUILD_RUNNER_REGISTRY_CA_FILE}:${BUILD_RUNNER_REGISTRY_CA_FILE}:ro',
+        '  build-runner:',
+        '    volumes:',
+        '      - ${BUILD_RUNNER_REGISTRY_CA_FILE}:${BUILD_RUNNER_REGISTRY_CA_FILE}:ro',
+        '',
+      ].join('\n')
+    )
+    const interceptor =
+      'cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608'
+    const env = readFileSync(fixture.envFile, 'utf8').replace(
+      'PLANE_BUILD_REGISTRY_HOST=registry.example.com',
+      'PLANE_BUILD_REGISTRY_HOST=registry.openflare.test:5000'
+    )
+    writeFileSync(
+      fixture.envFile,
+      `${env}${[
+        'COMPOSE_PROFILES=containers,builds',
+        'OPENFLARE_ENABLE_CONTAINERS=1',
+        'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1',
+        `OF_CONTAINER_INTERCEPTOR_IMAGE=${interceptor}`,
+        'OF_CONTAINER_RUNTIME=runsc',
+        'OPENFLARE_TRUST_MODE=single-owner',
+        'OF_STANDALONE_RUNTIME=runsc',
+        'OF_STANDALONE_ENFORCE_DISK_QUOTA=0',
+        'PLANE_BUILD_REGISTRY_HOSTNAME=registry.openflare.test',
+        `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=${workspace}`,
+        `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=${cache}`,
+        `BUILD_RUNNER_REGISTRY_CA_FILE=${caFile}`,
+        '',
+      ].join('\n')}`
+    )
+
+    // No --profile arguments: COMPOSE_PROFILES in the env file is part of the
+    // documented manual invocation, and the local CA overlay mirrors the
+    // containers guide verbatim.
+    const { model } = renderCompose(
+      fixture.envFile,
+      [],
+      [containersComposeFile, standaloneComposeFile, overrideFile]
+    )
+    for (const service of [
+      'plane',
+      'build-registry',
+      'build-runner',
+      'of-container-agent',
+      'of-container-runner',
+    ]) {
+      assert.ok(model.services[service], `${service} missing from combined render`)
+    }
+    assert.equal(model.services.plane.environment?.NODE_EXTRA_CA_CERTS, caFile)
+    assert.equal(model.services['build-runner'].environment?.BUILD_RUNNER_REGISTRY_CA_FILE, caFile)
+    for (const service of ['plane', 'build-runner']) {
+      assert.ok(
+        (model.services[service].volumes ?? []).some(
+          (volume) => volume.source === caFile && volume.target === caFile && volume.read_only
+        ),
+        `${service} does not bind the CA at the same absolute path`
+      )
+    }
+    assert.ok(
+      (model.services.plane.volumes ?? []).some((volume) => volume.target === '/data/bundles'),
+      'the local CA mount must merge with rather than replace the plane volumes'
+    )
+    assert.ok(
+      (model.services['build-runner'].volumes ?? []).some(
+        (volume) => volume.target === '/var/run/docker.sock'
+      ),
+      'the local CA mount must merge with rather than replace the runner volumes'
+    )
+    assert.deepEqual(model.services['build-registry'].networks?.builds?.aliases, [
+      'registry.openflare.test:5000',
+      'registry.openflare.test',
+    ])
+    assert.equal(model.services['cell-init'].environment?.OPENFLARE_ENABLE_CONTAINERS, '1')
+    assert.equal(
+      model.services['cell-init'].environment?.OPENFLARE_ENABLE_STANDALONE_CONTAINERS,
+      '1'
+    )
+    assert.equal(
+      model.services['of-container-runner'].environment?.OPENFLARE_TRUST_MODE,
+      'single-owner'
+    )
+  }
+)
+
+test(
   'builds profile starts the registry, auth shim and build-runner from fail-closed secrets',
   { skip: skipCompose },
   () => {
@@ -854,7 +964,7 @@ test(
     const shim = model.services['build-registry']
     assert.ok(shim, 'build-registry missing from builds render')
     assert.deepEqual(shim.profiles, ['builds'])
-    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.17.0')
+    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.18.0')
     assert.deepEqual(shim.entrypoint, ['node', '/app/dist/buildRegistryProxy.js'])
     assert.equal(
       shim.environment?.BUILD_REGISTRY_UPSTREAM_URL,
@@ -916,7 +1026,7 @@ test(
     const runner = model.services['build-runner']
     assert.ok(runner, 'build-runner missing from builds render')
     assert.deepEqual(runner.profiles, ['builds'])
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.17.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.18.0')
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
@@ -1117,6 +1227,17 @@ test('console and git-runner probes match their serving contracts', () => {
     '8791',
     'probe port tracks GIT_RUNNER_CATALOG_PORT'
   )
+})
+
+test('console receives the updater opt-in signals for its auth-state flag', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const env = source.services.console.environment
+  // The URL/token defaults are present on every install, so the console's
+  // `updaterConfigured` auth-state field needs the opt-in signals instead:
+  // the installer's switch (default off here, so the loopback shell does
+  // not poll a sidecar that never runs) and the manual COMPOSE_PROFILES.
+  assert.equal(env.OPENFLARE_ENABLE_UPDATER, '${OPENFLARE_ENABLE_UPDATER:-0}')
+  assert.equal(env.COMPOSE_PROFILES, '${COMPOSE_PROFILES:-}')
 })
 
 test('compose source never interpolates render-time host variables', () => {

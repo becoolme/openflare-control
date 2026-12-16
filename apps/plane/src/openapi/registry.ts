@@ -5,9 +5,22 @@ import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/membe
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import { analyticsQueryInput } from '../admin/services/analytics.js'
-import { createBackupJobInput } from '../admin/backups.js'
+import {
+  backupDestinationInput,
+  backupDestinationPatchInput,
+  createBackupJobInput,
+} from '../admin/backups.js'
+import { createMemberInput, grantMemberRoleInput } from '../admin/members.js'
+import {
+  createRegistryCredentialInput,
+  patchRegistryCredentialInput,
+} from '../admin/registryCredentials.js'
 import { cellEndpointsInput, cellStatusInput, createCellInput } from '../admin/cells.js'
-import { cliAuthApproveInput, cliAuthExchangeInput } from '../admin/cliAuth.js'
+import {
+  cliAuthApproveInput,
+  cliAuthExchangeInput,
+  cliAuthRegisterInput,
+} from '../admin/cliAuth.js'
 import {
   acceptInviteAsUserInput,
   acceptInviteInput,
@@ -37,18 +50,33 @@ import {
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
-import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import {
+  addHostnameInput,
+  defaultHostnameInput,
+  workerEnvBatchInput,
+  workerEnvValueInput,
+} from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
-import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
+import {
+  containerSecretValueInput,
+  containerVarValueInput,
+  createContainerInput,
+  domainEntry,
+  patchContainerInput,
+} from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  containerEnvBatchInput,
+  containerSecretBatchInput,
   createContainerFromGitHubInput,
   createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
-import { listJobsQuery } from '../admin/gitDeployments.js'
+import { listJobsQuery, workerGitBindingInput } from '../admin/gitDeployments.js'
+import { createDeployHookInput } from '../admin/deployHook.js'
+import { buildEnvironmentDraft } from '../gitBuildEnvironment.js'
 import { installCallbackQuery, manifestCallbackQuery } from '../admin/githubApps.js'
 import { alertsQuery, hostQuery } from '../admin/metrics.js'
 import { metricsQuery } from '../admin/standaloneContainers.js'
@@ -106,13 +134,30 @@ import {
 import {
   createD1DatabaseInput,
   d1CsvImportQuery,
+  d1ExportInput,
+  d1ImportInput,
   d1InsightsQuery,
   d1InsightsSettingsInput,
+  d1MigrationsInput,
+  d1PromoteInput,
   d1QueryInput,
+  d1TimeTravelInput,
   updateD1DatabaseInput,
 } from '../admin/services/d1.js'
-import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
-import { createK2StreamInput, updateK2StreamInput } from '../admin/services/k2.js'
+import {
+  createHyperdriveInput,
+  hyperdriveConnectionInput,
+  hyperdriveCredentialInput,
+} from '../admin/services/hyperdrive.js'
+import {
+  batchK2Input,
+  configureK2Input,
+  consumeK2Input,
+  createK2StreamInput,
+  createK2SubscriptionInput,
+  extendK2Input,
+  updateK2StreamInput,
+} from '../admin/services/k2.js'
 import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
   createQueueInput,
@@ -132,7 +177,7 @@ import { cellOpsInput, d1OpsInput } from '../admin/ops.js'
 import { publishCellInput } from '../admin/publications.js'
 import { assetDigest, assetManifestDocument } from '../admin/assets.js'
 import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
-import { createPgTenantInput, patchPgTenantInput } from '../admin/services/pg.js'
+import { createPgTenantInput, patchPgTenantInput, pgCredentialInput } from '../admin/services/pg.js'
 import { createVectorizeIndexInput } from '../admin/services/vectorize.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../admin/r2Public.js'
 import { cronRunInput } from '../admin/cronRun.js'
@@ -157,7 +202,12 @@ import {
   volumeRestoreApplyInput,
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
-import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
+import {
+  deployBody,
+  templateDeploymentBody,
+  versionBody,
+  workerJsonVarsInput,
+} from '../admin/workers.js'
 import { putFlagshipAppInput } from '../admin/flagship.js'
 import { putSecretsStoreSecretInput } from '../admin/secretsStore.js'
 import { createWorkerApiTokenInput } from '../admin/workerTokens.js'
@@ -459,6 +509,49 @@ export const BackupSettings = named(
     '`scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off.'
 )
 
+export const BackupDestination = named(
+  'BackupDestination',
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    type: z.string(),
+    endpoint: z.string(),
+    bucket: z.string(),
+    accessKey: z.string(),
+    region: z.string().nullable(),
+    prefix: z.string().nullable(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'One S3-compatible offsite backup destination. The secret key is write-only and never returned; ' +
+    'legacy endpoint userinfo is masked.'
+)
+
+export const RegistryCredential = named(
+  'RegistryCredential',
+  z.looseObject({
+    credentialRef: z.string().regex(/^rc_[0-9a-f]{24}$/),
+    name: z.string(),
+    registry: z.string(),
+    username: z.string(),
+    repositoryPrefix: z.string(),
+    revision: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    usedBy: z
+      .array(
+        z.looseObject({
+          kind: z.enum(['container', 'worker']),
+          cellId: z.string(),
+          name: z.string(),
+        })
+      )
+      .optional(),
+  }),
+  'One team registry credential for private container images. The password is write-only and never returned.'
+)
+
 export const VolumeBackup = named(
   'VolumeBackup',
   z.looseObject({
@@ -700,6 +793,33 @@ export const Project = named(
   })
 )
 
+export const DeploymentStatePointer = named(
+  'DeploymentStatePointer',
+  z.looseObject({
+    revision: z.number().int(),
+    path: z
+      .string()
+      .describe(
+        'Worker deployment-state URL carrying the exact `?revision=` query; poll it until `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed version, or until the publication reaches a failed state.'
+      ),
+  }),
+  'Pointer to the publication/readiness poll for a deployment mutation.'
+)
+
+export const WorkerPendingTemplate = named(
+  'WorkerPendingTemplate',
+  z.looseObject({
+    name: z.string(),
+    attemptId: z.string(),
+    deploy: z.looseObject({
+      method: z.literal('POST'),
+      path: z.string().describe('Concrete template-deployment URL for this Worker.'),
+      body: z.looseObject({ attemptId: z.string() }),
+    }),
+  }),
+  'Stored template creation attempt and the exact call required to finish it.'
+)
+
 export const Worker = named(
   'Worker',
   z.looseObject({
@@ -708,22 +828,29 @@ export const Worker = named(
     clusterId: z.string(),
     name: z.string(),
     runtime: z.string(),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
     activeVersionId: z.string().nullable(),
     entrypoint: z.string(),
     compatibilityDate: z.string(),
     statusReason: z.string().nullable(),
     deployedAt: timestamp,
-    pendingTemplate: z.looseObject({ name: z.string(), attemptId: z.string() }).optional(),
+    pendingTemplate: WorkerPendingTemplate.optional(),
   })
 )
 
 export const WorkerVersion = named(
   'WorkerVersion',
   z.looseObject({
-    id: z.string(),
+    id: z.string().describe('Legacy alias of `rowId`, kept for compatibility.'),
+    rowId: z
+      .string()
+      .describe(
+        'Immutable UUID row identifier of the version, distinct from the user-visible `versionId`.'
+      ),
     workerId: z.string(),
-    versionId: z.string(),
+    versionId: z
+      .string()
+      .describe('User-visible immutable version identifier, usually generated as v-<hex>.'),
     bundleSha256: z.string(),
     bundleBytes: z.number(),
     mainModule: z.string(),
@@ -735,6 +862,16 @@ export const WorkerVersion = named(
     bindings: z.array(z.looseObject({})),
   }),
   'An immutable Worker version. Additional configuration fields are returned verbatim.'
+)
+
+export const WorkerVersionState = named(
+  'WorkerVersionState',
+  WorkerVersion.extend({
+    isActive: z
+      .boolean()
+      .describe('True only when this version is selected and the worker itself is ACTIVE.'),
+  }),
+  'A Worker version as returned by worker detail and version-list reads, including the serving-state marker.'
 )
 
 export const KvNamespace = named(
@@ -780,6 +917,34 @@ export const K2Stream = named(
     name: z.string(),
     created_at: z.string(),
   })
+)
+
+export const K2Subscription = named(
+  'K2Subscription',
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    startAt: z.enum(['earliest', 'latest']),
+    createdMs: z.number(),
+  }),
+  'One K2 subscription: an independent read pointer over a stream, immutable after creation.'
+)
+
+export const K2Batch = named(
+  'K2Batch',
+  z.looseObject({
+    batchId: z.string().nullable(),
+    leasedUntilMs: z.number().nullable(),
+    records: z.array(
+      z.looseObject({
+        seq: z.number(),
+        timestampMs: z.number(),
+        content: z.string(),
+        headers: z.record(z.string(), z.string()),
+      })
+    ),
+  }),
+  'One leased K2 batch. Record content is standard base64, matching the Cloudflare K2 consume response.'
 )
 
 export const VectorizeIndex = named(
@@ -1163,6 +1328,17 @@ export const ContainerPostgresTlsCa = named(
     pem: z.string().describe('PEM-encoded platform PostgreSQL CA certificate.'),
   }),
   'Downloadable CA bundle for verified public PostgreSQL template connections.'
+)
+
+export const ContainerWarning = named(
+  'ContainerWarning',
+  z.looseObject({
+    code: z.string(),
+    message: z.string(),
+  }),
+  'Advisory note on a create response; it never blocks or changes the create. ' +
+    '`container_no_hostname` means the container declares an http port but claimed no hostname, ' +
+    'so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`.'
 )
 
 export const Container = named(
@@ -1869,6 +2045,41 @@ export const GitCommitStatus = named(
     '`deliveredAt` is null until the delivery succeeds.'
 )
 
+export const DeployHookParams = named(
+  'DeployHookParams',
+  z.looseObject({
+    env: z.string().nullable(),
+    build: z.enum(['latest', 'current']),
+    cache: z.boolean(),
+  }),
+  'Normalized deploy-hook parameters echoed in a deploy-hook response: the resolved environment, the requested build mode, and whether image builds may use the cache.'
+)
+
+const deployHookQuery = z.object({
+  env: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+    .optional(),
+  build: z.enum(['latest', 'current']).optional(),
+  cache: z.enum(['0', '1', 'true', 'false']).optional(),
+})
+
+export const DeployHookToken = named(
+  'DeployHookToken',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    targetKind: z.enum(['worker', 'app']),
+    targetId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    createdAt: timestamp,
+    lastUsedAt: timestamp,
+    revokedAt: timestamp,
+  }),
+  'One deploy-hook secret URL token (metadata only; the secret itself is returned once at creation and never stored).'
+)
+
 export const WorkerGitDeployment = named(
   'WorkerGitDeployment',
   z.looseObject({
@@ -2100,6 +2311,49 @@ export const AppGitBinding = named(
     latestCommitSha: z.string().nullable().optional(),
   }),
   'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
+)
+
+export const WorkerGitBinding = named(
+  'WorkerGitBinding',
+  z.looseObject({
+    hasBuildEnvironment: z.boolean().optional(),
+    bindingId: z.string(),
+    provider: z.enum(GIT_PROVIDER_IDS),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('worker'),
+    target: z.looseObject({
+      type: z.literal('worker'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.string(),
+    workerName: z.string(),
+    containerId: z.null(),
+    containerName: z.null(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    rootDirectory: z.string(),
+    watchPaths: z.array(z.string()),
+    strategy: z.string().nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.record(z.string(), z.unknown()),
+    installCommand: z.string().nullable(),
+    buildCommand: z.string().nullable(),
+    status: z.enum(['ACTIVE', 'DISABLED']),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
+  }),
+  'Git source settings of one Worker. The sealed build environment is served separately; ' +
+    'only its presence (`hasBuildEnvironment`) is flagged here, never its values.'
 )
 
 export const AppGitSourceJob = named(
@@ -2347,6 +2601,9 @@ export const MetricsAggregate = named(
     durationCount: z.number(),
     durationSumSeconds: z.number(),
     lastEventAt: z.string().nullable(),
+    sampledAt: z.string().nullable(),
+    sampleIntervalMs: z.number().nullable(),
+    nextExpectedSampleAt: z.string().nullable(),
     source: z.string(),
     note: z.string(),
     workers: z.array(
@@ -2386,13 +2643,27 @@ export const MetricSeries = named(
 
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
-const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']) })
-const cellAsyncOp = z.looseObject({ opId: z.string(), channel: z.literal('cell') })
+const statusUrl = z
+  .string()
+  .describe(
+    'Relative URL to poll for the terminal result: `GET <statusUrl>?waitMs=<milliseconds>` (authenticated like the submitting request).'
+  )
+const asyncOp = z.looseObject({
+  opId: z.string(),
+  channel: z.enum(['cell', 'd1']),
+  statusUrl,
+})
+const cellAsyncOp = z.looseObject({
+  opId: z.string(),
+  channel: z.literal('cell'),
+  statusUrl,
+})
 const purgePendingOp = z.looseObject({
   opId: z.string(),
   seq: z.number().int(),
   channel: z.literal('cell'),
   status: z.literal('PURGE_PENDING'),
+  statusUrl,
 })
 const teamQuery = z.object({
   teamId: z.string().optional().describe('Only return resources owned by this team.'),
@@ -2443,6 +2714,9 @@ export interface OperationContract {
   alsoStatus?: number[]
   /** Unauthenticated: the request body itself is the credential. */
   public?: boolean
+  /** Kept for older clients; new clients should use the replacement named in
+   *  the description. Emitted as OpenAPI `deprecated`. */
+  deprecated?: boolean
 }
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
@@ -2605,6 +2879,33 @@ export const contracts: Record<string, OperationContract> = {
       'Backups matching either retention rule are deleted (local and S3), but the newest successful one is always kept.',
     body: backupSettingsInput,
     response: z.looseObject({ settings: BackupSettings }),
+  },
+  'GET /api/v1/backup-destinations': {
+    summary: 'List backup destinations',
+    description:
+      'Offsite S3-compatible targets for backup uploads. The secret key is write-only and never returned; legacy endpoint userinfo is masked.',
+    response: z.looseObject({ destinations: z.array(BackupDestination) }),
+  },
+  'POST /api/v1/backup-destinations': {
+    summary: 'Create a backup destination',
+    description:
+      'The secret key is sealed with the plane secrets cipher and write-only over this API; only the backup-runner internal channel reads it back. The endpoint must be a bare http(s) URL without credentials, query or fragment.',
+    body: backupDestinationInput,
+    status: 201,
+    response: z.looseObject({ destination: BackupDestination }),
+  },
+  'PATCH /api/v1/backup-destinations/:id': {
+    summary: 'Update a backup destination',
+    description:
+      'Only the supplied fields change. Omitting `secretKey` keeps the stored secret; supplying it rotates the sealed value. An empty body is a no-op.',
+    body: backupDestinationPatchInput,
+    response: z.looseObject({ destination: BackupDestination }),
+  },
+  'DELETE /api/v1/backup-destinations/:id': {
+    summary: 'Delete a backup destination',
+    description:
+      'Future backup uploads stop targeting this destination. Existing backup jobs and their recorded upload outcomes are not rewritten.',
+    response: deleted,
   },
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
@@ -2918,7 +3219,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'Unlike other Worker operations, the team is supplied in the request body as `teamId`. With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'When `template` is used, the returned Worker has status `PENDING_TEMPLATE` and `pendingTemplate.deploy` is the exact template-deployment call required to finish creation. ' +
       'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
@@ -2931,9 +3233,11 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
+    description:
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
     response: z.looseObject({
       worker: Worker,
-      versions: z.array(WorkerVersion),
+      versions: z.array(WorkerVersionState),
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
       secretKeys: z.array(z.string()),
       defaultHostname: z.string().nullable(),
@@ -2992,7 +3296,9 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
-    response: z.looseObject({ versions: z.array(WorkerVersion) }),
+    description:
+      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
+    response: z.looseObject({ versions: z.array(WorkerVersionState) }),
   },
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
@@ -3012,6 +3318,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
     }),
   },
   [`POST ${W}/deploy-source`]: {
@@ -3019,10 +3328,11 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
       'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
-      'is given; `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
+      'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
-      '`changeNote`, `activate`, `publish`); their responses carry only the new `versionId`.',
+      '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
+      'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',
     body: deploySourceInput,
     status: 201,
     alsoStatus: [200],
@@ -3031,6 +3341,9 @@ export const contracts: Record<string, OperationContract> = {
       created: z.boolean(),
       activated: z.boolean(),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when the deploy activated a version and published that cell revision.'
+      ),
       bundleDigest: z.string(),
     }),
   },
@@ -3038,11 +3351,16 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Deploy a Worker created from a template',
     description:
       'Deploys the stored template plan for `attemptId`. Replaying the same attempt returns the stored ' +
-      'receipt (`versionId` and `revision`) with 200 instead of deploying twice.',
+      'receipt (`versionId` and `revision`) with 200 instead of deploying twice. Poll `deploymentState.path` ' +
+      'until `readiness.hostnameReady` is true and `readiness.versionId` matches the returned version before expecting the managed hostname to answer.',
     body: templateDeploymentBody,
     status: 201,
     alsoStatus: [200],
-    response: z.looseObject({ versionId: z.string(), revision }),
+    response: z.looseObject({
+      versionId: z.string(),
+      revision: z.number().int(),
+      deploymentState: DeploymentStatePointer,
+    }),
   },
   [`POST ${W}/assets/objects`]: {
     summary: 'Upload one static-asset object for a Worker',
@@ -3094,11 +3412,16 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
+    description:
+      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.',
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
       activated: z.literal(true),
       revision,
+      deploymentState: DeploymentStatePointer.optional().describe(
+        'Present when activation published that cell revision.'
+      ),
     }),
   },
   // -------------------------------------------------------- vars/secrets
@@ -3107,6 +3430,13 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
     }),
+  },
+  [`PUT ${W}/vars`]: {
+    summary: 'Set plain-text variables in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`PUT ${W}/vars/:key`]: {
     summary: 'Set a plain-text variable',
@@ -3122,6 +3452,13 @@ export const contracts: Record<string, OperationContract> = {
     description: 'Secret values are write-only and never returned.',
     response: z.looseObject({ keys: z.array(z.string()) }),
   },
+  [`PUT ${W}/secrets`]: {
+    summary: 'Set secrets in batch',
+    description:
+      'Applies every entry in one transaction with a single publication (one revision), or none when any entry is invalid or conflicts. Entries upsert by key; duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: workerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
   [`PUT ${W}/secrets/:key`]: {
     summary: 'Set a secret',
     body: workerEnvValueInput,
@@ -3130,6 +3467,19 @@ export const contracts: Record<string, OperationContract> = {
   [`DELETE ${W}/secrets/:key`]: {
     summary: 'Delete a secret',
     response: deletedWithRevision,
+  },
+  [`POST ${W}/json-vars`]: {
+    summary: 'Create a Worker version with new JSON variables',
+    description:
+      'Copies the active version configuration and bundle reference, snapshots the live text vars into the new version, and stores `jsonVars` (non-string JSON values only) alongside them. `baseVersionId` must still be the active version (409 when it changed, when a JSON variable collides with a text variable, or when the Worker is not active and activation is requested). Returns 201 when a version was created, 200 when the resulting version already existed.',
+    body: workerJsonVarsInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      versionId: z.string(),
+      activated: z.boolean(),
+      revision,
+    }),
   },
   // ------------------------------------------------------------ hostnames
   [`GET ${W}/hostnames`]: {
@@ -3207,6 +3557,13 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({ cellId: z.string() }),
   },
+  'POST /api/v1/cells/:cellId/token': {
+    summary: 'Issue or rotate a cell pull token',
+    description:
+      'Master-token only. The plaintext token is returned exactly once by this call; only its SHA-256 hash is stored and there is no read route for it. Rotation replaces the stored hash, so the previous token stops authenticating on the next cell poll.',
+    status: 201,
+    response: z.looseObject({ cellId: z.string(), token: z.string() }),
+  },
   'DELETE /api/v1/cells/:cellId': {
     summary: 'Delete a cell and its cell-local resource catalog',
     description:
@@ -3265,8 +3622,10 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({
       id: z.string(),
+      opId: z.string(),
       seq: z.number().int(),
       channel: z.literal('cell'),
+      statusUrl,
     }),
   },
   'POST /api/v1/cells/:cellId/analytics/query': {
@@ -3319,7 +3678,7 @@ export const contracts: Record<string, OperationContract> = {
       'Creates a ten-minute temporary mount and queues a probe. The response prefix is the isolated probe namespace; remote credentials are write-only.',
     body: testR2BackendInput,
     status: 202,
-    response: z.looseObject({ opId: z.string(), prefix: z.string() }),
+    response: z.looseObject({ opId: z.string(), prefix: z.string(), statusUrl }),
   },
   'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/probe': {
     summary: 'Queue a probe of an R2 proxy backend',
@@ -3327,7 +3686,7 @@ export const contracts: Record<string, OperationContract> = {
       'Optionally stages replacement credentials for the probe. Credentials are write-only; a successful probe promotes them to the mount.',
     body: probeR2BucketInput,
     status: 202,
-    response: z.looseObject({ queued: z.literal(true), opId: z.string() }),
+    response: z.looseObject({ queued: z.literal(true), opId: z.string(), statusUrl }),
   },
   'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
     summary: 'Delete an R2 bucket',
@@ -3428,8 +3787,10 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     response: z.looseObject({
       id: z.string(),
+      opId: z.string(),
       seq: z.number().int(),
       channel: z.literal('d1'),
+      statusUrl,
     }),
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
@@ -3439,6 +3800,80 @@ export const contracts: Record<string, OperationContract> = {
     query: d1CsvImportQuery,
     status: 201,
     response: z.unknown(),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/migrations': {
+    summary: 'Apply ordered SQL migrations to a D1 database',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Migrations are applied in submission order; names already recorded in the ledger are skipped and reported in `alreadyApplied`. When every requested migration is already applied nothing is enqueued and the response is 200 with `status: "NOOP"`; otherwise one `MIGRATIONS_APPLY` operation is enqueued (202, `status: "PENDING"`), reusing the in-flight operation when the identical pending set (after filtering already-applied names) is submitted again. Duplicate names inside one request are refused.',
+    body: d1MigrationsInput,
+    status: 202,
+    alsoStatus: [200],
+    response: z.looseObject({
+      status: z.enum(['NOOP', 'PENDING']),
+      applied: z.array(z.string()).optional(),
+      alreadyApplied: z.array(z.string()),
+      opId: z.string().optional(),
+      seq: z.number().int().optional(),
+      channel: z.literal('d1').optional(),
+      statusUrl: statusUrl.optional(),
+      reused: z.boolean().optional(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/promote': {
+    summary: 'Promote a D1 database writer',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `expectedEpoch` and `expectedLsn` must be supplied together when given. All fields are optional; an empty body still enqueues the promotion.',
+    body: d1PromoteInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/time-travel': {
+    summary: 'Restore a D1 database to a past commit',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Exactly one of `atMs` (epoch milliseconds, not meaningfully in the future) or `bookmark` selects the target commit; `dryRun` previews without restoring. A restore discards every commit after the target and never races other pending work on the database.',
+    body: d1TimeTravelInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': {
+    summary: 'Export a D1 database to a downloadable artifact',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `mode` selects full, schema-only or data-only output; `tables` restricts the export to the named tables (duplicates refused). When the export operation is DONE, mint a download URL through the sibling `exports/{opId}/download-url` route. Requires a cell with D1 transfer capability.',
+    body: d1ExportInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets': {
+    summary: 'Upload a D1 SQL import asset',
+    description:
+      'Accepts the raw SQL script bytes as the request body (streamed, capped by the transfer byte limit), not a JSON body. The upload is sealed into the transfer artifact store bound to this database and the response attests its digest and size; bind the asset to an operation through `POST .../import`. An asset can be bound to only one operation.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw SQL script bytes (max 256 MiB), streamed into the artifact store',
+    },
+    status: 201,
+    response: z.looseObject({
+      assetId: z.string(),
+      sha256: z.string(),
+      bytes: z.number().int().nonnegative(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import': {
+    summary: 'Import a previously uploaded D1 asset',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. The operation payload carries the digest attestation recorded at upload, never client-supplied metadata. The asset must belong to this database and not yet be bound to an operation.',
+    body: d1ImportInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url': {
+    summary: 'Mint a signed download URL for a finished D1 export',
+    description:
+      'For a DONE export operation of this database only. The returned path is valid for one hour (`expiresAt`, epoch seconds); its expiring HMAC signature is the whole credential, so it can be handed to a browser or curl directly. The handler reads no request body.',
+    response: z.looseObject({
+      path: z.string(),
+      expiresAt: z.number().int(),
+    }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
     summary: 'List D1 query insights',
@@ -3553,6 +3988,12 @@ export const contracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/cells/:cellId/queues/:queueId/messages': {
     summary: 'Send messages to a queue',
+    description:
+      'Body is `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?,"expiresAt"?}` ' +
+      '(1-100 messages); a bare `{"body"}` is rejected naming this shape. `idempotencyKey` (1-256 characters, ' +
+      'or the `Idempotency-Key` header) makes a retried POST replay the original op: the same key with the same ' +
+      'payload returns the same `opId`, and the same key with a different payload is a 409. Asynchronous: poll ' +
+      '`statusUrl` from the 202 response (`GET /api/v1/cells/{cellId}/ops/{opId}`) for the result.',
     body: sendQueueMessagesInput,
     status: 202,
     response: asyncOp.extend({ messages: z.number().int() }),
@@ -3715,12 +4156,7 @@ export const contracts: Record<string, OperationContract> = {
       'Asynchronous: poll the cell ops for the `CACHE_PURGE` result.',
     body: cachePurgeInput,
     status: 202,
-    response: z.looseObject({
-      opId: z.string(),
-      seq: z.number().int(),
-      channel: z.literal('cell'),
-      status: z.literal('PURGE_PENDING'),
-    }),
+    response: purgePendingOp,
   },
   'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner': {
     summary: 'Provision the Browser Run runner for a team',
@@ -3749,6 +4185,7 @@ export const contracts: Record<string, OperationContract> = {
       channel: z.literal('cell'),
       action: z.enum(QUICK_ACTIONS),
       runner: z.string(),
+      statusUrl,
     }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive': {
@@ -3769,6 +4206,20 @@ export const contracts: Record<string, OperationContract> = {
   'DELETE /api/v1/cells/:cellId/hyperdrive/:hyperdriveId': {
     summary: 'Delete a Hyperdrive configuration',
     response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential': {
+    summary: 'Set the Hyperdrive origin credentials',
+    description:
+      'Write-only: the password is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old credential. Refused (409) when the stored origin is not a valid postgres TCP URL.',
+    body: hyperdriveCredentialInput,
+    response: z.looseObject({ credentialConfigured: z.literal(true) }),
+  },
+  'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection': {
+    summary: 'Replace the Hyperdrive connection target and credentials',
+    description:
+      'Replaces the whole connection target in one write: `origin` plus the credentials that were embedded in the connection URL, supplied here as separate write-only fields. The response is the masked public configuration; credentials are never returned.',
+    body: hyperdriveConnectionInput,
+    response: z.looseObject({ hyperdrive: Hyperdrive }),
   },
   // ----------------------------------------------------------- operations
   'GET /api/v1/cells/:cellId/ops/:id': {
@@ -3935,17 +4386,43 @@ export const contracts: Record<string, OperationContract> = {
     ]),
   },
   // ------------------------------------------------------------- CLI auth
-  'POST /api/v1/cli-auth/approve': {
-    summary: 'Approve a CLI browser-login challenge',
+  'POST /api/v1/cli-auth/requests': {
+    summary: 'Register a pending CLI browser-login request',
     description:
-      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+      'Unauthenticated: records the PKCE S256 challenge, loopback port and key label of one `of login` run and returns a short-lived id (300 seconds) that the approval page names. A challenge can be registered once; a second registration answers 409 `OF_CLI_AUTH_REQUEST_EXISTS`. Registration grants nothing. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the body is parsed.',
+    body: cliAuthRegisterInput,
+    response: z.looseObject({ id: z.string(), expiresInSeconds: z.number().int() }),
+    public: true,
+  },
+  'GET /api/v1/cli-auth/requests/:id': {
+    summary: 'Read a pending CLI browser-login request',
+    description:
+      'Master administrator access only. Returns the loopback port and key label the CLI registered, so the approval page shows server state instead of URL parameters. An unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.',
+    response: z.looseObject({
+      id: z.string(),
+      port: z.number().int(),
+      label: z.string(),
+      expiresAt: z.string(),
+    }),
+  },
+  'POST /api/v1/cli-auth/requests/:id/approve': {
+    summary: 'Approve a registered CLI browser-login request',
+    description:
+      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes for exactly the challenge and label stored in that registration; only its hash is stored. The registration can be approved once: an unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.',
+    response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
+  },
+  'POST /api/v1/cli-auth/approve': {
+    summary: 'Approve a CLI browser-login challenge (deprecated)',
+    description:
+      'Deprecated: approve a challenge supplied by the approval URL, for CLI releases that predate request registration. New clients register a pending request and approve it by id instead. Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+    deprecated: true,
     body: cliAuthApproveInput,
     response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
   },
   'POST /api/v1/cli-auth/exchange': {
     summary: 'Exchange a CLI login code for an API key',
     description:
-      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once.',
+      'Unauthenticated PKCE redemption: the verifier proves possession of the original login challenge. A code is consumed on the first exchange attempt and the plaintext `ofk_` token is returned once. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the code is looked up or consumed.',
     body: cliAuthExchangeInput,
     response: z.looseObject({ token: z.string(), keyId: z.string(), expiresAt: z.string() }),
     public: true,
@@ -4594,6 +5071,77 @@ export const contracts: Record<string, OperationContract> = {
       supersededDeploymentIds: z.array(z.string()),
     }),
   },
+  [`POST ${W}/deploy-hook`]: {
+    summary: 'Trigger a Worker deploy hook',
+    description:
+      'Per-request redeploy trigger for CI and other external callers. Query parameters: `env` selects the ' +
+      'project environment when the same Worker name exists in several (a missing `env` with several ' +
+      'candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); ' +
+      '`build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or ' +
+      're-activates the active version otherwise, while `build=current` always re-activates the active version; ' +
+      '`cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 ' +
+      'naming the key. Authentication is the ordinary management API authentication; a Worker token needs only ' +
+      'the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead ' +
+      'mint a secret URL (POST deploy-hooks) and trigger it directly.',
+    query: deployHookQuery,
+    alsoStatus: [201],
+    response: z.looseObject({
+      workerId: z.string(),
+      env: z.string().nullable(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'reactivate']),
+      built: z.boolean(),
+      job: WorkerGitDeployment.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      versionId: z.string().optional(),
+      activated: z.boolean().optional(),
+      revision: z.number().int().nullable().optional(),
+    }),
+  },
+  [`GET ${W}/deploy-hooks`]: {
+    summary: 'List a Worker deploy-hook tokens',
+    description:
+      'Master-token-only. Returns token metadata (label, creation, last use, revocation) for this Worker; secrets and hashes are never returned.',
+    response: z.looseObject({ hooks: z.array(DeployHookToken) }),
+  },
+  [`POST ${W}/deploy-hooks`]: {
+    summary: 'Create a Worker deploy-hook token',
+    description:
+      'Master-token-only. Mints a secret URL scoped to this Worker: whoever holds it can trigger this Worker deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.',
+    body: createDeployHookInput,
+    status: 201,
+    response: z.looseObject({
+      hook: DeployHookToken,
+      secret: z.string(),
+      path: z.string(),
+    }),
+  },
+  [`DELETE ${W}/deploy-hooks/:hookId`]: {
+    summary: 'Revoke a Worker deploy-hook token',
+    description:
+      'Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.',
+    response: z.looseObject({ revoked: z.boolean() }),
+  },
+  'POST /api/v1/deploy-hooks/workers/:hookId/:secret/trigger': {
+    summary: 'Trigger a Worker deploy hook by secret URL',
+    description:
+      'Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one Worker the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated Worker deploy-hook endpoint (`env` guards the Worker environment, `build=latest|current`, `cache=0` bypasses the build cache). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.',
+    public: true,
+    query: deployHookQuery,
+    alsoStatus: [201],
+    response: z.looseObject({
+      workerId: z.string(),
+      env: z.string().nullable(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'reactivate']),
+      built: z.boolean(),
+      job: WorkerGitDeployment.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      versionId: z.string().optional(),
+      activated: z.boolean().optional(),
+      revision: z.number().int().nullable().optional(),
+    }),
+  },
   [`POST ${W}/git-deploy/jobs/:jobId/cancel`]: {
     summary: 'Cancel a Worker git deployment job',
     description:
@@ -4718,6 +5266,77 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       job: AppGitSourceJob,
       supersededDeploymentIds: z.array(z.string()),
+    }),
+  },
+  [`POST ${C}/:name/deploy-hook`]: {
+    summary: 'Trigger a standalone app deploy hook',
+    description:
+      'Per-request redeploy trigger for CI and other external callers. Query parameters: `env` must match the ' +
+      'app environment when given (409 OF_DEPLOY_HOOK_ENV_MISMATCH otherwise); `build=latest` (default) queues a ' +
+      'git redeploy for apps with an ACTIVE git binding, rebuilds the active build-backed deployment from its ' +
+      'last build context (409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED when that context is gone), or re-resolves the ' +
+      'direct image reference, while `build=current` redeploys the active spec unchanged; `cache=0` records an ' +
+      'image-build cache policy of `off` for any build the hook enqueues, including the git handoff. Unknown or ' +
+      'repeated parameters are a 400 naming the key. Returns 202 when an image build was enqueued, 201 when a ' +
+      'deployment or git job was queued immediately. Credential-free external callers can instead mint a secret ' +
+      'URL (POST deploy-hooks) and trigger it directly.',
+    query: deployHookQuery,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({
+      container: Container.optional(),
+      deployment: ContainerDeploymentWithBuild.optional(),
+      build: ContainerBuildSummary.optional(),
+      job: AppGitSourceJob.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      revision: z.number().int().nullable().optional(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'rebuild', 'image-redeploy', 'redeploy-current']),
+      built: z.boolean(),
+    }),
+  },
+  [`GET ${C}/:name/deploy-hooks`]: {
+    summary: 'List a container deploy-hook tokens',
+    description:
+      'Master-token-only. Returns token metadata (label, creation, last use, revocation) for this app; secrets and hashes are never returned.',
+    response: z.looseObject({ hooks: z.array(DeployHookToken) }),
+  },
+  [`POST ${C}/:name/deploy-hooks`]: {
+    summary: 'Create a container deploy-hook token',
+    description:
+      'Master-token-only. Mints a secret URL scoped to this app: whoever holds it can trigger this app deploy hook with no other credential. The plaintext secret and full trigger path are returned once; only its SHA-256 hash is stored. Revoke with DELETE to kill the URL immediately.',
+    body: createDeployHookInput,
+    status: 201,
+    response: z.looseObject({
+      hook: DeployHookToken,
+      secret: z.string(),
+      path: z.string(),
+    }),
+  },
+  [`DELETE ${C}/:name/deploy-hooks/:hookId`]: {
+    summary: 'Revoke a container deploy-hook token',
+    description:
+      'Master-token-only. Revokes the token (the row is kept for history); its secret URL stops working immediately. Unknown or already-revoked ids are 404 OF_DEPLOY_HOOK_NOT_FOUND.',
+    response: z.looseObject({ revoked: z.boolean() }),
+  },
+  'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger': {
+    summary: 'Trigger a container deploy hook by secret URL',
+    description:
+      'Cloudflare-style secret-URL trigger: the {secret} path segment is the credential, scoped to the one app the token was minted for. No other authentication is consulted. Query parameters behave exactly as on the authenticated container deploy-hook endpoint (`env` guards the app environment, `build=latest|current`, `cache=0` bypasses the build cache for enqueued image builds). Unknown, wrong, or revoked secrets are an indistinguishable 401 OF_DEPLOY_HOOK_INVALID; triggers are rate-limited per hook (429 OF_DEPLOY_HOOK_RATE_LIMITED) and audited under the deploy_hook actor.',
+    public: true,
+    query: deployHookQuery,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({
+      container: Container.optional(),
+      deployment: ContainerDeploymentWithBuild.optional(),
+      build: ContainerBuildSummary.optional(),
+      job: AppGitSourceJob.optional(),
+      supersededDeploymentIds: z.array(z.string()).optional(),
+      revision: z.number().int().nullable().optional(),
+      hook: DeployHookParams,
+      action: z.enum(['git-redeploy', 'rebuild', 'image-redeploy', 'redeploy-current']),
+      built: z.boolean(),
     }),
   },
   'GET /api/v1/image-builds/settings': {
@@ -4887,6 +5506,7 @@ export const contracts: Record<string, OperationContract> = {
           'GitHub creates only: the first QUEUED source job, for the exact branch-head commit the git-runner will check out.'
         ),
       revision,
+      warnings: z.array(ContainerWarning),
       generatedSecrets: z
         .array(
           z.looseObject({
@@ -4907,6 +5527,7 @@ export const contracts: Record<string, OperationContract> = {
             name: z.string(),
             container: Container,
             deployment: ContainerDeployment,
+            warnings: z.array(ContainerWarning),
           })
         )
         .optional()
@@ -4974,6 +5595,20 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Returns the installation PostgreSQL template CA as PEM content for `sslmode=verify-full` clients. Available only for PostgreSQL template containers carrying platform-issued server certificate files; legacy self-signed containers answer 404. The CA certificate is public trust material, not a secret.',
     response: ContainerPostgresTlsCa,
+  },
+  [`PUT ${C}/:name/vars`]: {
+    summary: 'Set container environment variables in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid. Entries upsert by key; duplicate keys are rejected.',
+    body: containerEnvBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
+  },
+  [`PUT ${C}/:name/secrets`]: {
+    summary: 'Set container secrets in batch',
+    description:
+      'Applies every entry in one redeploy (one new deployment and publication), or none when any entry is invalid or platform-managed. Entries upsert by key (including the optional file mount); duplicate keys are rejected. Secret values are write-only and never returned.',
+    body: containerSecretBatchInput,
+    response: z.looseObject({ keys: z.array(z.string()), revision }),
   },
   [`POST ${C}/:name/secrets/:key/reveal`]: {
     summary: 'Reveal a template-generated database password',
@@ -5050,6 +5685,63 @@ export const contracts: Record<string, OperationContract> = {
       'Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.',
     status: 202,
     response: ContainerBuildCancellation,
+  },
+  [`GET ${C}/:name/vars`]: {
+    summary: 'List plain-text container variables',
+    response: z.looseObject({
+      vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
+    }),
+  },
+  [`PUT ${C}/:name/vars/:key`]: {
+    summary: 'Set a plain-text container variable',
+    description:
+      'Redeploys the container spec with the variable set. The response echoes the stored plain-text value.',
+    body: containerVarValueInput,
+    response: z.looseObject({ key: z.string(), value: z.string(), revision }),
+  },
+  [`DELETE ${C}/:name/vars/:key`]: {
+    summary: 'Delete a container variable',
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/secrets`]: {
+    summary: 'List container secret names',
+    description: 'Secret values are write-only, sealed at rest, and never returned.',
+    response: z.looseObject({ keys: z.array(z.string()) }),
+  },
+  [`PUT ${C}/:name/secrets/:key`]: {
+    summary: 'Set a container secret',
+    description:
+      'The value is sealed with the plane secrets cipher and write-only: the response carries only the key name and the new revision, never the value. Platform-managed template secrets cannot be overwritten here.',
+    body: containerSecretValueInput,
+    response: z.looseObject({ key: z.string(), revision }),
+  },
+  [`DELETE ${C}/:name/secrets/:key`]: {
+    summary: 'Delete a container secret',
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/volumes`]: {
+    summary: 'List the persistent volumes of a container',
+    description:
+      '`usedBytes`/`usedBytesAt` are the last cell-reported usage; both are `null` before the first report. `mountPath`/`readOnly` come from the current spec mount of the volume name.',
+    response: z.looseObject({
+      volumes: z.array(
+        z.looseObject({
+          volumeId: z.string(),
+          name: z.string(),
+          sizeGb: z.number(),
+          mountPath: z.string().nullable(),
+          readOnly: z.boolean(),
+          createdAt: z.string(),
+          usedBytes: z
+            .number()
+            .nullable()
+            .describe(
+              'Bytes in use on disk as last reported by the cell; null before the first report.'
+            ),
+          usedBytesAt: timestamp,
+        })
+      ),
+    }),
   },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',
@@ -5763,6 +6455,13 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get one PostgreSQL tenant',
     response: z.looseObject({ pgTenant: PgTenant }),
   },
+  'PUT /api/v1/cells/:cellId/pg/:pgId/credential': {
+    summary: 'Set the PostgreSQL tenant credential token',
+    description:
+      'Write-only: the token is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old token.',
+    body: pgCredentialInput,
+    response: z.looseObject({ credentialConfigured: z.literal(true) }),
+  },
   'GET /api/v1/cells/:cellId/pg/:pgId/binding': {
     summary: 'Read the binding template and credential presence of one PostgreSQL tenant',
     response: z.looseObject({
@@ -5792,6 +6491,88 @@ export const contracts: Record<string, OperationContract> = {
         permissionRead: z.boolean(),
         permissionWrite: z.boolean(),
       }),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions': {
+    summary: 'Create a K2 subscription',
+    description:
+      'Creates an independent read pointer on the stream at `earliest` or `latest`. Immutable after creation; re-creating with the same name and startAt returns the existing subscription, a different startAt is 409 OF_K2_CONFLICT. Runs as a cell op: normally completed inline, or 202 {opId, statusUrl} when the wait budget expires (append ?waitMs=0..10000 to control it).',
+    body: createK2SubscriptionInput,
+    status: 201,
+    alsoStatus: [202],
+    response: z.looseObject({ subscription: K2Subscription.nullable() }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions': {
+    summary: 'List K2 subscriptions of a stream',
+    description:
+      'Oldest first, executed on the cell as a K2_OP cell op (202 {opId, statusUrl} when the wait budget expires).',
+    alsoStatus: [202],
+    response: z.looseObject({ subscriptions: z.array(K2Subscription) }),
+  },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId': {
+    summary: 'Get one K2 subscription',
+    description:
+      'Looks the subscription up in the cell-side list; unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.',
+    alsoStatus: [202],
+    response: z.looseObject({ subscription: K2Subscription }),
+  },
+  'DELETE /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId': {
+    summary: 'Delete a K2 subscription',
+    description:
+      'Deletes the subscription and its leases/delivery coverage on the cell. Unknown ids are 404 OF_K2_SUBSCRIPTION_NOT_FOUND.',
+    alsoStatus: [202],
+    response: z.looseObject({ deleted: z.boolean() }),
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/consume': {
+    summary: 'Consume a leased K2 batch',
+    description:
+      'Leases up to maxRecords records to workerId for five minutes (at-least-once: nack/expiry redelivers). Re-consuming as the lease holder replays the same batch and refreshes the lease. An empty result is {batchId: null, leasedUntilMs: null, records: []}. Record content is base64, matching Cloudflare K2. Lease-slot exhaustion is 429 OF_K2_SLOTS_FULL.',
+    body: consumeK2Input,
+    alsoStatus: [202],
+    response: K2Batch,
+  },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/ack':
+    {
+      summary: 'Acknowledge a K2 batch',
+      description:
+        'Marks the batch processed and releases the lease. Idempotent: unknown or already-acked batches succeed.',
+      body: batchK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ batchId: z.string(), acked: z.boolean() }),
+    },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/nack':
+    {
+      summary: 'Release a K2 batch without acking',
+      description:
+        'Releases the lease immediately; the records are redelivered in the next batch with a new batch id.',
+      body: batchK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ batchId: z.string(), released: z.boolean() }),
+    },
+  'POST /api/v1/cells/:cellId/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/extend':
+    {
+      summary: 'Extend a K2 lease',
+      description:
+        'Sets the lease to expire five minutes from now (never shortens). The workerId must hold the lease, else 409 OF_K2_LEASE_LOST.',
+      body: extendK2Input,
+      alsoStatus: [202],
+      response: z.looseObject({ leasedUntilMs: z.number().nullable() }),
+    },
+  'GET /api/v1/cells/:cellId/k2/streams/:streamId/config': {
+    summary: 'Read K2 stream configuration',
+    description: 'Returns {name, retentionSeconds} or null before the stream is configured.',
+    alsoStatus: [202],
+    response: z.looseObject({
+      config: z.looseObject({ name: z.string(), retentionSeconds: z.number() }).nullable(),
+    }),
+  },
+  'PUT /api/v1/cells/:cellId/k2/streams/:streamId/config': {
+    summary: 'Set K2 stream retention',
+    description: 'Sets the stream retention window (1 hour to 30 days) on the cell.',
+    body: configureK2Input,
+    alsoStatus: [202],
+    response: z.looseObject({
+      config: z.looseObject({ name: z.string(), retentionSeconds: z.number() }),
     }),
   },
   'GET /api/v1/cells/:cellId/vectorize/indexes': {
@@ -6011,7 +6792,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
     description:
       'With `revision`, the publication row of exactly that revision (404 when unknown); ' +
-      'without it, `publication` is null and only the active version is reported.',
+      'without it, `publication` is null. `readiness` always describes the newest applied cell publication, ' +
+      'independent of the queried revision. `readiness.hostnameReady` becomes true once that publication contains ' +
+      'this Worker with at least one enabled verified route and reports no failure targeting it. ' +
+      '`hostnameReady` can already be true for an earlier version, so a specific rollout is converged only when `readiness.versionId` also matches the deployed version.',
     response: z.looseObject({
       workerId: z.string(),
       activeVersionId: z.string().nullable(),
@@ -6022,6 +6806,12 @@ export const contracts: Record<string, OperationContract> = {
           publishedById: z.string().nullable(),
         })
         .nullable(),
+      readiness: z.looseObject({
+        publicationRevision: z.number().int().nullable(),
+        versionId: z.string().nullable(),
+        routeCount: z.number().int().nonnegative(),
+        hostnameReady: z.boolean(),
+      }),
     }),
   },
   [`GET ${W}/api-tokens`]: {
@@ -6079,12 +6869,19 @@ export const contracts: Record<string, OperationContract> = {
     }),
     description:
       'Per-minute meter rollups folded into window steps. With `metric=latency` the response ' +
-      'is the request-latency series instead of the traffic counters.',
+      'is the request-latency series instead of the traffic counters. Both shapes carry ' +
+      'sampling freshness: `sampledAt` is when the newest contributing sample was taken ' +
+      '(the newest per-minute meter bucket for traffic, the newest runtime report for ' +
+      'latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is ' +
+      'when the next sample is due; `null` means not yet observed.',
     response: z.union([
       z.looseObject({
         windowMs: z.number(),
         stepMs: z.number(),
         source: z.string(),
+        sampledAt: z.string().nullable(),
+        sampleIntervalMs: z.number().nullable(),
+        nextExpectedSampleAt: z.string().nullable(),
         points: z.array(
           z.looseObject({
             startMs: z.number(),
@@ -6100,6 +6897,9 @@ export const contracts: Record<string, OperationContract> = {
         windowMs: z.number(),
         stepMs: z.number(),
         source: z.string(),
+        sampledAt: z.string().nullable(),
+        sampleIntervalMs: z.number().nullable(),
+        nextExpectedSampleAt: z.string().nullable(),
         points: z.array(z.looseObject({})),
       }),
     ]),
@@ -6109,7 +6909,9 @@ export const contracts: Record<string, OperationContract> = {
     query: z.object({ workerId: workerIdQuery, windowMs: windowMsQuery }),
     description:
       'Counters come from the periodic cell report, falling back to ingested logs when no ' +
-      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read.',
+      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read. ' +
+      '`sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is ' +
+      'and when the next report is due (`null` when the cadence is not yet observed).',
     response: MetricsAggregate,
   },
   [`GET ${W}/metrics`]: {
@@ -6278,7 +7080,9 @@ export const contracts: Record<string, OperationContract> = {
     query: z.object({ history: historyQuery }),
     description:
       'Backlog and delivery gauges come from the data-plane snapshot; producer/consumer Worker ' +
-      'lists from ACTIVE version bindings. With `history` the response is the resource history series.',
+      'lists from ACTIVE version bindings. With `history` the response is the resource history series. ' +
+      'Gauges ride the periodic cell report: `sampledAt` is the snapshot time, `sampleIntervalMs` the ' +
+      'observed report cadence, and `nextExpectedSampleAt` when the next snapshot is due.',
     response: z.looseObject({
       queueId: z.string().optional(),
       deliveryDelaySeconds: z.number().nullable().optional(),
@@ -6318,6 +7122,8 @@ export const contracts: Record<string, OperationContract> = {
       deadLetterDepth: z.number().nullable().optional(),
       delivered: z.number().nullable().optional(),
       sampledAt: z.string().nullable().optional(),
+      sampleIntervalMs: z.number().nullable().optional(),
+      nextExpectedSampleAt: z.string().nullable().optional(),
       note: z.string().optional(),
       windowMs: z.number().optional(),
       stepMs: z.number().optional(),
@@ -6599,6 +7405,40 @@ export const contracts: Record<string, OperationContract> = {
     },
   },
   // ------------------------------------------------------------ git reads
+  'GET /api/v1/cells/:cellId/git-deploy/bindings': {
+    summary: 'List Worker git bindings of a cell',
+    description:
+      'Worker-target bindings only (standalone-app bindings are served by the container surface), newest first, capped at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
+    response: z.looseObject({ bindings: z.array(WorkerGitBinding) }),
+  },
+  [`GET ${W}/git-deploy/binding`]: {
+    summary: 'Get the git source settings of a Worker',
+    description:
+      '404 `OF_GIT_BINDING_NOT_FOUND` when the Worker has no binding. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
+    response: z.looseObject({ binding: WorkerGitBinding }),
+  },
+  [`PUT ${W}/git-deploy/binding`]: {
+    summary: 'Connect a Worker to a git repository',
+    description:
+      'Creates or replaces the Worker target binding for exactly one provider scope: a GitHub App `installationId`, or a forge `connectionId` for GitLab/Gitea (the schema rejects the other scope and a missing one). The repository is named either as `repository` (`owner/name`) or as the `repositoryOwner`/`repositoryName` pair, never both shapes. `status: "DISABLED"` is the disconnect path and stays available after the scope is suspended or removed; every other write requires an ACTIVE scope, an installation or connection owned by the team, and — for GitHub — a repository and branch the installation can reach, checked before anything is stored. Returns 201 on create and 200 on replace.',
+    body: workerGitBindingInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ binding: WorkerGitBinding }),
+  },
+  [`GET ${W}/git-deploy/build-environment`]: {
+    summary: 'Get the sealed git build environment of a Worker',
+    description:
+      'Lists the per-Worker build variables of its git binding. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.',
+    response: ContainerBuildEnvironment,
+  },
+  [`PUT ${W}/git-deploy/build-environment`]: {
+    summary: 'Set the sealed git build environment of a Worker',
+    description:
+      'Replaces the whole variable set — the request body is the bare variable array, not an object — and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and never returned.',
+    body: buildEnvironmentDraft,
+    response: ContainerBuildEnvironment,
+  },
   'GET /api/v1/git-deploy/installations': {
     summary: 'List registered git installations',
     response: z.looseObject({ installations: z.array(GitHubInstallation) }),
@@ -6813,6 +7653,59 @@ export const contracts: Record<string, OperationContract> = {
         })
       ),
     }),
+  },
+  'POST /api/v1/members': {
+    summary: 'Create a member and grant one team role',
+    description:
+      'Creates the member account with an initial team grant. The plaintext `ofm_` credential is returned once by this call only; the plane stores only its hash. The login is shared with console users, so an existing or retired login is refused.',
+    body: createMemberInput,
+    status: 201,
+    response: z.looseObject({ login: z.string(), credential: z.string() }),
+  },
+  'PUT /api/v1/teams/:teamId/members/:login': {
+    summary: 'Grant or change a team member role',
+    description:
+      'Upserts the grant of an active member: an existing grant changes role, a missing grant is created. The response is the stored role.',
+    body: grantMemberRoleInput,
+    response: z.looseObject({ role: z.enum(['viewer', 'deployer']) }),
+  },
+  'DELETE /api/v1/teams/:teamId/members/:login': {
+    summary: 'Remove a team member grant',
+    description:
+      'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
+    response: z.looseObject({ removed: z.literal(true) }),
+  },
+  'GET /api/v1/teams/:teamId/registry-credentials': {
+    summary: 'List team registry credentials',
+    description:
+      'User-managed credentials only: the hidden system pull credential is never listed. Passwords are write-only and never returned; `usedBy` names the active containers and Workers referencing each credential.',
+    response: z.looseObject({ credentials: z.array(RegistryCredential) }),
+  },
+  'GET /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Get one team registry credential',
+    response: RegistryCredential,
+  },
+  'POST /api/v1/teams/:teamId/registry-credentials': {
+    summary: 'Create a team registry credential',
+    description:
+      'The password is sealed with the plane secrets cipher and write-only over this API: no response returns it, in plaintext or sealed form. The `credentialRef` in the response is the server-minted reference containers name in `imageCredentialRef`.',
+    body: createRegistryCredentialInput,
+    status: 201,
+    response: RegistryCredential,
+  },
+  'PATCH /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Update a team registry credential',
+    description:
+      'Only `username`, `password` and `repositoryPrefix` can change; omitting `password` keeps the stored secret. An empty body (or no body) is a no-op that returns the current credential. In-use credentials can still be narrowed here; deletion is the operation that refuses while in use.',
+    body: patchRegistryCredentialInput,
+    bodyOptional: true,
+    response: RegistryCredential,
+  },
+  'DELETE /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Delete a team registry credential',
+    description:
+      'Refused with 409 `OF_REGISTRY_CREDENTIAL_IN_USE` while an active container or Worker version still references the credential.',
+    response: deleted,
   },
   'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph': {
     summary: 'Read the dependency graph of one environment',

@@ -305,6 +305,56 @@ maybe('reference store revisions and versions', () => {
     expect(withOld.map((v) => v.versionId)).toContain(first.version.versionId)
   })
 
+  it('supersedes previously active versions when activation moves the pointer', async () => {
+    const run = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const workerId = `${cluster}:activate-${run}`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,'activate')`,
+      [workerId, cluster, cluster]
+    )
+    const make = async (suffix: string) =>
+      (
+        await store.createVersionWithBindings({
+          workerId,
+          versionId: `activate-${suffix}-${run}`,
+          bundleSha256: suffix.repeat(64).slice(0, 64),
+          bundleKey: `workers/v1/bundles/${suffix.repeat(64).slice(0, 64)}`,
+          bundleBytes: 1,
+          mainModule: 'index.js',
+          modules: [],
+          compatibilityDate: '2024-01-01',
+          compatibilityFlags: [],
+          crons: [],
+          quotas: { cpuMs: 1000, memoryMb: 64, subrequests: 1, outboundConnections: 1 },
+          varValues: {},
+          bindingsFingerprint: suffix.repeat(32),
+          runtimeConfigDigest: suffix.repeat(64).slice(0, 64),
+          bindings: [],
+          createdById: 'test',
+        })
+      ).version
+    const first = await make('c')
+    const second = await make('d')
+    await store.runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, first.versionId))
+    await store.runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, second.versionId))
+    expect((await store.getVersionByVersionId(workerId, first.versionId))?.status).toBe(
+      'SUPERSEDED'
+    )
+    expect((await store.getVersionByVersionId(workerId, second.versionId))?.status).toBe('ACTIVE')
+    await store.runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, first.versionId))
+    expect((await store.getVersionByVersionId(workerId, first.versionId))?.status).toBe('ACTIVE')
+    expect((await store.getVersionByVersionId(workerId, second.versionId))?.status).toBe(
+      'SUPERSEDED'
+    )
+
+    await pool.query(`update plane_versions set status='ACTIVE' where worker_id=$1`, [workerId])
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    expect((await store.getVersionByVersionId(workerId, first.versionId))?.status).toBe('ACTIVE')
+    expect((await store.getVersionByVersionId(workerId, second.versionId))?.status).toBe(
+      'SUPERSEDED'
+    )
+  })
+
   it('marks an uploaded version failed but never an active one', async () => {
     const run = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     await pool.query(

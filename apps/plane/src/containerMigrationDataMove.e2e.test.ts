@@ -34,6 +34,7 @@ import {
   migrationRestoreId,
   migrationRestorePrepareOpId,
 } from './containerMigrationDataMove.js'
+import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -378,7 +379,13 @@ maybe('container migration data move e2e', () => {
          (id, name, endpoint, bucket, access_key, secret_key, region)
        values ($1,$1,'https://s3.example.test','migdm','key',$2,'auto')
        on conflict (id) do nothing`,
-      [destinationId, cipher.encrypt('migration-data-move-s3-secret')]
+      [
+        destinationId,
+        cipher.encrypt(
+          'migration-data-move-s3-secret',
+          secretContexts.backupDestinationSecretKey(destinationId)
+        ),
+      ]
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
     migrationStore = createPostgresContainerMigrationStore(pool)

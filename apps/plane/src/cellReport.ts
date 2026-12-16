@@ -8,6 +8,7 @@
  * differenced by the runtime, gauges are point-in-time values.
  */
 import { z } from 'zod'
+import { sampleFreshness } from './metrics/freshness.js'
 
 const count = z.number().int().min(0)
 const workerId = z.string().min(1).max(160)
@@ -475,6 +476,13 @@ export interface MetricsAggregate {
   durationCount: number
   durationSumSeconds: number
   lastEventAt: string | null
+  /** Freshness of the runtime sample behind these values: when the newest
+   * report in the window was sampled, how often reports arrive (the newest
+   * report's own window), and when the next report is due. `null` where the
+   * cadence is not yet observed (e.g. a first report). */
+  sampledAt: string | null
+  sampleIntervalMs: number | null
+  nextExpectedSampleAt: string | null
   source: 'runtime'
   note: string
   /** Per-worker request/latency view for the list page (one API call). */
@@ -555,8 +563,11 @@ export function createMetricsAccumulator(windowMs: number, workerIdFilter?: stri
     coldStarts = 0,
     launchesReady = 0,
     launchesFailed = 0
+  let latestReport: { at: number; windowMs: number } | null = null
   function add(report: CellReport) {
     lastEventMs = Math.max(lastEventMs, report.sampledAtMs)
+    if (latestReport === null || report.sampledAtMs >= latestReport.at)
+      latestReport = { at: report.sampledAtMs, windowMs: report.windowMs }
     for (const pod of report.pods) {
       const prev = pods.get(pod.podId)
       const latest = !prev || report.sampledAtMs >= prev.at
@@ -621,9 +632,13 @@ export function createMetricsAccumulator(windowMs: number, workerIdFilter?: stri
       hibernatedTenants: workerIdFilter ? null : asleep,
       launches: workerIdFilter ? null : { ready: launchesReady, failed: launchesFailed },
       lastEventAt: lastEventMs ? new Date(lastEventMs).toISOString() : null,
+      ...sampleFreshness(
+        lastEventMs || null,
+        latestReport !== null && latestReport.windowMs > 0 ? latestReport.windowMs : null
+      ),
       source: 'runtime',
       note: workerIdFilter
-        ? 'CPU and cold starts are reported by tenant or pod.'
+        ? 'Per-worker CPU and cold starts are not currently attributed (CPU is reported per tenant and cold starts per pod), so both are null here.'
         : 'CPU sums tenant CPU. Cold starts count successful scale-to-zero wakes.',
     }
   }

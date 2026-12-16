@@ -428,6 +428,7 @@ const remoteArgs = () => {
   const { bundle, sha256 } = packageInstaller({ tag: FIXTURE_TAG })
   const ofctl = 'fixture-ofctl-binary\n'
   const install = 'fixture-install-bootstrap\n'
+  const composeArchive = 'fixture-compressed-compose\n'
   return {
     bundle,
     ofctl,
@@ -443,9 +444,12 @@ const remoteArgs = () => {
         '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
       'image-digests.txt.sigstore.json':
         '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
+      'openflare-compose.tar.gz': composeArchive,
       'image-digests.txt':
         '# fixture\n# commit: ' +
         'b'.repeat(40) +
+        '\n# compose-sha256: ' +
+        sha256Hex(composeArchive) +
         '\n' +
         [
           'host',
@@ -480,6 +484,81 @@ test('verifyReleaseInstallerAssets passes a complete fixture release', async () 
   })
   assert.equal(report.ok, true, report.errors.join('; '))
   assert.equal(report.digestCount, 13)
+})
+
+test('verifyReleaseInstallerAssets enforces the compose bundle hash binding in signed evidence', async () => {
+  const { bundle, assets } = remoteArgs()
+  const verify = async (fixture) =>
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: fixtureFetch(fixture),
+      expectedBundle: bundle,
+    })
+
+  const missingBinding = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /# compose-sha256: [0-9a-f]{64}\n/,
+      ''
+    ),
+  }
+  const missing = await verify(missingBinding)
+  assert.equal(missing.ok, false)
+  assert.ok(missing.errors.some((e) => e.includes('compose bundle hash lines')))
+
+  const malformedBinding = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /# compose-sha256: [0-9a-f]{64}/,
+      '# compose-sha256: not-a-sha256'
+    ),
+  }
+  const malformed = await verify(malformedBinding)
+  assert.equal(malformed.ok, false)
+  assert.ok(malformed.errors.some((e) => e.includes('compose bundle hash is malformed')))
+
+  const mismatch = await verify({
+    ...assets,
+    'openflare-compose.tar.gz': `${assets['openflare-compose.tar.gz']}tampered`,
+  })
+  assert.equal(mismatch.ok, false)
+  assert.ok(mismatch.errors.some((e) => e.includes('openflare-compose.tar.gz sha256 mismatch')))
+})
+
+test('verifyReleaseInstallerAssets hashes compose archive bytes instead of decoded text', async () => {
+  const { bundle, assets } = remoteArgs()
+  const binary = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xfe, 0x80, 0x00, 0x7f])
+  const binaryHash = sha256Hex(binary)
+  const decodedHash = sha256Hex(binary.toString('utf8'))
+  assert.notEqual(decodedHash, binaryHash, 'fixture must distinguish bytes from decoded text')
+
+  const withHash = (hash) => ({
+    ...assets,
+    'openflare-compose.tar.gz': binary,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /# compose-sha256: [0-9a-f]{64}/,
+      `# compose-sha256: ${hash}`
+    ),
+  })
+  const verify = async (fixture) =>
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: fixtureFetch(fixture),
+      expectedBundle: bundle,
+    })
+
+  const bytesReport = await verify(withHash(binaryHash))
+  assert.equal(bytesReport.ok, true, bytesReport.errors.join('; '))
+
+  const decodedReport = await verify(withHash(decodedHash))
+  assert.equal(decodedReport.ok, false)
+  assert.ok(
+    decodedReport.errors.some((e) => e.includes('openflare-compose.tar.gz sha256 mismatch'))
+  )
 })
 
 test('release asset downloads abort at the configured timeout', async () => {
@@ -645,6 +724,7 @@ test('verifyReleaseInstallerAssets fails when any installer asset pair is missin
     'ofctl.sha256',
     'install',
     'install.sha256',
+    'openflare-compose.tar.gz',
   ]) {
     const incomplete = { ...assets }
     delete incomplete[drop]
@@ -871,6 +951,7 @@ test('release-images.yml publishes the installer asset contract after the images
     'ofctl.sha256',
     'install',
     'image-digests.txt',
+    'openflare-compose.tar.gz',
   ]) {
     assert.ok(runSteps.includes(asset), `${asset} is not part of the upload`)
   }
@@ -893,7 +974,7 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     rcPublish.run,
-    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
+    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json openflare-compose\.tar\.gz sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
     'rc digest evidence must upload the record, its sigstore bundle, the upgrade fixture and the SBOMs'
   )
   assert.doesNotMatch(
@@ -927,19 +1008,48 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(assetSteps, /install-cosign\.sh/, 'pinned cosign installation missing')
   assert.match(
     assetSteps,
+    /stamp-compose-digests\.mjs/,
+    'release-time compose digest stamping step missing'
+  )
+  assert.match(
+    assetSteps,
+    /tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner/,
+    'compose bundle archiving must be deterministic because its hash is signed evidence'
+  )
+  assert.match(
+    assetSteps,
+    /# compose-sha256: %s\\n/,
+    'compose bundle sha256 binding missing from the signed digest record'
+  )
+  const stampAt = assetSteps.indexOf('stamp-compose-digests.mjs')
+  const composeBindingAt = assetSteps.indexOf('# compose-sha256: %s')
+  const signAt = assetSteps.indexOf(
+    'sign-blob --yes \\\n  --bundle image-digests.txt.sigstore.json'
+  )
+  assert.ok(
+    stampAt !== -1 && stampAt < composeBindingAt && composeBindingAt < signAt,
+    'the compose bundle hash must be appended to the digest record before that record is signed'
+  )
+  assert.match(
+    assetSteps,
+    /already carries a compose bundle hash binding/,
+    'duplicate compose bundle hash bindings must fail before signing'
+  )
+  assert.match(
+    assetSteps,
     /sign-blob --yes \\\n\s+--bundle image-digests\.txt\.sigstore\.json/,
     'digest evidence sign-blob step missing'
   )
   assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
   assert.match(
     stablePublish.run,
-    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
+    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json openflare-compose\.tar\.gz sboms\/\*\.spdx\.json sboms\/\*\.spdx\.json\.sigstore\.json sboms\/sboms\.manifest\.txt sboms\/sboms\.manifest\.txt\.sigstore\.json --clobber/,
     'stable upload must include both sigstore bundles alongside their evidence assets and SBOMs'
   )
   assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
   assert.match(
     assetSteps,
-    /required='install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json sboms\.manifest\.txt sboms\.manifest\.txt\.sigstore\.json'/,
+    /required='install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json openflare-compose\.tar\.gz sboms\.manifest\.txt sboms\.manifest\.txt\.sigstore\.json'/,
     'post-upload asset assertion must require the sigstore bundle and SBOM manifest'
   )
   assert.match(assetSteps, /sboms\/\*\.spdx\.json/, 'SBOM signing loop missing')

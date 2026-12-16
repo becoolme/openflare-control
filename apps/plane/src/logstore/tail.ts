@@ -1,3 +1,4 @@
+import { INTERNAL_LOG_KIND, isInternalPollRecord } from './internal.js'
 import type { WrittenLogRecord } from './types.js'
 
 export interface TailFilter {
@@ -5,6 +6,12 @@ export interface TailFilter {
   workerIds?: readonly string[]
   cellId?: string
   level?: string
+  kind?: string
+  /**
+   * Include internal runtime poll rows (`kind: 'internal'`). They are
+   * held back by default; `kind: 'internal'` streams only those rows.
+   */
+  includeInternal?: boolean
   status?: string
   q?: string
 }
@@ -18,6 +25,22 @@ export function tailMatches(filter: TailFilter, record: WrittenLogRecord): boole
   if (filter.workerIds?.length && !filter.workerIds.includes(record.workerId)) return false
   if (filter.cellId && filter.cellId !== record.cellId) return false
   if (filter.level && filter.level !== record.level) return false
+  // Internal runtime polls stream only when explicitly requested. The
+  // classifier also catches records that were not relabelled at ingest
+  // (a live record built outside writeBatch), by their probe URL,
+  // message, or entrypoint.
+  const internal = isInternalPollRecord(record)
+  if (filter.kind === INTERNAL_LOG_KIND) {
+    if (!internal) return false
+  } else if (filter.kind) {
+    // Mirror the listing semantics: with includeInternal, a legacy poll
+    // row still stored as `kind: 'outcome'` matches its stored kind;
+    // without it, poll rows never stream under another kind's filter.
+    if (!filter.includeInternal && internal) return false
+    if (filter.kind !== record.kind) return false
+  } else if (!filter.includeInternal && internal) {
+    return false
+  }
   if (filter.status) {
     if (record.status == null) return false
     if (/^\d{3}$/.test(filter.status)) {

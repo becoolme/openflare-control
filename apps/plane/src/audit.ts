@@ -38,6 +38,7 @@ export const AUDIT_ACTOR_KINDS = [
   'cell',
   'git_runner',
   'system',
+  'deploy_hook',
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const
@@ -291,6 +292,7 @@ export async function recordAudit(
 const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/token': 'cell.token.rotate',
   'DELETE /api/v1/api-keys/:id': 'api_key.revoke',
+  'POST /api/v1/cli-auth/requests/:id/approve': 'cli_auth.approve',
   'DELETE /api/v1/members/:login': 'member.revoke',
   'PUT /api/v1/teams/:teamId/members/:login': 'team.member.grant',
   'DELETE /api/v1/teams/:teamId/members/:login': 'team.member.revoke',
@@ -362,6 +364,9 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Unauthenticated CLI registration: anyone may record a pending request,
+  // and it grants nothing. The approval that uses it is audited.
+  'POST /api/v1/cli-auth/requests',
   // Issues a WebAuthn challenge; the verification that answers it is audited.
   'POST /api/v1/auth/verify/options',
 ])
@@ -460,10 +465,14 @@ export function deriveAuditAction(method: string, template: string, path: string
 }
 
 function resourceIdOf(params: Record<string, string>): string {
-  return Object.entries(params)
-    .filter(([name]) => name !== 'teamId')
-    .map(([, value]) => value)
-    .join('/')
+  return (
+    Object.entries(params)
+      // `secret` is a credential path segment (deploy-hook secret URLs), never
+      // an identifier to persist into the audit log.
+      .filter(([name]) => name !== 'teamId' && name !== 'secret')
+      .map(([, value]) => value)
+      .join('/')
+  )
 }
 
 // --------------------------------------------------------------- middleware

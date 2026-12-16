@@ -233,6 +233,18 @@
           "path": "note",
           "op": "nonEmptyString",
           "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "sampleIntervalMs",
+          "op": "positiveOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "nextExpectedSampleAt",
+          "op": "isoOrNull",
+          "proof": "observation"
         }
       ]
     },
@@ -299,6 +311,42 @@
           "endpoint": "cellMetrics",
           "path": "windowMs",
           "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "sampledAt",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "sampleIntervalMs",
+          "op": "positiveOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "nextExpectedSampleAt",
+          "op": "isoOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "sampledAt",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "sampleIntervalMs",
+          "op": "positiveOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "nextExpectedSampleAt",
+          "op": "isoOrNull",
           "proof": "observation"
         }
       ]
@@ -947,6 +995,24 @@
           "op": "counterDelta",
           "delta": "responseBytes",
           "proof": "event"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "sampledAt",
+          "op": "isoOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "sampleIntervalMs",
+          "op": "positiveOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "nextExpectedSampleAt",
+          "op": "isoOrNull",
+          "proof": "observation"
         }
       ],
       "priming": [

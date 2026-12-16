@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, cellId, parse, requireTeam, rows, s, teamId } from './context.js'
+import { secretContexts } from '../secretContexts.js'
 import { readBoundedResponseJson } from '../httpResponse.js'
 import {
   fetchInstallationCatalog as fetchManagedInstallationCatalog,
@@ -114,7 +115,10 @@ async function fetchManagedInstallations(
 ) {
   let privateKey: string
   try {
-    privateKey = deps.secrets.decrypt(managed.private_key_enc)
+    privateKey = deps.secrets.decrypt(
+      managed.private_key_enc,
+      secretContexts.githubAppPrivateKey(managed.app_id)
+    )
   } catch {
     throw new OfControlError(
       503,
@@ -170,7 +174,10 @@ export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
     if (install.private_key_enc) {
       let privateKey: string
       try {
-        privateKey = deps.secrets.decrypt(String(install.private_key_enc))
+        privateKey = deps.secrets.decrypt(
+          String(install.private_key_enc),
+          secretContexts.githubAppPrivateKey(s(install.app_id))
+        )
       } catch {
         throw new OfControlError(
           503,

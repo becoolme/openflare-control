@@ -21,9 +21,14 @@ is no catch-all, no Docker API service discovery and no per-SNI magic. See
 
 ## Quick start
 
-The base compose file pulls the **prebuilt release image set**
-(`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-*:${OPENFLARE_IMAGE_TAG}`);
-no openflare checkout, no workerd fetch and no Rust build are needed.
+The checked-in base compose file keeps `${OPENFLARE_IMAGE_TAG}` defaults so a
+source build can replace them. That tag-only form is not a release-authenticated
+artifact. For the **prebuilt release image set**, follow the root
+[README quickstart](../../../README.md) (or the
+[Chinese quickstart](../../../README.zh-CN.md)). It clones the exact tag,
+verifies the signed digest record, commit binding and compose bundle hash, and
+extracts digest-stamped compose files beside the checkout. Continue in that
+shell, where `compose_file` points at the verified bundle:
 
 ```sh
 # 1. Generate .env once — every required secret is random-generated
@@ -32,22 +37,21 @@ no openflare checkout, no workerd fetch and no Rust build are needed.
 #    Idempotent: refuses to overwrite an existing .env.
 node scripts/all-in-one-setup.mjs
 
-# 2. Pin the release image tag in .env (OPENFLARE_IMAGE_TAG=vX.Y.Z).
+# 2. Dev (loopback only):  console :8788, plane :8787, ingress :8080
+docker compose --project-directory . -f "$compose_file" up -d
 
-# 3. Dev (loopback only):  console :8788, plane :8787, ingress :8080
-docker compose -f docker-compose.all-in-one.yml up -d
-
-# 4. Public (TLS): render the edge configuration FIRST — the tls profile
+# 3. Public (TLS): render the edge configuration FIRST — the tls profile
 #    bind-mounts rendered files and fails closed when they are absent.
 #    See "TLS (file provider)" below; the one-click installer renders
 #    and validates everything for you.
-docker compose --env-file /var/lib/openflare/.env \
-  -f docker-compose.all-in-one.yml --profile tls up -d
+docker compose --project-directory . --env-file /var/lib/openflare/.env \
+  -f "$compose_file" --profile tls up -d
 ```
 
 For a production host, prefer the one-click installer (release asset
 `install.sh`), which performs preflight, secrets, edge rendering and
-post-checks — see `docs/one-click-installation.zh-CN.md`.
+post-checks — see `docs/one-click-installation.zh-CN.md`. The source-build
+section below uses the checkout's own compose files deliberately.
 
 ### Building from source (development)
 
@@ -279,7 +283,7 @@ OF_PORT=8080
 
 # recreate first so worker-dns serves the new zone, then install the resolver;
 # pass the flags explicitly because the setup script does not read .env itself
-docker compose -f docker-compose.all-in-one.yml up -d
+docker compose --project-directory . -f "$compose_file" up -d
 node scripts/all-in-one-local-dns.mjs --domain workers.test --port 15353
 ```
 

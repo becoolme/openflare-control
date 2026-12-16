@@ -1186,8 +1186,7 @@
       ]
     },
     "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query": {
-      "body": ["expiresAt", "params[]", "params[]", "sql"],
-      "response": ["channel", "opId"]
+      "body": ["expiresAt", "params[]", "params[]", "sql"]
     },
     "POST /api/v1/cells/{cellId}/hyperdrive": {
       "body": ["caching", "credentials.password", "credentials.user", "name", "origin", "teamId"],
@@ -1215,8 +1214,7 @@
       ]
     },
     "POST /api/v1/cells/{cellId}/queues/{queueId}/messages": {
-      "body": ["expiresAt", "messages[].delaySecs"],
-      "response": ["channel", "messages", "opId"]
+      "body": ["expiresAt", "messages[].delaySecs"]
     },
     "POST /api/v1/cells/{cellId}/r2/buckets": {
       "body": ["backend", "bucketName", "teamId"],

@@ -65,9 +65,24 @@ export interface StepUpAction {
  * remove the caller's own access. */
 export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: string }> = [
   {
+    route: 'POST /api/v1/deploy-hooks/workers/:hookId/:secret/trigger',
+    reason:
+      'Unauthenticated by design: the per-hook secret in the URL is the authorization, scoped to exactly one Worker. Minting lives behind workers.deploy_hook plus the master token.',
+  },
+  {
+    route: 'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger',
+    reason:
+      'Unauthenticated by design: the per-hook secret in the URL is the authorization, scoped to exactly one container app. Minting lives behind containers.deploy_hook plus the master token.',
+  },
+  {
     route: 'POST /api/v1/cli-auth/exchange',
     reason:
       'Authenticated by the PKCE verifier of an `of login` run, not by a console principal; the approval that precedes it is `cli_auth.approve`.',
+  },
+  {
+    route: 'POST /api/v1/cli-auth/requests',
+    reason:
+      'Unauthenticated: the CLI has no credential before login. It only records a pending request and grants nothing; approval of that request is `cli_auth.approve`.',
   },
   {
     route: 'POST /api/v1/audit-events',
@@ -313,7 +328,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'cli_auth.approve',
       'critical',
       'Approve a CLI browser login (mints an API key)',
-      ['POST /api/v1/cli-auth/approve'],
+      ['POST /api/v1/cli-auth/approve', 'POST /api/v1/cli-auth/requests/:id/approve'],
     ],
     [
       'mcp.consent.approve',
@@ -384,14 +399,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
   ],
   secrets: [
-    ['workers.secret.set', 'high', 'Set a worker secret', [`PUT ${WORKER}/secrets/:key`]],
+    [
+      'workers.secret.set',
+      'high',
+      'Set a worker secret',
+      [`PUT ${WORKER}/secrets/:key`, `PUT ${WORKER}/secrets`],
+    ],
     [
       'workers.secret.delete',
       'medium',
       'Delete a worker secret',
       [`DELETE ${WORKER}/secrets/:key`],
     ],
-    ['containers.secret.set', 'high', 'Set a container secret', [`PUT ${CONTAINER}/secrets/:key`]],
+    [
+      'containers.secret.set',
+      'high',
+      'Set a container secret',
+      [`PUT ${CONTAINER}/secrets/:key`, `PUT ${CONTAINER}/secrets`],
+    ],
     [
       'containers.secret.delete',
       'medium',
@@ -679,6 +704,16 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [
+      'workers.deploy_hook',
+      'medium',
+      'Trigger a worker deploy hook',
+      [
+        `POST ${WORKER}/deploy-hook`,
+        `POST ${WORKER}/deploy-hooks`,
+        `DELETE ${WORKER}/deploy-hooks/:hookId`,
+      ],
+    ],
+    [
       'workers.deploy_source',
       'medium',
       'Deploy a worker from source',
@@ -709,7 +744,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
         `POST ${WORKER}/assets/objects`,
       ],
     ],
-    ['workers.var.set', 'low', 'Set a worker variable', [`PUT ${WORKER}/vars/:key`]],
+    [
+      'workers.var.set',
+      'low',
+      'Set a worker variable',
+      [`PUT ${WORKER}/vars/:key`, `PUT ${WORKER}/vars`],
+    ],
     ['workers.var.delete', 'low', 'Delete a worker variable', [`DELETE ${WORKER}/vars/:key`]],
     ['workers.json_vars.set', 'low', 'Set worker JSON variables', [`POST ${WORKER}/json-vars`]],
     [
@@ -908,6 +948,16 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CONTAINER}/git-deploy/redeploy`],
     ],
     [
+      'containers.deploy_hook',
+      'medium',
+      'Trigger a container deploy hook',
+      [
+        `POST ${CONTAINER}/deploy-hook`,
+        `POST ${CONTAINER}/deploy-hooks`,
+        `DELETE ${CONTAINER}/deploy-hooks/:hookId`,
+      ],
+    ],
+    [
       'containers.git.preview_settings.set',
       'medium',
       'Change standalone app preview settings',
@@ -943,7 +993,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Delete a sealed container build variable',
       [`DELETE ${CONTAINER}/build-environment/:variableName`],
     ],
-    ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
+    [
+      'containers.var.set',
+      'low',
+      'Set a container variable',
+      [`PUT ${CONTAINER}/vars/:key`, `PUT ${CONTAINER}/vars`],
+    ],
     [
       'containers.var.delete',
       'low',
@@ -1065,6 +1120,35 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ['vectorize.index.create', 'low', 'Create a vector index', [`POST ${CELL}/vectorize/indexes`]],
     ['k2.stream.create', 'low', 'Create a stream', [`POST ${CELL}/k2/streams`]],
     ['k2.stream.update', 'low', 'Rename a stream', [`PATCH ${CELL}/k2/streams/:streamId`]],
+    [
+      'k2.subscription.create',
+      'low',
+      'Create a K2 subscription',
+      [`POST ${CELL}/k2/streams/:streamId/subscriptions`],
+    ],
+    [
+      'k2.subscription.delete',
+      'medium',
+      'Delete a K2 subscription',
+      [`DELETE ${CELL}/k2/streams/:streamId/subscriptions/:subscriptionId`],
+    ],
+    [
+      'k2.stream.configure',
+      'medium',
+      'Change K2 stream retention',
+      [`PUT ${CELL}/k2/streams/:streamId/config`],
+    ],
+    [
+      'k2.consume',
+      'low',
+      'Consume/ack/nack/extend K2 batches',
+      [
+        `POST ${CELL}/k2/streams/:streamId/subscriptions/:subscriptionId/consume`,
+        `POST ${CELL}/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/ack`,
+        `POST ${CELL}/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/nack`,
+        `POST ${CELL}/k2/streams/:streamId/subscriptions/:subscriptionId/batches/:batchId/extend`,
+      ],
+    ],
     ['cache.purge', 'medium', 'Purge the team cache', [`POST ${TEAM}/cache/purge`]],
     ['analytics.query', 'low', 'Run an analytics query', [`POST ${CELL}/analytics/query`]],
   ],
