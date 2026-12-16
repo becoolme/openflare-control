@@ -291,6 +291,16 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('does not grant Cloudflare token administration to team or wildcard keys', async () => {
+      const path = '/api/v1/teams/authz-a/cloudflare-tokens'
+      for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
+        const auth = await key(scopes)
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('POST', path, auth, {})).status).toBe(403)
+        expect((await call('DELETE', path + '/missing', auth)).status).toBe(403)
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,

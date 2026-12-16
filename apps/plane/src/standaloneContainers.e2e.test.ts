@@ -1045,6 +1045,43 @@ maybe('standalone containers e2e', () => {
     await call('DELETE', `/api/v1/teams/${otherTeam}`)
   })
 
+  it('creates Cloudflare records for a custom domain without bypassing TXT verification', async () => {
+    const name = 'cf' + suffix.replace(/\D/g, '')
+    expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)
+    const teamId = team
+    const target = name + '.' + workerDomain
+    const hostname = name + '.external.test'
+    const path = '/api/v1/teams/' + teamId + '/cloudflare-tokens'
+    const saved = globalThis.fetch
+    const writes: Record<string, string>[] = []
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/client/v4/zones')
+        return Response.json({
+          success: true,
+          result: [{ id: 'external', name: 'external.test', status: 'active' }],
+        })
+      if (init?.method === 'POST') writes.push(JSON.parse(String(init.body)))
+      return Response.json({ success: true, result: [] })
+    }
+    try {
+      const created = await call('POST', path, { name: 'DNS', token: 'example-key' })
+      expect(created.status).toBe(201)
+      const attached = await call('POST', base + '/' + name + '/domains', {
+        hostname,
+        portName: 'http',
+      })
+      expect(attached.body.data).toMatchObject({ cloudflareDns: 'configured', status: 'PENDING' })
+      expect(writes).toEqual([
+        expect.objectContaining({ type: 'TXT', name: '_openflare.' + hostname }),
+        expect.objectContaining({ type: 'CNAME', name: hostname, content: target }),
+      ])
+    } finally {
+      globalThis.fetch = saved
+      await pool.query('delete from plane_cloudflare_tokens where team_id=$1', [teamId])
+    }
+  })
+
   it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
     const name = `dc${suffix.replace(/\D/g, '')}`
     expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)

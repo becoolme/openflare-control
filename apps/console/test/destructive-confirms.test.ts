@@ -832,12 +832,19 @@ describe('destructive confirmations', () => {
           resolveDelete = resolve
         })
     )
+    vi.stubGlobal('useTeamSelection', () => ({
+      activeTeam: ref('team-1'),
+      teams: ref([{ teamId: 'team-1', name: 'Team One' }]),
+      refresh: vi.fn(),
+    }))
+    vi.stubGlobal('onMounted', onMounted)
     const wrapper = mount(ApiKeysPage, {
       global: {
         components: { ...global.components, UiDialog: Dialog },
         stubs: { teleport: true },
       },
     })
+    expect(wrapper.text()).toContain('Cloudflare DNS')
     await button(wrapper, 'Revoke').trigger('click')
     expect(wrapper.text()).toContain("Revoke 'ci-key'?")
     expect(api).not.toHaveBeenCalled()

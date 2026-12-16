@@ -17728,6 +17728,16 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "cloudflareDns": {
+                          "type": "string",
+                          "enum": [
+                            "configured",
+                            "no_match",
+                            "conflict",
+                            "unavailable",
+                            "no_target"
+                          ]
+                        },
                         "hostname": {
                           "type": "string"
                         },
@@ -17789,6 +17799,16 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "cloudflareDns": {
+                          "type": "string",
+                          "enum": [
+                            "configured",
+                            "no_match",
+                            "conflict",
+                            "unavailable",
+                            "no_target"
+                          ]
+                        },
                         "hostname": {
                           "type": "string"
                         },
@@ -23983,6 +24003,16 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "cloudflareDns": {
+                          "type": "string",
+                          "enum": [
+                            "configured",
+                            "no_match",
+                            "conflict",
+                            "unavailable",
+                            "no_target"
+                          ]
+                        },
                         "hostname": {
                           "type": "string"
                         },
@@ -38494,6 +38524,16 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "cloudflareDns": {
+                          "type": "string",
+                          "enum": [
+                            "configured",
+                            "no_match",
+                            "conflict",
+                            "unavailable",
+                            "no_target"
+                          ]
+                        },
                         "hostname": {
                           "type": "string"
                         },
@@ -53409,6 +53449,244 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/teams/{teamId}/cloudflare-tokens": {
+      "get": {
+        "operationId": "get_teams_by_teamId_cloudflare_tokens",
+        "summary": "List team Cloudflare DNS tokens",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "tokens": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "tokens"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_teams_by_teamId_cloudflare_tokens",
+        "summary": "Validate and seal a team Cloudflare DNS token",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^[A-Za-z0-9._~-]+$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/teams/{teamId}/cloudflare-tokens/{id}": {
+      "delete": {
+        "operationId": "delete_teams_by_teamId_cloudflare_tokens_by_id",
+        "summary": "Disconnect a team Cloudflare DNS token",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/teams/{teamId}/members/{login}": {

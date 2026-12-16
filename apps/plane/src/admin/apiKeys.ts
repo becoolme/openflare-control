@@ -313,6 +313,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'deploy-hooks',
   'member-api-keys',
   'certificates',
+  'cloudflare-tokens',
   'secrets-store',
 ])
 

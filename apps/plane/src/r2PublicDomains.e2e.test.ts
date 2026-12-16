@@ -153,6 +153,40 @@ maybe('R2 public bucket domain ownership', () => {
     expect(await claim(`console.${BASE_DOMAIN}`)).toBeUndefined()
   })
 
+  it('creates Cloudflare records for a custom domain without bypassing TXT verification', async () => {
+    const name = 'cf-' + suffix
+    expect((await createBucket(teamA, name)).status).toBe(201)
+    const teamId = teamA
+    const target = name + '.' + BASE_DOMAIN
+    const hostname = name + '.external.test'
+    const path = '/api/v1/teams/' + teamId + '/cloudflare-tokens'
+    const saved = globalThis.fetch
+    const writes: Record<string, string>[] = []
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/client/v4/zones')
+        return Response.json({
+          success: true,
+          result: [{ id: 'external', name: 'external.test', status: 'active' }],
+        })
+      if (init?.method === 'POST') writes.push(JSON.parse(String(init.body)))
+      return Response.json({ success: true, result: [] })
+    }
+    try {
+      const created = await call('POST', path, { name: 'DNS', token: 'example-key' })
+      expect(created.status).toBe(201)
+      const attached = await attachDomain(name, hostname)
+      expect(attached.body.data).toMatchObject({ cloudflareDns: 'configured', status: 'PENDING' })
+      expect(writes).toEqual([
+        expect.objectContaining({ type: 'TXT', name: '_openflare.' + hostname }),
+        expect.objectContaining({ type: 'CNAME', name: hostname, content: target }),
+      ])
+    } finally {
+      globalThis.fetch = saved
+      await pool.query('delete from plane_cloudflare_tokens where team_id=$1', [teamId])
+    }
+  })
+
   it('holds caller-supplied hostnames pending until the TXT challenge passes', async () => {
     const bucket = `pending-${suffix}`
     expect((await createBucket(teamA, bucket)).status).toBe(201)

@@ -208,6 +208,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens/{id}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}"
     },
     {
@@ -1000,6 +1004,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels"
     },
     {
@@ -1713,6 +1721,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens"
     },
     {
       "method": "POST",
@@ -6122,6 +6134,29 @@
     },
     {
       "key": "DELETE /api/v1/teams/{teamId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}",
       "typed": true,
       "bodyFields": [],
       "queryFields": [],
@@ -31404,6 +31439,28 @@
       ]
     },
     {
+      "key": "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "tokens[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/teams/{teamId}/notifications/channels",
       "typed": true,
       "bodyFields": [],
@@ -42736,6 +42793,29 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "cloudflareDns",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "configured",
+              "no_match",
+              "conflict",
+              "unavailable",
+              "no_target"
+            ]
+          },
+          "values": [
+            "configured",
+            "no_match",
+            "conflict",
+            "unavailable",
+            "no_target"
+          ]
+        },
+        {
           "path": "hostname",
           "type": "string",
           "optional": false,
@@ -53307,6 +53387,29 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "cloudflareDns",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "configured",
+              "no_match",
+              "conflict",
+              "unavailable",
+              "no_target"
+            ]
+          },
+          "values": [
+            "configured",
+            "no_match",
+            "conflict",
+            "unavailable",
+            "no_target"
+          ]
+        },
+        {
           "path": "hostname",
           "type": "string",
           "optional": false,
@@ -63281,6 +63384,29 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "cloudflareDns",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "configured",
+              "no_match",
+              "conflict",
+              "unavailable",
+              "no_target"
+            ]
+          },
+          "values": [
+            "configured",
+            "no_match",
+            "conflict",
+            "unavailable",
+            "no_target"
+          ]
+        },
+        {
           "path": "hostname",
           "type": "string",
           "optional": false,
@@ -71601,6 +71727,57 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 64,
+            "stringFormat": "regex",
+            "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+          }
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 512,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9._~-]+$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },

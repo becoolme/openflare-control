@@ -436,6 +436,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
     [
+      'cloudflare.create',
+      'high',
+      'Add a Cloudflare DNS token',
+      ['POST /api/v1/teams/:teamId/cloudflare-tokens'],
+    ],
+    [
+      'cloudflare.delete',
+      'high',
+      'Remove a Cloudflare DNS token',
+      ['DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id'],
+    ],
+    [
       'registry_credentials.create',
       'high',
       'Add a container registry credential',

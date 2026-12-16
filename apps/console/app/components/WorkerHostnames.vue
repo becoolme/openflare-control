@@ -5,6 +5,8 @@
  * presentational — the page owns validation, mutations and the inline
  * error text.
  */
+import CloudflareDnsResult from './CloudflareDnsResult.vue'
+import type { DnsProgress } from '~/composables/useCloudflareDns'
 import { ref, useId } from 'vue'
 import type { DomainConnectState, WorkerHostname } from '~/utils/hostnames'
 import {
@@ -20,6 +22,7 @@ import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{
   defaultHostname?: string | null
   hostnames: WorkerHostname[]
+  dnsStates?: ReadonlyMap<string, DnsProgress>
   /** Per-hostname Domain Connect detection state, keyed by hostname. */
   domainConnect?: Record<string, DomainConnectState>
   /** Inline mutation/validation error — conflicts must not hide in a toast. */
@@ -232,156 +235,160 @@ function domainConnectProvider(h: WorkerHostname) {
                     : t('worker.hostnames.awaitingDns')
                 }}</UiBadge>
               </div>
-              <p class="dns-lead"
-                >{{ t('worker.hostnames.dnsLeadBefore') }}
-                <b>{{ t('worker.hostnames.verifyDns') }}</b>{{
-                  t('worker.hostnames.dnsLeadAfter')
-                }}</p
-              >
-              <p v-if="h.preemption" class="dns-lead" data-preemption>{{
-                t('worker.hostnames.preemption')
-              }}</p>
-              <div v-if="domainConnectState(h) === 'loading'" class="dc-state dim">{{
-                t('worker.hostnames.dcChecking')
-              }}</div>
-              <div v-else-if="domainConnectHref(h)" class="dc-offer">
-                <a
-                  class="dc-link"
-                  :href="domainConnectHref(h)!"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  >{{ t('worker.hostnames.dcOffer')
-                  }}<template v-if="domainConnectProvider(h)">
-                    {{
-                      t('worker.hostnames.dcAtProvider', { provider: domainConnectProvider(h)! })
-                    }}</template
-                  ></a
+              <CloudflareDnsResult :state="dnsStates?.get(h.hostname)">
+                <p class="dns-lead"
+                  >{{ t('worker.hostnames.dnsLeadBefore') }}
+                  <b>{{ t('worker.hostnames.verifyDns') }}</b>{{
+                    t('worker.hostnames.dnsLeadAfter')
+                  }}</p
                 >
-                <span class="dim">{{ t('worker.hostnames.dcOfferNote') }}</span>
-              </div>
-              <p v-else-if="domainConnectNote(h)" class="dc-fallback dim">{{
-                domainConnectNote(h)
-              }}</p>
-              <table class="tbl dns-tbl">
-                <thead>
-                  <tr>
-                    <th style="width: 40px">{{ t('worker.hostnames.step') }}</th>
-                    <th style="width: 70px">{{ t('worker.hostnames.type') }}</th>
-                    <th>{{ t('common.name') }}</th>
-                    <th>{{ t('worker.hostnames.value') }}</th>
-                    <th>{{ t('worker.hostnames.purpose') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>1</td>
-                    <td><code>TXT</code></td>
-                    <td>
-                      <span class="dns-cell"
-                        ><code>_openflare.{{ h.hostname }}</code>
-                        <button
-                          type="button"
-                          class="dns-copy"
-                          :aria-label="
-                            t('worker.hostnames.copyTxtNameAria', { hostname: h.hostname })
-                          "
-                          @click="copyText(`_openflare.${h.hostname}`)"
-                          >{{
-                            copied === `_openflare.${h.hostname}`
-                              ? t('common.copied')
-                              : t('common.copy')
-                          }}</button
-                        ></span
+                <p v-if="h.preemption" class="dns-lead" data-preemption>{{
+                  t('worker.hostnames.preemption')
+                }}</p>
+                <div v-if="domainConnectState(h) === 'loading'" class="dc-state dim">{{
+                  t('worker.hostnames.dcChecking')
+                }}</div>
+                <div v-else-if="domainConnectHref(h)" class="dc-offer">
+                  <a
+                    class="dc-link"
+                    :href="domainConnectHref(h)!"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ t('worker.hostnames.dcOffer')
+                    }}<template v-if="domainConnectProvider(h)">
+                      {{
+                        t('worker.hostnames.dcAtProvider', { provider: domainConnectProvider(h)! })
+                      }}</template
+                    ></a
+                  >
+                  <span class="dim">{{ t('worker.hostnames.dcOfferNote') }}</span>
+                </div>
+                <p v-else-if="domainConnectNote(h)" class="dc-fallback dim">{{
+                  domainConnectNote(h)
+                }}</p>
+                <table class="tbl dns-tbl">
+                  <thead>
+                    <tr>
+                      <th style="width: 40px">{{ t('worker.hostnames.step') }}</th>
+                      <th style="width: 70px">{{ t('worker.hostnames.type') }}</th>
+                      <th>{{ t('common.name') }}</th>
+                      <th>{{ t('worker.hostnames.value') }}</th>
+                      <th>{{ t('worker.hostnames.purpose') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>1</td>
+                      <td><code>TXT</code></td>
+                      <td>
+                        <span class="dns-cell"
+                          ><code>_openflare.{{ h.hostname }}</code>
+                          <button
+                            type="button"
+                            class="dns-copy"
+                            :aria-label="
+                              t('worker.hostnames.copyTxtNameAria', { hostname: h.hostname })
+                            "
+                            @click="copyText(`_openflare.${h.hostname}`)"
+                            >{{
+                              copied === `_openflare.${h.hostname}`
+                                ? t('common.copied')
+                                : t('common.copy')
+                            }}</button
+                          ></span
+                        >
+                      </td>
+                      <td>
+                        <span class="dns-cell"
+                          ><code>{{ h.verificationToken }}</code>
+                          <button
+                            type="button"
+                            class="dns-copy"
+                            :aria-label="
+                              t('worker.hostnames.copyTxtValueAria', { hostname: h.hostname })
+                            "
+                            @click="copyText(h.verificationToken!)"
+                            >{{
+                              copied === h.verificationToken ? t('common.copied') : t('common.copy')
+                            }}</button
+                          ></span
+                        >
+                      </td>
+                      <td class="dim"
+                        >{{ t('worker.hostnames.provesOwnership') }}
+                        <template v-if="h.verificationExpiresAt">{{
+                          t('worker.hostnames.validUntil', {
+                            date: new Date(h.verificationExpiresAt).toLocaleString(),
+                          })
+                        }}</template></td
                       >
-                    </td>
-                    <td>
-                      <span class="dns-cell"
-                        ><code>{{ h.verificationToken }}</code>
-                        <button
-                          type="button"
-                          class="dns-copy"
-                          :aria-label="
-                            t('worker.hostnames.copyTxtValueAria', { hostname: h.hostname })
-                          "
-                          @click="copyText(h.verificationToken!)"
-                          >{{
-                            copied === h.verificationToken ? t('common.copied') : t('common.copy')
-                          }}</button
-                        ></span
-                      >
-                    </td>
-                    <td class="dim"
-                      >{{ t('worker.hostnames.provesOwnership') }}
-                      <template v-if="h.verificationExpiresAt">{{
-                        t('worker.hostnames.validUntil', {
-                          date: new Date(h.verificationExpiresAt).toLocaleString(),
-                        })
-                      }}</template></td
-                    >
-                  </tr>
-                  <tr>
-                    <td>2</td>
-                    <td><code>CNAME</code></td>
-                    <td>
-                      <span class="dns-cell"
-                        ><code>{{ h.hostname }}</code>
-                        <button
-                          type="button"
-                          class="dns-copy"
-                          :aria-label="
-                            t('worker.hostnames.copyCnameNameAria', { hostname: h.hostname })
-                          "
-                          @click="copyText(h.hostname)"
-                          >{{
-                            copied === h.hostname ? t('common.copied') : t('common.copy')
-                          }}</button
-                        ></span
-                      >
-                    </td>
-                    <td>
-                      <span v-if="defaultHostname" class="dns-cell"
-                        ><code>{{ defaultHostname }}</code>
-                        <button
-                          type="button"
-                          class="dns-copy"
-                          :aria-label="
-                            t('worker.hostnames.copyCnameTargetAria', { hostname: h.hostname })
-                          "
-                          @click="copyText(defaultHostname)"
-                          >{{
-                            copied === defaultHostname ? t('common.copied') : t('common.copy')
-                          }}</button
-                        ></span
-                      >
-                      <span v-else class="dim">{{ t('worker.hostnames.enableManagedFirst') }}</span>
-                    </td>
-                    <td class="dim">{{ t('worker.hostnames.routesTraffic') }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <ul class="dns-notes">
-                <li
-                  >{{ t('worker.hostnames.note1Before') }} <code>_openflare.api</code>
-                  {{ t('worker.hostnames.note1For') }} <code>api.example.com</code
-                  >{{ t('worker.hostnames.note1End') }}</li
-                >
-                <li>{{ t('worker.hostnames.note2') }}</li>
-                <li
-                  >{{ t('worker.hostnames.note3Before') }}
-                  <b>{{ t('worker.hostnames.dnsOnly') }}</b>
-                  {{ t('worker.hostnames.note3After') }}</li
-                >
-                <li
-                  >{{ t('worker.hostnames.note4Before') }}
-                  <b>{{ t('worker.hostnames.refreshChallenge') }}</b>
-                  {{ t('worker.hostnames.note4After') }}</li
-                >
-              </ul>
+                    </tr>
+                    <tr>
+                      <td>2</td>
+                      <td><code>CNAME</code></td>
+                      <td>
+                        <span class="dns-cell"
+                          ><code>{{ h.hostname }}</code>
+                          <button
+                            type="button"
+                            class="dns-copy"
+                            :aria-label="
+                              t('worker.hostnames.copyCnameNameAria', { hostname: h.hostname })
+                            "
+                            @click="copyText(h.hostname)"
+                            >{{
+                              copied === h.hostname ? t('common.copied') : t('common.copy')
+                            }}</button
+                          ></span
+                        >
+                      </td>
+                      <td>
+                        <span v-if="defaultHostname" class="dns-cell"
+                          ><code>{{ defaultHostname }}</code>
+                          <button
+                            type="button"
+                            class="dns-copy"
+                            :aria-label="
+                              t('worker.hostnames.copyCnameTargetAria', { hostname: h.hostname })
+                            "
+                            @click="copyText(defaultHostname)"
+                            >{{
+                              copied === defaultHostname ? t('common.copied') : t('common.copy')
+                            }}</button
+                          ></span
+                        >
+                        <span v-else class="dim">{{
+                          t('worker.hostnames.enableManagedFirst')
+                        }}</span>
+                      </td>
+                      <td class="dim">{{ t('worker.hostnames.routesTraffic') }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <ul class="dns-notes">
+                  <li
+                    >{{ t('worker.hostnames.note1Before') }} <code>_openflare.api</code>
+                    {{ t('worker.hostnames.note1For') }} <code>api.example.com</code
+                    >{{ t('worker.hostnames.note1End') }}</li
+                  >
+                  <li>{{ t('worker.hostnames.note2') }}</li>
+                  <li
+                    >{{ t('worker.hostnames.note3Before') }}
+                    <b>{{ t('worker.hostnames.dnsOnly') }}</b>
+                    {{ t('worker.hostnames.note3After') }}</li
+                  >
+                  <li
+                    >{{ t('worker.hostnames.note4Before') }}
+                    <b>{{ t('worker.hostnames.refreshChallenge') }}</b>
+                    {{ t('worker.hostnames.note4After') }}</li
+                  >
+                </ul>
+              </CloudflareDnsResult>
               <div class="dns-actions">
                 <UiButton
                   size="sm"
                   variant="primary"
-                  :disabled="pending"
+                  :disabled="pending || dnsStates?.get(h.hostname)?.phase === 'checking'"
                   @click="emit('verify', h.hostname)"
                   >{{ t('worker.hostnames.verifyDns') }}</UiButton
                 >

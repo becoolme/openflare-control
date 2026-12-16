@@ -1,3 +1,4 @@
+import { cloudflareTokenInput, cloudflareDnsStatus } from '../admin/cloudflareDns.js'
 import { settingsInput, settingsResponse } from '../runtimeSettings.js'
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
@@ -2620,6 +2621,7 @@ export const MetricSeries = named(
   'One metric time series with its label set.'
 )
 
+const cloudflareTokenView = z.object({ id: z.string(), name: z.string() })
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
 const statusUrl = z
@@ -3487,6 +3489,7 @@ export const contracts: Record<string, OperationContract> = {
     body: addHostnameInput,
     status: 201,
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       status: z.string(),
       preemption: z
@@ -3702,6 +3705,7 @@ export const contracts: Record<string, OperationContract> = {
     status: 201,
     alsoStatus: [200],
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       status: z.enum(['PENDING', 'VERIFIED']),
       kind: z.enum(['CUSTOM', 'MANAGED']),
@@ -5555,6 +5559,7 @@ export const contracts: Record<string, OperationContract> = {
     body: domainEntry,
     status: 201,
     response: z.looseObject({
+      cloudflareDns: cloudflareDnsStatus.optional(),
       hostname: z.string(),
       portName: z.string(),
       status: z.enum(['PENDING', 'VERIFIED']),
@@ -7659,6 +7664,20 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
     response: z.looseObject({ removed: z.literal(true) }),
+  },
+  'GET /api/v1/teams/:teamId/cloudflare-tokens': {
+    summary: 'List team Cloudflare DNS tokens',
+    response: z.object({ tokens: z.array(cloudflareTokenView) }),
+  },
+  'POST /api/v1/teams/:teamId/cloudflare-tokens': {
+    summary: 'Validate and seal a team Cloudflare DNS token',
+    body: cloudflareTokenInput,
+    response: cloudflareTokenView,
+    status: 201,
+  },
+  'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': {
+    summary: 'Disconnect a team Cloudflare DNS token',
+    response: deleted,
   },
   'GET /api/v1/teams/:teamId/registry-credentials': {
     summary: 'List team registry credentials',
