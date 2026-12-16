@@ -135,7 +135,7 @@ export function settingGroups(target: {
     keepPerCell: number('Publications per cell', 10000),
     versionKeep: number('Versions per worker', 10000),
     bundleRetentionDays: number('Unused bundles (days)', 3650),
-    gitDeploymentKeep: number('Git deployments per worker', 10000),
+    gitDeploymentKeep: number('Terminal Git deployments per worker/app', 10000),
     gitDeploymentRetentionDays: number('Git deployments (days)', 3650),
     gitWebhookRetentionDays: number('Webhooks (days)', 3650),
     gitWebhookIgnoredRetentionDays: number('Ignored webhooks (days)', 3650),

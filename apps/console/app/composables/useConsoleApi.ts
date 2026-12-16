@@ -301,13 +301,13 @@ export interface R2BucketInfo {
 }
 
 export interface KvNamespaceInfo {
-  shared_storage?: boolean
-  namespace_id: string
-  physical_id: string
-  team_id: string
-  cluster_id: string
+  sharedStorage?: boolean
+  namespaceId: string
+  physicalId: string
+  teamId: string
+  clusterId: string
   title: string
-  created_at: string
+  createdAt: string
 }
 
 export interface QueueInfo {
@@ -703,6 +703,17 @@ export class StepUpChallengeError extends ConsoleApiError {
   ) {
     super(403, message, 'OF_STEP_UP_REQUIRED')
   }
+}
+
+// Polling must never open a step-up dialog. The explicit Verify button
+// still uses consoleApi and can prompt for confirmation.
+export function verifyDnsInBackground(path: string, signal: AbortSignal) {
+  return consoleApiOnce<{ status: string; revision: number | null }>(path, {
+    method: 'POST',
+    signal,
+    timeout: 10000,
+    retry: 0,
+  })
 }
 
 async function consoleApiOnce<T>(path: string, options: Record<string, unknown>): Promise<T> {
@@ -1444,6 +1455,26 @@ export interface GitPreviewInfo {
   status: GitPreviewStatus
   statusReason: string | null
   lastDeploymentId: string | null
+  expiresAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  closedAt: string | null
+}
+export interface VersionPreviewInfo {
+  previewId: string
+  teamId: string
+  cellId: string
+  baseWorkerId: string
+  baseWorkerName: string
+  versionId: string
+  previewWorkerId: string
+  previewWorkerName: string
+  previewVersionId: string
+  hostname: string
+  url: string
+  accessMode: 'TOKEN' | 'PUBLIC'
+  status: 'ACTIVE' | 'TEARDOWN_PENDING' | 'DELETED' | 'EXPIRED' | 'ORPHANED'
+  statusReason: string | null
   expiresAt: string | null
   createdAt: string | null
   updatedAt: string | null

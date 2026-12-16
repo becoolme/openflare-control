@@ -10,7 +10,7 @@
  *   PLANE_PUBLICATION_KEEP=20        # newest resolved rows per cell; latest and latest APPLIED always kept
  *   PLANE_VERSION_KEEP=20            # newest non-active version rows per worker
  *   PLANE_BUNDLE_RETENTION_DAYS=7    # unreferenced bundle registry rows/bytes
- *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest Git deployment jobs per worker
+ *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest terminal Git deployment jobs per worker or app
  *   PLANE_GIT_DEPLOYMENT_RETENTION_DAYS=30  # older terminal jobs beyond keep
  *   PLANE_GIT_WEBHOOK_RETENTION_DAYS=30     # delivery receipts
  *   PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS=7 # ignored/deduplicated receipts
@@ -72,7 +72,7 @@ export interface RetentionConfig {
   versionKeep: number
   /** Grace window for unreferenced bundle registry rows/bytes; 0 disables GC. */
   bundleRetentionDays: number
-  /** Newest Git deployment jobs kept per worker; 0 removes the count bound. */
+  /** Newest terminal Git deployment jobs kept per Worker or app target; 0 removes the count bound. */
   gitDeploymentKeep: number
   /** Age bound for terminal Git deployment jobs beyond the keep count; 0 disables. */
   gitDeploymentRetentionDays: number

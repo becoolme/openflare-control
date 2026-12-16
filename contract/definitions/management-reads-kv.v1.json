@@ -5,6 +5,44 @@
   "owner": "kv",
   "responseCoverage": [
     {
+      "operation": "GET /api/v1/cells/{cellId}/kv/namespaces",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/kv/namespaces",
+      "fields": [
+        "namespaces[].clusterId",
+        "namespaces[].createdAt",
+        "namespaces[].namespaceId",
+        "namespaces[].physicalId",
+        "namespaces[].sharedStorage",
+        "namespaces[].teamId",
+        "namespaces[].title"
+      ],
+      "owner": "kv",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/kv.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape (camelCase, like the rest of the management API). apps/plane/src/services.e2e.test.ts drives the authenticated routes against Postgres and pins the exact camelCase key set on both the create and list responses. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/kv/namespaces",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/kv/namespaces",
+      "fields": [
+        "namespace.clusterId",
+        "namespace.createdAt",
+        "namespace.namespaceId",
+        "namespace.physicalId",
+        "namespace.sharedStorage",
+        "namespace.teamId",
+        "namespace.title"
+      ],
+      "owner": "kv",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/kv.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape (camelCase, like the rest of the management API). apps/plane/src/services.e2e.test.ts drives the authenticated routes against Postgres and pins the exact camelCase key set on both the create and list responses. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
       "operation": "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",

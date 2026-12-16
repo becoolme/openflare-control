@@ -15,7 +15,7 @@ it must fail if any boundary below is widened.
 | Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
 | Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
 | Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. Membership, role, revocation, expiry and policy are re-read on every request.                                                                                                                                                              |
-| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                                                                                                               |
+| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (the per-worker `.../workers/{name}/logs` route, the cell logs route narrowed by a single own `workerId`, and the observability log reads), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                        |
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                              |
@@ -521,6 +521,26 @@ team quota `previewsMax` is set through master-only `PATCH /api/v1/teams/:teamId
 Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
+
+## Saved Worker version previews
+
+The saved-version preview routes (`/version-previews`,
+`/version-previews/:previewId`, `/version-previews/:previewId/link` and
+`POST /versions/:versionId/preview`) sit under the `workers` API-key resource:
+reads need `workers:read` or `workers:write`; creation, link minting and
+deletion need `workers:write`. Members and worker tokens are not on this
+allow-list, so these routes are operator-only. Minting a share link is the
+`workers.version_preview.link` step-up action (critical sensitive read,
+Recommended `grace`): the POST only reads, but for `TOKEN` previews its answer
+decrypts the persistent preview access token. Only the token SHA-256 is
+stored in plain form and published to the edge route index; the token itself
+is sealed with the secrets cipher and never appears in a preview DTO.
+
+Preview Workers (`vp-...-<digest>-<worker>`) are excluded from Worker lists,
+refuse `PATCH`/`DELETE` through the Worker routes with `403 OF_PREVIEW_MANAGED`,
+and the reserved hostname shape cannot be claimed by user hostnames under the
+preview or worker base zone. Pinned by `authz.e2e.test.ts` and
+`versionPreviews.e2e.test.ts`.
 
 ## Standalone app previews
 

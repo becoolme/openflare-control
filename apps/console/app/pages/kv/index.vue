@@ -26,7 +26,7 @@ const query = useResourceListFilter('kv', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return items.value
-  return items.value.filter((n) => n.title.toLowerCase().includes(q) || n.namespace_id.toLowerCase().includes(q))
+  return items.value.filter((n) => n.title.toLowerCase().includes(q) || n.namespaceId.toLowerCase().includes(q))
 })
 
 /* create */
@@ -68,13 +68,13 @@ function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
   if (!it) return
-  if (key === 'open') void router.push(`/kv/${encodeURIComponent(it.namespace_id)}`)
+  if (key === 'open') void router.push(`/kv/${encodeURIComponent(it.namespaceId)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespace_id), { success: t('kv.deleted') })
+  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleted') })
   if (done !== undefined) {
     confirmDelete.value = false
     await refresh()
@@ -107,10 +107,10 @@ async function submitDelete() {
           <UiSkeletonRows v-if="pending && !data" :cols="3" />
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
-          <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
-            <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespace_id)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespace_id }}</div></td>
-            <td><span class="wk">{{ n.team_id }}</span></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: n.title || n.namespace_id })" @click.stop="openRowMenu($event, n)" /></td>
+          <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">
+            <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespaceId)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespaceId }}</div></td>
+            <td><span class="wk">{{ n.teamId }}</span></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: n.title || n.namespaceId })" @click.stop="openRowMenu($event, n)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

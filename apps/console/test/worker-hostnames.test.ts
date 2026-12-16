@@ -110,6 +110,27 @@ describe('hostname helpers', () => {
 })
 
 describe('WorkerHostnames', () => {
+  it('collapses manual setup for the configured hostname only', () => {
+    const hostname = 'auto.example.org'
+    const w = setup({
+      hostnames: [hostname, 'manual.example.org'].map((hostname) => ({
+        hostname,
+        kind: 'CUSTOM',
+        status: 'PENDING',
+        verificationToken: 'challenge',
+      })),
+      dnsStates: new Map([[hostname, { hostname, cloudflareDns: 'configured', phase: 'waiting' }]]),
+    })
+    const rows = w.findAll('.dns-box')
+    expect(rows[0]!.get('[role=status]').text()).toContain('Cloudflare DNS configured')
+    expect(rows[0]!.text()).toContain('CNAME auto.example.org')
+    expect(rows[0]!.text()).toContain('TXT _openflare.auto.example.org')
+    expect(rows[0]!.get('details').attributes('open')).toBeUndefined()
+    expect(rows[0]!.get('details').text()).toContain('challenge')
+    expect(rows[1]!.find('details').exists()).toBe(false)
+    expect(rows[1]!.text()).toContain('challenge')
+  })
+
   it('renders each hostname as an https link with kind and status badges', () => {
     const w = setup()
     const links = w.findAll('tbody tr a')

@@ -527,7 +527,9 @@ async function seed({ env }) {
     teamId: team,
     title: kvTitle,
   })
-  const namespaceId = kv.namespace.namespace_id
+  // The seed runs against the baseline release, whose plane may predate the
+  // camelCase KV response fields and still return `namespace_id`.
+  const namespaceId = kv.namespace.namespaceId ?? kv.namespace.namespace_id
   await kvOp(namespaceId, 'KV_PUT', { key: 'upgrade-key', value: kvValue })
 
   await data('POST', `/api/v1/cells/${CELL}/r2/buckets`, {

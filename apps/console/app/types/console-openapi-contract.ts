@@ -35,6 +35,7 @@ import type {
   Queue as PlaneQueue,
   R2Bucket as PlaneR2Bucket,
   Team as PlaneTeam,
+  VersionPreview as PlaneVersionPreview,
   Worker as PlaneWorker,
   WorkerBinding as PlaneWorkerBinding,
 } from '~/types/generated/plane-openapi.v1'
@@ -50,6 +51,7 @@ import type {
   QueueInfo,
   R2BucketInfo,
   TeamInfo,
+  VersionPreviewInfo,
   WorkerInfo,
 } from '~/composables/useConsoleApi'
 
@@ -114,6 +116,11 @@ export type ConsoleOpenApiContract = {
     direction: 'schema-consumed'
     compatible: Assignable<PlaneTeam, TeamInfo>
   }
+  VersionPreview: {
+    consoleType: 'VersionPreviewInfo'
+    direction: 'console-subset'
+    compatible: Assignable<VersionPreviewInfo, PlaneVersionPreview>
+  }
   Worker: {
     consoleType: 'WorkerInfo'
     direction: 'schema-consumed'
@@ -170,6 +177,11 @@ export const consoleOpenApiContract = {
   Queue: { consoleType: 'QueueInfo', direction: 'schema-consumed', compatible: true },
   R2Bucket: { consoleType: 'R2BucketInfo', direction: 'console-subset', compatible: true },
   Team: { consoleType: 'TeamInfo', direction: 'schema-consumed', compatible: true },
+  VersionPreview: {
+    consoleType: 'VersionPreviewInfo',
+    direction: 'console-subset',
+    compatible: true,
+  },
   Worker: { consoleType: 'WorkerInfo', direction: 'schema-consumed', compatible: true },
   WorkerBinding: { consoleType: 'BindingInfo', direction: 'schema-consumed', compatible: true },
 } satisfies ConsoleOpenApiContract

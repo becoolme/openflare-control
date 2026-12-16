@@ -119,10 +119,10 @@ URL.
 
 ## Configuration
 
-| Variable                          | Default                   | Purpose                                                     |
-| --------------------------------- | ------------------------- | ----------------------------------------------------------- |
-| `PLANE_PREVIEW_DOMAIN`            | the default Worker domain | Zone for `pr-<n>--<worker>.<zone>`; needs wildcard DNS/TLS. |
-| `PLANE_PREVIEW_SWEEP_INTERVAL_MS` | `300000`                  | Orphan/expiry sweep interval; `0` disables the sweeper.     |
+| Variable                          | Default                   | Purpose                                                                                             |
+| --------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `PLANE_PREVIEW_DOMAIN`            | the default Worker domain | Zone for `pr-<n>--<worker>.<zone>`; needs wildcard DNS/TLS.                                         |
+| `PLANE_PREVIEW_SWEEP_INTERVAL_MS` | `300000`                  | Orphan/expiry sweep interval for pull request and saved-version previews; `0` disables the sweeper. |
 
 Webhooks: GitHub needs the `pull_request` event on the App; GitLab needs
 "Merge request events"; Gitea needs "Pull Request" (and "Pull Request Label"
@@ -146,6 +146,56 @@ tokens have no access):
 
 The console shows the same under **Worker → Settings → Pull request
 previews** once the Worker has a git binding.
+
+## Saved Worker version previews
+
+Any saved Worker version (not only git-sourced versions) can be smoke-tested
+at its own preview URL before production traffic is moved to it. Creating a
+preview clones the chosen version into a plane-owned Worker named
+`vp-<version-slug>-<digest>-<worker>` and serves it at
+`https://vp-<version-slug>-<digest>-<worker>.<preview zone>/`. The slug is the
+version id reduced to `[a-z0-9-]` (`v` when nothing is left), and the 8-hex
+digest covers the team, the Worker name and the version id, so two teams with
+the same Worker name and version id get different hostnames. Production
+hostnames and the active version pointer are never changed.
+
+- **Access and lifetime.** Previews are token-gated by default
+  (`accessMode: TOKEN`): `?openflare_preview_token=` is exchanged for an
+  `HttpOnly` cookie by the cell router, exactly like pull request previews.
+  `accessMode: PUBLIC` disables the gate. `ttlSeconds` defaults to 24 hours
+  and is bounded to 5 minutes through 30 days. `POST …/link` reveals a share
+  URL and is the `workers.version_preview.link` step-up action.
+- **One live preview per version.** Repeating the create call for the same
+  Worker and version returns the existing live preview. A preview past its
+  TTL expires on the sweeper; deleting it, deleting the source Worker/version
+  or removing the version marks it `EXPIRED` or `ORPHANED` and removes the
+  preview Worker, hostname, vars and secrets.
+- **Copied configuration.** The preview gets the saved version's bundle and
+  bindings, the version's vars snapshot, and the base Worker's current secrets
+  so a candidate that depends on them behaves like production. Crons, queue
+  consumers and tail consumers are not copied, so a preview never duplicates
+  production side effects. Durable Object bindings to the Worker's own classes
+  are cloned to preview-only classes.
+- **Quota and visibility.** Saved-version previews share the team
+  `previewsMax` quota with pull request previews and count as preview Workers
+  toward `workersMax`. Preview Workers are hidden from Worker lists, refuse
+  management through the general Worker routes (`403 OF_PREVIEW_MANAGED`),
+  and the reserved hostname shape cannot be claimed by user hostnames.
+
+API under `/api/v1/cells/{cell}/teams/{team}/workers/{name}` (`workers:read`
+for GET, `workers:write` otherwise; members and worker tokens have no
+access):
+
+| Method | Path                                       | Purpose                                             |
+| ------ | ------------------------------------------ | --------------------------------------------------- |
+| GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker, newest first |
+| GET    | `/version-previews/{previewId}`            | One saved-version preview                           |
+| POST   | `/versions/{versionId}/preview`            | Create (or return) a preview of a saved version     |
+| POST   | `/version-previews/{previewId}/link`       | Share URL carrying the preview access token         |
+| DELETE | `/version-previews/{previewId}`            | Tear down now and revoke the token                  |
+
+The console exposes the same entry point as **Preview** on each row of
+**Worker → Deployments**.
 
 ## Container app previews (design)
 

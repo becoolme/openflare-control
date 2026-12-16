@@ -2813,7 +2813,7 @@
               "name": "KV",
               "type": "KV",
               "resourceId": {
-                "$ref": "kv.namespace.namespace_id"
+                "$ref": "kv.namespace.namespaceId"
               }
             }
           ],

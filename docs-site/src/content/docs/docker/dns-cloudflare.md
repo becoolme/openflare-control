@@ -219,3 +219,19 @@ In proxied mode, do not expect to see your origin IP in public DNS. If a probe r
 - [TLS and certificates](/docker/tls-certificates/) covers how the wildcard and exact certificates are issued.
 - [Local hostnames](/docker/local-hostnames/) covers development without real DNS.
 - [Services and ports](/docker/services-and-ports/) lists what listens where.
+
+## Automatic DNS for custom domains
+
+An administrator can connect up to ten Cloudflare API tokens per team in **API keys → Cloudflare DNS**, or directly under the custom domain form. These credentials are independent of the installation token. OpenFlare encrypts them on the plane and calls Cloudflare directly. No OAuth app or OpenFlare-hosted relay is involved.
+
+1. Create a Cloudflare API token with **Zone Read** and **DNS Edit** limited to the zones this team should manage.
+2. Select the team, give the token a unique name and connect it. Connection checks access to active zones. Write permission is exercised when adding missing records.
+3. Add a custom hostname on a Worker, App HTTP port or public R2 bucket. For an administrator's request, the plane selects the most specific accessible active zone. It adds the verification TXT at `_openflare.<hostname>` and a DNS-only CNAME to the managed hostname. A default Worker domain is required.
+4. After Cloudflare confirms both records, the console shows the hostname in a notification and lists its CNAME and TXT records. Expand **Manual DNS setup** to inspect the details. DNS creation alone does not enable routing.
+5. Keep the domain page or bucket dialog open. The console checks TXT verification after five seconds and retries propagation delays up to five more times over about two minutes. It stops on navigation or a permission challenge. Use **Verify** to check manually. A successful DNS check confirms hostname ownership. TLS readiness is tracked separately.
+
+Existing records are never overwritten. If a conflict occurs, check the records at Cloudflare. If a request times out or only one record was created, submit the same hostname again to check and add missing records. Adding a token does not change previously attached domains. Non-admin callers continue to configure DNS manually.
+
+Use **Audit log** beside the token to review its activity. Filter by team and `cloudflare.token.*` for connections and disconnections, `cloudflare.zone.*` for discovery, or `cloudflare.dns.*` for lookups, write attempts, results and conflicts. The resource ID identifies the credential without exposing the token or TXT value.
+
+Disconnecting removes the local credential. It does not revoke the Cloudflare token or delete DNS records. Remove obsolete records at the provider when retiring a domain.

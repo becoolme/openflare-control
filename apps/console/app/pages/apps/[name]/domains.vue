@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import CloudflareDnsResult from '~/components/CloudflareDnsResult.vue'
+import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
 import {
   focusControlById,
   isFieldValidationStatus,
@@ -20,6 +22,8 @@ const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
+const domainPath = () => apiPath.value + '/domains'
+const dns = useCloudflareDns(domainPath, () => Promise.all([load(), refresh()]))
 const domains = ref<StandaloneDomain[]>([])
 const loaded = ref(false)
 const loadedPath = ref('')
@@ -116,11 +120,13 @@ async function add() {
   serverHostError.value = ''
   portError.value = ''
   if (!h || hostError.value) return
+  const path = domainPath()
   const done = await action.run(
-    () => consoleApi(`${apiPath.value}/domains`, { method: 'POST', body: { hostname: h, portName: portName.value } }),
-    { success: `${h} added` }
+    () => consoleApi<DnsAttachment>(path, { method: 'POST', body: { hostname: h, portName: portName.value } }),
+    { success: result => dns.message(result, `${h} added`) }
   )
   if (done !== undefined) {
+    dns.track(path, done)
     hostname.value = ''
     await Promise.all([load(), refresh()])
     return
@@ -140,10 +146,11 @@ async function add() {
 const removing = ref<string | null>(null)
 const verifying = ref<string | null>(null)
 async function verify(h: string) {
+  dns.pause(h)
   verifying.value = h
   try {
     const done = await action.run(() => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/verify`, { method: 'POST' }), { success: `${h} verified` })
-    if (done !== undefined) await Promise.all([load(), refresh()])
+    if (done !== undefined) { dns.clear(h); await Promise.all([load(), refresh()]) }
   } finally {
     verifying.value = null
   }
@@ -170,6 +177,7 @@ function closeRemove() {
 async function remove() {
   const h = removing.value
   if (!h) return
+  dns.clear(h)
   const done = await action.run(() => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}`, { method: 'DELETE' }), { success: `${h} removed` })
   if (done !== undefined) {
     removing.value = null
@@ -202,24 +210,26 @@ async function remove() {
             </td>
             <td class="mono sm dim">→ {{ d.portName }}</td>
             <td style="text-align: right; white-space: nowrap">
-              <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
+              <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname || dns.states.get(d.hostname)?.phase === 'checking'" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
               <UiButton variant="secondary" size="sm" style="margin-left: 6px" @click="removing = d.hostname">Remove</UiButton>
             </td>
           </tr>
           <tr v-if="d.verification" :data-verification="d.hostname">
             <td colspan="3" style="padding: 4px 16px 14px">
-              <div v-if="domainConnectState(d) === 'loading'" class="dc-state dim">Checking for one-click DNS setup…</div>
-              <div v-else-if="domainConnectHref(d)" class="dc-offer">
-                <a class="dc-link" :href="domainConnectHref(d)!" target="_blank" rel="noopener noreferrer">Set up DNS automatically<template v-if="domainConnectProvider(d)"> at {{ domainConnectProvider(d) }}</template></a>
-                <span class="dim">Opens your DNS provider to review and apply both records. The manual records below remain available.</span>
-              </div>
-              <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
-              <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.<template v-if="d.verification.expiresAt"> Valid until {{ new Date(d.verification.expiresAt).toLocaleString() }}.</template></div>
-              <div v-if="d.preemption" class="muted sm" style="margin-bottom: 6px" data-preemption>Another unverified claim for this hostname is pending. This is your competing challenge; the first claimant to prove the TXT record becomes verified.</div>
-              <div class="dom-txt">
-                <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" label="Copy name" @click="copy(d.verification.name)" />
-                <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" label="Copy value" @click="copy(d.verification.value)" />
-              </div>
+              <CloudflareDnsResult :state="dns.states.get(d.hostname)">
+                <div v-if="domainConnectState(d) === 'loading'" class="dc-state dim">Checking for one-click DNS setup…</div>
+                <div v-else-if="domainConnectHref(d)" class="dc-offer">
+                  <a class="dc-link" :href="domainConnectHref(d)!" target="_blank" rel="noopener noreferrer">Set up DNS automatically<template v-if="domainConnectProvider(d)"> at {{ domainConnectProvider(d) }}</template></a>
+                  <span class="dim">Opens your DNS provider to review and apply both records. The manual records below remain available.</span>
+                </div>
+                <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
+                <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.<template v-if="d.verification.expiresAt"> Valid until {{ new Date(d.verification.expiresAt).toLocaleString() }}.</template></div>
+                <div v-if="d.preemption" class="muted sm" style="margin-bottom: 6px" data-preemption>Another unverified claim for this hostname is pending. This is your competing challenge; the first claimant to prove the TXT record becomes verified.</div>
+                <div class="dom-txt">
+                  <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" label="Copy name" @click="copy(d.verification.name)" />
+                  <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" label="Copy value" @click="copy(d.verification.value)" />
+                </div>
+              </CloudflareDnsResult>
             </td>
           </tr>
         </template>
@@ -267,6 +277,7 @@ async function remove() {
         </tr>
       </tbody>
     </table>
+    <CloudflareTokens v-if="container && ports.length" :key="container.teamId" :team="container.teamId" />
   </section>
   <UiDialog :open="!!removing" label="Remove domain" width="400px" alert :static="action.pending.value" @close="closeRemove">
     <template #title>Remove {{ removing }}?</template>

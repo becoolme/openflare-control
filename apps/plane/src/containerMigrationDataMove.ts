@@ -25,6 +25,7 @@
  * unknown-target-volume rule.
  */
 import type { Pool } from 'pg'
+import { OfControlError } from 'openflare-control'
 import {
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
@@ -513,6 +514,28 @@ async function ensureRestore(
     })
     return { kind: 'ready', row }
   } catch (error) {
+    if (error instanceof OfControlError) {
+      if (error.errorCode === 'OF_VOLUME_BACKUP_NOT_FOUND') {
+        return {
+          kind: 'result',
+          result: conflictResult(
+            'MIGRATION_DATA_BACKUP_MISSING',
+            `the final backup ${volume.backupId} of ${volume.volumeName} is no longer restorable`,
+            { volumeId: volume.volumeId, volumeName: volume.volumeName, backupId: volume.backupId }
+          ),
+        }
+      }
+      if (error.errorCode === 'OF_VOLUME_RESTORE_BACKUP_NOT_RESTORABLE') {
+        return {
+          kind: 'result',
+          result: conflictResult('MIGRATION_DATA_BACKUP_INVALID', error.message, {
+            volumeId: volume.volumeId,
+            volumeName: volume.volumeName,
+            backupId: volume.backupId,
+          }),
+        }
+      }
+    }
     if (!(error instanceof VolumeRestoreRefused)) throw error
     if (error.reason === 'OF_VOLUME_RESTORE_BUSY') {
       const raced = await loadActiveRestoreForVolume(deps.pool, volume.volumeId)

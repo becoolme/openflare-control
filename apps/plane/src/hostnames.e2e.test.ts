@@ -232,6 +232,42 @@ maybe('hostname API correctness', () => {
       status: 'VERIFIED',
       verifiedAt: expect.any(String),
     })
+    // The collection GET on the POST path reads the same entries back,
+    // including the managed default hostname created with the worker.
+    const listed = await call('GET', path)
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.hostnames).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          hostname: host,
+          status: 'VERIFIED',
+          kind: 'CUSTOM',
+          verifiedAt: expect.any(String),
+        }),
+        expect.objectContaining({ hostname: `${name}.example.com`, kind: 'MANAGED' }),
+      ])
+    )
+  })
+
+  it('serves the pending TXT challenge from the collection GET and 404s unknown workers', async () => {
+    const name = `list${suffix}`
+    await createWorker(teamA, name)
+    const host = `${name}-custom.example.net`
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const post = await call('POST', path, { hostname: host })
+    expect(post.status).toBe(201)
+    const listed = await call('GET', path)
+    expect(listed.status).toBe(200)
+    expect(
+      listed.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verificationToken: post.body.data.verification.value,
+      verificationExpiresAt: expect.any(String),
+    })
+    const missing = await call('GET', `${base}/teams/${teamA}/workers/nope${suffix}/hostnames`)
+    expect(missing.status).toBe(404)
   })
 
   it('keeps repeated claims by the same worker idempotent', async () => {
@@ -287,6 +323,11 @@ maybe('hostname API correctness', () => {
     })
     expect(listed).not.toHaveProperty('workerId')
     expect(listed).not.toHaveProperty('containerId')
+    // The collection GET returns the identical entries the detail embeds,
+    // preemption challenge included.
+    const collectionB = await call('GET', pathB)
+    expect(collectionB.status).toBe(200)
+    expect(collectionB.body.data.hostnames).toEqual(detailB.body.data.hostnames)
 
     const abandoner = `ab${suffix}`
     await createWorker(teamA, abandoner)
@@ -579,5 +620,148 @@ maybe('hostname API correctness', () => {
     expect(
       (await call('GET', `${path}/missing-${suffix}.customer.test/domain-connect`)).status
     ).toBe(404)
+  })
+  it('isolates encrypted team tokens and only adds missing records in the closest active Cloudflare zone', async () => {
+    const name = 'cf' + suffix
+    await createWorker(teamA, name)
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const tokens = (team: string) => `/api/v1/teams/${team}/cloudflare-tokens`
+    const hostname = name + '.sub.example.net'
+    const records: { type: string; name: string; content: string }[] = []
+    const saved = globalThis.fetch
+    const writes: string[] = []
+    let deny = false
+    const secret = 'private-value-' + suffix
+    const ids: string[] = []
+    globalThis.fetch = async (input, init) => {
+      const u = new URL(String(input))
+      const auth = new Headers(init?.headers).get('authorization')
+      const ok = (result: unknown) =>
+        Response.json({ success: true, result, result_info: { total_pages: 1 } })
+      if (u.origin !== 'https://api.cloudflare.com') throw new Error('unexpected origin')
+      if (u.pathname === '/client/v4/zones') {
+        if (auth === 'Bearer invalid') return new Response(secret, { status: 403 })
+        const sub = auth === 'Bearer ' + secret
+        return ok([
+          {
+            id: sub ? 'child' : 'parent',
+            name: sub ? 'sub.example.net' : 'example.net',
+            status: 'active',
+          },
+        ])
+      }
+      if (init?.method === 'POST') {
+        writes.push(u.pathname)
+        if (deny) return new Response(secret, { status: 403 })
+        const row = JSON.parse(String(init.body))
+        records.push(row)
+        return ok(row)
+      }
+      return ok(records.filter((r) => r.name === u.searchParams.get('name')))
+    }
+    try {
+      const bad = await call('POST', tokens(teamA), { name: 'invalid', token: 'invalid' })
+      expect(bad.status).toBe(400)
+      expect(JSON.stringify(bad)).not.toContain(secret)
+      for (const [label, token] of [
+        ['parent', 'parent-secret'],
+        ['child', secret],
+      ]) {
+        const res = await call('POST', tokens(teamA), { name: label, token })
+        expect(res.status).toBe(201)
+        ids.push(res.body.data.id)
+      }
+      const list = await call('GET', tokens(teamA))
+      expect(list.body.data.tokens).toHaveLength(2)
+      expect(JSON.stringify(list)).not.toContain(secret)
+      expect((await call('GET', tokens(teamB))).body.data.tokens).toEqual([])
+      expect((await call('DELETE', tokens(teamB) + '/' + ids[0])).status).toBe(404)
+      expect(
+        (await pool.query('select sealed from plane_cloudflare_tokens where id=$1', [ids[1]]))
+          .rows[0].sealed
+      ).not.toContain(secret)
+      const bind = await call('POST', path, { hostname })
+      expect(bind.body.data).toMatchObject({ cloudflareDns: 'configured', status: 'PENDING' })
+      expect(records).toEqual([
+        {
+          type: 'TXT',
+          name: '_openflare.' + hostname,
+          content: '"' + bind.body.data.verification.value + '"',
+          ttl: 1,
+        },
+        { type: 'CNAME', name: hostname, content: name + '.example.com', ttl: 1, proxied: false },
+      ])
+      expect(writes).toEqual(Array(2).fill('/client/v4/zones/child/dns_records'))
+      expect((await call('POST', path, { hostname })).body.data.cloudflareDns).toBe('configured')
+      expect(
+        (await call('POST', path, { hostname: name + '.notexample.net' })).body.data.cloudflareDns
+      ).toBe('no_match')
+      records.push({ name: 'other.' + hostname, type: 'A', content: '192.0.2.1' })
+      expect(
+        (await call('POST', path, { hostname: 'other.' + hostname })).body.data.cloudflareDns
+      ).toBe('conflict')
+      expect(writes).toHaveLength(2)
+      deny = true
+      expect(
+        (await call('POST', path, { hostname: 'blocked.' + hostname })).body.data.cloudflareDns
+      ).toBe('unavailable')
+      expect(writes).toHaveLength(3)
+      for (const id of ids)
+        expect((await call('DELETE', tokens(teamA) + '/' + id)).status).toBe(200)
+      const events = (
+        await pool.query(
+          "select * from plane_audit_events where team_id=$1 and action like 'cloudflare.%'",
+          [teamA]
+        )
+      ).rows
+      expect(events.map((e) => e.action)).toEqual(
+        expect.arrayContaining([
+          'cloudflare.token.create',
+          'cloudflare.zone.list',
+          'cloudflare.dns.create',
+          'cloudflare.dns.conflict',
+          'cloudflare.token.delete',
+        ])
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          resource_id: ids[1],
+          outcome: 'failed',
+          action: 'cloudflare.dns.create',
+        })
+      )
+      const filtered = await call(
+        'GET',
+        '/api/v1/audit-events?team=' +
+          teamA +
+          '&action=cloudflare.dns.*&resource=cloudflare_token:' +
+          ids[1]
+      )
+      expect(filtered.status).toBe(200)
+      expect(
+        filtered.body.data.events.filter(
+          (e: { action: string }) => e.action === 'cloudflare.dns.create'
+        )
+      ).toHaveLength(3)
+      expect(
+        filtered.body.data.events.every((e: { action: string }) =>
+          e.action.startsWith('cloudflare.dns.')
+        )
+      ).toBe(true)
+      const parentAudit = await call(
+        'GET',
+        '/api/v1/audit-events?team=' + teamA + '&action=worker.hostname.claim'
+      )
+      expect(
+        parentAudit.body.data.events.some(
+          (e: { details: { hostname?: string } }) => e.details.hostname === hostname
+        )
+      ).toBe(true)
+      expect(JSON.stringify(events)).not.toContain(secret)
+      expect(JSON.stringify(events)).not.toContain(bind.body.data.verification.value)
+    } finally {
+      globalThis.fetch = saved
+      await pool.query('delete from plane_cloudflare_tokens where team_id=$1', [teamA])
+    }
   })
 })

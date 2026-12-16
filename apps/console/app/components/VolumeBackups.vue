@@ -172,9 +172,13 @@ async function runNow(v: BackupableVolume) {
 }
 
 // ---- history ----
+type HistoryFilter = 'all' | 'recoverable' | 'protected'
 const historyFor = shallowRef<BackupableVolume | null>(null)
 const history = ref<VolumeBackup[] | null>(null)
 const historyError = ref<string | null>(null)
+const historyNextCursor = ref<string | null>(null)
+const historyFilter = ref<HistoryFilter>('all')
+const historyLoadingMore = ref(false)
 let historySeq = 0
 function closeHistory() {
   if (action.pending.value) return
@@ -184,16 +188,59 @@ function closeHistory() {
 function historyRequestCurrent(volumeId: string, seq: number) {
   return seq === historySeq && historyFor.value?.volumeId === volumeId
 }
-async function fetchHistory(volumeId: string, seq: number) {
+function historyPath(volumeId: string, cursor?: string) {
+  const query = new URLSearchParams()
+  if (historyFilter.value !== 'all') query.set('filter', historyFilter.value)
+  if (cursor) query.set('cursor', cursor)
+  const suffix = query.toString()
+  return `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history${suffix ? `?${suffix}` : ''}`
+}
+async function fetchHistory(volumeId: string, seq: number, cursor?: string) {
+  const append = cursor !== undefined
+  if (append) historyLoadingMore.value = true
   try {
-    const res = await consoleApi<{ backups: VolumeBackup[] }>(
-      `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history`
+    const res = await consoleApi<{ backups: VolumeBackup[]; nextCursor?: string | null }>(
+      historyPath(volumeId, cursor)
     )
-    if (historyRequestCurrent(volumeId, seq)) history.value = res.backups
+    if (!historyRequestCurrent(volumeId, seq)) return
+    if (append) {
+      const loaded = history.value ?? []
+      const seen = new Set(loaded.map((entry) => entry.id))
+      history.value = [...loaded, ...res.backups.filter((entry) => !seen.has(entry.id))]
+    } else {
+      history.value = res.backups
+    }
+    historyNextCursor.value = res.nextCursor ?? null
   } catch (e) {
     if (historyRequestCurrent(volumeId, seq))
       historyError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (historyRequestCurrent(volumeId, seq)) historyLoadingMore.value = false
   }
+}
+function reloadHistory() {
+  const v = historyFor.value
+  if (!v) return
+  const seq = ++historySeq
+  history.value = null
+  historyError.value = null
+  historyNextCursor.value = null
+  historyLoadingMore.value = false
+  protectError.value = null
+  void fetchHistory(v.volumeId, seq)
+}
+function changeHistoryFilter(value: unknown) {
+  const next: HistoryFilter = value === 'recoverable' || value === 'protected' ? value : 'all'
+  if (next === historyFilter.value) return
+  historyFilter.value = next
+  reloadHistory()
+}
+function loadMoreHistory() {
+  const v = historyFor.value
+  const cursor = historyNextCursor.value
+  if (!v || !cursor || historyLoadingMore.value) return
+  historyError.value = null
+  void fetchHistory(v.volumeId, historySeq, cursor)
 }
 function openHistory(v: BackupableVolume) {
   const volumeId = v.volumeId
@@ -201,6 +248,9 @@ function openHistory(v: BackupableVolume) {
   historyFor.value = v
   history.value = null
   historyError.value = null
+  historyNextCursor.value = null
+  historyFilter.value = 'all'
+  historyLoadingMore.value = false
   protectError.value = null
   void fetchHistory(volumeId, seq)
 }
@@ -640,6 +690,20 @@ async function toggleProtected(b: VolumeBackup) {
   >
     <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>
     <div class="dlg-body vb-history" data-history>
+      <div class="vb-history-bar">
+        <label class="vb-history-filter"
+          >Show
+          <UiSelect
+            :model-value="historyFilter"
+            aria-label="Filter backup history"
+            @update:model-value="changeHistoryFilter"
+          >
+            <option value="all">All attempts</option>
+            <option value="recoverable">Recoverable only</option>
+            <option value="protected">Protected only</option>
+          </UiSelect>
+        </label>
+      </div>
       <p v-if="historyError" role="alert" style="color: var(--err); margin: 0">{{
         historyError
       }}</p>
@@ -647,9 +711,9 @@ async function toggleProtected(b: VolumeBackup) {
         protectError
       }}</p>
       <p v-if="!history && !historyError" class="muted" style="margin: 0">Loading…</p>
-      <p v-else-if="history && history.length === 0" class="muted" style="margin: 0"
-        >No backups yet.</p
-      >
+      <p v-else-if="history && history.length === 0" class="muted" style="margin: 0">{{
+        historyFilter === 'all' ? 'No backups yet.' : 'No backups match this filter.'
+      }}</p>
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
           <span class="st" :class="backupStatusTone(b.status)" style="font-size: 12.5px"
@@ -708,6 +772,16 @@ async function toggleProtected(b: VolumeBackup) {
           >
         </div>
       </div>
+      <div v-if="history && historyNextCursor" class="vb-history-pager">
+        <UiButton
+          size="sm"
+          variant="secondary"
+          type="button"
+          :disabled="historyLoadingMore"
+          @click="loadMoreHistory"
+          >{{ historyLoadingMore ? 'Loading older backups…' : 'Load older backups' }}</UiButton
+        >
+      </div>
       <p
         v-if="history && history.some((b) => restoreCommand(b))"
         class="dlg-hint"
@@ -715,8 +789,8 @@ async function toggleProtected(b: VolumeBackup) {
       >
         Run both commands on the cell host that owns the volume. Prepare leaves the live volume
         untouched; apply requires the container to be stopped, keeps the old volume as an automatic
-        pre-restore backup, and rolls back if the swap fails. The download link expires after an
-        hour; reopen this history for a fresh one.
+        pre-restore backup, and rolls back if the swap fails. Each loaded page carries its own
+        download links, which expire after an hour; reload or reopen this history for fresh ones.
       </p>
     </div>
   </UiDialog>
@@ -761,6 +835,24 @@ async function toggleProtected(b: VolumeBackup) {
 .vb-history {
   max-height: 70vh;
   overflow-y: auto;
+}
+.vb-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.vb-history-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.vb-history-pager {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
 }
 .vb-entry {
   border: 1px solid var(--b1);

@@ -767,6 +767,19 @@
       "runtimeSchemas": []
     },
     {
+      "id": "cloudflare-tokens",
+      "owner": "cloudflare-tokens",
+      "api": [
+        "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+        "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+        "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "registry-credentials",
       "owner": "registry-credentials",
       "api": [
@@ -1003,6 +1016,7 @@
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
@@ -1010,10 +1024,14 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
         "GET /api/v1/cells/{cellId}/workers",
@@ -1027,8 +1045,10 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}/link",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/preview",
         "POST /api/v1/cells/{cellId}/workers",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment"
@@ -1162,6 +1182,7 @@
       "users": ["users"],
       "tls-verification": ["workers", "containers"],
       "hostname-preemption": ["workers", "containers"],
+      "cloudflare-dns": ["cloudflare-tokens", "workers", "containers", "r2"],
       "domain-connect": ["workers", "containers"],
       "worker-binding-sizes": ["workers"],
       "metrics-alert-rules": ["metrics"],
@@ -1190,6 +1211,7 @@
       ],
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
+      "worker-version-previews": ["workers", "teams"],
       "cli-auth-typed": ["cli-auth"],
       "container-env-typed": ["containers"],
       "worker-git-deploy-typed": ["git-deploy"],

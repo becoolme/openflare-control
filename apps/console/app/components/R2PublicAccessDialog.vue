@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
+import CloudflareDnsResult from './CloudflareDnsResult.vue'
 import type { R2BucketInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 
@@ -27,6 +29,10 @@ watch(
   }
 )
 
+const domainPath = () =>
+  `/api/v1/cells/${encodeURIComponent(props.cell)}/r2/buckets/${encodeURIComponent(current.value.bucket_name)}/domains`
+const dns = useCloudflareDns(domainPath, refreshBucket)
+watch(() => current.value.bucket_id, dns.reset)
 function bucketApi<T = unknown>(path: string, init?: Record<string, unknown>) {
   return consoleApi<T>(
     `/api/v1/cells/${encodeURIComponent(props.cell)}/r2/buckets/${encodeURIComponent(current.value.bucket_name)}${path}`,
@@ -46,7 +52,10 @@ async function refreshBucket() {
     toasts.err(e instanceof Error ? e.message : String(e))
   }
 }
-async function mutate(call: () => Promise<unknown>, success: string): Promise<boolean> {
+async function mutate<T>(
+  call: () => Promise<T>,
+  success: string | ((result: T) => string)
+): Promise<boolean> {
   if (busy.value) return false
   busy.value = true
   try {
@@ -73,29 +82,52 @@ function onPublicChange(enabled: boolean) {
   void togglePublic(enabled)
 }
 function closeDialog() {
-  if (!busy.value && !action.pending.value) emit('close')
+  if (busy.value || action.pending.value) return
+  dns.reset()
+  emit('close')
 }
 async function togglePublic(enabled: boolean) {
   confirmPublic.value = false
-  await mutate(
+  const changed = await mutate(
     () => bucketApi('/public-access', { method: 'PUT', body: { enabled } }),
     enabled ? t('r2PublicAccess.enabled') : t('r2PublicAccess.disabled')
   )
+  if (changed && !enabled) dns.reset()
 }
 async function addDomain() {
   const body = newDomain.value.trim() ? { hostname: newDomain.value.trim() } : {}
+  const path = domainPath()
   const done = await mutate(
-    () => bucketApi<{ hostname: string }>('/domains', { method: 'POST', body }),
-    t('r2PublicAccess.domainAttached')
+    async () => {
+      const result = await bucketApi<DnsAttachment>('/domains', {
+        method: 'POST',
+        body,
+      })
+      dns.track(path, result)
+      return result
+    },
+    (result) => dns.message(result, t('r2PublicAccess.domainAttached'))
   )
   if (done) newDomain.value = ''
 }
+async function verifyDomain(hostname: string) {
+  dns.pause(hostname)
+  const path = domainPath()
+  const done = await mutate(
+    () => bucketApi('/domains/' + encodeURIComponent(hostname) + '/verify', { method: 'POST' }),
+    t('cf.verifiedToast', { hostname })
+  )
+  if (done && path === domainPath()) dns.clear(hostname)
+}
 async function removeDomain(hostname: string) {
+  dns.pause(hostname)
   confirmDomain.value = null
-  await mutate(
+  const path = domainPath()
+  const removed = await mutate(
     () => bucketApi(`/domains/${encodeURIComponent(hostname)}`, { method: 'DELETE' }),
     t('r2PublicAccess.domainRemoved')
   )
+  if (removed && path === domainPath()) dns.clear(hostname)
 }
 </script>
 
@@ -148,36 +180,54 @@ async function removeDomain(hostname: string) {
         <div v-if="!current.domains?.length" class="muted domain-empty">
           {{ t('r2PublicAccess.noDomains') }}
         </div>
-        <div v-for="d in current.domains ?? []" :key="d" class="domain-row">
-          <span class="mono domain-name">{{ d }}</span>
-          <template v-if="confirmDomain === d">
-            <span class="muted" style="font-size: 12.5px">{{
-              t('r2PublicAccess.removeDomainPrompt', { domain: d })
-            }}</span>
-            <UiButton
-              size="sm"
-              class="danger"
+        <div v-for="d in current.domains ?? []" :key="d">
+          <div class="domain-row">
+            <span class="mono domain-name">{{ d }}</span>
+            <template v-if="confirmDomain === d">
+              <span class="muted" style="font-size: 12.5px">{{
+                t('r2PublicAccess.removeDomainPrompt', { domain: d })
+              }}</span>
+              <UiButton
+                size="sm"
+                class="danger"
+                :disabled="busy || action.pending.value"
+                :aria-label="t('r2PublicAccess.confirmRemoveDomainAria', { domain: d })"
+                @click="removeDomain(d)"
+                >{{ t('common.confirmRemove') }}</UiButton
+              >
+              <UiButton
+                size="sm"
+                variant="secondary"
+                :disabled="busy || action.pending.value"
+                @click="confirmDomain = null"
+                >{{ t('common.cancel') }}</UiButton
+              >
+            </template>
+            <UiIconButton
+              v-else
+              icon="trash"
+              :size="14"
+              :label="t('r2PublicAccess.removeDomain', { domain: d })"
               :disabled="busy || action.pending.value"
-              :aria-label="t('r2PublicAccess.confirmRemoveDomainAria', { domain: d })"
-              @click="removeDomain(d)"
-              >{{ t('common.confirmRemove') }}</UiButton
-            >
+              @click="confirmDomain = d"
+            />
+          </div>
+          <template v-if="dns.states.has(d)">
+            <CloudflareDnsResult :state="dns.states.get(d)">
+              <code
+                >{{ dns.states.get(d)?.verification?.name }}
+                {{ dns.states.get(d)?.verification?.value }}</code
+              >
+            </CloudflareDnsResult>
             <UiButton
+              v-if="dns.states.get(d)?.phase !== 'verified'"
+              type="button"
               size="sm"
-              variant="secondary"
-              :disabled="busy || action.pending.value"
-              @click="confirmDomain = null"
-              >{{ t('common.cancel') }}</UiButton
+              :disabled="busy || dns.states.get(d)?.phase === 'checking'"
+              @click="verifyDomain(d)"
+              >{{ t('worker.hostnames.verifyDns') }}</UiButton
             >
           </template>
-          <UiIconButton
-            v-else
-            icon="trash"
-            :size="14"
-            :label="t('r2PublicAccess.removeDomain', { domain: d })"
-            :disabled="busy || action.pending.value"
-            @click="confirmDomain = d"
-          />
         </div>
         <form class="domain-add" @submit.prevent="addDomain">
           <input
@@ -191,6 +241,7 @@ async function removeDomain(hostname: string) {
             t('r2PublicAccess.add')
           }}</UiButton>
         </form>
+        <CloudflareTokens :key="current.team_id" :team="current.team_id" />
       </div>
       <div class="dlg-acts">
         <UiButton
