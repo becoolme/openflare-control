@@ -123,7 +123,7 @@ export function parseCellOpsPullLimit(raw: string | null | undefined): number {
  * keeps moving through the backlog instead of refilling with the same
  * waiting ops.
  */
-function cellOpsPullScanLimit(limit: number): number {
+export function cellOpsPullScanLimit(limit: number): number {
   return Math.min(1024, Math.max(256, limit * 8))
 }
 
@@ -189,7 +189,9 @@ export interface CellOpsPullCandidate {
  * Per-resource write order is a hard constraint over the candidate union:
  * an op is pickable only when the next-earlier candidate for its group has
  * already been picked into this page (transitively, every earlier candidate
- * for the group is in the page ahead of it). A later write for a resource
+ * for the group is in the page ahead of it), and an op whose database
+ * predecessor is known to be missing from that union is never pickable. A
+ * later write for a resource
  * therefore never reaches the cell in a page that skips its still-pending
  * predecessor, while unrelated resources are unaffected. The returned page
  * is sorted by seq, which is the order the cell executes within a tick.

@@ -16,6 +16,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { cellOpsPullScanLimit } from './internal/cellOpsRoutes.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -82,16 +83,16 @@ maybe('cell-ops pull page contract e2e', () => {
       `insert into plane_cell_ops
         (id, cell_id, worker_id, resource_key, kind, payload, delivered_at, last_delivered_at)
        select
-        'pull-prefix-${suffix}-' || $2 || '-' || g,
+        $2 || '-' || g,
         $1,
         '',
-        'ns-prefix-' || $2 || '-' || g,
+        $3 || '-' || g,
         'KV_PUT',
         '{}'::jsonb,
         now() - interval '1 minute',
         now() - interval '1 minute'
-       from generate_series(1, $3) as g`,
-      [cell, label, count]
+       from generate_series(1, $4) as g`,
+      [cell, `pull-prefix-${suffix}-${label}`, `ns-prefix-${label}`, count]
     )
   }
 
@@ -132,6 +133,7 @@ maybe('cell-ops pull page contract e2e', () => {
       [cell, earlierId]
     )
     const laterId = await insertOp(cell, 'KV_PUT', resourceKey)
+    const chainedId = await insertOp(cell, 'KV_PUT', resourceKey)
     const unrelatedFreshId = await insertOp(cell, 'KV_PUT', `ns-scan-unrelated-${label}`)
 
     const beforeAck = await pull(cell, `?limit=${limit}`)
@@ -142,9 +144,14 @@ maybe('cell-ops pull page contract e2e', () => {
       expect(beforeIds).toContain(earlierId)
       expect(beforeIds.indexOf(earlierId)).toBeLessThan(beforeIds.indexOf(laterId))
     }
+    if (beforeIds.includes(chainedId)) {
+      expect(beforeIds).toContain(laterId)
+      expect(beforeIds.indexOf(laterId)).toBeLessThan(beforeIds.indexOf(chainedId))
+    }
     expect(beforeIds).toContain(unrelatedFreshId)
 
-    expect((await ackOp(cell, earlierId)).acked).toBe(1)
+    const ack = await ackOp(cell, earlierId)
+    expect(ack).toEqual({ acked: 1, malformed: 0 })
     const afterAck = await pull(cell, `?limit=${limit}`)
     expect(afterAck.status).toBe(200)
     expect(afterAck.ops.map((op) => op.id)).toContain(laterId)
@@ -279,7 +286,8 @@ maybe('cell-ops pull page contract e2e', () => {
     expect(headPageSeen).toBe(true)
   })
 
-  it.each([511, 512])(
+  const defaultScanLimit = cellOpsPullScanLimit(64)
+  it.each([defaultScanLimit - 1, defaultScanLimit])(
     'keeps per-resource order across the recheck scan boundary with %i waiting ops',
     async (prefixCount) => {
       await expectScanBoundaryOrder(`boundary-${prefixCount}`, prefixCount, 64)
@@ -287,7 +295,7 @@ maybe('cell-ops pull page contract e2e', () => {
   )
 
   it('keeps per-resource order beyond the scan window on a one-op page', async () => {
-    await expectScanBoundaryOrder('boundary-limit-1', 256, 1)
+    await expectScanBoundaryOrder('boundary-limit-1', cellOpsPullScanLimit(1), 1)
   })
 
   it('stamps delivered_at on the d1-ops pull and never offers expired ops (#1774)', async () => {
