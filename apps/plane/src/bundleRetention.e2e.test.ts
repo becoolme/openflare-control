@@ -177,6 +177,24 @@ maybe('bundle retention failure handling', () => {
     await insertClaims(teamIds, digest, body.byteLength)
   }
 
+  async function waitForBundleAdvisoryLockWaiter() {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const { rows } = await pool.query<{ n: number }>(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and wait_event_type = 'Lock'
+            and query like '%pg_advisory_xact_lock(hashtextextended%'`
+      )
+      if ((rows[0]?.n ?? 0) > 0) return
+      if (Date.now() >= deadline) {
+        throw new Error('timed out waiting for the same-digest upload to wait on the bundle lock')
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+
   it('keeps registry and claim rows together when claim deletion fails, then releases quota on retry', async () => {
     const cell = `br-atomic-${suffix}`
     const team = `br-atomic-team-${suffix}`
@@ -256,6 +274,42 @@ maybe('bundle retention failure handling', () => {
     expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
   })
 
+  it('cancels a queued byte delete once the same digest is registered again', async () => {
+    const cell = `br-requeue-${suffix}`
+    const team = `br-requeue-team-${suffix}`
+    await provision(cell, team)
+    const raw = new TextEncoder().encode(`queued-reupload-${suffix}`)
+    const digest = sha256(raw)
+    await seedExpiredBundle(digest, raw, [team])
+
+    bundles.failNextDeletes = 1
+    await expect(pruneBundleObjects(pool, bundles, 7)).rejects.toThrow(
+      'injected bundle delete failure'
+    )
+    expect(await deletionRows(digest)).toBe(1)
+    // Model an uncertain object-store failure whose delete actually landed:
+    // the locked reupload probe must restore the bytes before registration.
+    bundles.objects.delete(bundleKeyFor(digest))
+    const deps = {
+      pool,
+      store: createPlaneStore(pool),
+      bundleStore: bundles,
+      teamBundleQuotaBytes: QUOTA,
+    } as unknown as Parameters<typeof uploadPlaneBundle>[0]
+    await uploadPlaneBundle(deps, digest, raw, { teamId: team })
+    expect(await bundleRow(digest)).toBeDefined()
+    expect(await claimRows(team, digest)).toBe(1)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(true)
+
+    await pruneBundleObjects(pool, bundles, 7)
+    // The new registry row owns the content-addressed bytes now. Retrying the
+    // stale delete would make that valid registration point at missing bytes.
+    expect(await deletionRows(digest)).toBe(0)
+    expect(await bundleRow(digest)).toBeDefined()
+    expect(await claimRows(team, digest)).toBe(1)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(true)
+  })
+
   it('serializes a byte delete with a concurrent same-digest reupload', async () => {
     const cell = `br-reupload-${suffix}`
     const team = `br-reupload-team-${suffix}`
@@ -294,9 +348,10 @@ maybe('bundle retention failure handling', () => {
     try {
       const pruning = pruneBundleObjects(pool, bundles, 7)
       await uploadStarted
-      // Give the upload transaction time to reach its advisory-lock wait
-      // before the byte delete is allowed to finish.
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      // Do not finish the byte delete until the upload is observably blocked
+      // on the same advisory lock; a fixed sleep would make this race test
+      // depend on machine timing.
+      await waitForBundleAdvisoryLockWaiter()
       releaseDelete()
       await pruning
       expect(reupload).toBeDefined()
@@ -327,9 +382,45 @@ maybe('bundle retention failure handling', () => {
     await bundles.put(bundleKeyFor(digest), raw)
     await insertClaims([teamA, teamB], digest, raw.byteLength)
 
-    await pruneBundleObjects(pool, bundles, 7)
+    // Retention age zero disables new expiry decisions, not this repair:
+    // the registry row is already gone, so the claims and bytes are unreachable.
+    await pruneBundleObjects(pool, bundles, 0)
     expect(await claimRows(teamA, digest)).toBe(0)
     expect(await claimRows(teamB, digest)).toBe(0)
+    expect(await deletionRows(digest)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
+  })
+
+  it('keeps orphan claims and bytes protected while a version references the digest', async () => {
+    const cell = `br-version-${suffix}`
+    const team = `br-version-team-${suffix}`
+    await provision(cell, team)
+    const raw = new TextEncoder().encode(`orphan-version-${suffix}`)
+    const digest = sha256(raw)
+    await bundles.put(bundleKeyFor(digest), raw)
+    await insertClaims([team], digest, raw.byteLength)
+    const workerRow = (
+      await pool.query<{ id: string }>(
+        'select id from plane_workers where team_id=$1 and cluster_id=$2 and name=$3',
+        [team, cell, worker]
+      )
+    ).rows[0]
+    if (!workerRow) throw new Error('expected the provisioned worker row')
+    const versionId = `br-version-${randomUUID()}`
+    await pool.query(
+      `insert into plane_versions (version_id,worker_id,bundle_sha256,bindings_fingerprint,row)
+       values ($1,$2,$3,'test-fingerprint','{}'::jsonb)`,
+      [versionId, workerRow.id, digest]
+    )
+
+    await pruneBundleObjects(pool, bundles, 7)
+    expect(await claimRows(team, digest)).toBe(1)
+    expect(await deletionRows(digest)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(true)
+
+    await pool.query('delete from plane_versions where version_id=$1', [versionId])
+    await pruneBundleObjects(pool, bundles, 7)
+    expect(await claimRows(team, digest)).toBe(0)
     expect(await deletionRows(digest)).toBe(0)
     expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
   })

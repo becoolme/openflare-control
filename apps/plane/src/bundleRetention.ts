@@ -148,10 +148,22 @@ async function withBundleMutationLock<T>(
     await client.query('select pg_advisory_lock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
     return await fn(client)
   } finally {
-    await client
-      .query('select pg_advisory_unlock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
-      .catch(() => undefined)
-    client.release()
+    let broken: Error | undefined
+    try {
+      const unlocked = await client.query<{ unlocked: boolean }>(
+        'select pg_advisory_unlock(hashtextextended($1,0)) as unlocked',
+        [BUNDLE_MUTATION_LOCK]
+      )
+      if (unlocked.rows[0]?.unlocked !== true) {
+        broken = new Error('bundle mutation advisory lock was not held at unlock time')
+      }
+    } catch (error) {
+      broken = error as Error
+    }
+    // A failed unlock leaves the connection's lock state unknown; discard it
+    // rather than returning a session that may still serialize every bundle
+    // mutation to the pool.
+    client.release(broken)
   }
 }
 
@@ -408,8 +420,14 @@ export async function pruneBundleObjects(
   // repair work, not new retention decisions: the digest is unreachable
   // either way, so they run even when the policy window is disabled.
   let truncated = await retryQueuedBundleObjectDeletes(pool, store, deadline, now)
-  truncated = (await reconcileOrphanedBundleClaims(pool, store, deadline, now)) || truncated
+  // Each phase only starts while the sweep still has budget. Otherwise one
+  // backlogged repair queue could make every later phase overrun the caller's
+  // deadline on every pass.
+  if (!truncated) {
+    truncated = (await reconcileOrphanedBundleClaims(pool, store, deadline, now)) || truncated
+  }
   if (retentionDays <= 0) return { deleted: 0, truncated }
+  if (truncated) return { deleted: 0, truncated }
   let deleted = 0
   for (;;) {
     const { rows } = await pool.query<{ digest: string }>(
