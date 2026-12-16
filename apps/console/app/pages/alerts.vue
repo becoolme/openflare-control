@@ -105,8 +105,14 @@ const defaults = () => ({
   rate: false,
 })
 const draft = ref(defaults())
+// True while a new-rule draft still carries the scope defaults() picked. It
+// clears once the operator picks a scope (Platform-wide included), so a team
+// list that lands after New rule was opened fills in the first team without
+// overriding an explicit choice.
+const scopeIsDefault = ref(true)
 watch(teams, (t) => {
-  if (!showForm.value && !draft.value.scope && t.length) draft.value.scope = t[0]!.teamId
+  if (editingRule.value || !scopeIsDefault.value || draft.value.scope || !t.length) return
+  draft.value.scope = t[0]!.teamId
 })
 
 const teamBuckets = ['container', 'tenant']
@@ -187,6 +193,7 @@ async function focusForm() {
 async function openForm() {
   editingRule.value = null
   draft.value = defaults()
+  scopeIsDefault.value = true
   submitted.value = false
   submitError.value = null
   showForm.value = true
@@ -444,7 +451,7 @@ const matchText = (rule: AlertRule) =>
           </span>
         </label>
         <label class="control-field">Scope
-          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule">
+          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule" @change="scopeIsDefault = false">
             <option value="">Platform-wide (admin only)</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
             <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
