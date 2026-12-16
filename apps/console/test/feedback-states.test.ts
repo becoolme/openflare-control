@@ -142,8 +142,10 @@ function buttonWith(wrapper: ReturnType<typeof mount>, text: string) {
 describe('live tail stale error', () => {
   class FakeEventSource {
     static instances: FakeEventSource[] = []
+    static CLOSED = 2
     onopen: (() => void) | null = null
     onerror: (() => void) | null = null
+    readyState = 0
     handlers = new Map<string, ((event: { data: string }) => void)[]>()
     constructor(public url: string) {
       FakeEventSource.instances.push(this)
@@ -156,7 +158,9 @@ describe('live tail stale error', () => {
     emit(type: string, data: unknown) {
       for (const handler of this.handlers.get(type) ?? []) handler({ data: JSON.stringify(data) })
     }
-    close() {}
+    close() {
+      this.readyState = 2
+    }
   }
 
   beforeEach(() => {
@@ -169,22 +173,72 @@ describe('live tail stale error', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('clears the interrupted message when the connection reopens', async () => {
+  it('clears the interrupted message when a transient interruption reopens', async () => {
     const wrapper = mount(TailPage, {
       global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
     })
+    const status = wrapper.get('[data-testid="tail-connection-status"]')
+    expect(status.attributes('role')).toBe('status')
     const es = FakeEventSource.instances.at(-1)!
+    es.readyState = 0
     es.onerror!()
     await nextTick()
     expect(wrapper.text()).toContain(
       'Connection interrupted; the browser will retry automatically.'
     )
-    expect(wrapper.text()).toContain('disconnected')
+    expect(wrapper.text()).toContain('retrying')
+    expect(wrapper.text()).not.toContain('Waiting for matching log records…')
+    expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
+      'Connection interrupted; waiting for the browser to reconnect…'
+    )
+    expect(status.text()).toBe(
+      'Live tail connection interrupted; the browser is retrying automatically.'
+    )
     es.onopen!()
     await nextTick()
     expect(wrapper.text()).not.toContain('Connection interrupted')
-    expect(wrapper.text()).not.toContain('disconnected')
+    expect(wrapper.text()).not.toContain('retrying')
     expect(wrapper.text()).toContain('connected')
+    expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
+      'Waiting for matching log records…'
+    )
+    expect(status.text()).toBe('Live tail connected.')
+  })
+
+  it('shows a persistent stopped state for a closed source and reconnects once manually', async () => {
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const first = FakeEventSource.instances.at(-1)!
+    first.readyState = 2
+    first.onerror!()
+    await nextTick()
+
+    expect(wrapper.text()).toContain('stopped')
+    expect(wrapper.text()).toContain('Live tail stopped. Select Reconnect to start a new stream.')
+    expect(wrapper.text()).toContain(
+      'Live tail is stopped. Select Reconnect to start a new stream.'
+    )
+    expect(wrapper.text()).not.toContain('the browser will retry automatically')
+    expect(wrapper.text()).not.toContain('Waiting for matching log records…')
+    expect(wrapper.get('[data-testid="tail-connection-status"]').text()).toBe(
+      'Live tail stopped. Select Reconnect to start a new stream.'
+    )
+
+    const before = FakeEventSource.instances.length
+    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
+    await nextTick()
+    expect(FakeEventSource.instances.length).toBe(before + 1)
+    const second = FakeEventSource.instances.at(-1)!
+    expect(second).not.toBe(first)
+    expect(wrapper.text()).toContain('connecting')
+
+    second.onopen!()
+    await nextTick()
+    expect(wrapper.text()).toContain('connected')
+    expect(wrapper.text()).not.toContain(
+      'Live tail stopped. Select Reconnect to start a new stream.'
+    )
   })
 
   it('shows connecting before the first open and reconnects manually', async () => {

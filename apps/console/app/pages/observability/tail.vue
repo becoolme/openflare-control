@@ -23,18 +23,26 @@ watch(() => route.query, () => {
 const rows = ref<TailRow[]>([])
 const dropped = ref(0)
 const pausedSkipped = ref(0)
-type ConnectionState = 'connecting' | 'connected' | 'disconnected'
+type ConnectionState = 'connecting' | 'connected' | 'retrying' | 'stopped'
 const connection = ref<ConnectionState>('connecting')
-const connectionLabel = computed(() =>
-  connection.value === 'connected'
-    ? 'connected'
-    : connection.value === 'connecting'
-      ? 'connecting'
-      : 'disconnected'
-)
+const connectionLabel = computed(() => connection.value)
 const connectionTone = computed(() =>
-  connection.value === 'connected' ? 'ok' : connection.value === 'connecting' ? 'warn' : 'err'
+  connection.value === 'connected' ? 'ok' : connection.value === 'stopped' ? 'err' : 'warn'
 )
+const connectionAnnouncement = computed(() => {
+  if (connection.value === 'connected') return 'Live tail connected.'
+  if (connection.value === 'connecting') return 'Connecting to the live tail.'
+  if (connection.value === 'retrying')
+    return 'Live tail connection interrupted; the browser is retrying automatically.'
+  return 'Live tail stopped. Select Reconnect to start a new stream.'
+})
+const emptyMessage = computed(() => {
+  if (connection.value === 'stopped')
+    return 'Live tail is stopped. Select Reconnect to start a new stream.'
+  if (connection.value === 'retrying')
+    return 'Connection interrupted; waiting for the browser to reconnect…'
+  return 'Waiting for matching log records…'
+})
 const error = ref('')
 const paused = ref(false)
 function togglePause() {
@@ -59,7 +67,6 @@ const params = computed(() => {
 function stop() {
   source?.close()
   source = null
-  connection.value = 'disconnected'
 }
 function start() {
   stop()
@@ -102,8 +109,13 @@ function start() {
   }
   es.onerror = () => {
     if (source !== es) return
-    connection.value = 'disconnected'
-    if (!error.value) error.value = 'Connection interrupted; the browser will retry automatically.'
+    if (es.readyState === EventSource.CLOSED) {
+      connection.value = 'stopped'
+      error.value = 'Live tail stopped. Select Reconnect to start a new stream.'
+    } else {
+      connection.value = 'retrying'
+      error.value = 'Connection interrupted; the browser will retry automatically.'
+    }
   }
 }
 async function apply() {
@@ -135,13 +147,14 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">
         <UiBadge :tone="connectionTone">{{ connectionLabel }}</UiBadge>
+        <span class="sr-only" role="status" data-testid="tail-connection-status">{{ connectionAnnouncement }}</span>
         <span v-if="dropped" class="muted" style="font-size:12px">{{ dropped }} records dropped by the server rate limiter</span>
         <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ pausedSkipped }} record{{ pausedSkipped === 1 ? '' : 's' }} skipped while paused</span>
-        <span v-if="error" style="color:var(--err);font-size:12px">{{ error }}</span>
+        <span v-if="error" data-testid="tail-error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>
         <tr v-for="row in rows" :key="row.id"><td class="mono" style="white-space:nowrap">{{ fmt(row.tsMs) }}</td><td><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge></td><td class="mono" style="font-size:12px">{{ row.workerId }}</td><td :title="row.message">{{ row.message }}</td></tr>
-        <tr v-if="!rows.length"><td colspan="4" class="muted" style="padding:18px">Waiting for matching log records…</td></tr>
+        <tr v-if="!rows.length"><td colspan="4" class="muted" data-testid="tail-empty" style="padding:18px">{{ emptyMessage }}</td></tr>
       </tbody></table></div>
     </section>
   </div>
