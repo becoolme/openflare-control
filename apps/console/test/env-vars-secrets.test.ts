@@ -48,11 +48,16 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find((button) => button.text() === text)!
 }
 
-function dispatchKeydown(element: Element, init: KeyboardEventInit & { key: string }) {
+function dispatchKeydown(
+  element: Element,
+  init: KeyboardEventInit & { key: string; keyCode?: number }
+) {
   const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-  // Some DOM implementations ignore isComposing in the init dict.
+  // Some DOM implementations ignore isComposing/keyCode in the init dict.
   if (init.isComposing && !event.isComposing)
     Object.defineProperty(event, 'isComposing', { value: true })
+  if (init.keyCode !== undefined && event.keyCode !== init.keyCode)
+    Object.defineProperty(event, 'keyCode', { value: init.keyCode })
   element.dispatchEvent(event)
   return event
 }
@@ -185,7 +190,7 @@ describe('EnvVarsSecrets composing Enter and in-flight drafts', () => {
     await nextTick()
     expect(api).not.toHaveBeenCalled()
     expect(composingEnter.defaultPrevented).toBe(false)
-    expect(inputByLabel(wrapper, 'New value for REGION').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="New value for REGION"]').exists()).toBe(true)
     expect((inputByLabel(wrapper, 'New value for REGION').element as HTMLInputElement).value).toBe(
       'partial'
     )
@@ -208,6 +213,23 @@ describe('EnvVarsSecrets composing Enter and in-flight drafts', () => {
     expect(api).toHaveBeenCalledWith('/api/v1/x/vars/REGION', {
       method: 'PUT',
       body: { value: 'partial' },
+    })
+    expect(wrapper.find('input[aria-label="New value for REGION"]').exists()).toBe(false)
+
+    // A keyCode-only Enter (virtual keyboards send key "Unidentified") saves.
+    await buttonByText(wrapper, 'Edit').trigger('click')
+    await nextTick()
+    await inputByLabel(wrapper, 'New value for REGION').setValue('again')
+    dispatchKeydown(inputByLabel(wrapper, 'New value for REGION').element, {
+      key: 'Unidentified',
+      keyCode: 13,
+    })
+    await flushPromises()
+    await nextTick()
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(api).toHaveBeenLastCalledWith('/api/v1/x/vars/REGION', {
+      method: 'PUT',
+      body: { value: 'again' },
     })
     expect(wrapper.find('input[aria-label="New value for REGION"]').exists()).toBe(false)
     wrapper.unmount()

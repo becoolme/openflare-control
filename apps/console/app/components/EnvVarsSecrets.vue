@@ -263,22 +263,23 @@ async function saveSecret(key: string) {
 function isComposingKeydown(event: KeyboardEvent) {
   return event.isComposing || event.keyCode === 229
 }
+// keyCode fallbacks cover virtual keyboards that send key "Unidentified".
 function handleEditVarKeydown(event: KeyboardEvent, key: string) {
   if (isComposingKeydown(event)) return
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' || event.keyCode === 13) {
     event.preventDefault()
     void saveVar(key)
-  } else if (event.key === 'Escape' || event.key === 'Esc') {
+  } else if (event.key === 'Escape' || event.key === 'Esc' || event.keyCode === 27) {
     event.preventDefault()
     editingVar.value = null
   }
 }
 function handleEditSecretKeydown(event: KeyboardEvent, key: string) {
   if (isComposingKeydown(event)) return
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' || event.keyCode === 13) {
     event.preventDefault()
     void saveSecret(key)
-  } else if (event.key === 'Escape' || event.key === 'Esc') {
+  } else if (event.key === 'Escape' || event.key === 'Esc' || event.keyCode === 27) {
     event.preventDefault()
     editingSecret.value = null
   }
