@@ -5728,7 +5728,13 @@
           }
         }
       ],
-      "conformance": [],
+      "conformance": [
+        {
+          "id": "k2-basic",
+          "source": "openflare:conformance/cases/k2/k2-basic/case.json",
+          "steps": 3
+        }
+      ],
       "metrics": [],
       "testDefinitions": [
         {
