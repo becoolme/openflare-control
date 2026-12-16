@@ -3194,8 +3194,9 @@ create index if not exists plane_image_builds_retention
   on plane_image_builds(finished_at)
   where status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED');
 
--- Build-image GC ledger (§12.2): one row per digest whose registry tag the
--- periodic GC deleted. Rollback refuses a collected digest with
+-- Build-image GC ledger (§12.2): one row per digest whose registry tags the
+-- periodic GC has fully deleted (per-tag progress is tracked below). Rollback
+-- refuses a collected digest with
 -- OF_DEPLOYMENT_IMAGE_GONE instead of silently re-pulling a missing image.
 -- build_id is a plain identifier, not a foreign key: the build row may be
 -- pruned by retention long before rollback stops consulting this ledger.
@@ -3213,6 +3214,25 @@ create table if not exists plane_collected_build_images (
 );
 create index if not exists plane_collected_build_images_container
   on plane_collected_build_images(container_id, digest);
+
+-- Per-tag deletion progress for build-image GC (§12.2). Several succeeded
+-- build tags in one repository can point at the same digest, so each deleted
+-- tag is recorded here before the digest-level collection above is retired.
+-- The digest row is only written (and the image blob ledger only forgotten)
+-- once no uncollected succeeded build tag references that digest.
+create table if not exists plane_collected_build_image_tags (
+  registry text not null check (length(registry) between 1 and 253),
+  repository text not null check (length(repository) between 1 and 255),
+  tag text not null check (length(tag) between 1 and 128),
+  digest text not null check (digest ~ '^sha256:[0-9a-f]{64}$'),
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  build_id text,
+  collected_at timestamptz not null default now(),
+  primary key (registry, repository, tag)
+);
+create index if not exists plane_collected_build_image_tags_container
+  on plane_collected_build_image_tags(container_id, digest);
 
 -- Redacted build-stage captures. The byte cap is the same bounded capture
 -- shape as Worker git stage logs; retention deletes rows with their build.
