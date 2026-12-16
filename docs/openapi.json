@@ -33439,7 +33439,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_hook",
         "summary": "Trigger a Worker deploy hook",
-        "description": "Per-request redeploy trigger for CI and other external callers. Query parameters: `env` selects the project environment when the same Worker name exists in several (a missing `env` with several candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); `build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or re-activates the active version otherwise, while `build=current` always re-activates the active version; `cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 naming the key. Authentication is the ordinary management API authentication; a Worker token needs only the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead mint a secret URL (POST deploy-hooks) and trigger it directly.",
+        "description": "Per-request redeploy trigger for CI and other external callers. Query parameters: `env` selects the project environment when the same Worker name exists in several (a missing `env` with several candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); `build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or republishes the active version otherwise, while `build=current` always republishes the active version; both Worker republishes preserve live text vars instead of restoring the version snapshot; `cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 naming the key. Authentication is the ordinary management API authentication; a Worker token needs only the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead mint a secret URL (POST deploy-hooks) and trigger it directly.",
         "tags": [
           "cells",
           "teams",
@@ -42820,45 +42820,144 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "WF_CREATE",
-                      "WF_GET",
-                      "WF_ACTION",
-                      "WF_EVENT",
-                      "WF_DELETE"
-                    ]
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "WF_CREATE"
+                      },
+                      "instanceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                      },
+                      "params": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        }
+                      },
+                      "expiresAt": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
                   },
-                  "instanceId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 256
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "WF_GET"
+                      },
+                      "instanceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                      },
+                      "expiresAt": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "instanceId"
+                    ],
+                    "additionalProperties": false
                   },
-                  "params": {},
-                  "action": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "WF_ACTION"
+                      },
+                      "instanceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "pause",
+                          "resume",
+                          "restart",
+                          "terminate"
+                        ]
+                      },
+                      "expiresAt": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "instanceId",
+                      "action"
+                    ],
+                    "additionalProperties": false
                   },
-                  "eventType": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "WF_EVENT"
+                      },
+                      "instanceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                      },
+                      "eventType": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                      },
+                      "payload": {},
+                      "expiresAt": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "instanceId",
+                      "eventType"
+                    ],
+                    "additionalProperties": false
                   },
-                  "payload": {},
-                  "expiresAt": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 4102444800
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "WF_DELETE"
+                      },
+                      "instanceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                      },
+                      "expiresAt": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4102444800
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "instanceId"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "kind"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }

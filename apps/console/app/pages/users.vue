@@ -452,6 +452,16 @@ function inviteRoleLabel(invite: InviteInfo) {
 <style scoped>
 .users-section {
   margin-top: 22px;
+  /* Flex item of .pnl: allow shrinking below the wide tables' min-content so
+     the scroll wrappers below contain the overflow instead of the page. */
+  min-width: 0;
+}
+/* Wide tables scroll inside their own region; the document never widens and
+   the action column stays reachable by scrolling the region (or tabbing to
+   the button, which scrolls it into view). */
+.tbl-wrap {
+  overflow-x: auto;
+  max-width: 100%;
 }
 .users-section:first-of-type {
   margin-top: 8px;

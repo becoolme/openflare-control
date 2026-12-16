@@ -567,7 +567,7 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
   assert.equal(finalA.cpuMs, null, 'per-worker cpuMs must be an honest null')
   assert.match(
     finalA.note ?? '',
-    /tenant or pod/,
+    /per tenant.*per pod/,
     'the note must explain the tenant/pod granularity instead of inventing worker CPU'
   )
 

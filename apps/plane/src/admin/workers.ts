@@ -32,6 +32,7 @@ import {
 } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import { deleteFailedDeployBytes } from '../bundleRetention.js'
+import { claimTeamBundle, effectiveTeamBundleQuotaBytes } from '../teamBundleQuotas.js'
 import {
   type AdminDeps,
   parse,
@@ -685,6 +686,21 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         // deploy must not grow the shared store. Registration is
         // transactional and rolls back with a failure; the catch outside
         // reclaims the bytes when nothing committed references them.
+        // The team's bundle quota is charged before the write for the same
+        // reason: a team at its limit is refused before its bytes land,
+        // and repeated successful deploys of distinct sources cannot grow
+        // the shared store without bound. The claim rolls back with the
+        // transaction on any later failure; version creation consumes the
+        // claim proof returned here and skips a duplicate claim (and its
+        // history/usage work) only for this exact team, digest and byte
+        // count. Independent admission paths claim on their own.
+        const teamBundleClaim = await claimTeamBundle(
+          client,
+          team,
+          bundle.digest,
+          bytes.byteLength,
+          effectiveTeamBundleQuotaBytes(deps.teamBundleQuotaBytes)
+        )
         await (
           deps.store as unknown as {
             registerBundleObject(
@@ -700,6 +716,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         const { version, created } = await createVersion(deps, id, versionInput, {
           client,
           createdById: actor,
+          teamBundleClaimProof: teamBundleClaim.proof,
         })
         let activated = false
         if (activate) {

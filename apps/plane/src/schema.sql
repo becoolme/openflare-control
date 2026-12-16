@@ -1220,6 +1220,31 @@ create table if not exists plane_bundle_objects (
 create index if not exists plane_bundle_objects_last_referenced
   on plane_bundle_objects (last_referenced_at);
 
+-- Per-team distinct bundle bytes currently charged against the team's
+-- bundle quota (teamBundleQuotas.ts). A row lives from first use until
+-- bundle retention deletes the registry row, so the sum tracks the bytes
+-- the team still keeps in the shared store, grace window included.
+create table if not exists plane_team_bundles (
+  team_id text not null,
+  digest text not null,
+  bytes bigint not null check (bytes >= 0),
+  created_at timestamptz not null default now(),
+  primary key (team_id, digest)
+);
+create index if not exists plane_team_bundles_digest
+  on plane_team_bundles (digest);
+
+-- Durable completion marker for the legacy bundle-claim backfill
+-- (teamBundleQuotas.ts). A row means the team's surviving versions have been
+-- folded into plane_team_bundles under the team lock, so later admissions do
+-- not repeat the history scan. Version admission while quota enforcement is
+-- disabled deletes the row, so re-enabling the quota backfills the versions
+-- created while it was off.
+create table if not exists plane_team_bundle_backfills (
+  team_id text primary key,
+  completed_at timestamptz not null default now()
+);
+
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
   team_id text not null,
@@ -1294,6 +1319,13 @@ create index if not exists plane_cell_ops_pending_redelivery
 create index if not exists plane_cell_ops_pending_redelivery_seq
   on plane_cell_ops (cell_id, seq)
   where status='PENDING' and delivered_at is not null;
+-- Per-resource ordering checks look up the latest eligible pending
+-- predecessor inside one worker/resource ordering group. NULL and empty
+-- worker ids are the same ordering scope in the selector, so the index uses
+-- the same normalized key.
+create index if not exists plane_cell_ops_pending_group_seq
+  on plane_cell_ops (cell_id, coalesce(worker_id, ''), resource_key, seq)
+  where status='PENDING';
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no

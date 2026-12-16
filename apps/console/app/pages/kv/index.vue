@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
 definePageMeta({
   nav: 'KV',
@@ -21,7 +22,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const items = computed(() => data.value?.namespaces ?? [])
 
-const query = ref('')
+const query = useResourceListFilter('kv', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return items.value

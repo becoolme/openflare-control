@@ -190,6 +190,13 @@ jobs:
           PLANE_SIGNING_SECRET: smoke-signing-secret-0123456789abcdef01
           PLANE_SECRETS_KEY: smoke-secrets-key-0123456789abcdef012
         run: |
+          # The vitest matrix above leaves rows sealed with its own secrets key
+          # in openflare_plane_test; booting the plane on that database with
+          # the smoke key would trip the secrets-cipher migration's integrity
+          # check. Give the smoke its own empty database.
+          PGPASSWORD=of psql -h 127.0.0.1 -U of -d postgres -v ON_ERROR_STOP=1 \
+            -c 'create database openflare_plane_smoke'
+          export DATABASE_URL=postgresql://of:of@127.0.0.1:5432/openflare_plane_smoke
           tmpdir="$(mktemp -d)"
           export PORT=18787
           export PLANE_ASSET_DIR="$tmpdir/assets"

@@ -9,6 +9,7 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'apps', to: '/apps' },
     { label: paramText(r.params.name), dynamic: true },
+    { label: 'metrics' },
   ],
 })
 

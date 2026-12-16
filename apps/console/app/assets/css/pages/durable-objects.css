@@ -171,6 +171,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The full unique key is a long unbroken token: .do-id's nowrap would spill
+   it out of the facts grid on narrow viewports. Let this one wrap (the full
+   value stays readable as text, in the title, and on the copy button). */
+:where(.pg-durable-objects) .do-facts .do-id {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 560px) {
   :where(.pg-durable-objects) .do-facts {
     grid-template-columns: minmax(0, 1fr);

@@ -356,9 +356,13 @@ maybe('asset retention', () => {
       manifestBytes
     )
     await validationStarted
+    // Let retention finish collecting the expired row before the held probe
+    // returns. Starting prune and releasing the probe together let the upload
+    // win the team lock and pin the row first, which made this test flaky.
     const prune = pruneAssets(pool, store, 7)
+    const [report] = await Promise.allSettled([prune])
     releaseValidation()
-    const [uploaded, report] = await Promise.allSettled([upload, prune])
+    const [uploaded] = await Promise.allSettled([upload])
 
     expect(uploaded.status).toBe('rejected')
     expect((uploaded as PromiseRejectedResult).reason).toMatchObject({

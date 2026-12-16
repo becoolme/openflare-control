@@ -1,11 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AnalyticsPage from '~/pages/observability/analytics.vue'
 import UiButton from '~/components/ui/Button.vue'
 
 describe('analytics engine page', () => {
   const api = vi.fn()
+  const activeCell = ref('cell-1')
+  const activeTeam = ref('team-1')
   const capabilityPending = ref(false)
   const capabilityError = ref<string | null>(null)
   const capabilityValue = ref<Record<string, unknown> | null>({ analyticsEngine: true })
@@ -13,6 +15,8 @@ describe('analytics engine page', () => {
   let declared: { dataset: string; workers: string[] }[] = []
   let declaredFailure: Error | null = null
   beforeEach(() => {
+    activeCell.value = 'cell-1'
+    activeTeam.value = 'team-1'
     declared = []
     declaredFailure = null
     capabilityPending.value = false
@@ -56,8 +60,8 @@ describe('analytics engine page', () => {
             ? Promise.reject(declaredFailure)
             : Promise.resolve({ datasets: declared })
           : api(url, init),
-      useCellSelection: () => ({ activeCell: ref('cell-1') }),
-      useTeamSelection: () => ({ activeTeam: ref('team-1') }),
+      useCellSelection: () => ({ activeCell }),
+      useTeamSelection: () => ({ activeTeam }),
       useCellCapabilities: () => ({
         caps: capabilityValue,
         pending: capabilityPending,
@@ -156,6 +160,31 @@ describe('analytics engine page', () => {
     expect(page.find('[data-testid="ae-declared-none"]').exists()).toBe(false)
   })
 
+  it('preserves user-edited SQL verbatim when switching datasets', async () => {
+    declared = [
+      { dataset: 'clicks', workers: ['web'] },
+      { dataset: 'orders', workers: ['web'] },
+    ]
+    const page = mountPage()
+    await flushPromises()
+    const input = page.find('input').element as HTMLInputElement
+    const textarea = page.find('textarea')
+    // The untouched template followed the first declared dataset.
+    expect(input.value).toBe('clicks')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe(
+      'SELECT blob1, double1\nFROM clicks\nLIMIT 100'
+    )
+    // Once edited, the SQL is user-authored: literals (and the FROM clause
+    // the user wrote) must not be rewritten to the new dataset name.
+    const edited =
+      "SELECT 'clicks' as category FROM clicks WHERE blob1 = 'clicks' -- clicks\n/* clicks */"
+    await textarea.setValue(edited)
+    const chips = page.findAll('[data-testid="ae-declared"] button')
+    await chips[1]!.trigger('click')
+    expect(input.value).toBe('orders')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe(edited)
+  })
+
   it('reports a declared-datasets load failure instead of claiming no Worker binds one, and retries', async () => {
     declaredFailure = new Error('datasets endpoint down')
     const page = mountPage()
@@ -245,9 +274,136 @@ describe('analytics engine page', () => {
 
     await page.find('textarea').setValue('SELECT * FROM my_dataset LIMIT 1')
     expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(true)
-    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain(
-      'dataset or SQL was edited'
-    )
+    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain('dataset or SQL changed')
     expect(page.find('table').text()).toContain('/a')
+  })
+
+  it('marks completed results stale when the cell changes and fresh again on return', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-3' }).mockResolvedValueOnce({
+      op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/a-3"}]' } },
+    })
+    const page = mountPage()
+    await runQuery(page)
+    expect(page.find('table').text()).toContain('/a-3')
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+    const context = page.find('[data-testid="ae-result-context"]')
+    expect(context.text()).toContain('cell-1')
+    expect(context.text()).toContain('team-1')
+
+    activeCell.value = 'cell-2'
+    await nextTick()
+    await flushPromises()
+    const stale = page.find('[data-testid="ae-results-stale"]')
+    expect(stale.exists()).toBe(true)
+    expect(stale.text()).toContain('dataset or SQL changed')
+    expect(stale.text()).toContain('cell-1')
+    expect(stale.text()).toContain('team-1')
+    // Kept visible, but identified as the other cell's results.
+    expect(page.find('table').text()).toContain('/a-3')
+    expect(page.find('[data-testid="ae-result-context"]').text()).toContain('cell-1')
+
+    activeCell.value = 'cell-1'
+    await nextTick()
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+  })
+
+  it('marks an empty completed outcome stale when the team changes', async () => {
+    api
+      .mockResolvedValueOnce({ opId: 'op-4' })
+      .mockResolvedValueOnce({ op: { status: 'DONE', result: { rows: 0, rows_json: '[]' } } })
+    const page = mountPage()
+    await runQuery(page)
+    expect(page.find('[data-testid="ae-empty-result"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+
+    activeTeam.value = 'team-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain('team-1')
+    expect(page.find('[data-testid="ae-empty-result"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-empty-result"]').text()).toContain('cell-1')
+    expect(page.find('[data-testid="ae-empty-result"]').text()).toContain('team-1')
+  })
+
+  it('clears a query error when the cell or team changes', async () => {
+    api
+      .mockResolvedValueOnce({ opId: 'op-5' })
+      .mockResolvedValueOnce({ op: { status: 'FAILED', error: 'boom-cell-1' } })
+    const page = mountPage()
+    await runQuery(page)
+    expect(page.text()).toContain('boom-cell-1')
+
+    activeCell.value = 'cell-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.text()).not.toContain('boom-cell-1')
+
+    api
+      .mockResolvedValueOnce({ opId: 'op-6' })
+      .mockResolvedValueOnce({ op: { status: 'FAILED', error: 'boom-team-1' } })
+    await runQuery(page)
+    expect(page.text()).toContain('boom-team-1')
+
+    activeTeam.value = 'team-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.text()).not.toContain('boom-team-1')
+  })
+
+  it('cancels an in-flight query when the cell changes and ignores its late completion', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-7' }).mockResolvedValue({ op: { status: 'PENDING' } })
+    const page = mountPage()
+    await page.find('[data-testid="ae-run"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(page.text()).toContain('Waiting for the cell to finish the query')
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(true)
+    const callsAtSwitch = api.mock.calls.length
+    expect(callsAtSwitch).toBeGreaterThan(1)
+
+    activeCell.value = 'cell-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(false)
+    expect(page.text()).not.toContain('Waiting for the cell to finish the query')
+
+    // A late DONE for the abandoned run must not write under cell-2.
+    api.mockResolvedValue({
+      op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/late"}]' } },
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(callsAtSwitch)
+    expect(page.find('table').exists()).toBe(false)
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+    expect(page.text()).not.toContain('/late')
+    expect(page.text()).not.toContain('Timed out waiting')
+    expect(page.text()).toContain('Run a query to see results.')
+
+    // Same abandonment when the team changes mid-run.
+    api.mockResolvedValueOnce({ opId: 'op-8' }).mockResolvedValue({ op: { status: 'PENDING' } })
+    await page.find('[data-testid="ae-run"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(true)
+    const callsAtTeamSwitch = api.mock.calls.length
+
+    activeTeam.value = 'team-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(false)
+
+    api.mockResolvedValue({
+      op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/late-team"}]' } },
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(callsAtTeamSwitch)
+    expect(page.find('table').exists()).toBe(false)
+    expect(page.text()).not.toContain('/late-team')
+    expect(page.text()).toContain('Run a query to see results.')
   })
 })

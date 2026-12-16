@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright'
 import {
   adminCookie,
   api,
@@ -47,6 +47,11 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   /** fake engine state: instanceId -> status */
   const instances = new Map<string, string>()
   let instanceSeq = 0
+  const createWorkflowInstance = () => {
+    const id = `inst-${++instanceSeq}`
+    instances.set(id, 'queued')
+    return { status: 'DONE' as const, result: { instanceId: id, status: 'queued' } }
+  }
 
   async function create(path: string, body: unknown, status = 300) {
     const res = await api(h.consolePort, 'POST', path, body)
@@ -132,11 +137,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await createWorkflow('temp-flow', 'TempFlow')
 
     cell = await startFakeCell(h, cellId, {
-      WF_CREATE: () => {
-        const id = `inst-${++instanceSeq}`
-        instances.set(id, 'queued')
-        return { status: 'DONE', result: { instanceId: id, status: 'queued' } }
-      },
+      WF_CREATE: createWorkflowInstance,
       WF_GET: (op) => {
         const id = String(op.payload.instanceId)
         if (!instances.has(id)) return { status: 'FAILED', error: 'instance not found' }
@@ -176,8 +177,12 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await h?.close()
   })
 
-  async function openPage(path: string, beforeOpen?: (page: Page) => Promise<void>): Promise<Page> {
-    const ctx = await signedInContext(browser, h.consolePort)
+  async function openPage(
+    path: string,
+    beforeOpen?: (page: Page) => Promise<void>,
+    contextOptions: BrowserContextOptions = {}
+  ): Promise<Page> {
+    const ctx = await signedInContext(browser, h.consolePort, contextOptions)
     const page = await ctx.newPage()
     if (beforeOpen) await beforeOpen(page)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
@@ -302,6 +307,54 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await page.waitForURL((u) => u.pathname === '/durable-objects', T)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Durable Objects')
     await page.context().close()
+  }, 60_000)
+
+  it('DO detail fits a narrow viewport in both locales; the unique key wraps and stays copyable', async () => {
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const page = await openPage(
+        `/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`,
+        undefined,
+        // The context locale drives the browser language the app detects.
+        { viewport: { width: 375, height: 800 }, locale }
+      )
+      try {
+        await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
+        const keySpan = page.locator('.do-facts .do-id')
+        await keySpan.waitFor()
+        // The eyebrow proves the requested locale took effect (the static
+        // html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('.do-head .gl').textContent())
+          .toContain(
+            locale === 'zh-CN' ? '\u5b58\u50a8\u4e0e\u6570\u636e\u5e93' : 'Storage & Databases'
+          )
+        // The printed key is the full value (also in title and on the copy
+        // button), even though it now wraps instead of overflowing.
+        const title = await keySpan.getAttribute('title')
+        expect(title, locale).toBeTruthy()
+        expect(await keySpan.textContent(), locale).toBe(title)
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        const keyBox = await keySpan.boundingBox()
+        expect(keyBox, locale).not.toBeNull()
+        expect(keyBox!.x + keyBox!.width, locale).toBeLessThanOrEqual(376)
+        expect(await keySpan.evaluate((el) => getComputedStyle(el).whiteSpace), locale).toBe(
+          'normal'
+        )
+        // The copy affordance sits inside the viewport too, carrying the
+        // full key in its accessible name.
+        const copyButton = page.locator('.do-facts .do-copy').first()
+        const copyBox = await copyButton.boundingBox()
+        expect(copyBox, locale).not.toBeNull()
+        expect(copyBox!.x + copyBox!.width, locale).toBeLessThanOrEqual(376)
+        expect(await copyButton.getAttribute('aria-label'), locale).toContain(title!)
+      } finally {
+        await page.context().close()
+      }
+    }
   }, 60_000)
 
   it('/do-alarms: loads the cell snapshot and Refresh shows the newer one', async () => {
@@ -690,6 +743,86 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       .toContain('terminated')
     await page.context().close()
   }, 90_000)
+
+  it('workflow detail resumes a pending start instead of enqueueing it again', async () => {
+    const page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
+    const slowT = { timeout: 25_000 }
+    try {
+      await expect.poll(() => page.locator('h1').textContent(), T).toBe('order-flow')
+      const createRows = async () =>
+        await q<{ id: string; status: string; result: { instanceId?: string } | null }>(
+          "select id, status, result from plane_cell_ops where cell_id=$1 and resource_key='order-flow' and kind='WF_CREATE' order by seq",
+          [cellId]
+        )
+      const before = (await createRows()).length
+      cell.on('WF_CREATE', () => undefined)
+
+      await page.getByRole('button', { name: 'New instance' }).click()
+      const dialog = page.getByRole('dialog').filter({ hasText: 'New instance of order-flow' })
+      const params = dialog.locator('textarea')
+      await params.fill('[1]')
+      await dialog.getByRole('button', { name: 'Start instance', exact: true }).click()
+      await dialog.getByText('Params must be a JSON object.').waitFor()
+      expect(await params.inputValue()).toBe('[1]')
+
+      await params.fill('{"order":77}')
+      await dialog.getByRole('button', { name: 'Start instance', exact: true }).click()
+      const createOp = await cell.waitFor((op) => {
+        const createParams = op.payload.params as { order?: unknown } | undefined
+        return op.kind === 'WF_CREATE' && createParams?.order === 77
+      })
+      expect((await createRows()).length).toBe(before + 1)
+      await expect.poll(() => dialog.textContent(), T).toContain(createOp.id)
+      const statusLink = dialog.getByRole('link', { name: 'operation status' })
+      expect(await statusLink.getAttribute('href')).toBe(
+        `/api/v1/cells/${cellId}/ops/${createOp.id}`
+      )
+
+      const resume = dialog.getByRole('button', { name: 'Resume observation', exact: true })
+      await expect.poll(() => resume.count(), slowT).toBe(1)
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect.poll(() => dialog.count(), T).toBe(0)
+      await page.getByRole('button', { name: 'New instance' }).click()
+      await expect.poll(() => dialog.count(), T).toBe(1)
+      await expect.poll(() => dialog.textContent(), T).toContain(createOp.id)
+      await expect.poll(() => resume.count(), T).toBe(1)
+
+      const separate = dialog.getByRole('button', { name: 'Start another instance', exact: true })
+      expect(await separate.count()).toBe(1)
+      expect((await createRows()).length).toBe(before + 1)
+
+      await separate.click()
+      await expect
+        .poll(async () => ((await dialog.textContent()) ?? '').includes(createOp.id), T)
+        .toBe(true)
+      await dialog.getByText('Starting again submits a separate instance').waitFor()
+      expect(await separate.count()).toBe(0)
+      await dialog.getByRole('button', { name: 'Start instance', exact: true }).click()
+      const secondCreateOp = await cell.waitFor((op) => {
+        const createParams = op.payload.params as { order?: unknown } | undefined
+        return op.id !== createOp.id && op.kind === 'WF_CREATE' && createParams?.order === 77
+      })
+      expect((await createRows()).length).toBe(before + 2)
+      await expect.poll(() => resume.count(), slowT).toBe(1)
+
+      cell.on('WF_CREATE', createWorkflowInstance)
+      await resume.click()
+      await expect.poll(() => dialog.count(), slowT).toBe(0)
+      const rows = await createRows()
+      expect(rows.length).toBe(before + 2)
+      const firstRow = rows.find((candidate) => candidate.id === createOp.id)
+      const secondRow = rows.find((candidate) => candidate.id === secondCreateOp.id)
+      expect(firstRow?.status).toBe('DONE')
+      expect(secondRow?.status).toBe('DONE')
+      expect(secondRow?.result?.instanceId).toMatch(/^inst-\d+$/)
+      await expect
+        .poll(() => page.getByPlaceholder('instance id').inputValue(), T)
+        .toBe(secondRow!.result!.instanceId!)
+    } finally {
+      cell.on('WF_CREATE', createWorkflowInstance)
+      await page.context().close()
+    }
+  }, 60_000)
 
   // ---------------------------------------------------------------- binding resources
   async function bindingPage() {

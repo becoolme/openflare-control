@@ -25,6 +25,13 @@ import { type AdminDeps, sha256 } from './context.js'
 import { assertContainerCredentialScopes } from './registryCredentials.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
+import {
+  claimTeamBundle,
+  consumeTeamBundleClaimProof,
+  effectiveTeamBundleQuotaBytes,
+  invalidateTeamBundleBackfill,
+  type TeamBundleClaimProof,
+} from '../teamBundleQuotas.js'
 
 export type CreateVersionResult = Awaited<
   ReturnType<AdminDeps['store']['createVersionWithBindings']>
@@ -98,7 +105,8 @@ export async function createVersionInTransaction(
   workerId: string,
   body: VersionBody,
   client: PoolClient,
-  createdById: string
+  createdById: string,
+  teamBundleClaimProof?: TeamBundleClaimProof
 ): Promise<CreateVersionResult> {
   assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
   assertSecretsStoreBindings(body.bindings)
@@ -133,6 +141,36 @@ export async function createVersionInTransaction(
   if (deps.bundleStore.has && !(await deps.bundleStore.has(bundleKeyFor(body.bundleSha256)))) {
     throw new OfControlError(409, 'Bundle content is missing', 'OF_BUNDLE_NOT_UPLOADED')
   }
+  const [owner] = (await qrows('select team_id, cluster_id from plane_workers where id=$1', [
+    workerId,
+  ])) as { team_id: string; cluster_id: string }[]
+  if (!owner) throw new OfControlError(404, 'Worker not found')
+  // Charge the bundle against the owning team's quota before registering
+  // it: this is the single admission point every version-creating route
+  // funnels through (/deploy, /versions, deploy-source, git artifact
+  // deploy, clones), so no successful deploy can add distinct bytes to the
+  // shared store past the team's limit. Admission already holds the global
+  // bundle lock, which precedes the per-team claim lock in the canonical
+  // order. Deploy-source claims before writing bytes and passes the proof
+  // here, so the same transaction skips a duplicate claim only when client,
+  // team, digest, byte count and quota all match; every other route claims
+  // independently. With the quota disabled no claim is made, and a newly
+  // created version invalidates the team's legacy-backfill marker so
+  // re-enabling the quota folds it in.
+  const bundleQuota = effectiveTeamBundleQuotaBytes(deps.teamBundleQuotaBytes)
+  if (bundleQuota !== null) {
+    const proofReused = consumeTeamBundleClaimProof(
+      teamBundleClaimProof,
+      client,
+      owner.team_id,
+      body.bundleSha256,
+      actualBytes,
+      bundleQuota
+    )
+    if (!proofReused) {
+      await claimTeamBundle(client, owner.team_id, body.bundleSha256, actualBytes, bundleQuota)
+    }
+  }
   await store.registerBundleObject(
     {
       digest: body.bundleSha256,
@@ -166,10 +204,6 @@ export async function createVersionInTransaction(
     jsonVars[name] = value
   }
 
-  const [owner] = (await qrows('select team_id, cluster_id from plane_workers where id=$1', [
-    workerId,
-  ])) as { team_id: string; cluster_id: string }[]
-  if (!owner) throw new OfControlError(404, 'Worker not found')
   const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
   if (
     kvIds.length &&
@@ -706,6 +740,9 @@ export async function createVersionInTransaction(
     (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
   )
   const result = await store.createVersionWithBindings(input, client)
+  if (result.created && bundleQuota === null) {
+    await invalidateTeamBundleBackfill(client, owner.team_id)
+  }
   if (result.created && previousRequestBodyCapture !== nextRequestBodyCapture) {
     const actor = auditActorOf(createdById)
     await insertAuditEvent(client, {
@@ -734,10 +771,23 @@ export async function createVersion(
   deps: AdminDeps,
   workerId: string,
   body: VersionBody,
-  opts: { client?: PoolClient; createdById?: string } = {}
+  opts: {
+    client?: PoolClient
+    createdById?: string
+    teamBundleClaimProof?: TeamBundleClaimProof
+  } = {}
 ): Promise<CreateVersionResult> {
   const actor = opts.createdById ?? 'plane-api'
-  if (opts.client) return createVersionInTransaction(deps, workerId, body, opts.client, actor)
+  if (opts.client) {
+    return createVersionInTransaction(
+      deps,
+      workerId,
+      body,
+      opts.client,
+      actor,
+      opts.teamBundleClaimProof
+    )
+  }
   const client = await deps.pool.connect()
   try {
     await client.query('begin')

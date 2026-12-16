@@ -1977,19 +1977,75 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
           "io": "body",
           "fields": [
-            "action",
-            "eventType",
-            "expiresAt",
-            "instanceId",
-            "kind",
-            "params",
-            "payload"
+            "<root>"
           ],
           "owner": "workflows",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema workflowOpsInput in apps/plane/src/admin/services/workflows.ts. apps/plane/src/services.e2e.test.ts submits WF_CREATE and follow-up instance operations and polls their results."
+          "evidence": "Production schema workflowOpsInput in apps/plane/src/admin/services/workflows.ts is a discriminated union shared with the OpenAPI registry. The approved derived parser matrix exercises the per-kind branches; apps/plane/src/adminRoutes.test.ts rejects malformed kind-specific payloads before insertion and accepts optional instanceId/params/payload/expiresAt on valid operations. apps/plane/src/services.e2e.test.ts submits a valid WF_CREATE operation and polls its result."
+        }
+      ],
+      "rootUnionFixtures": [
+        {
+          "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+          "part": "body",
+          "deriveBranchFields": true,
+          "cases": [
+            {
+              "label": "create-with-object-params",
+              "value": {
+                "kind": "WF_CREATE",
+                "params": {
+                  "order": 42
+                }
+              },
+              "outcome": "accept"
+            },
+            {
+              "label": "event-with-optional-payload",
+              "value": {
+                "kind": "WF_EVENT",
+                "instanceId": "i-1",
+                "eventType": "approval",
+                "payload": {
+                  "approved": true
+                }
+              },
+              "outcome": "accept"
+            },
+            {
+              "label": "invalid-kind",
+              "value": {
+                "kind": "WF_NOPE",
+                "instanceId": "i-1"
+              },
+              "outcome": "reject"
+            },
+            {
+              "label": "missing-kind",
+              "value": {
+                "instanceId": "i-1"
+              },
+              "outcome": "reject"
+            },
+            {
+              "label": "missing-required-instance",
+              "value": {
+                "kind": "WF_GET"
+              },
+              "outcome": "reject"
+            },
+            {
+              "label": "cross-kind-field",
+              "value": {
+                "kind": "WF_GET",
+                "instanceId": "i-1",
+                "params": {}
+              },
+              "outcome": "reject"
+            }
+          ]
         }
       ],
       "responseCoverage": [
@@ -5518,7 +5574,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the still-active version is republished under the activation locks with live vars preserved and stale active selections retried; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
@@ -5672,7 +5728,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the still-active version is republished under the activation locks with live vars preserved and stale active selections retried; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
@@ -20998,8 +21054,8 @@
       {
         "surface": "zod-operation-body",
         "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-        "path": "params",
-        "reason": "unknown requires a semantic union fixture"
+        "path": "params.*",
+        "reason": "record-keyed field requires key-shape fixtures"
       },
       {
         "surface": "zod-operation-body",
@@ -435140,42 +435196,297 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.above-max-length",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.create-with-object-params",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "create-with-object-params",
+        "value": {
+          "kind": "WF_CREATE",
+          "params": {
+            "order": 42
+          }
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "above-max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "expectReject": true,
-        "reason": "too-long"
-      },
       "expect": {
-        "outcome": "reject",
-        "reason": "too-long"
+        "outcome": "accept"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435185,42 +435496,296 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.below-min-length",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.cross-kind-field",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "cross-kind-field",
+        "value": {
+          "kind": "WF_GET",
+          "instanceId": "i-1",
+          "params": {}
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "below-min-length",
-        "value": "",
-        "expectReject": true,
-        "reason": "too-short"
-      },
       "expect": {
-        "outcome": "reject",
-        "reason": "too-short"
+        "outcome": "reject"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435230,41 +435795,299 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.max-length",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.event-with-optional-payload",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "event-with-optional-payload",
+        "value": {
+          "kind": "WF_EVENT",
+          "instanceId": "i-1",
+          "eventType": "approval",
+          "payload": {
+            "approved": true
+          }
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
       "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "outcome": "accept"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435274,41 +436097,295 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.min-length",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.invalid-kind",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "invalid-kind",
+        "value": {
+          "kind": "WF_NOPE",
+          "instanceId": "i-1"
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "min-length",
-        "value": "a"
-      },
       "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "a"
+        "outcome": "reject"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435318,39 +436395,294 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.null",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.missing-kind",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "missing-kind",
+        "value": {
+          "instanceId": "i-1"
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "null",
-        "label": "null"
-      },
       "expect": {
-        "outcome": "reject",
-        "reason": "null-not-nullable"
+        "outcome": "reject"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435360,39 +436692,294 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.omit",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.root-union.missing-required-instance",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
       "surface": "zod-operation-body",
       "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "operationPart": "body",
-      "path": "action",
+      "path": "",
       "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
+        "path": "<root>",
+        "type": "union",
+        "optional": false,
         "nullable": false,
         "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
+        "branches": [
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_CREATE"
+                ]
+              },
+              "values": [
+                "WF_CREATE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "params.*",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_GET"
+                ]
+              },
+              "values": [
+                "WF_GET"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_ACTION"
+                ]
+              },
+              "values": [
+                "WF_ACTION"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "action",
+              "type": "enum",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              "values": [
+                "pause",
+                "resume",
+                "restart",
+                "terminate"
+              ]
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_EVENT"
+                ]
+              },
+              "values": [
+                "WF_EVENT"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "eventType",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              }
+            },
+            {
+              "path": "payload",
+              "type": "unknown",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "WF_DELETE"
+                ]
+              },
+              "values": [
+                "WF_DELETE"
+              ]
+            },
+            {
+              "path": "instanceId",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "stringFormat": "regex",
+                "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+              }
+            },
+            {
+              "path": "expiresAt",
+              "type": "number",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "numberFormat": "safeint",
+                "integer": true,
+                "minimum": 0,
+                "minimumInclusive": true,
+                "maximum": 4102444800,
+                "maximumInclusive": true
+              }
+            }
+          ]
+        ]
+      },
+      "base": {},
+      "input": {
+        "kind": "root-fixture",
+        "label": "missing-required-instance",
+        "value": {
+          "kind": "WF_GET"
         }
       },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "omit",
-        "label": "omit"
-      },
       "expect": {
-        "outcome": "accept",
-        "presence": "absent"
+        "outcome": "reject"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -435402,359 +436989,7 @@
       "status": "supported"
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.action.wrong-type",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "action",
-      "derivedField": {
-        "path": "action",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 64
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "wrong-type",
-        "value": 1,
-        "expectReject": true,
-        "reason": "wrong-type"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "wrong-type"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.above-max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "above-max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "expectReject": true,
-        "reason": "too-long"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-long"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.below-min-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "below-min-length",
-        "value": "",
-        "expectReject": true,
-        "reason": "too-short"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-short"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.min-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "min-length",
-        "value": "a"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "a"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.null",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "null",
-        "label": "null"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "null-not-nullable"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.omit",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "omit",
-        "label": "omit"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "absent"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.eventType.wrong-type",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "eventType",
-      "derivedField": {
-        "path": "eventType",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "wrong-type",
-        "value": 1,
-        "expectReject": true,
-        "reason": "wrong-type"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "wrong-type"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.above-max",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.above-max",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -435778,11 +437013,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -435800,10 +437033,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.below-min",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.below-min",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -435827,11 +437061,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -435849,10 +437081,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.max",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.max",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -435876,11 +437109,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "valid",
@@ -435897,10 +437128,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.min",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.min",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -435924,11 +437156,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "valid",
@@ -435945,10 +437175,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.null",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.null",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -435972,11 +437203,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "null",
@@ -435991,10 +437220,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.omit",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.omit",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436018,11 +437248,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "omit",
@@ -436037,10 +437265,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.expiresAt.wrong-type",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.expiresAt.wrong-type",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436064,11 +437293,9 @@
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -436086,10 +437313,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.above-max-length",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.instanceId.null",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436104,194 +437332,14 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "minLength": 1,
-          "maxLength": 256
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "above-max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "expectReject": true,
-        "reason": "too-long"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-long"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.below-min-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "instanceId",
-      "derivedField": {
-        "path": "instanceId",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "invalid",
-        "label": "below-min-length",
-        "value": "",
-        "expectReject": true,
-        "reason": "too-short"
-      },
-      "expect": {
-        "outcome": "reject",
-        "reason": "too-short"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.max-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "instanceId",
-      "derivedField": {
-        "path": "instanceId",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "max-length",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.min-length",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "instanceId",
-      "derivedField": {
-        "path": "instanceId",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
-      },
-      "input": {
-        "kind": "valid",
-        "label": "min-length",
-        "value": "a"
-      },
-      "expect": {
-        "outcome": "accept",
-        "presence": "value",
-        "value": "a"
-      },
-      "basis": {
-        "kind": "approved-derived-snapshot",
-        "ref": "contract/derived/control-zod-surface-approved.v1.json"
-      },
-      "owner": "derived-zod-surface",
-      "status": "supported"
-    },
-    {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.null",
-      "kind": "derived-parser-input",
-      "layer": "structure",
-      "adapter": "derivedOperationParser",
-      "surface": "zod-operation-body",
-      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
-      "operationPart": "body",
-      "path": "instanceId",
-      "derivedField": {
-        "path": "instanceId",
-        "type": "string",
-        "optional": true,
-        "nullable": false,
-        "defaulted": false,
-        "constraints": {
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
-        "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "null",
@@ -436306,10 +437354,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.omit",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.instanceId.omit",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436324,16 +437373,14 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "minLength": 1,
-          "maxLength": 256
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "omit",
@@ -436348,10 +437395,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.instanceId.wrong-type",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.instanceId.pattern-negative",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436366,16 +437414,58 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "minLength": 1,
-          "maxLength": 256
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
         }
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 0
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.instanceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_CREATE",
+        "instanceId": "valid",
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -436393,10 +437483,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.kind.invalid-choice",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.kind.invalid-choice",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436406,33 +437497,23 @@
       "path": "kind",
       "derivedField": {
         "path": "kind",
-        "type": "enum",
+        "type": "literal",
         "optional": false,
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "values": [
-            "WF_CREATE",
-            "WF_GET",
-            "WF_ACTION",
-            "WF_EVENT",
-            "WF_DELETE"
+          "literalValues": [
+            "WF_CREATE"
           ]
         },
         "values": [
-          "WF_CREATE",
-          "WF_GET",
-          "WF_ACTION",
-          "WF_EVENT",
-          "WF_DELETE"
+          "WF_CREATE"
         ]
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -436450,10 +437531,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.kind.null",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.kind.null",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436463,33 +437545,23 @@
       "path": "kind",
       "derivedField": {
         "path": "kind",
-        "type": "enum",
+        "type": "literal",
         "optional": false,
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "values": [
-            "WF_CREATE",
-            "WF_GET",
-            "WF_ACTION",
-            "WF_EVENT",
-            "WF_DELETE"
+          "literalValues": [
+            "WF_CREATE"
           ]
         },
         "values": [
-          "WF_CREATE",
-          "WF_GET",
-          "WF_ACTION",
-          "WF_EVENT",
-          "WF_DELETE"
+          "WF_CREATE"
         ]
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "null",
@@ -436504,10 +437576,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.kind.omit",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.kind.omit",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436517,33 +437590,23 @@
       "path": "kind",
       "derivedField": {
         "path": "kind",
-        "type": "enum",
+        "type": "literal",
         "optional": false,
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "values": [
-            "WF_CREATE",
-            "WF_GET",
-            "WF_ACTION",
-            "WF_EVENT",
-            "WF_DELETE"
+          "literalValues": [
+            "WF_CREATE"
           ]
         },
         "values": [
-          "WF_CREATE",
-          "WF_GET",
-          "WF_ACTION",
-          "WF_EVENT",
-          "WF_DELETE"
+          "WF_CREATE"
         ]
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "omit",
@@ -436558,10 +437621,11 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
     },
     {
-      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.kind.wrong-type",
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-0.kind.wrong-type",
       "kind": "derived-parser-input",
       "layer": "structure",
       "adapter": "derivedOperationParser",
@@ -436571,33 +437635,23 @@
       "path": "kind",
       "derivedField": {
         "path": "kind",
-        "type": "enum",
+        "type": "literal",
         "optional": false,
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "values": [
-            "WF_CREATE",
-            "WF_GET",
-            "WF_ACTION",
-            "WF_EVENT",
-            "WF_DELETE"
+          "literalValues": [
+            "WF_CREATE"
           ]
         },
         "values": [
-          "WF_CREATE",
-          "WF_GET",
-          "WF_ACTION",
-          "WF_EVENT",
-          "WF_DELETE"
+          "WF_CREATE"
         ]
       },
       "base": {
-        "action": "valid",
-        "eventType": "valid",
-        "expiresAt": 0,
+        "kind": "WF_CREATE",
         "instanceId": "valid",
-        "kind": "WF_CREATE"
+        "expiresAt": 0
       },
       "input": {
         "kind": "invalid",
@@ -436615,7 +437669,3162 @@
         "ref": "contract/derived/control-zod-surface-approved.v1.json"
       },
       "owner": "derived-zod-surface",
-      "status": "supported"
+      "status": "supported",
+      "unionBranch": 0
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 4102444801,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 4102444800
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 4102444800
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.instanceId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.instanceId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.instanceId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.instanceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.kind.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_GET"
+          ]
+        },
+        "values": [
+          "WF_GET"
+        ]
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_GET"
+          ]
+        },
+        "values": [
+          "WF_GET"
+        ]
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_GET"
+          ]
+        },
+        "values": [
+          "WF_GET"
+        ]
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-1.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_GET"
+          ]
+        },
+        "values": [
+          "WF_GET"
+        ]
+      },
+      "base": {
+        "kind": "WF_GET",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.action.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "action",
+      "derivedField": {
+        "path": "action",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "pause",
+            "resume",
+            "restart",
+            "terminate"
+          ]
+        },
+        "values": [
+          "pause",
+          "resume",
+          "restart",
+          "terminate"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.action.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "action",
+      "derivedField": {
+        "path": "action",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "pause",
+            "resume",
+            "restart",
+            "terminate"
+          ]
+        },
+        "values": [
+          "pause",
+          "resume",
+          "restart",
+          "terminate"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.action.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "action",
+      "derivedField": {
+        "path": "action",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "pause",
+            "resume",
+            "restart",
+            "terminate"
+          ]
+        },
+        "values": [
+          "pause",
+          "resume",
+          "restart",
+          "terminate"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.action.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "action",
+      "derivedField": {
+        "path": "action",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "pause",
+            "resume",
+            "restart",
+            "terminate"
+          ]
+        },
+        "values": [
+          "pause",
+          "resume",
+          "restart",
+          "terminate"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 4102444801,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 4102444800
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 4102444800
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.instanceId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.instanceId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.instanceId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.instanceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.kind.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_ACTION"
+          ]
+        },
+        "values": [
+          "WF_ACTION"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_ACTION"
+          ]
+        },
+        "values": [
+          "WF_ACTION"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_ACTION"
+          ]
+        },
+        "values": [
+          "WF_ACTION"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-2.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_ACTION"
+          ]
+        },
+        "values": [
+          "WF_ACTION"
+        ]
+      },
+      "base": {
+        "kind": "WF_ACTION",
+        "instanceId": "valid",
+        "action": "pause",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 2
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.eventType.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "eventType",
+      "derivedField": {
+        "path": "eventType",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.eventType.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "eventType",
+      "derivedField": {
+        "path": "eventType",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.eventType.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "eventType",
+      "derivedField": {
+        "path": "eventType",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.eventType.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "eventType",
+      "derivedField": {
+        "path": "eventType",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 4102444801,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 4102444800
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 4102444800
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.instanceId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.instanceId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.instanceId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.instanceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.kind.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_EVENT"
+          ]
+        },
+        "values": [
+          "WF_EVENT"
+        ]
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_EVENT"
+          ]
+        },
+        "values": [
+          "WF_EVENT"
+        ]
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_EVENT"
+          ]
+        },
+        "values": [
+          "WF_EVENT"
+        ]
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-3.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_EVENT"
+          ]
+        },
+        "values": [
+          "WF_EVENT"
+        ]
+      },
+      "base": {
+        "kind": "WF_EVENT",
+        "instanceId": "valid",
+        "eventType": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 3
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 4102444801,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 4102444800
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 4102444800
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 4102444800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.instanceId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.instanceId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.instanceId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.instanceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "instanceId",
+      "derivedField": {
+        "path": "instanceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+        }
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.kind.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_DELETE"
+          ]
+        },
+        "values": [
+          "WF_DELETE"
+        ]
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.kind.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_DELETE"
+          ]
+        },
+        "values": [
+          "WF_DELETE"
+        ]
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.kind.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_DELETE"
+          ]
+        },
+        "values": [
+          "WF_DELETE"
+        ]
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows_workflowName_ops.body.union-branch-4.kind.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "operationPart": "body",
+      "path": "kind",
+      "derivedField": {
+        "path": "kind",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "WF_DELETE"
+          ]
+        },
+        "values": [
+          "WF_DELETE"
+        ]
+      },
+      "base": {
+        "kind": "WF_DELETE",
+        "instanceId": "valid",
+        "expiresAt": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 4
     },
     {
       "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.binding.null",

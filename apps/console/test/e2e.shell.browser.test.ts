@@ -272,6 +272,85 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
+  it('document language, localized title and skip link follow the active page', async () => {
+    const page = await openPage('/workers', { cookies: { 'openflare-cell': cellA } })
+    const lang = () => page.evaluate(() => document.documentElement.lang)
+    try {
+      await expect.poll(lang).toBe('en')
+      await expect.poll(() => page.title()).toBe('workers · OpenFlare')
+
+      // Switch language through the real picker: <html lang> and the title
+      // follow immediately, without a reload.
+      await page.getByLabel('Language', { exact: true }).selectOption('zh-CN')
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('Workers · OpenFlare')
+      expect(await page.evaluate(() => localStorage.getItem('openflare-locale'))).toBe('zh-CN')
+
+      // Reload: the saved locale is bound again, not reverted to the static
+      // head default.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('Workers · OpenFlare')
+
+      // Client navigation keeps both in sync.
+      const nav = page.getByRole('navigation', { name: '\u5bfc\u822a' })
+      await nav.getByRole('link', { name: 'KV', exact: true }).click()
+      await page.waitForURL((u) => u.pathname === '/kv')
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('\u5b58\u50a8 · KV · OpenFlare')
+
+      // A direct link (fresh load) to a list page and to a resource settings
+      // page keeps the language and names the resource in the title.
+      await page.goto('/users', { waitUntil: 'domcontentloaded' })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect.poll(() => page.title()).toBe('\u7528\u6237 · OpenFlare')
+
+      await page.goto(`/workers/${memberWorker}/settings?team=${team}`, {
+        waitUntil: 'domcontentloaded',
+      })
+      await page.getByRole('main').first().waitFor()
+      await expect.poll(lang).toBe('zh-CN')
+      await expect
+        .poll(() => page.title())
+        .toBe(`Workers · ${memberWorker} · \u8bbe\u7f6e · OpenFlare`)
+
+      // Keyboard: the first Tab stop is the skip link, it becomes visible,
+      // activating it moves focus into the main region, and the next Tab
+      // reaches a control inside main rather than the shared navigation.
+      await page.evaluate(() => {
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        window.scrollTo(0, 0)
+      })
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.textContent?.trim() ?? ''))
+        .toBe('\u8df3\u5230\u4e3b\u8981\u5185\u5bb9')
+      const skipBox = await page.locator('.skip-link').boundingBox()
+      expect(skipBox).not.toBeNull()
+      expect(skipBox!.width).toBeGreaterThan(50)
+
+      await page.keyboard.press('Enter')
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+        .toBe('main-content')
+
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const active = document.activeElement
+            const main = document.getElementById('main-content')
+            return !!active && active !== main && !!main?.contains(active)
+          })
+        )
+        .toBe(true)
+    } finally {
+      await page.context().close()
+    }
+  })
+
   it('cell selector switches the active cell', async () => {
     const page = await openPage('/usage', { cookies: { 'openflare-cell': cellA } })
     try {
@@ -388,6 +467,139 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
+  it('analytics preserves edited SQL and scopes completed and in-flight runs to the cell', async () => {
+    const beforeA =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellA]
+        )
+      ).rows[0]?.capabilities ?? null
+    const beforeB =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellB]
+        )
+      ).rows[0]?.capabilities ?? null
+    for (const cell of [cellA, cellB])
+      await h.pool.query(
+        "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+        [JSON.stringify({ analyticsEngine: true }), cell]
+      )
+    let opsMode: 'done-a' | 'pending' | 'done-b' = 'done-a'
+    let opsPolls = 0
+    let submissions = 0
+    const page = await openPage('/observability/analytics', {
+      cookies: { 'openflare-cell': cellA },
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/analytics/datasets**', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback()
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              data: {
+                datasets: [
+                  { dataset: 'clicks', workers: ['web'] },
+                  { dataset: 'orders', workers: ['web'] },
+                ],
+              },
+            }),
+          })
+        })
+        await newPage.route('**/analytics/query', async (route) => {
+          if (route.request().method() !== 'POST') return route.fallback()
+          submissions++
+          await route.fulfill({
+            status: 202,
+            contentType: 'application/json',
+            body: JSON.stringify({ data: { opId: `op-${submissions}` } }),
+          })
+        })
+        await newPage.route('**/analytics/ops/**', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback()
+          opsPolls++
+          const op =
+            opsMode === 'pending'
+              ? { status: 'PENDING' }
+              : {
+                  status: 'DONE',
+                  result: {
+                    rows: 1,
+                    truncated: false,
+                    rows_json: JSON.stringify([
+                      { blob1: opsMode === 'done-a' ? '/from-a' : '/late' },
+                    ]),
+                  },
+                }
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ data: { op } }),
+          })
+        })
+      },
+    })
+    try {
+      const declared = page.getByTestId('ae-declared')
+      const clicksChip = declared.getByRole('button', { name: 'clicks', exact: true })
+      const ordersChip = declared.getByRole('button', { name: 'orders', exact: true })
+      await ordersChip.waitFor()
+      // The untouched example template follows the first declared dataset.
+      await expect.poll(() => clicksChip.getAttribute('aria-pressed')).toBe('true')
+      // User-edited SQL is preserved verbatim when switching datasets:
+      // the literal and filter keep their original meaning.
+      const sqlBox = page.locator('textarea[aria-label="SQL query"]')
+      const edited = "SELECT 'clicks' as category FROM clicks WHERE blob1 = 'clicks'"
+      await sqlBox.fill(edited)
+      await ordersChip.click()
+      await expect.poll(() => ordersChip.getAttribute('aria-pressed')).toBe('true')
+      await expect.poll(() => sqlBox.inputValue()).toBe(edited)
+
+      // Completed run on cellA.
+      await page.getByTestId('ae-run').click()
+      await page.locator('table').getByText('/from-a', { exact: true }).waitFor()
+      await expect.poll(() => page.getByTestId('ae-result-context').innerText()).toContain(cellA)
+      expect(await page.getByTestId('ae-results-stale').count()).toBe(0)
+
+      // Switching cells must not leave cellA's rows looking current on cellB.
+      await page.getByLabel('Cell', { exact: true }).selectOption(cellB)
+      await page.getByTestId('ae-results-stale').waitFor()
+      expect(await page.getByTestId('ae-results-stale').innerText()).toContain(cellA)
+      expect(await page.locator('table').innerText()).toContain('/from-a')
+
+      // An in-flight run abandoned by a cell switch must not poll or write.
+      opsMode = 'pending'
+      const pollsBeforeRun = opsPolls
+      await page.getByTestId('ae-run').click()
+      await page.getByTestId('ae-cancel').waitFor()
+      await expect.poll(() => opsPolls, { timeout: 5_000 }).toBeGreaterThan(pollsBeforeRun)
+      await page.getByLabel('Cell', { exact: true }).selectOption(cellA)
+      await expect.poll(() => page.getByTestId('ae-cancel').count()).toBe(0)
+      // Let any poll already in flight at the switch land before taking the
+      // baseline, so the count below only proves no *new* poll was sent.
+      await page.waitForTimeout(700)
+      opsMode = 'done-b'
+      const pollsAtSwitch = opsPolls
+      await page.waitForTimeout(1_200)
+      expect(opsPolls).toBe(pollsAtSwitch)
+      expect(await page.getByText('/late', { exact: true }).count()).toBe(0)
+      expect(await page.getByTestId('ae-results-stale').count()).toBe(0)
+      await page.getByText('Run a query to see results.').waitFor()
+    } finally {
+      await page.context().close()
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeA === null ? null : JSON.stringify(beforeA),
+        cellA,
+      ])
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeB === null ? null : JSON.stringify(beforeB),
+        cellB,
+      ])
+    }
+  })
+
   it('command palette: opens from the top bar, entries navigate, Escape and backdrop close it', async () => {
     const page = await openPage('/workers', { cookies: { 'openflare-cell': cellA } })
     try {
@@ -469,6 +681,54 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.context().close()
     }
   })
+
+  it('users page fits a narrow viewport in both locales; table actions stay reachable in their scroll region', async () => {
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const page = await openPage('/users', {
+        // The context locale drives the browser language the app detects.
+        context: { viewport: { width: 375, height: 800 }, locale },
+      })
+      try {
+        await page.locator('[data-test="users-table"] .tbl-wrap table').waitFor()
+        await page.locator('[data-test="open-invites"] .tbl-wrap table').waitFor()
+        // The heading proves the requested locale took effect (the static
+        // html lang attribute is not rewritten by the app).
+        await expect
+          .poll(() => page.locator('h2.pnl-t').textContent())
+          .toBe(locale === 'zh-CN' ? '\u7528\u6237' : 'Users')
+        // The document itself must not widen past the viewport…
+        const widths = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(widths.scroll, locale).toBeLessThanOrEqual(widths.client + 1)
+        // …instead each table's own wrapper absorbs the overflow.
+        for (const section of ['users-table', 'open-invites']) {
+          const wrap = page.locator(`[data-test="${section}"] .tbl-wrap`)
+          const info = await wrap.evaluate((el) => ({
+            overflowX: getComputedStyle(el).overflowX,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          }))
+          expect(info.overflowX, `${locale} ${section}`).toBe('auto')
+          expect(info.scrollWidth, `${locale} ${section}`).toBeGreaterThan(info.clientWidth)
+          expect(info.clientWidth, `${locale} ${section}`).toBeLessThanOrEqual(375)
+        }
+        // The row action is reachable by scrolling the region to its end.
+        const action = page.locator('[data-test="users-table"] tbody .tbl-acts button').first()
+        await action.waitFor()
+        await page.locator('[data-test="users-table"] .tbl-wrap').evaluate((el) => {
+          el.scrollLeft = el.scrollWidth
+        })
+        const box = await action.boundingBox()
+        expect(box, locale).not.toBeNull()
+        expect(box!.x, locale).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width, locale).toBeLessThanOrEqual(376)
+      } finally {
+        await page.context().close()
+      }
+    }
+  }, 60_000)
 
   it('error toast stays until Dismiss is clicked', async () => {
     const page = await openPage('/cells')

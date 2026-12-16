@@ -73,6 +73,10 @@ try {
     bindings: [],
     createdById: 'plane',
   })
+  // Seeding bypasses version admission's bundle claim; clear any durable
+  // legacy-backfill marker so the team's next enforced admission folds this
+  // version into quota accounting.
+  await pool.query('delete from plane_team_bundle_backfills where team_id=$1', [team])
   for (const kv of all('var')) {
     const [key, ...rest] = kv.split('=')
     await pool.query(

@@ -664,11 +664,27 @@ maybe('api keys e2e', () => {
       const wildcard = await mintKey('wildcard', ['*'])
       const wfPath = `${fixture.base}/teams/${fixture.team}/workers/${fixture.workerName}/workflows/${fixture.workflowName}/ops`
 
-      const wfGet = await call('POST', wfPath, { kind: 'WF_GET' }, workflowsRead)
+      const wfGet = await call('POST', wfPath, { kind: 'WF_GET', instanceId: 'i-1' }, workflowsRead)
       expect(wfGet.status).toBe(202)
-      expect((await call('POST', wfPath, { kind: 'WF_GET' }, workflowsWrite)).status).toBe(403)
-      expect((await call('POST', wfPath, { kind: 'WF_EVENT' }, workflowsRead)).status).toBe(403)
-      const wfEvent = await call('POST', wfPath, { kind: 'WF_EVENT' }, workflowsWrite)
+      expect(
+        (await call('POST', wfPath, { kind: 'WF_GET', instanceId: 'i-1' }, workflowsWrite)).status
+      ).toBe(403)
+      expect(
+        (
+          await call(
+            'POST',
+            wfPath,
+            { kind: 'WF_EVENT', instanceId: 'i-1', eventType: 'approval' },
+            workflowsRead
+          )
+        ).status
+      ).toBe(403)
+      const wfEvent = await call(
+        'POST',
+        wfPath,
+        { kind: 'WF_EVENT', instanceId: 'i-1', eventType: 'approval' },
+        workflowsWrite
+      )
       expect(wfEvent.status).toBe(202)
       expect(
         (await call('GET', `${fixture.base}/ops/${wfGet.body.data.opId}`, undefined, workflowsRead))
