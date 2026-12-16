@@ -73,8 +73,10 @@ release：验证过的 compose 包里的 tag 是版本坐标，digest 才是实�
 检查状态：
 
 ```sh
-docker compose --project-directory . -f "$compose_file" ps
+docker compose --project-directory . -f "$compose_file" ps -a
 ```
+
+`-a` 会同时列出已停止的一次性服务，因此可以看到 `cell-init` 状态为 `Exited (0)`。
 
 控制台默认通过 Compose 暴露的端口访问。管理员使用 `admin` 和控制台密码登录；团队成员
 使用各自成员账号。控制台右上角可以在 English 和简体中文之间切换。
