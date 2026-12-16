@@ -590,8 +590,33 @@ maybe('TLS verification lifecycle', () => {
     const hostA = await createWorkerWithCustomHost(sweptA)
     const sweptB = `sweptb${suffix}`
     const hostB = await createWorkerWithCustomHost(sweptB)
+    const project = `tvp-${suffix}`
+    const environment = `tve-${suffix}`
+    const container = `tvct-${suffix}`
+    const hostC = `sweptc-${suffix}.example.net`
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$1)', [
+      project,
+      team,
+    ])
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name)
+       values ($1,$2,'production')`,
+      [environment, project]
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [container, team, cell, environment, container]
+    )
+    await pool.query(
+      `insert into plane_hostnames
+         (id, hostname, container_id, container_port, status, kind, verified_at, team_id)
+       values ($1,$2,$3,'http','VERIFIED','CUSTOM',now()-interval '1 hour',$4)`,
+      [`h-${suffix}`, hostC, container, team]
+    )
     probeResults.set(hostA, okResult())
     probeResults.set(hostB, failResult('connect', 'connection refused'))
+    probeResults.set(hostC, okResult())
     const deps = {
       pool,
       probe: async (hostname: string) => {
@@ -625,18 +650,26 @@ maybe('TLS verification lifecycle', () => {
         [`%${suffix}.example.net`]
       )
       uncheckedSuffix = Number(statuses.rows[0].unchecked)
-      if (uncheckedSuffix === 0 && probeCalls.includes(hostA) && probeCalls.includes(hostB)) break
+      if (
+        uncheckedSuffix === 0 &&
+        probeCalls.includes(hostA) &&
+        probeCalls.includes(hostB) &&
+        probeCalls.includes(hostC)
+      )
+        break
     }
-    expect(scanned).toBeGreaterThanOrEqual(2)
+    expect(scanned).toBeGreaterThanOrEqual(3)
     expect(probeCalls).toContain(hostA)
     expect(probeCalls).toContain(hostB)
+    expect(probeCalls).toContain(hostC)
     const rows = await pool.query(
       'select hostname, tls_status, tls_error_kind from plane_hostnames where hostname=any($1::text[]) order by hostname',
-      [[hostA, hostB]]
+      [[hostA, hostB, hostC]]
     )
     expect(rows.rows).toEqual([
       { hostname: hostA, tls_status: 'ACTIVE', tls_error_kind: null },
       { hostname: hostB, tls_status: 'PENDING', tls_error_kind: 'connect' },
+      { hostname: hostC, tls_status: 'ACTIVE', tls_error_kind: null },
     ])
     // PENDING rows created above by earlier tests must not become ACTIVE just
     // because the sweep now passes for unrelated names; and PENDING/other
