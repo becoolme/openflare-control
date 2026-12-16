@@ -5069,7 +5069,8 @@ export const contracts: Record<string, OperationContract> = {
       'project environment when the same Worker name exists in several (a missing `env` with several ' +
       'candidates is 409 OF_DEPLOY_HOOK_ENV_REQUIRED; a non-matching `env` is 409 OF_DEPLOY_HOOK_ENV_MISMATCH); ' +
       '`build=latest` (default) queues a git redeploy of the newest known commit for git-bound Workers, or ' +
-      're-activates the active version otherwise, while `build=current` always re-activates the active version; ' +
+      'republishes the active version otherwise, while `build=current` always republishes the active version; ' +
+      'both Worker republishes preserve live text vars instead of restoring the version snapshot; ' +
       '`cache=0` records a no-cache build for jobs the hook enqueues. Unknown or repeated parameters are a 400 ' +
       'naming the key. Authentication is the ordinary management API authentication; a Worker token needs only ' +
       'the `code:deploy` scope and can only trigger its own Worker. Credential-free external callers can instead ' +

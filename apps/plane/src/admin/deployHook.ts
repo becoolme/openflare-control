@@ -25,7 +25,8 @@
  *   newest commit already known for a git binding (the branch head is not
  *   fetched again), a rebuild of the active build-backed container's last
  *   build context, a re-resolution of a direct image reference, or — for a
- *   Worker without a git binding — a re-activation of its active version.
+ *   Worker without a git binding — a fresh publication of its active version
+ *   that preserves the Worker's live text vars.
  * - `build=current` redeploys exactly what is active now (the active Worker
  *   version or the active container spec) without fetching or building
  *   anything new.
@@ -56,7 +57,9 @@ import {
   teamId,
   workerName,
 } from './context.js'
-import { activateVersionWithVarsAndPublish } from './workerVersions.js'
+import { activateVersionPreservingLiveVarsInTransaction } from './workerVersions.js'
+import { lockWorkerEnvAndKeysBeforeCell, versionActivationLockKeys } from './workerVersionLocks.js'
+import { mutateCellAndPublish } from '../publish.js'
 import { assertNotSystemWorker } from './workerGuards.js'
 import { auditHint } from '../audit.js'
 
@@ -198,7 +201,6 @@ interface WorkerCandidate {
   id: string
   name: string
   environment: string | null
-  activeVersionId: string | null
 }
 
 /** Public secret-URL trigger routes carry their credential in the path, so
@@ -366,6 +368,97 @@ export const deployHookTriggerLimiter = new DeployHookRateLimiter()
 
 export const createDeployHookInput = z.object({ label: z.string().trim().min(1).max(80) }).strict()
 
+class ActiveVersionChangedDuringDeployHook extends Error {}
+
+function deployHookNoActiveVersion(unreadable = false): OfControlError {
+  return new OfControlError(
+    409,
+    unreadable
+      ? 'Worker active version is not readable; deploy a version first'
+      : 'Worker has no active version to redeploy; deploy a version first',
+    'OF_DEPLOY_HOOK_NO_ACTIVE_VERSION'
+  )
+}
+
+async function readDeployHookActiveVersion(deps: AdminDeps, cell: string, workerIdValue: string) {
+  const worker = await deps.pool.query(
+    'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
+    [workerIdValue, cell]
+  )
+  if ((worker.rowCount ?? 0) === 0) {
+    throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+  }
+  const activeVersionId = worker.rows[0]?.active_version_id
+  if (activeVersionId == null) throw deployHookNoActiveVersion()
+  const version = await deps.store.getVersionByVersionId(workerIdValue, String(activeVersionId))
+  if (!version) throw deployHookNoActiveVersion(true)
+  return version
+}
+
+async function republishDeployHookActiveVersion(
+  deps: AdminDeps,
+  cell: string,
+  team: string,
+  workerIdValue: string
+): Promise<{ versionId: string; revision: number | null }> {
+  let staleSelections = 0
+  while (true) {
+    const version = await readDeployHookActiveVersion(deps, cell, workerIdValue)
+    try {
+      const mutation = await mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause: 'ACTIVATE',
+          target: {
+            workerId: workerIdValue,
+            versionId: version.versionId,
+            requestTeamId: team,
+          },
+          beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+            workerIdValue,
+            versionActivationLockKeys(team, version),
+            deps.advisoryLockTimeoutMs
+          ),
+        },
+        async (client, tx) => {
+          const current = await client.query(
+            'select active_version_id from plane_workers where id=$1 and cluster_id=$2 for update',
+            [workerIdValue, cell]
+          )
+          if ((current.rowCount ?? 0) === 0) {
+            throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+          }
+          const activeVersionId = current.rows[0]?.active_version_id
+          if (activeVersionId == null) throw deployHookNoActiveVersion()
+          if (String(activeVersionId) !== version.versionId) {
+            throw new ActiveVersionChangedDuringDeployHook()
+          }
+          await activateVersionPreservingLiveVarsInTransaction(
+            deps,
+            client,
+            tx,
+            team,
+            workerIdValue,
+            version
+          )
+        }
+      )
+      return { versionId: version.versionId, revision: mutation.revision }
+    } catch (error) {
+      if (!(error instanceof ActiveVersionChangedDuringDeployHook)) throw error
+      staleSelections += 1
+      if (staleSelections >= 3) {
+        throw new OfControlError(
+          409,
+          'Worker active version changed while redeploying; retry the deploy hook',
+          'OF_DEPLOY_HOOK_ACTIVE_VERSION_CHANGED'
+        )
+      }
+    }
+  }
+}
+
 /** Shared management handlers for one target's hook tokens. Registration
  * sites resolve the target first (Worker id or container id), then call
  * these so list/mint/revoke/audit semantics exist exactly once. */
@@ -446,8 +539,7 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     // candidates is an explicit 409 rather than an arbitrary row.
     const found = await rows(
       deps,
-      `select w.id, w.active_version_id,
-              coalesce(e.name, w.environment_name) as environment_name
+      `select w.id, coalesce(e.name, w.environment_name) as environment_name
          from plane_workers w
          left join plane_project_environments e using (environment_id)
         where w.cluster_id=$1 and w.team_id=$2 and w.name=$3
@@ -461,7 +553,6 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
       id: String(r.id),
       name,
       environment: r.environment_name == null ? null : String(r.environment_name),
-      activeVersionId: r.active_version_id == null ? null : String(r.active_version_id),
     }))
     const picked = pickDeployHookTarget(candidates, params, `Worker "${name}"`)
     // A credential bound to one Worker (worker token, or a member session
@@ -519,24 +610,9 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     }
 
     // `build=current`, and the no-git-binding `build=latest`: no new source
-    // is available to a hook (it carries no code), so redeploy means
-    // re-activating the active version, which publishes a fresh revision.
-    if (!picked.activeVersionId) {
-      throw new OfControlError(
-        409,
-        'Worker has no active version to redeploy; deploy a version first',
-        'OF_DEPLOY_HOOK_NO_ACTIVE_VERSION'
-      )
-    }
-    const version = await deps.store.getVersionByVersionId(picked.id, picked.activeVersionId)
-    if (!version) {
-      throw new OfControlError(
-        409,
-        'Worker active version is not readable; deploy a version first',
-        'OF_DEPLOY_HOOK_NO_ACTIVE_VERSION'
-      )
-    }
-    const revision = await activateVersionWithVarsAndPublish(deps, cell, team, picked.id, version)
+    // is available to a hook (it carries no code), so redeploy publishes a
+    // fresh revision of the still-active version without restoring its vars.
+    const republished = await republishDeployHookActiveVersion(deps, cell, team, picked.id)
     return c.json({
       data: {
         workerId: picked.id,
@@ -544,9 +620,9 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
         hook,
         action: 'reactivate',
         built: false,
-        versionId: picked.activeVersionId,
+        versionId: republished.versionId,
         activated: true,
-        revision,
+        revision: republished.revision,
       },
     })
   }
@@ -562,7 +638,7 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     assertNotSystemWorker(name)
     const [row] = await rows(
       deps,
-      `select w.id, w.active_version_id, coalesce(e.name, w.environment_name) as environment_name
+      `select w.id, coalesce(e.name, w.environment_name) as environment_name
          from plane_workers w
          left join plane_project_environments e using (environment_id)
         where w.cluster_id=$1 and w.team_id=$2 and w.name=$3
@@ -575,7 +651,6 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
       id: String(row.id),
       name,
       environment: row.environment_name == null ? null : String(row.environment_name),
-      activeVersionId: row.active_version_id == null ? null : String(row.active_version_id),
     }
   }
   app.get(tokenBase, async (c) => {
@@ -618,8 +693,7 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     }
     const [row] = await rows(
       deps,
-      `select w.id, w.name, w.active_version_id,
-              coalesce(e.name, w.environment_name) as environment_name
+      `select w.id, w.name, coalesce(e.name, w.environment_name) as environment_name
          from plane_workers w
          left join plane_project_environments e using (environment_id)
         where w.id=$1 and w.cluster_id=$2 and w.team_id=$3`,
@@ -632,7 +706,6 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
       id: String(row.id),
       name: String(row.name),
       environment: row.environment_name == null ? null : String(row.environment_name),
-      activeVersionId: row.active_version_id == null ? null : String(row.active_version_id),
     }
     // One candidate only: `?env=` can guard but never redirect the hook
     // onto a same-named Worker elsewhere.
