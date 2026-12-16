@@ -9,7 +9,7 @@ This guide walks through the full lifecycle of a worker on a self-hosted OpenFla
 
 - A running OpenFlare ([Quickstart](/getting-started/quickstart/)).
 - The `of` CLI installed and logged in ([CLI reference](/reference/cli/#install)).
-- The plane admin token (`PLANE_ADMIN_TOKEN`) from your installation's configuration.
+- The plane admin token (`PLANE_ADMIN_TOKEN`). The quickstart/loopback Docker install generates it into `.env` in the checkout (`grep '^PLANE_ADMIN_TOKEN=' .env`); a one-click install uses `/var/lib/openflare/.env`.
 
 ```sh
 printf '%s' "$PLANE_ADMIN_TOKEN" | of login --url http://127.0.0.1:8787 --team acme
@@ -32,7 +32,7 @@ export default {
 };
 ```
 
-Describe it with a wrangler-style configuration file in the project root. `of` looks for `cloudflare.config.ts`/`.js` first, then `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist (`wrangler.config.ts`/`.js` is rejected rather than evaluated).
+Describe it with a wrangler-style configuration file in the project root. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. Static wrangler files are parsed. `cloudflare.config.*` is evaluated by Cloudflare's official loader, and the current CLI implementation evaluates `wrangler.config.*` through its embedded Node loader. Programmatic config files are code, so use them only from projects you trust. This walkthrough uses static `wrangler.toml`.
 
 ```toml title="wrangler.toml"
 name = "hello"
@@ -44,22 +44,33 @@ GREETING = "hello from OpenFlare"
 
 [[kv_namespaces]]
 binding = "KV"
-id = "hello-kv"
 ```
 
 :::note
-Resource ids are minted by OpenFlare. In `wrangler.toml`, a KV `id`, an R2 `bucket_name` or a D1 `database_id` is treated as the resource's display name or id that the plane resolves. The named resource must exist before you deploy (step 2). See [Bindings](/guides/bindings/).
+Resource ids are minted by OpenFlare. In `wrangler.toml`, a KV `id`, an R2 `bucket_name` or a D1 `database_id` is treated as the resource's display name or id that the plane resolves. A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error. See [Bindings](/guides/bindings/).
 :::
 
-## 2. Create the resources your bindings need
+## 2. Create or provision the resources your bindings need
 
-Deploy resolves each binding against the plane and fails if the resource is missing. Create resources first:
+The example omits the KV `id`, so a current CLI creates the namespace automatically on the first deploy and reuses it on later deploys. No separate creation step is needed for that binding.
+
+Use the explicit-resource path when you want to choose the resource, bind one that already holds data, or share it outside this worker/binding pair. Create it first, then name it in the config:
 
 ```sh
 of kv namespace create hello-kv
 ```
 
-You can also create them in the [console](/guides/console/) or through the [management API](/guides/management-api/).
+```toml title="wrangler.toml"
+[[kv_namespaces]]
+binding = "KV"
+id = "hello-kv"
+```
+
+An explicit identifier that cannot be resolved fails the deploy before anything changes. You can also create resources in the [console](/guides/console/) or through the [management API](/guides/management-api/).
+
+:::note
+`of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources. On those releases use a static `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` file and the explicit-resource path above. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
+:::
 
 ## 3. Build and check offline
 
@@ -77,7 +88,14 @@ Bundling is done by `of-bundler`, a helper (built on rolldown) that is embedded 
 of deploy .
 ```
 
-Output is a JSON summary with the `versionId`, `bundleDigest`, `revision` and counts of uploaded secrets, attached hostnames and so on. A deploy creates an immutable **version**, activates it and publishes a new signed snapshot. Cells pick the snapshot up and the worker starts serving.
+By default, `of deploy` prints a concise human summary led by `✓ Deployed <worker>` and the version id; pass `--json` to print the machine-readable JSON summary. For this example the default output looks like:
+
+```text
+✓ Deployed hello
+  version    v-...
+```
+
+The JSON summary contains the `versionId`, `bundleDigest`, `revision` and counts of uploaded secrets, attached hostnames and so on. Either way, a deploy creates an immutable **version**, activates it and publishes a new signed snapshot. Cells pick the snapshot up and the worker starts serving.
 
 ### Check the rollout
 

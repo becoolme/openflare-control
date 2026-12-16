@@ -3,7 +3,11 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `wrangler.config.ts`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). KV/R2/D1 bindings that omit their resource id, and queues that do not exist yet, are created automatically at deploy time under deterministic names.
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project, bundles it, and deploys it to an OpenFlare control plane. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error.
+
+:::note
+`of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
+:::
 
 This page covers the commands you use against a **control plane** (the Docker-based OpenFlare you install in this documentation). The same binary also has a *standalone* mode (`--root <dir>`, `of init`, `of serve`, `of dev`) that runs a single-machine stack without a control plane; those commands are listed briefly [at the end](#standalone-mode-commands).
 
@@ -114,13 +118,14 @@ Every control-plane command accepts `--profile <name>`. If you omit it, `of` use
 | `XDG_CONFIG_HOME`, `HOME` | config lookup | Fallback config locations (see above). |
 | `OF_PREFIX` | `install-of.sh` | Install prefix for the binary. |
 | `OF_BUNDLER` | `of deploy`, `of check`, `of build` | Explicit path to the `of-bundler` helper. Normally not needed: release binaries embed the bundler. |
-| `OF_NODE_BIN` | config loading | Node.js binary used to evaluate `cloudflare.config.ts`/`.js` (default: `node` on `PATH`). |
+| `OF_NODE_BIN` | config loading | Node.js binary used to evaluate `cloudflare.config.ts`/`.js` and `wrangler.config.ts`/`.js` (default: `node` on `PATH`). |
 | `OF_WORKERD_BIN` | `--config-sandbox worker` | Path to a `workerd` binary used to evaluate config. |
 | `OF_WORKERD` | `of dev` | Path to the `workerd` binary (the `--workerd` flag wins). |
 | `OF_CONSOLE_URL` | `of login --browser` | Default for `--console-url`. |
 | `OF_NO_UPDATE_CHECK` | all | Disables the startup update check. |
 | `OF_STUB_WORKERD` | `of dev --stub` | Path to `of-stub-workerd`. |
-| `OF_CF_CONFIG_LOADER` | config loading | Override path to the config loader script. |
+| `OF_CF_CONFIG_LOADER` | config loading | Override path to the `cloudflare.config.*` loader script. |
+| `OF_WRANGLER_CONFIG_LOADER` | config loading | Override path to the `wrangler.config.*` loader script. Normally not needed: current binaries embed the matching loader. |
 | `OF_CF_CONFIG_LOADER_TIMEOUT_MS` | config loading | Loader deadline (default 60000 ms, bounded to 100-600000). |
 | `OF_CF_CONFIG_SANDBOX_TIMEOUT_MS` | `--config-sandbox worker` | Sandbox deadline (default 5000 ms, bounded to 100-30000). |
 | `RUST_LOG` | all | Log filter for the CLI's own logging (default `info`). |
@@ -178,22 +183,22 @@ With no `--root` and no `--url`, `of deploy` deploys through the control plane s
 | `--var KEY:VALUE` | Override or add a variable. Repeatable. The value is always a string. The key must not be empty. |
 | `--name <n>` | Override the worker name from the config. Must be a valid worker name (lowercase letters, digits and `-`, 1-63 characters, starting with a letter or digit). |
 | `--tag <t>` | Attach a human-readable tag to the version (at most 128 UTF-16 code units). Visible to the worker through the version-metadata binding. An empty tag means untagged. |
-| `--config-sandbox node\|worker` | How a `cloudflare.config.*` file is evaluated: `node` (default; a restricted child process, not a sandbox) or `worker` (a workerd dynamic worker with no host filesystem or network; needs `OF_WORKERD_BIN`). |
+| `--config-sandbox node\|worker` | How executable configuration is evaluated. `node` (default; a restricted child process, not a sandbox) evaluates `cloudflare.config.*` and `wrangler.config.*`; `worker` (a workerd dynamic worker with no host filesystem or network; needs `OF_WORKERD_BIN`) supports only `cloudflare.config.*` and rejects `wrangler.config.*`. |
 | `--dry-run` | Gather and validate the project and print a JSON summary; nothing is sent. |
 
 `--preview` is accepted by the parser, but a control-plane deploy rejects it (`control-plane deploy does not support --preview yet`).
 
-**Before you deploy:** log in and verify the profile (`of whoami` should report `credential.valid: true`), create every resource your bindings name (KV namespaces, buckets, D1 databases, queues, … — step 2 below fails the deploy if one is missing), and make sure every declared secret already has a value (`--secrets-file` or a prior `of secret put`).
+**Before you deploy:** log in and verify the profile (`of whoami` should report `credential.valid: true`), create every explicitly named resource your bindings need (KV namespaces, buckets, D1 databases, service targets, Hyperdrive configurations, …), and make sure every declared secret already has a value (`--secrets-file` or a prior `of secret put`). In the current CLI implementation, KV/R2/D1 bindings that omit their resource id and missing queues are provisioned automatically; `of-v0.1.21` and earlier require pre-created explicit resources for those bindings too.
 
 The deploy runs these steps:
 
 1. Reads and normalizes the configuration, then bundles `main` and its import graph into one ES module with the bundled `of-bundler` (rolldown). `cloudflare:*` and `node:*` imports stay external.
-2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A binding that points to a resource that does not exist yet fails the deploy before anything is changed. Create resources first (see below).
+2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error. Other explicitly named resources must exist before the deploy.
 3. Creates the worker if it does not exist, upserts workflow declarations, uploads static-asset objects and the manifest, and uploads secret values from `--secrets-file`.
 4. Submits the version with `activate: true` and `publish: true` to `POST .../workers/{name}/deploy-source`.
 5. Attaches hostnames declared in config (see [Hostnames](#hostnames)).
 
-It prints a JSON summary (`"activated": true` means the new version is live; `"revision"` is the published revision number):
+By default, `of deploy` prints a concise human summary led by `✓ Deployed <worker>` and the version id; pass `--json` to print the machine-readable JSON summary. With `--json`, the output is (`"activated": true` means the new version is live; `"revision"` is the published revision number):
 
 ```json
 {

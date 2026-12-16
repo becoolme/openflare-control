@@ -46,7 +46,11 @@ curl -s -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" http://127.0.0.1:8787/api/
 
 ## Wrangler configuration
 
-`of` reads `wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `cloudflare.config.ts`/`.js` (evaluated by Cloudflare's official loader), and `wrangler.config.ts`/`.js` (evaluated in the same restricted Node child process; default-export object or async function, erasable TypeScript syntax only). Bindings that omit their resource id (`id`, `database_id`, `bucket_name`) are auto-provisioned at deploy time under deterministic `<worker>-<binding>` names for KV, R2, and D1; missing queues are created under their configured name. An explicitly declared id that does not exist is still an error.
+`of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. Static wrangler files are parsed. `cloudflare.config.ts`/`.js` is evaluated by Cloudflare's official loader, and `wrangler.config.ts`/`.js` is evaluated in a restricted Node child process (default-export object or async function, erasable TypeScript syntax only). A KV, R2, or D1 binding that omits its resource id is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared id that does not exist is still an error.
+
+:::note
+`of-v0.1.21` and earlier predate deploy-time resource provisioning and the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*` and require pre-created explicit resources. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
+:::
 
 Supported keys include `name`, `main`, `compatibility_date`, `compatibility_flags`, `vars`, `kv_namespaces`, `d1_databases`, `hyperdrive`, `ratelimits`, `r2_buckets`, `services`, `worker_loaders`, `analytics_engine_datasets`, `pg`, `ai`, `k2`, `queues`, `observability`, `flagship`, `images`, `send_email`, `secrets_store_secrets`, `version_metadata`, `browser`, `durable_objects`, `migrations`, `triggers.crons`, `route`/`routes`, `assets`, `workflows`, `tail_consumers`, `streaming_tail_consumers`, `limits` (`cpu_ms` and `subrequests` only), `env`, `rules`, `base_dir`, `find_additional_modules`, `keep_names`, `jsx_factory`/`jsx_fragment`, `dev`, `no_bundle`, `minify`, `define`, and `unsafe` (`unsafe_eval` only).
 
