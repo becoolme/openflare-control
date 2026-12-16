@@ -615,6 +615,8 @@ maybe('TLS verification lifecycle', () => {
     let uncheckedSuffix = Number.MAX_SAFE_INTEGER
     for (let sweep = 0; sweep < maxSweeps; sweep += 1) {
       const report = await runTlsVerificationSweep(deps, { batchSize, concurrency: 2 })
+      expect(report.candidates).toBeLessThanOrEqual(batchSize)
+      expect(report.scanned).toBeLessThanOrEqual(batchSize)
       scanned += report.scanned
       const statuses = await pool.query(
         `select count(*) filter (where tls_checked_at is null) as unchecked
