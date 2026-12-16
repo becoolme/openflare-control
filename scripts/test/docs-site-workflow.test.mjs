@@ -206,6 +206,11 @@ test('CI docs build proves the same content checker before merge', () => {
   )
   assert.ok(buildIndex >= 0, 'CI docs build command missing')
   assert.ok(verifyIndex > buildIndex, 'CI must validate the built docs output')
+  assert.equal(
+    docs.if,
+    "${{ !cancelled() && needs.changes.outputs.docs_site != 'false' }}",
+    'the required docs lane must fail open when the changes job cannot emit outputs'
+  )
 })
 
 // Execute the real in-workflow verification block against dummy actors and

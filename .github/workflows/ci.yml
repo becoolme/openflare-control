@@ -116,12 +116,13 @@ jobs:
             emit "$installer" true "$code" "$code" "$docs_site"
           fi
 
-  # Docs site (Astro) build, only when docs-site/ changed. Deliberately not
-  # a required check: the heavy lanes above already skip docs-only diffs via
-  # the changes outputs, and this job exists to prove the site still builds.
+  # Docs site (Astro) build and content proof, only when docs-site/ changed.
+  # This is a required merge check. On unrelated diffs the job is skipped
+  # (which GitHub treats as a successful required check); like the other
+  # lanes it uses `!= 'false'` so a failed changes job still runs the proof.
   docs:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_site == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_site != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

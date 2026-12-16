@@ -155,10 +155,12 @@ checks and merging) follow [docs/pr-review.md](docs/pr-review.md).
 main is protected (becoolme/openflare-control#326). The settings are:
 
 - Every PR must pass these GitHub Actions checks before it can merge:
-  `quality`, `control`, `plane`, `image`, `console`,
+  `quality`, `control`, `plane`, `image`, `console`, `docs`,
   `updater-drill`, `e2e-docker`, `e2e-kind`, `e2e-fullstack`,
   `e2e-multi-node`, `e2e-all-in-one-containers`, `e2e-tls-edge`,
-  `e2e-all-in-one-prebuilt`, `k8s`.
+  `e2e-all-in-one-prebuilt`, `k8s`. The `docs` job only runs its real build
+  when `docs-site/` changes; GitHub treats the skipped job as successful on
+  unrelated pull requests.
 - PRs merge through the GitHub merge queue (ruleset "main merge queue").
   The branch does not need to be up to date with main: the queue tests each
   PR on top of main and the entries ahead of it. Once the PR's checks are
