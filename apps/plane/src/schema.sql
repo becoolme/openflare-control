@@ -1234,6 +1234,17 @@ create table if not exists plane_team_bundles (
 create index if not exists plane_team_bundles_digest
   on plane_team_bundles (digest);
 
+-- Durable completion marker for the legacy bundle-claim backfill
+-- (teamBundleQuotas.ts). A row means the team's surviving versions have been
+-- folded into plane_team_bundles under the team lock, so later admissions do
+-- not repeat the history scan. Version admission while quota enforcement is
+-- disabled deletes the row, so re-enabling the quota backfills the versions
+-- created while it was off.
+create table if not exists plane_team_bundle_backfills (
+  team_id text primary key,
+  completed_at timestamptz not null default now()
+);
+
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,
   team_id text not null,

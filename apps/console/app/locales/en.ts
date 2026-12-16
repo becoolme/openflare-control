@@ -3082,6 +3082,10 @@ export const en = {
   'r2Objects.delete.folderCappedHint':
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
+  'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
+  'r2Objects.delete.typeFolderBefore': 'Type',
+  'r2Objects.delete.typeFolderAfter': 'to confirm deleting the folder',
+  'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',
   'r2Objects.typeBucketBefore': 'Type',
   'r2Objects.typeBucketAfter': 'to confirm',
@@ -3124,6 +3128,53 @@ export const en = {
   'r2Objects.deleteFolderTitle': 'Delete folder {folder}?',
   'r2Objects.deleteObjectTitle': 'Delete object?',
   'r2Objects.deleteObjectsTitle': 'Delete {count} objects?',
+  'r2Objects.deleteFolderButton': 'Delete folder',
+  'r2Objects.deleteSummary.confirmed': '{confirmed} of {total} confirmed deleted',
+  'r2Objects.deleteSummary.unknown': '{count} outcome unknown',
+  'r2Objects.deleteSummary.unknownOp': '{count} outcome unknown (op {opId})',
+  'r2Objects.deleteSummary.pending': '{count} submitted, still pending',
+  'r2Objects.deleteSummary.pendingOp': '{count} submitted, still pending (op {opId})',
+  'r2Objects.deleteSummary.failed': '{count} failed',
+  'r2Objects.deleteSummary.failedDetail': '{count} failed: {detail}',
+  'r2Objects.deleteSummary.rejected': '{count} refused before acceptance',
+  'r2Objects.deleteSummary.notSubmitted': '{count} not submitted',
+  'r2Objects.deleteSummary.separator': '; ',
+  'r2Objects.deleteResult.errorSuffix': ': {error}',
+  'r2Objects.deleteResult.unknown':
+    '{summary}{error}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
+  'r2Objects.deleteResult.pending':
+    '{summary}; waiting for a cell to run it. The confirmation was cleared — check the operation or re-list before deleting again.',
+  'r2Objects.deleteResult.failed':
+    '{summary}; the confirmation was cleared — reopen the delete from the refreshed listing to try again.',
+  'r2Objects.deleteResult.rejected':
+    '{summary}{error}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
+  'r2Objects.deleteRecovery.title': 'Delete outcome unresolved.',
+  'r2Objects.deleteRecovery.summaryLine': '{summary}.',
+  'r2Objects.deleteRecovery.body':
+    'The original confirmation was cleared, so it cannot replay its key list — objects recreated under those keys are safe from it. Nothing else can be deleted until this is reconciled: check the operation when its id is known, or re-list, then review the current objects and confirm a fresh delete.',
+  'r2Objects.deleteRecovery.checkOp': 'Check operation',
+  'r2Objects.deleteRecovery.relistFolder': 'Re-list folder and review',
+  'r2Objects.deleteRecovery.refreshListing': 'Refresh listing and review',
+  'r2Objects.deleteRecovery.fallbackSummary': 'A previous delete outcome is unknown',
+  'r2Objects.deleteRecovery.otherBucket':
+    'This unresolved delete belongs to cell {cell} bucket {bucket}. Switch back there to check or re-list it.',
+  'r2Objects.deleteRecovery.blocked':
+    'A previous delete outcome is still unresolved. Check the operation or re-list below first — the original confirmation was cleared, so it cannot be replayed.',
+  'r2Objects.deleteRecovery.submitBlocked':
+    'A previous delete outcome is still unresolved — check or re-list below before deleting again.',
+  'r2Objects.deleteRecovery.opStillPending':
+    'Operation {id} is still pending — do not delete again until it finishes or you re-list.',
+  'r2Objects.deleteRecovery.listingRefreshed':
+    'The listing was refreshed; review the current objects before deleting anything again.',
+  'r2Objects.deleteRecovery.listingNotRefreshed':
+    'The listing could not be refreshed — use Refresh and review before deleting anything again.',
+  'r2Objects.deleteRecovery.opDone':
+    'Operation {id} completed — its outcome is confirmed. {refreshed}',
+  'r2Objects.deleteRecovery.opFailed':
+    'Operation {id} {status}: {error} — those objects were not confirmed deleted. {refreshed}',
+  'r2Objects.deleteRecovery.didNotComplete': 'did not complete',
+  'r2Objects.deleteRecovery.checkFailed':
+    'Could not check operation {id}: {error} — its outcome is still unknown. Do not delete again yet.',
   'r2Objects.menu.openFolder': 'Open folder',
   'r2Objects.menu.copyPrefix': 'Copy prefix',
   'r2Objects.menu.deleteFolder': 'Delete folder…',

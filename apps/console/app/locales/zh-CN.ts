@@ -2954,6 +2954,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2Objects.delete.folderNoneAfter': ' 下。',
   'r2Objects.delete.folderCappedHint': '该文件夹包含更多对象；请再次运行删除以处理其余对象。',
   'r2Objects.delete.andMore': '…另外还有 {count} 个',
+  'r2Objects.delete.permanentHint': '此操作会永久删除这些对象，且无法撤销。',
+  'r2Objects.delete.typeFolderBefore': '输入',
+  'r2Objects.delete.typeFolderAfter': '以确认删除该文件夹',
+  'r2Objects.delete.folderPrefixAria': '文件夹前缀',
   'r2Objects.deleteBucketBody': '删除此存储桶及其所有对象。此操作无法撤销。',
   'r2Objects.typeBucketBefore': '输入',
   'r2Objects.typeBucketAfter': '以确认',
@@ -2992,6 +2996,50 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2Objects.deleteFolderTitle': '删除文件夹 {folder}？',
   'r2Objects.deleteObjectTitle': '删除对象？',
   'r2Objects.deleteObjectsTitle': '删除 {count} 个对象？',
+  'r2Objects.deleteFolderButton': '删除文件夹',
+  'r2Objects.deleteSummary.confirmed': '{total} 个中已确认删除 {confirmed} 个',
+  'r2Objects.deleteSummary.unknown': '{count} 个结果未知',
+  'r2Objects.deleteSummary.unknownOp': '{count} 个结果未知（操作 {opId}）',
+  'r2Objects.deleteSummary.pending': '{count} 个已提交，仍在等待',
+  'r2Objects.deleteSummary.pendingOp': '{count} 个已提交，仍在等待（操作 {opId}）',
+  'r2Objects.deleteSummary.failed': '{count} 个失败',
+  'r2Objects.deleteSummary.failedDetail': '{count} 个失败：{detail}',
+  'r2Objects.deleteSummary.rejected': '{count} 个在受理前被拒绝',
+  'r2Objects.deleteSummary.notSubmitted': '{count} 个未提交',
+  'r2Objects.deleteSummary.separator': '；',
+  'r2Objects.deleteResult.errorSuffix': '：{error}',
+  'r2Objects.deleteResult.unknown':
+    '{summary}{error}；请求可能已被受理，因此该结果未知。确认已清除——请重新列出并检查当前对象后再删除。',
+  'r2Objects.deleteResult.pending':
+    '{summary}；正在等待单元运行。确认已清除——请先检查该操作或重新列出，再进行删除。',
+  'r2Objects.deleteResult.failed': '{summary}；确认已清除——请从刷新后的列表重新发起删除以重试。',
+  'r2Objects.deleteResult.rejected':
+    '{summary}{error}；该批次未提交任何内容。确认已清除——请重新发起删除以重试。',
+  'r2Objects.deleteRecovery.title': '删除结果尚未确认。',
+  'r2Objects.deleteRecovery.summaryLine': '{summary}。',
+  'r2Objects.deleteRecovery.body':
+    '原确认已清除，因此不会重放其键列表——在这些键下重新创建的对象不受影响。在核对完成前无法删除其他内容：若已知操作 ID，请检查该操作，或重新列出，然后检查当前对象并确认新的删除。',
+  'r2Objects.deleteRecovery.checkOp': '检查操作',
+  'r2Objects.deleteRecovery.relistFolder': '重新列出文件夹并检查',
+  'r2Objects.deleteRecovery.refreshListing': '刷新列表并检查',
+  'r2Objects.deleteRecovery.fallbackSummary': '之前一次删除的结果未知',
+  'r2Objects.deleteRecovery.otherBucket':
+    '此未确认的删除属于单元 {cell} 的存储桶 {bucket}。请切换回该处进行检查或重新列出。',
+  'r2Objects.deleteRecovery.blocked':
+    '之前一次删除的结果仍未确认。请先在下方检查该操作或重新列出——原确认已清除，因此无法重放。',
+  'r2Objects.deleteRecovery.submitBlocked':
+    '之前一次删除的结果仍未确认——请先在下方检查或重新列出，再进行删除。',
+  'r2Objects.deleteRecovery.opStillPending':
+    '操作 {id} 仍在等待中——在其完成或重新列出之前，请勿再次删除。',
+  'r2Objects.deleteRecovery.listingRefreshed': '列表已刷新；请先检查当前对象，再进行任何删除。',
+  'r2Objects.deleteRecovery.listingNotRefreshed':
+    '无法刷新列表——请使用“刷新”并检查后，再进行任何删除。',
+  'r2Objects.deleteRecovery.opDone': '操作 {id} 已完成——结果已确认。{refreshed}',
+  'r2Objects.deleteRecovery.opFailed':
+    '操作 {id} {status}：{error}——这些对象未被确认删除。{refreshed}',
+  'r2Objects.deleteRecovery.didNotComplete': '未完成',
+  'r2Objects.deleteRecovery.checkFailed':
+    '无法检查操作 {id}：{error}——其结果仍未知。请暂勿再次删除。',
   'r2Objects.menu.openFolder': '打开文件夹',
   'r2Objects.menu.copyPrefix': '复制前缀',
   'r2Objects.menu.deleteFolder': '删除文件夹…',

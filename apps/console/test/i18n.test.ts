@@ -225,6 +225,7 @@ const LOCALIZED_SOURCES = [
   'app/utils/browserRun.ts',
   'app/utils/queueMessage.ts',
   'app/utils/r2Object.ts',
+  'app/utils/r2Delete.ts',
   'app/pages/kv/[namespace].vue',
   'app/pages/r2/[bucket]/objects/[[...path]].vue',
   'app/pages/queues/[name].vue',

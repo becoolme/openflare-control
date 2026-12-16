@@ -17,7 +17,14 @@ import {
   r2SafeDownloadContentType,
   r2VerifiedInlineImageType,
 } from '~/utils/r2Object'
+import {
+  r2DeleteAccountingSummary,
+  r2DeleteNeedsRecovery,
+  r2FolderDeleteConfirmed,
+  runR2DeleteBatches,
+} from '~/utils/r2Delete'
 import { relativeAge } from '~/utils/hostnames'
+import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import type { OpInfo, R2BucketInfo } from '~/composables/useConsoleApi'
 import type { RowMenuAction } from '~/components/RowMenu.vue'
 /** Real R2 object browser: lists with prefix+delimiter folder semantics,
@@ -787,18 +794,154 @@ interface DeleteRequest {
   error?: string
 }
 const confirmDelete = ref<DeleteRequest | null>(null)
+/** Typed folder confirmation, reset whenever a confirmation is armed or
+ *  invalidated so a previous typing can never arm a new folder delete. */
+const folderDeleteTyped = ref('')
 const folderScanCap = 10_000
 let folderScanSeq = 0
-async function requestFolderDelete(folder: string) {
+
+/* A submitted batch whose outcome is pending/unknown blocks every further
+ * delete in this bucket until it is reconciled (check the op, or re-list).
+ * The banner is persistent — not a toast — and the state is kept for the tab
+ * session, so navigating away and back cannot quietly re-arm a delete. Only
+ * counts and op ids are kept, never the stale key list. */
+interface DeleteRecovery {
+  cell: string
+  bucket: string
+  folder?: string
+  total: number
+  confirmed: number
+  unknown: number
+  pending: number
+  failed: number
+  rejected: number
+  notSubmitted: number
+  pendingOpId?: string
+  unknownOpId?: string
+  summary: string
+}
+const deleteRecovery = ref<DeleteRecovery | null>(null)
+const checkingRecoveryOp = ref(false)
+const reconcilingDelete = ref(false)
+function deleteRecoveryKey(cell: string, bucketName: string): string {
+  return `openflare-r2-delete-recovery:${cell}:${bucketName}`
+}
+function storeDeleteRecovery(recovery: DeleteRecovery) {
+  // Persist always, but only surface the banner for the cell/bucket being
+  // viewed: a delete that lands after the operator switched cells must not
+  // block (or be reconciled against) the new cell's listing. Switching back
+  // restores it from storage.
+  if (recovery.cell === activeCell.value && recovery.bucket === bucket.value)
+    deleteRecovery.value = recovery
+  try {
+    sessionStorage.setItem(deleteRecoveryKey(recovery.cell, recovery.bucket), JSON.stringify(recovery))
+  } catch {
+    /* storage unavailable: the in-page banner still blocks further deletes */
+  }
+}
+function clearDeleteRecovery() {
+  const recovery = deleteRecovery.value
+  deleteRecovery.value = null
+  if (!recovery) return
+  try {
+    sessionStorage.removeItem(deleteRecoveryKey(recovery.cell, recovery.bucket))
+  } catch {
+    /* ignore */
+  }
+}
+function restoreDeleteRecovery() {
+  const cell = activeCell.value
+  if (!cell) {
+    deleteRecovery.value = null
+    return
+  }
+  const key = deleteRecoveryKey(cell, bucket.value)
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw) {
+      if (
+        deleteRecovery.value &&
+        (deleteRecovery.value.cell !== cell || deleteRecovery.value.bucket !== bucket.value)
+      )
+        deleteRecovery.value = null
+      return
+    }
+    const parsed = JSON.parse(raw) as Partial<DeleteRecovery>
+    if (parsed.cell !== cell || parsed.bucket !== bucket.value || typeof parsed.total !== 'number')
+      throw new Error('stale recovery state')
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    deleteRecovery.value = {
+      cell,
+      bucket: bucket.value,
+      folder: typeof parsed.folder === 'string' ? parsed.folder : undefined,
+      total: parsed.total,
+      confirmed: num(parsed.confirmed),
+      unknown: num(parsed.unknown),
+      pending: num(parsed.pending),
+      failed: num(parsed.failed),
+      rejected: num(parsed.rejected),
+      notSubmitted: num(parsed.notSubmitted),
+      pendingOpId: typeof parsed.pendingOpId === 'string' ? parsed.pendingOpId : undefined,
+      unknownOpId: typeof parsed.unknownOpId === 'string' ? parsed.unknownOpId : undefined,
+      summary:
+        typeof parsed.summary === 'string'
+          ? parsed.summary
+          : t('r2Objects.deleteRecovery.fallbackSummary'),
+    }
+  } catch {
+    deleteRecovery.value = null
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      /* ignore */
+    }
+  }
+}
+watch([activeCell, bucket], restoreDeleteRecovery, { immediate: true })
+/** A recovery recorded for another cell/bucket must be reconciled there,
+ *  never against this listing (which a scan/refresh would silently credit). */
+function deleteRecoveryMismatch(recovery: DeleteRecovery): boolean {
+  if (recovery.cell === activeCell.value && recovery.bucket === bucket.value) return false
+  toasts.err(
+    t('r2Objects.deleteRecovery.otherBucket', { cell: recovery.cell, bucket: recovery.bucket })
+  )
+  return true
+}
+function deleteBlockedByRecovery(): boolean {
+  if (!deleteRecovery.value) return false
+  toasts.err(t('r2Objects.deleteRecovery.blocked'))
+  return true
+}
+function openDeleteRequest(req: DeleteRequest) {
+  if (deleteBlockedByRecovery()) return
+  folderDeleteTyped.value = ''
+  confirmDelete.value = req
+}
+/** Drop the armed confirmation (and sweep any in-flight folder scan) so its
+ *  key list can never be submitted again. The next attempt must be built
+ *  from a fresh listing/scan — and, for a folder, freshly typed. */
+function invalidateDeleteConfirmation() {
+  folderScanSeq++
+  folderDeleteTyped.value = ''
+  confirmDelete.value = null
+}
+async function requestFolderDelete(folder: string): Promise<boolean> {
+  if (deleteBlockedByRecovery()) return false
+  return scanFolderDelete(folder)
+}
+/** Scan `folder` and arm a fresh confirmation from what is there now.
+ *  Resolves true only when the scan completed and armed that confirmation. */
+async function scanFolderDelete(folder: string): Promise<boolean> {
   const seq = ++folderScanSeq
   const cell = activeCell.value
+  folderDeleteTyped.value = ''
   confirmDelete.value = { keys: [], folder, counting: true }
   const keys: string[] = []
   let cursor: string | undefined
   try {
     for (;;) {
       const op = await submitOp('R2_LIST', { prefix: folder, cursor, limit: 1000 }, cell)
-      if (seq !== folderScanSeq) return
+      if (seq !== folderScanSeq) return false
       if (op.status !== 'DONE')
         throw new Error(
           op.status === 'PENDING'
@@ -814,88 +957,190 @@ async function requestFolderDelete(folder: string) {
       if (!r?.truncated || !r.cursor || r.cursor === cursor) break
       if (keys.length >= folderScanCap) {
         confirmDelete.value = { keys, folder, capped: true }
-        return
+        folderDeleteTyped.value = ''
+        return true
       }
       cursor = r.cursor
     }
     confirmDelete.value = { keys, folder }
+    folderDeleteTyped.value = ''
+    return true
   } catch (e) {
     if (seq === folderScanSeq) confirmDelete.value = { keys: [], folder, error: errorMessage(e) }
+    return false
   }
 }
 function closeDelete() {
-  folderScanSeq++
-  confirmDelete.value = null
+  invalidateDeleteConfirmation()
+}
+/** Reconcile an unresolved delete outcome against current reality: a fresh
+ *  folder scan (which opens a new, freshly typed confirmation) or a fresh
+ *  listing. The recovery gate lifts only once that succeeded. */
+async function reconcileDeleteRecovery() {
+  const recovery = deleteRecovery.value
+  if (!recovery || reconcilingDelete.value || deleteRecoveryMismatch(recovery)) return
+  reconcilingDelete.value = true
+  try {
+    if (recovery.folder) {
+      const scanned = await scanFolderDelete(recovery.folder)
+      if (scanned) clearDeleteRecovery()
+      return
+    }
+    await load()
+    if (listState.value !== 'error') clearDeleteRecovery()
+  } finally {
+    reconcilingDelete.value = false
+  }
+}
+/** Resolve a pending/unknown op we hold the id for, instead of guessing. */
+async function checkDeleteRecoveryOp() {
+  const recovery = deleteRecovery.value
+  const opId = recovery?.pendingOpId ?? recovery?.unknownOpId
+  if (!recovery || !opId || checkingRecoveryOp.value || deleteRecoveryMismatch(recovery)) return
+  checkingRecoveryOp.value = true
+  try {
+    const op = await waitForOp(recovery.cell, opId, 15_000)
+    if (op.status === 'PENDING') {
+      toasts.ok(t('r2Objects.deleteRecovery.opStillPending', { id: op.id }))
+      return
+    }
+    await load()
+    // The outcome is known now, but only lift the gate once the listing
+    // actually refreshed; otherwise the banner stays for another attempt.
+    if (listState.value !== 'error') clearDeleteRecovery()
+    const refreshed =
+      listState.value !== 'error'
+        ? t('r2Objects.deleteRecovery.listingRefreshed')
+        : t('r2Objects.deleteRecovery.listingNotRefreshed')
+    if (op.status === 'DONE')
+      toasts.ok(t('r2Objects.deleteRecovery.opDone', { id: op.id, refreshed }))
+    else
+      toasts.err(
+        t('r2Objects.deleteRecovery.opFailed', {
+          id: op.id,
+          status: op.status,
+          error: op.error ?? t('r2Objects.deleteRecovery.didNotComplete'),
+          refreshed,
+        })
+      )
+  } catch (e) {
+    toasts.err(t('r2Objects.deleteRecovery.checkFailed', { id: opId, error: errorMessage(e) }))
+  } finally {
+    checkingRecoveryOp.value = false
+  }
+}
+/** One delete batch: submit, then poll. The phases must stay distinguishable
+ *  for the accounting in `runR2DeleteBatches`: a refusal from the submit
+ *  POST itself proves non-acceptance, but any failure while polling an
+ *  already-accepted op is outcome-unknown with the op id preserved — never
+ *  a "refused" verdict. */
+async function submitDeleteBatch(batch: string[], cell: string): Promise<OpInfo> {
+  const submitted = await consoleApi<{ opId: string }>(
+    `/api/v1/cells/${encodeURIComponent(cell)}/r2/buckets/${encodeURIComponent(bucket.value)}/ops`,
+    { method: 'POST', body: { kind: 'R2_DELETE', payload: { keys: batch } } }
+  )
+  try {
+    return await waitForOp(cell, submitted.opId, 15_000)
+  } catch (e) {
+    if (e instanceof OpOutcomeUnknownError) throw e
+    throw new OpOutcomeUnknownError(cell, submitted.opId, e)
+  }
 }
 async function submitDelete() {
   const req = confirmDelete.value
-  if (!req?.keys.length || req.counting) return
-  const cell = activeCell.value
-  const done: string[] = []
-  // keys in the batch that did not finish (pending or failed); later batches
-  // are not sent then, so the toast can say exactly what happened
-  let stuck: string[] = []
-  const op = await deleteAction.run(
-    async () => {
-      let last: OpInfo | undefined
-      for (let i = 0; i < req.keys.length; i += 1000) {
-        const batch = req.keys.slice(i, i + 1000)
-        last = await submitOp('R2_DELETE', { keys: batch }, cell)
-        if (last.status !== 'DONE') {
-          stuck = batch
-          return last
-        }
-        done.push(...batch)
-      }
-      return last
-    },
-    { silent: true }
-  )
-  const all = done.length === req.keys.length
-  if (done.length) {
-    // a capped folder delete leaves objects behind, so the folder row stays
-    removeLocal(done, all && !req.capped ? req.folder : undefined)
-    statsChangedAt.value = Date.now()
-  }
-  const notSent = req.keys.length - done.length - stuck.length
-  const deletedPart = t('r2Objects.deletedPart', { done: done.length, total: req.keys.length })
-  const notSentPart = notSent > 0 ? t('r2Objects.notSentPart', { count: notSent }) : ''
-  if (!op) {
-    // the runner already toasted the thrown error; say how far it got
-    if (done.length) toasts.err(t('r2Objects.deleteRestFailed', { deletedPart }))
+  if (!req?.keys.length || req.counting || deleteAction.pending.value) return
+  if (deleteRecovery.value) {
+    toasts.err(t('r2Objects.deleteRecovery.submitBlocked'))
     return
   }
-  confirmDelete.value = null
-  if (op.status === 'DONE') {
+  if (req.folder && !r2FolderDeleteConfirmed(req.folder, folderDeleteTyped.value)) return
+  const cell = activeCell.value
+  const keys = [...req.keys]
+  const folder = req.folder
+  const accounting = await deleteAction.run(
+    () => runR2DeleteBatches(keys, (batch) => submitDeleteBatch(batch, cell)),
+    { silent: true }
+  )
+  // The runner comes back empty only on a concurrent-run guard or an
+  // unexpected throw outside the per-batch accounting. Either way the safe
+  // move after a submit was entered is to drop the armed confirmation: the
+  // operator reopens a fresh one, and no stale key list can be replayed.
+  // (A plain double-click never reaches here — the pending guard above
+  // returns first.)
+  if (!accounting) {
+    invalidateDeleteConfirmation()
+    return
+  }
+  // A submission was attempted (possibly several batches): the armed
+  // confirmation is stale from here on, whatever each batch's outcome was.
+  // In particular a thrown/lost response must never leave the original key
+  // list armed for a retry — objects recreated under those keys after a
+  // completed-but-unseen delete would be destroyed by the replay.
+  invalidateDeleteConfirmation()
+  const allConfirmed = accounting.confirmed.length === keys.length
+  if (accounting.confirmed.length) {
+    // a capped folder delete leaves objects behind, so the folder row stays
+    removeLocal(accounting.confirmed, allConfirmed && !req.capped ? folder : undefined)
+    statsChangedAt.value = Date.now()
+  }
+  if (allConfirmed) {
     toasts.ok(
-      t(req.keys.length === 1 ? 'r2Objects.objectDeletedOne' : 'r2Objects.objectDeletedMany', {
-        key: req.keys[0] ?? '',
-        count: req.keys.length,
+      t(keys.length === 1 ? 'r2Objects.objectDeletedOne' : 'r2Objects.objectDeletedMany', {
+        key: keys[0] ?? '',
+        count: keys.length,
       })
     )
-  } else if (op.status === 'PENDING') {
-    toasts.ok(
-      req.keys.length === 1
-        ? t('r2Objects.deletePendingOne')
-        : t('r2Objects.deletePendingMany', { deletedPart, count: stuck.length, notSentPart })
-    )
-    followPendingOp(op, cell)
-  } else {
-    toasts.err(
-      req.keys.length === 1
-        ? t('r2Objects.deleteFailedOne', {
-            status: op.status,
-            error: op.error ?? t('r2Objects.opDidNotComplete'),
-          })
-        : t('r2Objects.deleteFailedMany', {
-            deletedPart,
-            count: stuck.length,
-            status: op.status,
-            error: op.error ?? t('r2Objects.opDidNotComplete'),
-            notSentPart,
-          })
-    )
+    return
   }
+  const summary = r2DeleteAccountingSummary(accounting, t)
+  const errorSuffix = accounting.errorMessage
+    ? t('r2Objects.deleteResult.errorSuffix', { error: accounting.errorMessage })
+    : ''
+  if (r2DeleteNeedsRecovery(accounting)) {
+    storeDeleteRecovery({
+      cell,
+      bucket: bucket.value,
+      folder,
+      total: keys.length,
+      confirmed: accounting.confirmed.length,
+      unknown: accounting.unknown.length,
+      pending: accounting.pending.length,
+      failed: accounting.failed.length,
+      rejected: accounting.rejected.length,
+      notSubmitted: accounting.notSubmitted.length,
+      pendingOpId: accounting.pendingOp?.id,
+      unknownOpId: accounting.unknownOpId,
+      summary,
+    })
+  }
+  if (accounting.unknown.length) {
+    // The batch may have been accepted (e.g. its 202 was lost on the way
+    // back): say exactly that — never that the objects survived.
+    toasts.err(t('r2Objects.deleteResult.unknown', { summary, error: errorSuffix }))
+    await load()
+    return
+  }
+  if (accounting.pending.length) {
+    toasts.ok(
+      keys.length === 1 && !accounting.confirmed.length
+        ? t('r2Objects.deletePendingOne')
+        : t('r2Objects.deleteResult.pending', { summary })
+    )
+    if (accounting.pendingOp)
+      followPendingOp(accounting.pendingOp, cell, {
+        terminal: (op) => {
+          if (deleteRecovery.value?.pendingOpId === op.id) clearDeleteRecovery()
+        },
+      })
+    return
+  }
+  if (accounting.failed.length) {
+    toasts.err(t('r2Objects.deleteResult.failed', { summary }))
+    await load()
+    return
+  }
+  toasts.err(t('r2Objects.deleteResult.rejected', { summary, error: errorSuffix }))
+  await load()
 }
 const deleteTitle = computed(() => {
   const req = confirmDelete.value
@@ -907,6 +1152,16 @@ const deleteTitle = computed(() => {
   return t(req.keys.length === 1 ? 'r2Objects.deleteObjectTitle' : 'r2Objects.deleteObjectsTitle', {
     count: req.keys.length,
   })
+})
+/** The destructive action is named on the button, not a bare "Delete":
+ *  a folder delete wipes every key under the prefix. Single-object deletes
+ *  stay one-click lightweight. */
+const deleteButtonLabel = computed(() =>
+  confirmDelete.value?.folder ? t('r2Objects.deleteFolderButton') : t('common.delete')
+)
+const folderTypedReady = computed(() => {
+  const req = confirmDelete.value
+  return !req?.folder || r2FolderDeleteConfirmed(req.folder, folderDeleteTyped.value)
 })
 
 /* ---------- row menu ---------- */
@@ -972,7 +1227,7 @@ function pickRowAction(key: string) {
   else if (key === 'copy') void copy(row.key)
   else if (key === 'copy-public' && publicDomains.value[0])
     void copy(publicR2ObjectUrl(publicDomains.value[0], row.key))
-  else if (key === 'delete') confirmDelete.value = { keys: [row.key] }
+  else if (key === 'delete') openDeleteRequest({ keys: [row.key] })
 }
 
 /* ---------- bucket-level public access + lifecycle ---------- */
@@ -1070,6 +1325,35 @@ const publicObjectLinks = computed(() => {
       ></p
     >
 
+    <section v-if="deleteRecovery" class="card del-recovery" role="alert">
+      <p class="del-recovery-title"
+        ><strong>{{ t('r2Objects.deleteRecovery.title') }}</strong>
+        {{ t('r2Objects.deleteRecovery.summaryLine', { summary: deleteRecovery.summary }) }}</p
+      >
+      <p class="muted del-recovery-text">{{ t('r2Objects.deleteRecovery.body') }}</p>
+      <div class="dlg-acts del-recovery-acts">
+        <UiButton
+          v-if="deleteRecovery.pendingOpId || deleteRecovery.unknownOpId"
+          variant="secondary"
+          :loading="checkingRecoveryOp"
+          :disabled="checkingRecoveryOp || reconcilingDelete"
+          @click="checkDeleteRecoveryOp"
+          >{{ t('r2Objects.deleteRecovery.checkOp') }}</UiButton
+        >
+        <UiButton
+          variant="primary"
+          :loading="reconcilingDelete"
+          :disabled="reconcilingDelete || checkingRecoveryOp"
+          @click="reconcileDeleteRecovery"
+          >{{
+            deleteRecovery.folder
+              ? t('r2Objects.deleteRecovery.relistFolder')
+              : t('r2Objects.deleteRecovery.refreshListing')
+          }}</UiButton
+        >
+      </div>
+    </section>
+
     <R2BucketStats
       v-if="activeCell"
       :key="activeCell + ':' + bucket"
@@ -1101,7 +1385,8 @@ const publicObjectLinks = computed(() => {
           variant="secondary"
           size="sm"
           style="color: var(--err)"
-          @click="confirmDelete = { keys: [...selected] }"
+          :disabled="!!deleteRecovery"
+          @click="openDeleteRequest({ keys: [...selected] })"
           ><UiIcon name="trash" :size="12" />{{
             t('r2Objects.deleteSelected', { count: selected.length })
           }}</UiButton
@@ -1194,7 +1479,8 @@ const publicObjectLinks = computed(() => {
                     variant="secondary"
                     size="sm"
                     :aria-label="t('r2Objects.deleteObjectAria', { key: o.key })"
-                    @click="confirmDelete = { keys: [o.key] }"
+                    :disabled="!!deleteRecovery"
+                    @click="openDeleteRequest({ keys: [o.key] })"
                     >{{ t('common.delete') }}</UiButton
                   >
                   <UiIconButton
@@ -1493,6 +1779,22 @@ const publicObjectLinks = computed(() => {
           <p v-if="confirmDelete.capped" class="dlg-hint" style="margin: 0">{{
             t('r2Objects.delete.folderCappedHint')
           }}</p>
+          <p v-if="confirmDelete.keys.length" class="dlg-hint" style="margin: 0">{{
+            t('r2Objects.delete.permanentHint')
+          }}</p>
+          <label v-if="confirmDelete.keys.length">
+            {{ t('r2Objects.delete.typeFolderBefore') }}
+            <span class="mono">{{ confirmDelete.folder }}</span>
+            {{ t('r2Objects.delete.typeFolderAfter') }}
+            <input
+              v-model="folderDeleteTyped"
+              class="inp mono"
+              autocomplete="off"
+              spellcheck="false"
+              :aria-label="t('r2Objects.delete.folderPrefixAria')"
+              @keydown.enter="submitDelete"
+            />
+          </label>
         </template>
         <p
           v-else-if="confirmDelete.keys.length === 1"
@@ -1512,11 +1814,14 @@ const publicObjectLinks = computed(() => {
             variant="primary"
             style="background: var(--err)"
             :disabled="
-              deleteAction.pending.value || !!confirmDelete.counting || !confirmDelete.keys.length
+              deleteAction.pending.value ||
+              !!confirmDelete.counting ||
+              !confirmDelete.keys.length ||
+              !folderTypedReady
             "
             :loading="deleteAction.pending.value"
             @click="submitDelete"
-            >{{ t('common.delete') }}</UiButton
+            >{{ deleteButtonLabel }}</UiButton
           >
         </div>
       </div>
@@ -1699,6 +2004,23 @@ const publicObjectLinks = computed(() => {
   padding-left: 18px;
   font-size: 12.5px;
   overflow-wrap: anywhere;
+}
+.del-recovery {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-color: var(--err);
+}
+.del-recovery-title {
+  margin: 0;
+  font-size: 13px;
+}
+.del-recovery-text {
+  margin: 0;
+  font-size: 12.5px;
+}
+.del-recovery-acts {
+  margin-top: 2px;
 }
 .public-links {
   display: grid;
