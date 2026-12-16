@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readBody, teamId } from './context.js'
+import { type AdminDeps, parse, readBody, teamId, validationIssueDetail } from './context.js'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 export { digest as assetDigest }
@@ -68,7 +68,7 @@ export function parsePlaneAssetManifest(bytes: Uint8Array): PlaneAssetManifest {
   if (!body.success) {
     throw new OfControlError(
       400,
-      `Invalid asset manifest: ${body.error.issues[0]?.path.join('.') ?? 'body'}`
+      `Invalid asset manifest: ${validationIssueDetail(body.error.issues[0])}`
     )
   }
   return body.data

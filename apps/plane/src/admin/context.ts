@@ -383,12 +383,35 @@ export function opStatusUrl(cell: string, opId: string): string {
   return `/api/v1/cells/${encodeURIComponent(cell)}/ops/${encodeURIComponent(opId)}`
 }
 
+/**
+ * Detail segment for a validation failure: the field path for ordinary
+ * field-level issues. An unrecognized-keys issue names the offending
+ * key(s) instead — at the object root its path is empty, so rendering the
+ * path alone produced `Invalid request: ` with nothing after the colon.
+ * Key names only, never values. A root refinement has no path either;
+ * its authored message is the useful detail, so it is used as-is. Any
+ * other issue without a path (a non-object body) falls back to `body`,
+ * so the rendered message never ends with an empty detail segment.
+ */
+export function validationIssueDetail(issue: z.core.$ZodIssue | undefined): string {
+  if (!issue) return 'body'
+  const path = issue.path.map((segment) => String(segment)).join('.')
+  if (issue.code === 'unrecognized_keys' && issue.keys.length > 0) {
+    const keys = issue.keys.map((key) => JSON.stringify(key)).join(', ')
+    const detail = `unrecognized key(s) ${keys}`
+    return path ? `${path} — ${detail}` : detail
+  }
+  if (path) return path
+  if (issue.code === 'custom' && issue.message.trim()) return issue.message.trim()
+  return 'body'
+}
+
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value)
   if (!result.success) {
     throw new OfControlError(
       400,
-      `Invalid request: ${result.error.issues[0]?.path.join('.') ?? 'body'}`
+      `Invalid request: ${validationIssueDetail(result.error.issues[0])}`
     )
   }
   return result.data

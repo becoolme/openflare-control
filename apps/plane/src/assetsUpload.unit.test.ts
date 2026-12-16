@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { MemoryAssetStore } from './assetStore.js'
 import { createPlaneStore } from './store.js'
 import {
+  parsePlaneAssetManifest,
   uploadPlaneAssetManifest,
   uploadPlaneAssetObject,
   PLANE_TEAM_ASSET_QUOTA,
@@ -117,6 +118,22 @@ describe('asset manifest upload validation', () => {
     expect(pins).toHaveLength(1)
     expect(pins[0]!.text).toContain('unnest')
     expect(pins[0]!.values?.[1]).toHaveLength(objects.length)
+  })
+})
+
+describe('parsePlaneAssetManifest validation errors', () => {
+  it('names an unrecognized manifest key instead of an empty suffix', () => {
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({ schemaVersion: 1, files: [], stray: 1 })
+    )
+    expect(() => parsePlaneAssetManifest(bytes)).toThrow(
+      'Invalid asset manifest: unrecognized key(s) "stray"'
+    )
+  })
+
+  it('keeps the plain field-path shape for field-level issues', () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, files: 'nope' }))
+    expect(() => parsePlaneAssetManifest(bytes)).toThrow('Invalid asset manifest: files')
   })
 })
 

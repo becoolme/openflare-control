@@ -30,6 +30,7 @@ import {
   resourceId,
   rows,
   teamId,
+  validationIssueDetail,
   workerName,
 } from './context.js'
 import { secretContexts } from '../secretContexts.js'
@@ -95,10 +96,7 @@ function parseAppPreviewSettings(raw: unknown): z.output<typeof appPreviewSettin
       'OF_APP_PREVIEW_INSTANCE_TOO_LARGE'
     )
   }
-  throw new OfControlError(
-    400,
-    `Invalid request: ${result.error.issues[0]?.path.join('.') ?? 'body'}`
-  )
+  throw new OfControlError(400, `Invalid request: ${validationIssueDetail(result.error.issues[0])}`)
 }
 
 export const previewListQuery = z
