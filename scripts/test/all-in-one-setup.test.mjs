@@ -165,8 +165,16 @@ test('fresh-setup next hints put the hello proof before the optional DNS step', 
       /\.localhost/,
       'the hints must not send developers through *.localhost custom-hostname verification'
     )
-    assert.match(r.stdout, /resolver is installed/, 'the browser hostname prerequisite is explicit')
-    assert.match(r.stdout, /Host header/, 'the no-DNS Host-header curl path stays explained')
+    assert.match(
+      r.stdout,
+      /resolver or equivalent local DNS/,
+      'the browser hostname prerequisite is explicit'
+    )
+    assert.match(
+      r.stdout,
+      /curl -H "Host: <worker-hostname>" http:\/\/127\.0\.0\.1:8080\//,
+      'the no-DNS Host-header curl path stays actionable'
+    )
   } finally {
     f.cleanup()
   }
