@@ -233,6 +233,10 @@ describe('RowMenu keyboard interaction', () => {
               { class: 'opener', type: 'button', onClick: () => (open.value = true) },
               'More'
             ),
+            h('div', { style: 'display: none' }, [
+              h('button', { class: 'hidden-after', type: 'button' }, 'Hidden'),
+            ]),
+            h('button', { class: 'negative-after', type: 'button', tabindex: -2 }, 'Skipped'),
             h('button', { class: 'after', type: 'button' }, 'After'),
             open.value
               ? h(RowMenu, {
@@ -262,7 +266,7 @@ describe('RowMenu keyboard interaction', () => {
     keydown(document.activeElement!, 'Tab', { shiftKey: true })
     await flushPromises()
     expect(document.body.querySelector('[role="menu"]')).toBeNull()
-    expect(document.activeElement).toBe(w.get<HTMLButtonElement>('.before').element)
+    expect(document.activeElement).toBe(opener.element)
     w.unmount()
   })
 })

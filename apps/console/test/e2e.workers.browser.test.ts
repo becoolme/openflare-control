@@ -604,15 +604,14 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await more.getAttribute('aria-expanded')).toBe('true')
     expect(await more.getAttribute('aria-controls')).toBe('worker-header-menu')
     expect(await menu.getAttribute('id')).toBe('worker-header-menu')
-    expect(await focused(item)).toBe(true)
+    await expect.poll(() => focused(item)).toBe(true)
+    expect(await page.getByRole('alertdialog').count()).toBe(0)
 
     await page.keyboard.press('Escape')
     await expect.poll(() => menu.count()).toBe(0)
     expect(await more.getAttribute('aria-expanded')).toBe('false')
     expect(await focused(more)).toBe(true)
 
-    // Escape removes the full-screen click catcher too: a control underneath
-    // can be used immediately.
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
     await dialog.waitFor()
@@ -622,7 +621,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await more.focus()
     await page.keyboard.press('Enter')
     await item.waitFor()
-    expect(await focused(item)).toBe(true)
+    await expect.poll(() => focused(item)).toBe(true)
     await page.keyboard.press('Tab')
     await expect.poll(() => menu.count()).toBe(0)
     expect(await focused(page.getByRole('link', { name: 'Overview', exact: true }))).toBe(true)

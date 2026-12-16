@@ -51,25 +51,32 @@ const focusableSelector = [
   'select:not([disabled])',
   'textarea:not([disabled])',
   'summary',
-  '[contenteditable="true"]',
-  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
 ].join(',')
 function visible(el: HTMLElement) {
   if (el.closest('[hidden], [aria-hidden="true"]')) return false
+  if (typeof el.checkVisibility === 'function')
+    return el.checkVisibility({ checkVisibilityCSS: true })
   const style = window.getComputedStyle(el)
   return style.display !== 'none' && style.visibility !== 'hidden'
 }
-function nextFocusable(backwards: boolean) {
+function nextFocusable() {
   if (!returnFocus?.isConnected) return null
   const all = Array.from(document.querySelectorAll<HTMLElement>(focusableSelector)).filter(
-    (el) => menu.value?.contains(el) !== true && visible(el)
+    (el) => el.tabIndex >= 0 && menu.value?.contains(el) !== true && visible(el)
   )
   const current = all.indexOf(returnFocus)
   if (current < 0) return null
-  return all[current + (backwards ? -1 : 1)] ?? null
+  return all[current + 1] ?? null
 }
 function closeOnTab(event: KeyboardEvent) {
-  const next = nextFocusable(event.shiftKey)
+  if (event.shiftKey) {
+    event.preventDefault()
+    closeAndRestore()
+    return
+  }
+  const next = nextFocusable()
   if (next) {
     event.preventDefault()
     next.focus()
