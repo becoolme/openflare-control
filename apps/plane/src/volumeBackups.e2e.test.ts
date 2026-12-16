@@ -1418,6 +1418,56 @@ maybe('container volume backups e2e', () => {
     }
   })
 
+  it('keeps scheduling the rest of the batch when one policy fails to enqueue', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg', 'vol_app'],
+      enabled: true,
+      intervalHours: 6,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    // The failing policy is the oldest, so it heads every batch while due.
+    await pool.query(
+      `update plane_volume_backup_policies
+          set next_run_at = case when volume_id='vol_pg' then now() - interval '2 minutes'
+                                 else now() - interval '1 minute' end`
+    )
+    await pool.query(
+      `create or replace function test_fail_vbk_insert() returns trigger language plpgsql as $$
+       begin
+         if new.volume_id = 'vol_pg' then
+           raise exception 'injected volume backup insert failure';
+         end if;
+         return new;
+       end $$`
+    )
+    await pool.query(
+      `create trigger test_fail_vbk_insert before insert on plane_volume_backups
+         for each row execute function test_fail_vbk_insert()`
+    )
+    try {
+      await expect(scheduleDueVolumeBackups(deps())).rejects.toThrow(
+        /injected volume backup insert failure/
+      )
+    } finally {
+      await pool.query('drop trigger if exists test_fail_vbk_insert on plane_volume_backups')
+      await pool.query('drop function if exists test_fail_vbk_insert()')
+    }
+    // The failed slot stays due; the policy behind it was still minted.
+    const { rows: policies } = await pool.query(
+      `select volume_id, next_run_at <= now() as due
+         from plane_volume_backup_policies order by volume_id`
+    )
+    expect(policies).toEqual([
+      { volume_id: 'vol_app', due: false },
+      { volume_id: 'vol_pg', due: true },
+    ])
+    const { rows: backups } = await pool.query(
+      `select volume_id, status, kind from plane_volume_backups order by volume_id`
+    )
+    expect(backups).toEqual([{ volume_id: 'vol_app', status: 'PENDING', kind: 'scheduled' }])
+  })
+
   it('keeps a due slot retryable when enqueueing fails, and claims it once after recovery', async () => {
     // A failure on the backup insert also models a process stopping after
     // the policy advance would have run in the old split transactions.

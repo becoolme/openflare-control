@@ -787,6 +787,11 @@ export async function scheduleDueVolumeBackups(
         where volume_id=$1 and next_run_at <= $3 and enabled`,
       [volumeId, next, now]
     )
+  // An unexpected enqueue error rolls its slot back so the policy stays due.
+  // That policy is then oldest in the next batch, so failing the whole sweep
+  // on it would starve every policy behind it: finish the batch, then surface
+  // the first error.
+  let firstError: unknown = null
   for (const policy of rows as Row[]) {
     const volumeId = String(policy.volume_id)
     const next = nextRunAt(policy as unknown as PolicyCadence, now)
@@ -872,11 +877,12 @@ export async function scheduleDueVolumeBackups(
       }
     } catch (error) {
       await client.query('rollback').catch(() => undefined)
-      throw error
+      firstError ??= error
     } finally {
       client.release()
     }
   }
+  if (firstError) throw firstError
   return { scheduled, refused }
 }
 
