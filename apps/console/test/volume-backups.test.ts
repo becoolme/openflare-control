@@ -710,6 +710,50 @@ describe('Backups → Apps', () => {
     expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
   })
 
+  it('keeps loaded history when an older page fails and retries from the same cursor', async () => {
+    let olderAttempts = 0
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('cursor=cur1')) {
+        olderAttempts += 1
+        if (olderAttempts === 1) throw new Error('older page unavailable')
+        return {
+          backups: [backup({ id: 'vbk_2', createdAt: '2026-12-01T00:00:00.000Z' })],
+          nextCursor: null,
+        }
+      }
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        return { backups: [backup({ id: 'vbk_1' })], nextCursor: 'cur1' }
+      }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.get('[data-history]').text()).toContain('older page unavailable')
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(olderAttempts).toBe(2)
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+    expect(w.get('[data-backup="vbk_2"]').exists()).toBe(true)
+    expect(w.get('[data-history]').text()).not.toContain('older page unavailable')
+    expect(w.findAll('button').some((b) => b.text() === 'Load older backups')).toBe(false)
+  })
+
   it('keeps only the latest history response when switching volumes rapidly', async () => {
     const requests: Array<{
       volumeId: string
