@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 interface TailRow {
   id: string
   workerId: string
@@ -13,6 +15,7 @@ definePageMeta({
   nav: 'Tail',
   crumbs: () => [{ label: 'observability' }, { label: 'live tail' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -25,23 +28,20 @@ const dropped = ref(0)
 const pausedSkipped = ref(0)
 type ConnectionState = 'connecting' | 'connected' | 'retrying' | 'stopped'
 const connection = ref<ConnectionState>('connecting')
-const connectionLabel = computed(() => connection.value)
+const connectionLabel = computed(() => t(`tail.connection.${connection.value}`))
 const connectionTone = computed(() =>
   connection.value === 'connected' ? 'ok' : connection.value === 'stopped' ? 'err' : 'warn'
 )
 const connectionAnnouncement = computed(() => {
-  if (connection.value === 'connected') return 'Live tail connected.'
-  if (connection.value === 'connecting') return 'Connecting to the live tail.'
-  if (connection.value === 'retrying')
-    return 'Live tail connection interrupted; the browser is retrying automatically.'
-  return 'Live tail stopped. Select Reconnect to start a new stream.'
+  if (connection.value === 'connected') return t('tail.announce.connected')
+  if (connection.value === 'connecting') return t('tail.announce.connecting')
+  if (connection.value === 'retrying') return t('tail.announce.retrying')
+  return t('tail.stoppedReconnect')
 })
 const emptyMessage = computed(() => {
-  if (connection.value === 'stopped')
-    return 'Live tail is stopped. Select Reconnect to start a new stream.'
-  if (connection.value === 'retrying')
-    return 'Connection interrupted; waiting for the browser to reconnect…'
-  return 'Waiting for matching log records…'
+  if (connection.value === 'stopped') return t('tail.emptyStopped')
+  if (connection.value === 'retrying') return t('tail.emptyRetrying')
+  return t('tail.waiting')
 })
 const error = ref('')
 const paused = ref(false)
@@ -111,10 +111,10 @@ function start() {
     if (source !== es) return
     if (es.readyState === EventSource.CLOSED) {
       connection.value = 'stopped'
-      error.value = 'Live tail stopped. Select Reconnect to start a new stream.'
+      error.value = t('tail.stoppedReconnect')
     } else {
       connection.value = 'retrying'
-      error.value = 'Connection interrupted; the browser will retry automatically.'
+      error.value = t('tail.connectionInterrupted')
     }
   }
 }
@@ -135,21 +135,21 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
 <template>
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
     <div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <div><div class="gl" style="margin-bottom:6px">Observability</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">Live tail</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">Server-filtered stream, limited to 200 records per second.</p></div>
-      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">Reconnect</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">Clear</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? 'Resume display' : 'Pause display' }}</UiButton></div>
+      <div><div class="gl" style="margin-bottom:6px">{{ t('nav.group.observability') }}</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">{{ t('nav.Tail') }}</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">{{ t('tail.subtitle') }}</p></div>
+      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">{{ t('tail.reconnect') }}</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">{{ t('common.clear') }}</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? t('tail.resumeDisplay') : t('tail.pauseDisplay') }}</UiButton></div>
     </div>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
-      <input v-model="form.workers" aria-label="Worker ids" placeholder="Worker ids, comma separated" style="min-width:280px;flex:1">
-      <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
-      <input v-model="form.q" aria-label="Message contains" placeholder="Message contains">
-      <UiButton type="submit" size="sm">Apply</UiButton>
+      <input v-model="form.workers" :aria-label="t('tail.workerIdsAria')" :placeholder="t('tail.workerIdsPlaceholder')" style="min-width:280px;flex:1">
+      <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
+      <input v-model="form.q" :aria-label="t('tail.messageContainsAria')" :placeholder="t('tail.messageContainsAria')">
+      <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
     </form>
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">
         <UiBadge :tone="connectionTone" data-testid="tail-connection-badge">{{ connectionLabel }}</UiBadge>
         <span class="sr-only" role="status" data-testid="tail-connection-status">{{ connectionAnnouncement }}</span>
-        <span v-if="dropped" class="muted" style="font-size:12px">{{ dropped }} records dropped by the server rate limiter</span>
-        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ pausedSkipped }} record{{ pausedSkipped === 1 ? '' : 's' }} skipped while paused</span>
+        <span v-if="dropped" class="muted" style="font-size:12px">{{ t('tail.recordsDropped', { count: dropped }) }}</span>
+        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ t(pausedSkipped === 1 ? 'tail.recordsSkippedOne' : 'tail.recordsSkippedMany', { count: pausedSkipped }) }}</span>
         <span v-if="error" data-testid="tail-error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>

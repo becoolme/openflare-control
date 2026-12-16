@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -10,6 +11,7 @@ definePageMeta({
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'browser run' }],
 })
 
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const action = useAction()
@@ -79,14 +81,14 @@ async function submitAttach() {
   const worker = allWorkers.value.find((item) => item.workerId === selectedWorker.value)
   if (!worker) {
     fieldErrors.worker = workersError.value
-      ? 'Worker list could not be loaded — retry loading workers, then pick one.'
-      : 'Pick a deployed worker.'
+      ? t('browserRun.error.workerListUnavailable')
+      : t('browserRun.error.pickWorker')
     await focusFirstInvalidControl(attachForm.value)
     return
   }
-  if (!bindingNameRe.test(bindingName.value.trim())) {
-    fieldErrors.bindingName =
-      'Binding names must be valid JavaScript identifiers, for example BROWSER.'
+  const binding = bindingName.value.trim()
+  if (!bindingNameRe.test(binding)) {
+    fieldErrors.bindingName = t('browserRun.error.bindingNameInvalid')
     await focusFirstInvalidControl(attachForm.value)
     return
   }
@@ -94,9 +96,11 @@ async function submitAttach() {
     () =>
       apiSetBrowserBinding(activeCell.value, worker.teamId, worker.name, {
         action: 'upsert',
-        name: bindingName.value.trim(),
+        name: binding,
       }),
-    { success: `browser binding ${bindingName.value.trim()} attached to ${worker.name}` }
+    {
+      success: () => t('browserRun.attachSuccess', { binding, worker: worker.name }),
+    }
   )
   if (done !== undefined) {
     bindingName.value = 'BROWSER'
@@ -124,7 +128,7 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
       apiSetBrowserBinding(activeCell.value, worker.teamId, worker.name, {
         action: 'remove',
       }),
-    { success: `browser binding removed from ${worker.name}` }
+    { success: () => t('browserRun.removeSuccess', { worker: worker.name }) }
   )
   if (done !== undefined) {
     removeTarget.value = null
@@ -155,22 +159,29 @@ async function refreshRuns() {
 watch([activeCell, activeTeam], () => void refreshRuns(), { immediate: true })
 const quickSupported = computed(() => overview.value?.support.quickActions.status === 'supported')
 const runnerReady = computed(() =>
-  browserWorkers.value.some((worker) => worker.name === overview.value?.runnerName && worker.teamId === activeTeam.value)
+  browserWorkers.value.some(
+    (worker) => worker.name === overview.value?.runnerName && worker.teamId === activeTeam.value
+  )
 )
 
 const supportRows = computed(() => {
   const support = overview.value?.support
   if (!support) return []
   return [
-    ['Browser sessions', support.browserSessions],
-    ['Quick Actions', support.quickActions],
-    ['Runs view', support.runs],
-    ['Live sessions', support.liveSessions],
+    [t('browserRun.support.browserSessions'), support.browserSessions],
+    [t('browserRun.support.quickActions'), support.quickActions],
+    [t('browserRun.support.runsView'), support.runs],
+    [t('browserRun.support.liveSessions'), support.liveSessions],
   ] as const
 })
 const statusLabel = (status: string) =>
-  status === 'supported' ? 'Supported' : status === 'unavailable' ? 'Unavailable' : 'Not yet'
-const statusTone = (status: string) => (status === 'supported' ? 'ok' : status === 'unavailable' ? 'err' : 'neu')
+  status === 'supported'
+    ? t('browserRun.status.supported')
+    : status === 'unavailable'
+      ? t('browserRun.status.unavailable')
+      : t('browserRun.status.notYet')
+const statusTone = (status: string) =>
+  status === 'supported' ? 'ok' : status === 'unavailable' ? 'err' : 'neu'
 
 const wranglerSnippet = `# wrangler.toml — Cloudflare Browser Run shape
 [browser]
@@ -201,47 +212,65 @@ const restSnippet = `# OpenFlare control-plane binding record
   <div class="wrap pg-browser-run" style="display: flex; flex-direction: column; gap: 20px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Compute</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Browser Run</h1>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
+          t('nav.BrowserRun')
+        }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Cloudflare-aligned browser automation for Workers: attach the singleton
-          <span class="mono" style="color: var(--t2)">BROWSER</span> binding, then drive sessions with Puppeteer, Playwright-style CDP clients, or raw CDP.
+          {{ t('browserRun.subtitleBefore') }}
+          <span class="mono" style="color: var(--t2)">BROWSER</span>
+          {{ t('browserRun.subtitleAfter') }}
         </p>
       </div>
-      <UiButton variant="secondary" :disabled="pending" @click="refresh"><UiIcon name="redo" />Refresh</UiButton>
+      <UiButton variant="secondary" :disabled="pending" @click="refresh"
+        ><UiIcon name="redo" />{{ t('common.refresh') }}</UiButton
+      >
     </div>
 
     <div
       v-if="overview && !overview.capability"
       class="card"
-      style="padding: 14px 16px; border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--b1)); display: flex; gap: 10px; align-items: flex-start"
+      style="
+        padding: 14px 16px;
+        border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--b1));
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      "
     >
       <UiIcon name="warn" :size="18" />
       <div>
-        <div style="font-weight: 600">This cell has not reported the browser capability</div>
+        <div style="font-weight: 600">{{ t('browserRun.capabilityMissingTitle') }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">
-          Deploys carrying a BROWSER binding fail closed until the cell runtime advertises
-          <span class="mono">capabilities.browser=true</span>. The all-in-one runtime ships the kitesurf browser engine; older cell images may not.
+          {{ t('browserRun.capabilityMissingBefore') }}
+          <span class="mono">capabilities.browser=true</span
+          >{{ t('browserRun.capabilityMissingAfter') }}
         </div>
       </div>
     </div>
 
     <div class="br-metrics">
-      <UiMetricCard label="Browser capability">
-        <template #value>{{ overview?.capability ? 'Ready' : overview?.capabilitiesKnown ? 'Off' : 'Unknown' }}</template>
-        <UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot>
+      <UiMetricCard :label="t('browserRun.metric.capability')">
+        <template #value>{{
+          overview?.capability
+            ? t('browserRun.capability.ready')
+            : overview?.capabilitiesKnown
+              ? t('browserRun.capability.off')
+              : t('browserRun.capability.unknown')
+        }}</template>
+        <UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Workers with browser">
+      <UiMetricCard :label="t('browserRun.metric.workers')">
         <template #value>{{ overview?.totals.workers ?? 0 }}</template>
-        <UiMetricFoot>serving versions</UiMetricFoot>
+        <UiMetricFoot>{{ t('browserRun.metric.workersFoot') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Browser bindings">
+      <UiMetricCard :label="t('browserRun.metric.bindings')">
         <template #value>{{ overview?.totals.bindings ?? 0 }}</template>
-        <UiMetricFoot>singleton per worker</UiMetricFoot>
+        <UiMetricFoot>{{ t('browserRun.metric.bindingsFoot') }}</UiMetricFoot>
       </UiMetricCard>
-      <UiMetricCard label="Engine">
+      <UiMetricCard :label="t('browserRun.metric.engine')">
         <template #value>{{ overview?.engine ?? '—' }}</template>
-        <UiMetricFoot>tenant-isolated browser core</UiMetricFoot>
+        <UiMetricFoot>{{ t('browserRun.metric.engineFoot') }}</UiMetricFoot>
       </UiMetricCard>
     </div>
 
@@ -256,39 +285,108 @@ const restSnippet = `# OpenFlare control-plane binding record
     />
 
     <section class="card" style="padding: 0">
-      <div style="padding: 14px 16px; border-bottom: 1px solid var(--b1); display: flex; justify-content: space-between; align-items: center">
+      <div
+        style="
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--b1);
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        "
+      >
         <div>
-          <span class="t" style="font-weight: 600">Runs</span>
-          <div class="muted" style="font-size: 12.5px; margin-top: 2px">Recent control-plane Quick Action operations for this team. User-initiated CDP sessions are not included yet.</div>
+          <span class="t" style="font-weight: 600">{{ t('browserRun.runs.title') }}</span>
+          <div class="muted" style="font-size: 12.5px; margin-top: 2px">{{
+            t('browserRun.runs.subtitle')
+          }}</div>
         </div>
-        <UiButton variant="secondary" size="sm" @click="refreshRuns"><UiIcon name="zap" :size="12" />Refresh</UiButton>
+        <UiButton variant="secondary" size="sm" @click="refreshRuns"
+          ><UiIcon name="zap" :size="12" />{{ t('common.refresh') }}</UiButton
+        >
       </div>
       <table class="tbl">
-        <thead><tr><th>Action</th><th>Status</th><th>Input</th><th>Result</th><th>Error</th></tr></thead>
+        <thead
+          ><tr
+            ><th>{{ t('browserRun.runs.action') }}</th
+            ><th>{{ t('common.status') }}</th
+            ><th>{{ t('browserRun.runs.input') }}</th
+            ><th>{{ t('browserRun.runs.result') }}</th
+            ><th>{{ t('browserRun.runs.error') }}</th></tr
+          ></thead
+        >
         <tbody>
-          <tr v-if="runsError"><td colspan="5" role="alert" style="padding: 16px; color: var(--err)">Could not load runs: {{ runsError }} <UiButton size="sm" @click="refreshRuns">Retry</UiButton></td></tr>
-          <tr v-else-if="browserRuns.length === 0"><td colspan="5" class="muted" style="padding: 16px">No control-plane Browser Run actions yet.</td></tr>
+          <tr v-if="runsError"
+            ><td colspan="5" role="alert" style="padding: 16px; color: var(--err)"
+              >{{ t('browserRun.runs.loadFailed', { error: runsError }) }}
+              <UiButton size="sm" @click="refreshRuns">{{ t('common.retry') }}</UiButton></td
+            ></tr
+          >
+          <tr v-else-if="browserRuns.length === 0"
+            ><td colspan="5" class="muted" style="padding: 16px">{{
+              t('browserRun.runs.empty')
+            }}</td></tr
+          >
           <tr v-for="run in browserRuns" :key="run.id">
             <td class="mono">{{ run.action ?? '—' }}</td>
-            <td><UiBadge :tone="run.status === 'DONE' ? 'ok' : run.status === 'FAILED' || run.status === 'EXPIRED' ? 'err' : 'warn'">{{ run.status }}</UiBadge></td>
-            <td class="muted mono" style="font-size: 12px">{{ run.input?.type === 'url' ? run.input.url : run.input?.type === 'html' ? `html · ${run.input.bytes} chars` : '—' }}</td>
-            <td class="muted mono" style="font-size: 12px">{{ run.result ? `${run.result.contentType} · ${run.result.bytes} chars` : '—' }}</td>
-            <td class="muted" style="font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis">{{ run.error ?? '—' }}</td>
+            <td
+              ><UiBadge
+                :tone="
+                  run.status === 'DONE'
+                    ? 'ok'
+                    : run.status === 'FAILED' || run.status === 'EXPIRED'
+                      ? 'err'
+                      : 'warn'
+                "
+                >{{ run.status }}</UiBadge
+              ></td
+            >
+            <td class="muted mono" style="font-size: 12px">{{
+              run.input?.type === 'url'
+                ? run.input.url
+                : run.input?.type === 'html'
+                  ? t('browserRun.runs.htmlInput', { count: run.input.bytes })
+                  : '—'
+            }}</td>
+            <td class="muted mono" style="font-size: 12px">{{
+              run.result
+                ? t('browserRun.runs.resultChars', {
+                    type: String(run.result.contentType),
+                    count: run.result.bytes,
+                  })
+                : '—'
+            }}</td>
+            <td
+              class="muted"
+              style="font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis"
+              >{{ run.error ?? '—' }}</td
+            >
           </tr>
         </tbody>
       </table>
     </section>
 
     <section class="card" style="padding: 0">
-      <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1); display: flex; justify-content: space-between; gap: 12px; align-items: center">
+      <div
+        class="ch-h"
+        style="
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--b1);
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+          align-items: center;
+        "
+      >
         <div>
-          <span class="t" style="font-weight: 600">Attach Browser Run</span>
-          <div class="muted" style="font-size: 12.5px; margin-top: 2px">Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.</div>
+          <span class="t" style="font-weight: 600">{{ t('browserRun.attach.title') }}</span>
+          <div class="muted" style="font-size: 12.5px; margin-top: 2px">{{
+            t('browserRun.attach.subtitle')
+          }}</div>
         </div>
       </div>
       <form ref="attachForm" class="br-attach" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">Worker</span>
+          <span class="muted">{{ t('browserRun.attach.worker') }}</span>
           <UiSelect
             id="browser-worker"
             v-model="selectedWorker"
@@ -296,13 +394,24 @@ const restSnippet = `# OpenFlare control-plane binding record
             :aria-describedby="fieldErrors.worker ? 'browser-worker-error' : undefined"
             @change="fieldErrors.worker = ''"
           >
-            <option value="" disabled>Select a deployed worker…</option>
-            <option v-for="worker in selectableWorkers" :key="worker.workerId" :value="worker.workerId">{{ worker.name }} · {{ worker.teamId }}</option>
+            <option value="" disabled>{{ t('browserRun.attach.selectWorker') }}</option>
+            <option
+              v-for="worker in selectableWorkers"
+              :key="worker.workerId"
+              :value="worker.workerId"
+              >{{ worker.name }} · {{ worker.teamId }}</option
+            >
           </UiSelect>
-          <span v-if="fieldErrors.worker" id="browser-worker-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.worker }}</span>
+          <span
+            v-if="fieldErrors.worker"
+            id="browser-worker-error"
+            role="alert"
+            style="color: var(--err); font-size: 12.5px"
+            >{{ fieldErrors.worker }}</span
+          >
         </label>
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">Binding name</span>
+          <span class="muted">{{ t('browserRun.attach.bindingName') }}</span>
           <input
             id="browser-binding-name"
             v-model="bindingName"
@@ -312,40 +421,140 @@ const restSnippet = `# OpenFlare control-plane binding record
             :aria-describedby="fieldErrors.bindingName ? 'browser-binding-name-error' : undefined"
             @input="fieldErrors.bindingName = ''"
           />
-          <span v-if="fieldErrors.bindingName" id="browser-binding-name-error" role="alert" style="color: var(--err); font-size: 12.5px">{{ fieldErrors.bindingName }}</span>
+          <span
+            v-if="fieldErrors.bindingName"
+            id="browser-binding-name-error"
+            role="alert"
+            style="color: var(--err); font-size: 12.5px"
+            >{{ fieldErrors.bindingName }}</span
+          >
         </label>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value || !overview?.capability">
-          <UiIcon name="plus" />{{ action.pending.value ? 'Publishing…' : 'Attach binding' }}
+        <UiButton
+          variant="primary"
+          type="submit"
+          :disabled="action.pending.value || !overview?.capability"
+        >
+          <UiIcon name="plus" />{{
+            action.pending.value ? t('browserRun.attach.publishing') : t('browserRun.attach.submit')
+          }}
         </UiButton>
-        <p v-if="workersError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">Could not load workers: {{ workersError }} <UiButton size="sm" @click="loadAllWorkers(activeCell)">Retry</UiButton></p>
-        <p v-if="formError" role="alert" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ formError }}</p>
+        <p
+          v-if="workersError"
+          role="alert"
+          style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0"
+          >{{ t('browserRun.attach.workersLoadFailed', { error: workersError }) }}
+          <UiButton size="sm" @click="loadAllWorkers(activeCell)">{{
+            t('common.retry')
+          }}</UiButton></p
+        >
+        <p
+          v-if="formError"
+          role="alert"
+          style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0"
+          >{{ formError }}</p
+        >
       </form>
     </section>
 
     <section class="card" style="padding: 0">
-      <div class="br-searchbar" style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+      <div
+        class="br-searchbar"
+        style="
+          display: flex;
+          gap: 10px;
+          align-items: center;
+          padding: 12px 14px;
+          border-bottom: 1px solid var(--b1);
+        "
+      >
         <div class="inp br-search">
           <UiIcon name="search" />
-          <input v-model="query" type="search" placeholder="Filter by worker or binding…" aria-label="Filter browser workers" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; min-width: 0; padding: 7px 0" />
+          <input
+            v-model="query"
+            type="search"
+            :placeholder="t('browserRun.filterPlaceholder')"
+            :aria-label="t('browserRun.filterAria')"
+            style="
+              background: none;
+              border: none;
+              outline: none;
+              color: inherit;
+              font: inherit;
+              width: 100%;
+              min-width: 0;
+              padding: 7px 0;
+            "
+          />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filteredWorkers.length }} of {{ browserWorkers.length }}</span>
+        <span class="muted" style="font-size: 12.5px">{{
+          t('browserRun.filterCount', {
+            shown: filteredWorkers.length,
+            total: browserWorkers.length,
+          })
+        }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Worker</th><th>Binding</th><th>Version</th><th>Ingress</th><th style="text-align: right">Actions</th></tr></thead>
+        <thead
+          ><tr
+            ><th>{{ t('browserRun.table.worker') }}</th
+            ><th>{{ t('browserRun.table.binding') }}</th
+            ><th>{{ t('common.version') }}</th
+            ><th>{{ t('browserRun.table.ingress') }}</th
+            ><th style="text-align: right">{{ t('common.actions') }}</th></tr
+          ></thead
+        >
         <tbody>
-          <tr v-if="pending && !overview"><td colspan="5" class="muted" style="padding: 18px">Loading Browser Run state…</td></tr>
-          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="browserWorkers.length === 0"><td colspan="5" class="muted" style="padding: 18px">No workers carry a browser binding yet. Attach one above to start a Browser Run session.</td></tr>
+          <tr v-if="pending && !overview"
+            ><td colspan="5" class="muted" style="padding: 18px">{{
+              t('browserRun.loading')
+            }}</td></tr
+          >
+          <tr v-else-if="error"
+            ><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
+          >
+          <tr v-else-if="browserWorkers.length === 0"
+            ><td colspan="5" class="muted" style="padding: 18px">{{
+              t('browserRun.empty')
+            }}</td></tr
+          >
           <tr v-for="worker in filteredWorkers" v-else :key="worker.workerId">
             <td>
-              <div class="nm"><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}`">{{ worker.name }}</NuxtLink></div>
+              <div class="nm"
+                ><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}`">{{
+                  worker.name
+                }}</NuxtLink></div
+              >
               <div class="sm">{{ worker.teamId }}</div>
             </td>
-            <td><span v-for="binding in worker.bindings" :key="binding.name" class="pill mono" style="margin-right: 6px">{{ binding.name }}</span></td>
-            <td><span class="mono muted" style="font-size: 12px">{{ worker.activeVersionId.slice(0, 18) }}</span></td>
-            <td><span class="mono muted" style="font-size: 12px">{{ worker.hostnames[0] ?? '—' }}</span></td>
-            <td style="text-align: right"><UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="removeTarget = worker"><UiIcon name="trash" :size="12" />Remove</UiButton></td>
+            <td
+              ><span
+                v-for="binding in worker.bindings"
+                :key="binding.name"
+                class="pill mono"
+                style="margin-right: 6px"
+                >{{ binding.name }}</span
+              ></td
+            >
+            <td
+              ><span class="mono muted" style="font-size: 12px">{{
+                worker.activeVersionId.slice(0, 18)
+              }}</span></td
+            >
+            <td
+              ><span class="mono muted" style="font-size: 12px">{{
+                worker.hostnames[0] ?? '—'
+              }}</span></td
+            >
+            <td style="text-align: right"
+              ><UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="removeTarget = worker"
+                ><UiIcon name="trash" :size="12" />{{ t('browserRun.remove') }}</UiButton
+              ></td
+            >
           </tr>
         </tbody>
       </table>
@@ -353,13 +562,25 @@ const restSnippet = `# OpenFlare control-plane binding record
 
     <div class="br-bottom">
       <section class="card" style="padding: 0">
-        <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1)"><span class="t" style="font-weight: 600">Cloudflare Browser Run semantics</span></div>
+        <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1)"
+          ><span class="t" style="font-weight: 600">{{
+            t('browserRun.semantics.title')
+          }}</span></div
+        >
         <table class="tbl">
-          <thead><tr><th>Surface</th><th>Status</th><th>Contract</th></tr></thead>
+          <thead
+            ><tr
+              ><th>{{ t('browserRun.semantics.surface') }}</th
+              ><th>{{ t('common.status') }}</th
+              ><th>{{ t('browserRun.semantics.contract') }}</th></tr
+            ></thead
+          >
           <tbody>
             <tr v-for="[label, row] in supportRows" :key="label">
               <td style="font-weight: 600">{{ label }}</td>
-              <td><UiBadge :tone="statusTone(row.status)">{{ statusLabel(row.status) }}</UiBadge></td>
+              <td
+                ><UiBadge :tone="statusTone(row.status)">{{ statusLabel(row.status) }}</UiBadge></td
+              >
               <td class="muted" style="font-size: 12.5px; line-height: 1.45">{{ row.note }}</td>
             </tr>
           </tbody>
@@ -368,41 +589,63 @@ const restSnippet = `# OpenFlare control-plane binding record
 
       <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
         <div>
-          <div style="font-weight: 600">Use the binding</div>
-          <div class="muted" style="font-size: 12.5px; margin-top: 3px">The binding shape matches Cloudflare Browser Run. In OpenFlare source-deploys the same record is represented explicitly; npm packages such as @cloudflare/puppeteer must be bundled before upload, while raw CDP can use the binding directly.</div>
+          <div style="font-weight: 600">{{ t('browserRun.use.title') }}</div>
+          <div class="muted" style="font-size: 12.5px; margin-top: 3px">{{
+            t('browserRun.use.body')
+          }}</div>
         </div>
         <div>
           <div class="muted mono" style="font-size: 11.5px; margin-bottom: 5px">wrangler.toml</div>
           <pre class="codeblock" style="margin: 0"><code>{{ wranglerSnippet }}</code></pre>
         </div>
         <div>
-          <div class="muted mono" style="font-size: 11.5px; margin-bottom: 5px">Worker session</div>
+          <div class="muted mono" style="font-size: 11.5px; margin-bottom: 5px">{{
+            t('browserRun.use.workerSession')
+          }}</div>
           <pre class="codeblock" style="margin: 0"><code>{{ workerSnippet }}</code></pre>
         </div>
         <div>
-          <div class="muted mono" style="font-size: 11.5px; margin-bottom: 5px">deploy-source binding</div>
+          <div class="muted mono" style="font-size: 11.5px; margin-bottom: 5px">{{
+            t('browserRun.use.deploySourceBinding')
+          }}</div>
           <pre class="codeblock" style="margin: 0"><code>{{ restSnippet }}</code></pre>
         </div>
       </section>
     </div>
 
-    <UiDialog :open="removeTarget" label="Remove browser binding" width="440px" alert @close="closeRemoveBinding">
-      <template #title>Remove browser binding from {{ removeTarget?.name }}?</template>
+    <UiDialog
+      :open="removeTarget"
+      :label="t('browserRun.remove.dialogLabel')"
+      width="440px"
+      alert
+      @close="closeRemoveBinding"
+    >
+      <template #title>{{
+        t('browserRun.remove.title', { worker: removeTarget?.name ?? '' })
+      }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          A new version without the
+          {{ t('browserRun.remove.bodyBefore') }}
           <span class="mono">{{ removeTarget?.bindings.map((b) => b.name).join(', ') }}</span>
-          binding will be created, activated and published. Worker code referencing the binding
-          will fail.
+          {{ t('browserRun.remove.bodyAfter') }}
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemoveBinding">Cancel</UiButton>
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="closeRemoveBinding"
+            >{{ t('common.cancel') }}</UiButton
+          >
           <UiButton
             variant="primary"
             style="background: var(--err)"
             :disabled="action.pending.value"
             @click="removeBinding(removeTarget!)"
-            >{{ action.pending.value ? 'Removing…' : 'Remove binding' }}</UiButton
+            >{{
+              action.pending.value
+                ? t('browserRun.remove.removing')
+                : t('browserRun.remove.confirm')
+            }}</UiButton
           >
         </div>
       </div>

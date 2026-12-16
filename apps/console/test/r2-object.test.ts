@@ -19,19 +19,34 @@ import {
   r2VerifiedInlineImageType,
   sniffR2PreviewImageType,
 } from '../app/utils/r2Object'
+import { en } from '~/locales/en'
+
+const enMetadataMessages = {
+  invalidJson: en['r2Objects.upload.errorMetadataJson'],
+  notObject: en['r2Objects.upload.errorMetadataObject'],
+  valueNotString: (key: string) => en['r2Objects.upload.errorMetadataValue'].replace('{key}', key),
+}
+const parseMetadata = (input: string) => parseCustomMetadata(input, enMetadataMessages)
 
 describe('R2 object transfer', () => {
   it('preserves an empty file and all byte values across chunk boundaries', async () => {
-    expect(decodeObject(await encodeObject(new Blob()))).toHaveLength(0)
+    expect(
+      decodeObject(await encodeObject(new Blob(), en['r2Objects.upload.errorFileTooLarge']))
+    ).toHaveLength(0)
     const input = Uint8Array.from({ length: 65539 }, (_, index) => index % 256)
-    const result = decodeObject(await encodeObject(new Blob([input])))
+    const result = decodeObject(
+      await encodeObject(new Blob([input]), en['r2Objects.upload.errorFileTooLarge'])
+    )
     expect(Buffer.from(result).equals(Buffer.from(input))).toBe(true)
   })
 
   it('rejects files over the management channel limit', async () => {
-    await expect(encodeObject(new Blob([new Uint8Array(maxR2ObjectBytes + 1)]))).rejects.toThrow(
-      '4 MiB'
-    )
+    await expect(
+      encodeObject(
+        new Blob([new Uint8Array(maxR2ObjectBytes + 1)]),
+        en['r2Objects.upload.errorFileTooLarge']
+      )
+    ).rejects.toThrow('4 MiB')
   })
 
   it('builds public object URLs without losing key hierarchy or escaping delimiters', () => {
@@ -157,17 +172,29 @@ describe('R2 object viewer blob wiring', () => {
 
 describe('R2 custom metadata validation', () => {
   it('accepts empty input and flat string maps', () => {
-    expect(parseCustomMetadata('  ')).toEqual({ ok: true, value: undefined })
-    expect(parseCustomMetadata('{"owner":"e2e"}')).toEqual({ ok: true, value: { owner: 'e2e' } })
+    expect(parseMetadata('  ')).toEqual({ ok: true, value: undefined })
+    expect(parseMetadata('{"owner":"e2e"}')).toEqual({ ok: true, value: { owner: 'e2e' } })
   })
 
   it('rejects invalid JSON, non-objects and non-string values', () => {
-    expect(parseCustomMetadata('{owner}').ok).toBe(false)
-    expect(parseCustomMetadata('[]').ok).toBe(false)
-    expect(parseCustomMetadata('"x"').ok).toBe(false)
-    const r = parseCustomMetadata('{"n": 1}')
+    expect(parseMetadata('{owner}').ok).toBe(false)
+    expect(parseMetadata('[]').ok).toBe(false)
+    expect(parseMetadata('"x"').ok).toBe(false)
+    const r = parseMetadata('{"n": 1}')
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error).toContain('"n"')
+  })
+
+  it('uses caller-supplied validation messages', () => {
+    const messages = {
+      invalidJson: 'localized invalid JSON',
+      notObject: 'localized not object',
+      valueNotString: (key: string) => `localized value ${key}`,
+    }
+    const invalid = parseCustomMetadata('{owner}', messages)
+    expect(invalid).toEqual({ ok: false, error: messages.invalidJson })
+    const value = parseCustomMetadata('{"n": 1}', messages)
+    expect(value).toEqual({ ok: false, error: 'localized value n' })
   })
 })
 

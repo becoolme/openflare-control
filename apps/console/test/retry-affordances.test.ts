@@ -365,7 +365,7 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     ['pages/workflows/index.vue', '@click="refresh()"'],
     ['pages/hyperdrive/index.vue', '@click="refresh()"'],
     ['pages/apps/[name]/deployments.vue', '@click="load()"'],
-    ['pages/queues/[name].vue', '@click="refresh">Retry</UiButton>'],
+    ['pages/queues/[name].vue', '@click="refresh">{{ t(\'common.retry\') }}</UiButton>'],
     ['pages/hyperdrive/[name].vue', 'reloadWorkers'],
     ['components/D1Settings.vue', "emit('retryWorkers')"],
     ['pages/d1/[db].vue', '@retry-workers="loadWorkers"'],

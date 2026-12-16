@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
@@ -24,6 +25,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
@@ -88,7 +90,7 @@ async function load(background = false) {
       (q) => q.name === name && (id === undefined || q.queue_id === id)
     )
     if (matches.length > 1) {
-      loadError.value = 'Choose the queue from the list to identify its team.'
+      loadError.value = t('queueDetail.error.chooseFromList')
       return
     }
     queue.value = matches[0] ?? null
@@ -128,12 +130,13 @@ const sampledLabel = computed(() => {
   const s = stats.value
   if (!s?.sampledAt)
     return s?.sampleIntervalMs
-      ? `not reported yet · cell reports every ${formatSampleInterval(s.sampleIntervalMs)}`
-      : 'live from the cell'
-  const parts = ['sampled ' + new Date(s.sampledAt).toLocaleTimeString()]
-  if (s.sampleIntervalMs) parts.push('every ' + formatSampleInterval(s.sampleIntervalMs))
+      ? t('queueDetail.sample.notReportedEvery', { interval: formatSampleInterval(s.sampleIntervalMs) })
+      : t('queueDetail.sample.live')
+  const parts = [t('queueDetail.sample.sampledAt', { time: new Date(s.sampledAt).toLocaleTimeString() })]
+  if (s.sampleIntervalMs)
+    parts.push(t('queueDetail.sample.every', { interval: formatSampleInterval(s.sampleIntervalMs) }))
   if (s.nextExpectedSampleAt)
-    parts.push('next ' + new Date(s.nextExpectedSampleAt).toLocaleTimeString())
+    parts.push(t('queueDetail.sample.nextAt', { time: new Date(s.nextExpectedSampleAt).toLocaleTimeString() }))
   return parts.join(' · ')
 })
 
@@ -180,7 +183,7 @@ async function saveDelay() {
         method: 'PATCH',
         body: { deliveryDelaySeconds: seconds },
       }),
-    { success: `delivery delay set to ${seconds}s` }
+    { success: () => t('queueDetail.delaySaved', { seconds }) }
   )
   if (done !== undefined) {
     editing.value = false
@@ -199,7 +202,7 @@ async function submitDelete() {
   const target = queue.value
   if (!target || deleteConfirmText.value !== target.name) return
   const done = await action.run(() => apiDeleteQueue(activeCell.value, target.queue_id), {
-    success: `queue ${target.name} is being deleted — messages are purged in the background`,
+    success: () => t('queueDetail.deleteStarted', { name: target.name }),
   })
   if (done !== undefined) void router.push('/queues')
 }
@@ -217,7 +220,12 @@ watch(sendContentType, (t) => {
 const sendWireBytes = computed(() => utf8Length(sendBody.value))
 const sendBytes = computed(() => sendPayloadBytes(sendBody.value, sendEncoding.value))
 const sendError = computed(() =>
-  sendBodyError(sendBody.value, sendContentType.value, sendEncoding.value)
+  sendBodyError(sendBody.value, sendContentType.value, sendEncoding.value, {
+    tooLarge: t('queueDetail.send.errorTooLarge'),
+    base64Only: t('queueDetail.send.errorBase64Only'),
+    invalidBase64: t('queueDetail.send.errorInvalidBase64'),
+    invalidJsonPrefix: t('queueDetail.send.errorInvalidJsonPrefix'),
+  })
 )
 const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
@@ -264,7 +272,9 @@ async function checkSendStatus() {
     const op = await waitForOp(activeCell.value, opId, 8000)
     if (op.status === 'DONE' || op.status === 'PENDING') {
       toasts.ok(
-        op.status === 'DONE' ? 'message sent' : `message submitted — waiting for the cell (op ${op.id})`
+        op.status === 'DONE'
+          ? t('queueDetail.messageSent')
+          : t('queueDetail.messagePending', { op: op.id })
       )
       closeSendDialog()
       void loadStats()
@@ -273,7 +283,10 @@ async function checkSendStatus() {
       // new intent.
       sendKey.value = null
       sendUnknownOpId.value = null
-      sendCheckError.value = `Send failed: ${op.error ?? op.status} (op ${op.id})`
+      sendCheckError.value = t('queueDetail.sendFailed', {
+        error: op.error ?? op.status,
+        op: op.id,
+      })
     }
   } catch (e) {
     // Still unknown: keep the op id and the do-not-resend state.
@@ -335,7 +348,7 @@ async function submitSend() {
         // Terminal failure is known: clear the key so a deliberate resend
         // is a new send, not a replay of the failed op.
         sendKey.value = null
-        throw new Error(`Send failed: ${op.error ?? op.status} (op ${op.id})`)
+        throw new Error(t('queueDetail.sendFailed', { error: op.error ?? op.status, op: op.id }))
       }
       return { kind: op.status === 'DONE' ? 'done' : 'pending', opId: op.id }
     },
@@ -344,8 +357,8 @@ async function submitSend() {
         outcome.kind === 'unknown'
           ? ''
           : outcome.kind === 'done'
-            ? 'message sent'
-            : `message submitted — waiting for the cell (op ${outcome.opId})`,
+            ? t('queueDetail.messageSent')
+            : t('queueDetail.messagePending', { op: outcome.opId }),
     }
   )
   if (!done || done.kind === 'unknown') return
@@ -381,13 +394,13 @@ async function queueOperation(
   } catch (e) {
     if (e instanceof OpOutcomeUnknownError)
       throw new Error(
-        `operation submitted but its outcome is unknown (op ${e.opId}) — do not resend it`
+        t('queueDetail.operationOutcomeUnknown', { op: e.opId })
       )
     throw e
   }
   if (op.status === 'DONE' || op.status === 'PENDING')
     return { status: op.status, result: op.result, opId: submitted.opId }
-  throw new Error(op.error ?? `Operation ${submitted.opId} ${op.status}`)
+  throw new Error(op.error ?? t('queueDetail.operationStatus', { op: submitted.opId, status: op.status }))
 }
 
 /* ---- HTTP pull consumer config: one block, edits survive refreshes ---- */
@@ -403,13 +416,13 @@ watch(queue, (value, old) => {
 const dlqName = computed(() => deadLetterQueue.value.trim())
 const dlqError = computed(() => {
   if (!dlqName.value) return ''
-  if (!QNAME.test(dlqName.value)) return 'Lowercase letters, digits and dashes; up to 63 characters'
-  if (dlqName.value === queue.value?.name) return 'Must differ from this queue'
+  if (!QNAME.test(dlqName.value)) return t('queueDetail.error.dlqName')
+  if (dlqName.value === queue.value?.name) return t('queueDetail.error.dlqSame')
   return ''
 })
 const dlqExisting = computed(() => teamQueues.value.find((q) => q.name === dlqName.value) ?? null)
 const maxRetriesError = computed(() =>
-  intInRange(maxRetries.value, 0, 100) ? '' : 'Enter whole retries from 0 to 100.'
+  intInRange(maxRetries.value, 0, 100) ? '' : t('queueDetail.error.maxRetries')
 )
 const configValid = computed(() => !maxRetriesError.value && !dlqError.value)
 const pullBlocked = computed(() => !queue.value?.http_pull && hasWorkerConsumer.value)
@@ -426,10 +439,10 @@ async function setPull(enabled: boolean) {
     {
       success: (o) =>
         o.status === 'PENDING'
-          ? 'change submitted — waiting for the cell to apply it'
+          ? t('queueDetail.pull.changePending')
           : enabled
-            ? 'HTTP pull consumer saved'
-            : 'HTTP pull consumer disabled',
+            ? t('queueDetail.pull.saved')
+            : t('queueDetail.pull.disabled'),
     }
   )
   if (outcome) configDirty.value = false
@@ -469,24 +482,34 @@ function tick() {
   const expired = pulled.value.filter((m) => m.expiresAt <= now.value)
   if (!expired.length) return
   pulled.value = pulled.value.filter((m) => m.expiresAt > now.value)
-  expiredNote.value = `${expired.length} lease${expired.length === 1 ? '' : 's'} expired — ${expired.length === 1 ? 'that message returns' : 'those messages return'} to the queue for redelivery.`
+  expiredNote.value = t(expired.length === 1 ? 'queueDetail.pull.leaseExpiredOne' : 'queueDetail.pull.leaseExpiredMany', {
+    count: expired.length,
+  })
 }
 function leaseLeft(m: PulledMessage) {
   return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
 }
 const batchSizeError = computed(() =>
-  intInRange(batchSize.value, 1, 100) ? '' : 'Enter a batch size from 1 to 100.'
+  intInRange(batchSize.value, 1, 100) ? '' : t('queueDetail.error.batchSize')
 )
 const visibilityError = computed(() =>
   intInRange(visibilitySeconds.value, 1, 43200)
     ? ''
-    : 'Enter a visibility timeout from 1 to 43200 seconds.'
+    : t('queueDetail.error.visibilityTimeout')
 )
 const pullValid = computed(() => !batchSizeError.value && !visibilityError.value)
 const retryDelayError = computed(() =>
-  intInRange(retryDelay.value, 0, 86400) ? '' : 'Enter a retry delay from 0 to 86400 seconds.'
+  intInRange(retryDelay.value, 0, 86400) ? '' : t('queueDetail.error.retryDelay')
 )
 const retryValid = computed(() => !retryDelayError.value)
+const secondsHintUnits = computed(() => ({
+  second: t('queueDetail.time.second'),
+  minute: t('queueDetail.time.minute'),
+  hour: t('queueDetail.time.hour'),
+}))
+function localizedSecondsHint(seconds: number | null | undefined) {
+  return secondsHint(seconds, secondsHintUnits.value)
+}
 async function pullMessages() {
   if (pulled.value.length || !pullValid.value || !queue.value) return
   const cell = activeCell.value
@@ -502,7 +525,7 @@ async function pullMessages() {
     })
     if (outcome.status === 'PENDING')
       throw new Error(
-        'Pull is still pending on the cell; any leased messages return to the queue after the visibility timeout.'
+        t('queueDetail.pull.stillPending')
       )
     // Only a navigation to another queue/cell discards the batch: a Refresh
     // or config save during the wait must not lose messages already leased.
@@ -511,7 +534,7 @@ async function pullMessages() {
       (outcome.result as { messages?: Omit<PulledMessage, 'expiresAt'>[] } | null)?.messages ?? []
     now.value = Date.now()
     pulled.value = messages.map((m) => ({ ...m, expiresAt: started + visibilityMs }))
-    pullStatus.value = messages.length ? '' : 'No messages available'
+    pullStatus.value = messages.length ? '' : t('queueDetail.pull.noneAvailable')
   })
   void loadStats()
 }
@@ -520,7 +543,7 @@ async function settle(messages: PulledMessage[], retry: boolean) {
   if (!messages.length || (retry && !retryValid.value)) return
   const leases = new Set(messages.map((m) => m.lease_id))
   const n = messages.length
-  const noun = n === 1 ? 'message' : `${n} messages`
+  const noun = n === 1 ? t('queueDetail.pull.messageNoun') : t('queueDetail.pull.messagesNoun', { count: n })
   const outcome = await action.run(
     () =>
       queueOperation(
@@ -537,8 +560,10 @@ async function settle(messages: PulledMessage[], retry: boolean) {
     {
       success: (o) =>
         o.status === 'PENDING'
-          ? `${retry ? 'retry' : 'ack'} submitted — waiting for the cell`
-          : `${noun} ${retry ? 'scheduled for retry' : 'acknowledged'}`,
+          ? t(retry ? 'queueDetail.pull.retryPending' : 'queueDetail.pull.ackPending')
+          : retry
+            ? t('queueDetail.pull.retrySuccess', { noun })
+            : t('queueDetail.pull.ackSuccess', { noun }),
     }
   )
   // A failed settle drops the message only when its lease is gone (expired or
@@ -555,28 +580,35 @@ async function settle(messages: PulledMessage[], retry: boolean) {
 function clearPulled() {
   pulled.value = []
   expiredNote.value =
-    'Cleared — unacknowledged messages return to the queue when their lease expires.'
+    t('queueDetail.pull.cleared')
 }
 
 /* ---- message body rendering ---- */
 function contentTypeOf(m: PulledMessage) {
   return m.metadata?.['CF-Content-Type']
 }
-const viewCache = new WeakMap<PulledMessage, ReturnType<typeof queueBodyView>>()
+const viewCache = new WeakMap<
+  PulledMessage,
+  { locale: string; view: ReturnType<typeof queueBodyView> }
+>()
 function bodyView(m: PulledMessage) {
-  let v = viewCache.get(m)
-  if (!v) {
-    v = queueBodyView(m.body, contentTypeOf(m))
-    viewCache.set(m, v)
-  }
-  return v
+  const cached = viewCache.get(m)
+  if (cached?.locale === locale.value) return cached.view
+  const view = queueBodyView(m.body, contentTypeOf(m), {
+    jsonUnparsed: t('queueDetail.body.jsonUnparsed'),
+    binaryHex: (type, count) => t('queueDetail.body.binaryHex', { type, count }),
+    asDelivered: (type) => t('queueDetail.body.asDelivered', { type }),
+    moreBytes: (count) => t('queueDetail.body.moreBytes', { count }),
+  })
+  viewCache.set(m, { locale: locale.value, view })
+  return view
 }
 async function copyBody(m: PulledMessage) {
   try {
     await navigator.clipboard.writeText(m.body)
-    toasts.ok('message body copied')
+    toasts.ok(t('queueDetail.messageBodyCopied'))
   } catch {
-    toasts.err('copy failed — clipboard unavailable')
+    toasts.err(t('common.copyFailed'))
   }
 }
 
@@ -601,21 +633,21 @@ watch(
 
 <template>
   <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
-    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">Retry</UiButton> <NuxtLink to="/queues">Queues</NuxtLink></p>
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">{{ t('common.retry') }}</UiButton> <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('queueDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px"
-        >No queue named <span class="mono">{{ qname }}</span> on this cell.</p
+        >{{ t('queueDetail.notFoundBefore') }} <span class="mono">{{ qname }}</span> {{ t('queueDetail.notFoundAfter') }}</p
       >
       <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px"
-        >← Back to queues</NuxtLink
+        >{{ t('queueDetail.back') }}</NuxtLink
       >
     </div>
     <template v-else-if="queue">
       <div class="q-head">
         <div style="min-width: 0">
           <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-            ><ResourceBindingChip kind="q" />Queue</div
+            ><ResourceBindingChip kind="q" />{{ t('queueDetail.eyebrow') }}</div
           >
           <h1
             style="
@@ -629,62 +661,62 @@ watch(
             >{{ queue.name }}</h1
           >
           <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; overflow-wrap: anywhere"
-            ><span class="mono">{{ queue.queue_id }}</span> · team
+            ><span class="mono">{{ queue.queue_id }}</span> · {{ t('queueDetail.team') }}
             <span class="mono" style="color: var(--t2)">{{ queue.team_id }}</span></p
           >
         </div>
         <div class="q-acts">
           <UiButton variant="secondary" :disabled="refreshing" @click="refresh"
-            ><UiIcon name="redo" :size="13" />{{ refreshing ? 'Refreshing…' : 'Refresh' }}</UiButton
+            ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
-          <UiButton variant="primary" @click="showSend = true">Send message</UiButton>
+          <UiButton variant="primary" @click="showSend = true">{{ t('queueDetail.sendMessage') }}</UiButton>
           <UiButton variant="secondary" style="color: var(--err)" @click="openDelete"
-            ><UiIcon name="trash" :size="13" />Delete queue</UiButton
+            ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
         </div>
       </div>
 
       <div class="q-metrics">
-        <UiMetricCard label="Backlog"
+        <UiMetricCard :label="t('queueDetail.metric.backlog')"
           ><template #value
-            ><span v-if="stats && stats.backlog == null" class="q-nr">not reported yet</span
+            ><span v-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.backlog" /></template
           ><UiMetricFoot
             ><template v-if="stats?.backlogBytes != null"
               ><UiNum :value="stats.backlogBytes" kind="bytes" /></template
-            ><template v-else>size not reported yet</template></UiMetricFoot
+            ><template v-else>{{ t('queueDetail.metric.sizeNotReported') }}</template></UiMetricFoot
           ></UiMetricCard
         >
-        <UiMetricCard label="In flight"
+        <UiMetricCard :label="t('queueDetail.metric.inFlight')"
           ><template #value
-            ><span v-if="stats && stats.inFlight == null" class="q-nr">not reported yet</span
+            ><span v-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.inFlight" /></template
           ><UiMetricFoot v-if="stats?.visible != null || stats?.delayed != null"
-            ><UiNum :value="stats?.visible" /> visible ·
-            <UiNum :value="stats?.delayed" /> delayed</UiMetricFoot
+            ><UiNum :value="stats?.visible" /> {{ t('queueDetail.metric.visible') }} ·
+            <UiNum :value="stats?.delayed" /> {{ t('queueDetail.metric.delayed') }}</UiMetricFoot
           ></UiMetricCard
         >
-        <UiMetricCard label="Oldest message"
+        <UiMetricCard :label="t('queueDetail.metric.oldestMessage')"
           ><template #value
             ><span v-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
-              stats.backlog === 0 ? 'queue empty' : 'not reported yet'
+              stats.backlog === 0 ? t('queueDetail.metric.queueEmpty') : t('queueDetail.notReported')
             }}</span
             ><UiNum v-else :value="stats?.oldestMessageAgeMs" kind="duration" /></template
-          ><UiMetricFoot>age of the backlog head</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{ t('queueDetail.metric.oldestFoot') }}</UiMetricFoot></UiMetricCard
         >
-        <UiMetricCard label="Dead letter"
+        <UiMetricCard :label="t('queueDetail.metric.deadLetter')"
           ><template #value
-            ><span v-if="stats && stats.deadLetterDepth == null" class="q-nr">not reported yet</span
+            ><span v-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.deadLetterDepth" /></template
           ><UiMetricFoot
             ><NuxtLink v-if="deadLetterTarget" :to="queuePath(deadLetterTarget)" class="q-link"
               >→ {{ deadLetterTarget.name }}</NuxtLink
-            ><template v-else>no dead-letter queue configured</template></UiMetricFoot
+            ><template v-else>{{ t('queueDetail.metric.noDlq') }}</template></UiMetricFoot
           ></UiMetricCard
         >
-        <UiMetricCard label="Acknowledged"
+        <UiMetricCard :label="t('queueDetail.metric.acknowledged')"
           ><template #value
-            ><span v-if="stats?.delivered == null" class="q-nr">not reported yet</span
+            ><span v-if="stats?.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats.delivered" /></template
           ><UiMetricFoot>{{ sampledLabel }}</UiMetricFoot></UiMetricCard
         >
@@ -699,9 +731,9 @@ watch(
       />
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">Settings</span></div>
+        <div class="ch-h"><span class="t">{{ t('queueDetail.settings') }}</span></div>
         <form class="q-row" style="font-size: 13px" @submit.prevent="saveDelay">
-          <span class="muted">Delivery delay</span>
+          <span class="muted">{{ t('queueDetail.deliveryDelay') }}</span>
           <template v-if="editing">
             <input
               v-model.number="delayInput"
@@ -711,14 +743,14 @@ watch(
               max="86400"
               step="1"
               required
-              aria-label="Delivery delay (seconds)"
+              :aria-label="t('queueDetail.deliveryDelayAria')"
               style="width: 110px"
               :aria-invalid="!delayValid"
             />
             <span class="muted"
-              >seconds{{
+              >{{ t('queueDetail.seconds') }}{{
                 delayValid && (delayInput as number) >= 60
-                  ? ' · ' + secondsHint(delayInput as number)
+                  ? ' · ' + localizedSecondsHint(delayInput as number)
                   : ''
               }}</span
             >
@@ -727,27 +759,27 @@ watch(
               variant="primary"
               size="sm"
               :disabled="action.pending.value || !delayValid"
-              >Save</UiButton
+              >{{ t('common.save') }}</UiButton
             >
-            <UiButton variant="secondary" size="sm" @click="editing = false">Cancel</UiButton>
-            <span v-if="!delayValid" class="q-err">Whole seconds, 0–86400</span>
+            <UiButton variant="secondary" size="sm" @click="editing = false">{{ t('common.cancel') }}</UiButton>
+            <span v-if="!delayValid" class="q-err">{{ t('queueDetail.error.delayRange') }}</span>
           </template>
           <template v-else>
-            <span class="num">{{ secondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
-            <UiButton variant="secondary" size="sm" @click="startEdit">Edit</UiButton>
+            <span class="num">{{ localizedSecondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
+            <UiButton variant="secondary" size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
           </template>
         </form>
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">Producers &amp; consumers</span></div>
+        <div class="ch-h"><span class="t">{{ t('queueDetail.producersConsumers') }}</span></div>
         <div class="q-cols">
           <div>
             <h3 class="q-h3"
-              >Producers <span class="muted">· {{ producerWorkers.length }}</span></h3
+              >{{ t('queueDetail.producers') }} <span class="muted">· {{ producerWorkers.length }}</span></h3
             >
             <p v-if="!producerWorkers.length" class="muted q-empty"
-              >No Worker binds this queue on its active version.</p
+              >{{ t('queueDetail.noProducers') }}</p
             >
             <ul v-else class="q-list">
               <li v-for="w in producerWorkers" :key="w.workerId">
@@ -755,38 +787,38 @@ watch(
                   w.name
                 }}</NuxtLink>
                 <span class="muted">
-                  · binding <span class="mono">{{ w.bindings.join(', ') }}</span></span
+                  · {{ t('queueDetail.binding') }} <span class="mono">{{ w.bindings.join(', ') }}</span></span
                 >
               </li>
             </ul>
           </div>
           <div>
             <h3 class="q-h3"
-              >Worker consumers <span class="muted">· {{ consumerWorkers.length }}</span></h3
+              >{{ t('queueDetail.workerConsumers') }} <span class="muted">· {{ consumerWorkers.length }}</span></h3
             >
             <p v-if="!consumerWorkers.length" class="muted q-empty"
-              >No Worker consumes this queue.
-              {{ queue.http_pull ? 'Messages are delivered through HTTP pull.' : '' }}</p
+              >{{ t('queueDetail.noConsumers') }}
+              {{ queue.http_pull ? t('queueDetail.httpPullDelivers') : '' }}</p
             >
             <div v-for="c in consumerWorkers" :key="c.workerId" class="q-consumer">
               <div class="q-row"
                 ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink
                 ><span class="muted" style="font-size: 12px"
-                  >settings are part of the Worker version —
-                  <NuxtLink :to="workerPath(c)" class="q-link">edit on the Worker</NuxtLink></span
+                  >{{ t('queueDetail.workerSettingsBefore') }}
+                  <NuxtLink :to="workerPath(c)" class="q-link">{{ t('queueDetail.editOnWorker') }}</NuxtLink></span
                 ></div
               >
               <dl class="q-dl">
-                <dt>Batch size</dt><dd>{{ c.maxBatchSize ?? 'default' }}</dd> <dt>Batch timeout</dt
+                <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{ c.maxBatchSize ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt
                 ><dd>{{
-                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' s' : 'default'
+                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' ' + t('queueDetail.time.second') : t('queueDetail.default')
                 }}</dd>
-                <dt>Retries</dt><dd>{{ c.maxRetries ?? 'default' }}</dd> <dt>Retry delay</dt
+                <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{ c.maxRetries ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt
                 ><dd>{{
-                  c.retryDelaySeconds != null ? secondsHint(c.retryDelaySeconds) : 'default'
+                  c.retryDelaySeconds != null ? localizedSecondsHint(c.retryDelaySeconds) : t('queueDetail.default')
                 }}</dd>
-                <dt>Concurrency</dt><dd>{{ c.maxConcurrency ?? 'default' }}</dd>
-                <dt>Dead-letter queue</dt
+                <dt>{{ t('queueDetail.consumer.concurrency') }}</dt><dd>{{ c.maxConcurrency ?? t('queueDetail.default') }}</dd>
+                <dt>{{ t('queueDetail.consumer.dlq') }}</dt
                 ><dd
                   ><NuxtLink
                     v-if="queueById(c.deadLetterQueueId)"
@@ -796,7 +828,7 @@ watch(
                   ><span v-else-if="c.deadLetterQueueId" class="mono">{{
                     c.deadLetterQueueId
                   }}</span
-                  ><template v-else>none</template></dd
+                  ><template v-else>{{ t('queueDetail.none') }}</template></dd
                 >
               </dl>
             </div>
@@ -806,19 +838,18 @@ watch(
 
       <section class="card" style="padding: 16px">
         <div class="ch-h" style="display: flex; align-items: center; gap: 10px"
-          ><span class="t">HTTP pull consumer</span
+          ><span class="t">{{ t('queueDetail.pull.title') }}</span
           ><UiBadge :tone="queue.http_pull ? 'ok' : 'neu'">{{
-            queue.http_pull ? 'enabled' : 'disabled'
+            queue.http_pull ? t('queueDetail.pull.enabled') : t('queueDetail.pull.disabledState')
           }}</UiBadge></div
         >
         <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px"
-          >A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer
-          from
+          >{{ t('queueDetail.pull.blockedBefore') }}
           <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
             ><template v-if="i">, </template
             ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
           >
-          first.</UiBanner
+          {{ t('queueDetail.pull.blockedAfter') }}</UiBanner
         >
         <form
           class="control-row"
@@ -827,7 +858,7 @@ watch(
           @input="configDirty = true"
         >
           <label class="control-field"
-            >Maximum retries
+            >{{ t('queueDetail.pull.maxRetries') }}
             <input
               v-model.number="maxRetries"
               class="inp"
@@ -850,14 +881,14 @@ watch(
             >
           </label>
           <label class="control-field"
-            >Dead-letter queue
+            >{{ t('queueDetail.pull.dlq') }}
             <input
               v-model="deadLetterQueue"
               class="inp mono"
               type="text"
               list="q-dlq-options"
               autocomplete="off"
-              placeholder="none"
+              :placeholder="t('queueDetail.none')"
               style="width: 220px"
               :disabled="pullBlocked"
           /></label>
@@ -869,7 +900,7 @@ watch(
             size="sm"
             :variant="queue.http_pull ? 'secondary' : 'primary'"
             :disabled="action.pending.value || !configValid || pullBlocked"
-            >{{ queue.http_pull ? 'Save consumer' : 'Enable' }}</UiButton
+            >{{ queue.http_pull ? t('queueDetail.pull.saveConsumer') : t('common.enable') }}</UiButton
           >
           <UiButton
             v-if="queue.http_pull"
@@ -877,7 +908,7 @@ watch(
             variant="secondary"
             :disabled="action.pending.value"
             @click="setPull(false)"
-            >Disable</UiButton
+            >{{ t('common.disable') }}</UiButton
           >
         </form>
         <p v-if="dlqError" class="q-err" style="margin: 6px 0 0">{{ dlqError }}</p>
@@ -885,27 +916,26 @@ watch(
           v-else-if="dlqName && !dlqExisting"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
-          >Queue <span class="mono">{{ dlqName }}</span> does not exist yet — it will be created
-          when you save.</p
+          >{{ t('queueDetail.pull.dlqMissingBefore') }} <span class="mono">{{ dlqName }}</span> {{ t('queueDetail.pull.dlqMissingAfter') }}</p
         >
         <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px"
-          >Messages that exhaust their retries move to
+          >{{ t('queueDetail.pull.dlqMoveBefore') }}
           <NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
             dlqExisting.name
-          }}</NuxtLink>.</p
+          }}</NuxtLink>{{ t('queueDetail.pull.dlqMoveAfter') }}</p
         >
         <p
           v-if="!queue.http_pull && queue.http_dead_letter_queue && !configDirty"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
-          >Settings are kept while disabled and apply again when you enable.</p
+          >{{ t('queueDetail.pull.settingsKept') }}</p
         >
 
         <template v-if="queue.http_pull">
           <div class="q-sep"></div>
           <form class="control-row" style="align-items: flex-end" @submit.prevent="pullMessages">
             <label class="control-field"
-              >Batch size
+              >{{ t('queueDetail.consumer.batchSize') }}
               <input
                 v-model.number="batchSize"
                 class="inp"
@@ -927,7 +957,7 @@ watch(
               >
             </label>
             <label class="control-field"
-              >Visibility timeout (seconds)
+              >{{ t('queueDetail.pull.visibilityTimeout') }}
               <input
                 v-model.number="visibilitySeconds"
                 class="inp"
@@ -952,18 +982,18 @@ watch(
               type="submit"
               size="sm"
               :disabled="action.pending.value || pulled.length > 0 || !pullValid"
-              >Pull messages</UiButton
+              >{{ t('queueDetail.pull.pullMessages') }}</UiButton
             >
             <UiButton v-if="pulled.length" size="sm" variant="secondary" @click="clearPulled"
-              >Clear</UiButton
+              >{{ t('common.clear') }}</UiButton
             >
           </form>
           <p class="muted" style="margin: 6px 0 0; font-size: 12px"
-            >Pulled messages are leased for the visibility timeout{{
+            >{{ t('queueDetail.pull.leasedBefore') }}{{
               intInRange(visibilitySeconds, 1, 43200) && visibilitySeconds >= 60
-                ? ' (' + secondsHint(visibilitySeconds) + ')'
+                ? ' (' + localizedSecondsHint(visibilitySeconds) + ')'
                 : ''
-            }}; unacknowledged ones return to the queue when it expires.</p
+            }}{{ t('queueDetail.pull.leasedAfter') }}</p
           >
           <p
             v-if="pullStatus"
@@ -981,7 +1011,7 @@ watch(
             style="margin-top: 12px; align-items: flex-end"
           >
             <label class="control-field"
-              >Retry delay (seconds)
+              >{{ t('queueDetail.pull.retryDelayLabel') }}
               <input
                 v-model.number="retryDelay"
                 class="inp"
@@ -1002,13 +1032,13 @@ watch(
               >
             </label>
             <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
-              >Ack all ({{ pulled.length }})</UiButton
+              >{{ t('queueDetail.pull.ackAll', { count: pulled.length }) }}</UiButton
             >
             <UiButton
               size="sm"
               :disabled="action.pending.value || !retryValid"
               @click="settle(pulled, true)"
-              >Retry all ({{ pulled.length }})</UiButton
+              >{{ t('queueDetail.pull.retryAll', { count: pulled.length }) }}</UiButton
             >
           </div>
           <div
@@ -1019,28 +1049,28 @@ watch(
           >
             <div class="q-row" style="font-size: 12.5px">
               <span class="mono" style="overflow-wrap: anywhere">{{ message.id }}</span>
-              <span class="muted">{{ message.attempts }} attempts</span>
+              <span class="muted">{{ t('queueDetail.pull.attempts', { count: message.attempts }) }}</span>
               <span class="muted">{{ bodyView(message).label }}</span>
               <span
                 class="muted"
                 :class="{ 'q-warn': leaseLeft(message) <= 10 }"
                 style="margin-left: auto"
-                >lease {{ leaseLeft(message) }} s</span
+                >{{ t('queueDetail.pull.leaseLeft', { seconds: leaseLeft(message) }) }}</span
               >
             </div>
             <pre class="mono q-body">{{ bodyView(message).text }}</pre>
             <div class="control-row">
               <UiButton size="sm" :disabled="action.pending.value" @click="settle([message], false)"
-                >Acknowledge</UiButton
+                >{{ t('queueDetail.pull.acknowledge') }}</UiButton
               >
               <UiButton
                 size="sm"
                 :disabled="action.pending.value || !retryValid"
                 @click="settle([message], true)"
-                >Retry</UiButton
+                >{{ t('queueDetail.pull.retry') }}</UiButton
               >
               <UiButton size="sm" variant="secondary" @click="copyBody(message)"
-                ><UiIcon name="copy" :size="12" />Copy body</UiButton
+                ><UiIcon name="copy" :size="12" />{{ t('queueDetail.pull.copyBody') }}</UiButton
               >
             </div>
           </div>
@@ -1049,14 +1079,14 @@ watch(
 
       <Teleport to="body">
         <UiDialog :open="showSend" width="520px" @close="showSend = false">
-          <template #title>Send message to {{ queue.name }}</template>
+          <template #title>{{ t('queueDetail.send.title', { name: queue.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitSend">
             <label>
-              <span class="muted">Body</span>
+              <span class="muted">{{ t('queueDetail.send.body') }}</span>
               <textarea
                 v-model="sendBody"
                 rows="6"
-                placeholder="message payload"
+                :placeholder="t('queueDetail.send.bodyPlaceholder')"
                 class="mono"
                 :aria-invalid="!!sendError"
               ></textarea>
@@ -1065,20 +1095,19 @@ watch(
               ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
                 >{{ sendBytes.toLocaleString() }} B</span
               >
-              of 128 KiB per message<template v-if="sendContentType === 'bytes'">
+              {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
                 ·
                 <template v-if="sendEncoding === 'base64'"
-                  >the base64 above is decoded and sent as raw bytes</template
+                  >{{ t('queueDetail.send.base64Hint') }}</template
                 ><template v-else
-                  ><b>bytes</b> sends the UTF-8 encoding of the text above</template
+                  ><b>bytes</b> {{ t('queueDetail.send.utf8Hint') }}</template
                 ></template
               ></p
             >
             <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
             <template v-if="sendUnknownOpId">
               <p class="q-err" role="status"
-                >Submitted — outcome unknown (op {{ sendUnknownOpId }}). Do not send again;
-                check the operation status first.</p
+                >{{ t('queueDetail.send.unknownOutcome', { op: sendUnknownOpId }) }}</p
               >
               <p v-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
               <div class="dlg-row">
@@ -1087,14 +1116,14 @@ watch(
                   size="sm"
                   :disabled="sendChecking"
                   @click="checkSendStatus"
-                  >{{ sendChecking ? 'Checking…' : 'Check status' }}</UiButton
+                  >{{ sendChecking ? t('queueDetail.send.checking') : t('queueDetail.send.checkStatus') }}</UiButton
                 >
               </div>
             </template>
             <p v-else-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
             <div class="dlg-row">
               <label class="dlg-field">
-                <span class="muted">Content type</span>
+                <span class="muted">{{ t('common.contentType') }}</span>
                 <UiSelect v-model="sendContentType">
                   <option value="text">text</option>
                   <option value="json">json</option>
@@ -1102,41 +1131,39 @@ watch(
                 </UiSelect>
               </label>
               <label v-if="sendContentType === 'bytes'" class="dlg-field">
-                <span class="muted">Body input</span>
+                <span class="muted">{{ t('queueDetail.send.bodyInput') }}</span>
                 <UiSelect v-model="sendEncoding" data-testid="send-encoding">
-                  <option value="utf8">UTF-8 text</option>
+                  <option value="utf8">{{ t('queueDetail.send.utf8Text') }}</option>
                   <option value="base64">Base64</option>
                 </UiSelect>
               </label>
               <label class="dlg-field">
-                <span class="muted">Delay (seconds)</span>
+                <span class="muted">{{ t('queueDetail.send.delaySeconds') }}</span>
                 <input v-model.number="sendDelay" type="number" min="0" max="86400" step="1" />
               </label>
             </div>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="showSend = false">Cancel</UiButton>
+              <UiButton variant="secondary" @click="showSend = false">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 type="submit"
                 variant="primary"
                 :disabled="action.pending.value || !canSend || !!sendUnknownOpId"
-                >{{ action.pending.value ? 'Publishing…' : 'Publish' }}</UiButton
+                >{{ action.pending.value ? t('queueDetail.send.publishing') : t('queueDetail.send.publish') }}</UiButton
               >
             </div>
           </form>
         </UiDialog>
         <UiDialog :open="confirmDelete" width="440px" alert @close="confirmDelete = false">
-          <template #title>Delete {{ queue.name }}?</template>
+          <template #title>{{ t('queues.deleteTitle', { name: queue.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitDelete">
             <p class="muted" style="font-size: 13px; margin: 0"
-              >Undelivered messages are purged. This cannot be undone. Deletion is refused while a
-              Worker version binds or consumes the queue, or another queue uses it as its
-              dead-letter queue.</p
+              >{{ t('queueDetail.deleteBody') }}</p
             >
             <p
               v-if="producerWorkers.length || consumerWorkers.length"
               class="q-err"
               style="margin: 0"
-              >In use by
+              >{{ t('queueDetail.deleteInUse') }}
               {{
                 [...producerWorkers, ...consumerWorkers]
                   .map((w) => w.name)
@@ -1146,23 +1173,23 @@ watch(
             >
             <label>
               <span class="muted"
-                >Type <span class="mono">{{ queue.name }}</span> to confirm</span
+                >{{ t('queueDetail.typeQueueBefore') }} <span class="mono">{{ queue.name }}</span> {{ t('queueDetail.typeQueueAfter') }}</span
               >
               <input
                 v-model="deleteConfirmText"
                 class="inp mono"
-                aria-label="Confirm queue name"
+                :aria-label="t('queueDetail.confirmQueueName')"
                 autocomplete="off"
               />
             </label>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
+              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 type="submit"
                 variant="primary"
                 style="background: var(--err)"
                 :disabled="action.pending.value || deleteConfirmText !== queue.name"
-                >Delete queue</UiButton
+                >{{ t('queueDetail.deleteQueue') }}</UiButton
               >
             </div>
           </form>

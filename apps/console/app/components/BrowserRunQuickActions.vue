@@ -21,6 +21,7 @@
  * flashes enabled again in between.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import type { BrowserRunQuickActionResult } from '~/composables/useConsoleApi'
 import { quickActionErrorGuidance } from '~/utils/browserRun'
 import { detectCodeLang } from '~/utils/codeHighlight'
@@ -34,6 +35,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'refresh-overview': []; 'refresh-runs': [] }>()
 
+const { t } = useI18n()
 const action = useAction()
 
 type SectionState = 'loading' | 'unsupported' | 'setup' | 'ready'
@@ -66,13 +68,13 @@ const quickResult = ref<BrowserRunQuickActionResult | null>(null)
 async function provisionRunner() {
   quickError.value = null
   if (!props.cell || !props.team) {
-    quickError.value = 'No cell or team selected.'
+    quickError.value = t('browserRun.quick.noCellTeam')
     return
   }
   const initialEnable = !props.runnerReady
   provisioning.value = true
   const done = await action.run(() => apiProvisionBrowserRunRunner(props.cell, props.team), {
-    success: 'Browser Run runner deployed',
+    success: () => t('browserRun.quick.runnerDeployed'),
   })
   if (done === undefined) {
     provisioning.value = false
@@ -102,7 +104,8 @@ const running = ref(false)
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onerror = () => reject(reader.error ?? new Error('artifact decode failed'))
+    reader.onerror = () =>
+      reject(reader.error ?? new Error(t('browserRun.quick.artifactDecodeFailed')))
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : ''
       resolve(dataUrl.slice(dataUrl.indexOf(',') + 1))
@@ -116,7 +119,7 @@ async function runQuickAction() {
   quickStatus.value = null
   quickResult.value = null
   if (!props.cell || !props.team) {
-    quickError.value = 'No cell or team selected.'
+    quickError.value = t('browserRun.quick.noCellTeam')
     return
   }
   const html = quickHtml.value.trim()
@@ -135,7 +138,12 @@ async function runQuickAction() {
            * the overview so the section re-renders honestly, and rewrite the
            * raw server string into guidance that names the fixing control. */
           emit('refresh-overview')
-          throw new Error(quickActionErrorGuidance(e.status, e.message))
+          throw new Error(
+            quickActionErrorGuidance(e.status, e.message, {
+              notProvisioned: t('browserRun.quick.notProvisionedGuidance'),
+              reprovisionSuffix: t('browserRun.quick.reprovisionSuffix'),
+            })
+          )
         }
         throw e
       }
@@ -168,7 +176,7 @@ async function runQuickAction() {
         }
         quickResult.value = result
       } else {
-        quickError.value = op.error || `Browser Run action ended as ${op.status}`
+        quickError.value = op.error || t('browserRun.quick.actionEnded', { status: op.status })
       }
     } catch (e) {
       quickStatus.value = null
@@ -203,9 +211,9 @@ const quickResultLang = computed(() =>
       "
     >
       <div>
-        <span class="t" style="font-weight: 600">Quick Actions</span>
+        <span class="t" style="font-weight: 600">{{ t('browserRun.quick.title') }}</span>
         <div class="muted" style="font-size: 12.5px; margin-top: 2px">
-          MVP control-plane execution through the tenant-local runner bridge. Actions:
+          {{ t('browserRun.quick.subtitle') }}
           <span class="mono">content</span>, <span class="mono">screenshot</span>,
           <span class="mono">pdf</span>.
         </div>
@@ -217,7 +225,9 @@ const quickResultLang = computed(() =>
         :disabled="action.pending.value || provisioning"
         @click="provisionRunner"
       >
-        <UiIcon name="zap" />{{ provisioning ? 'Redeploying…' : 'Redeploy runner' }}
+        <UiIcon name="zap" />{{
+          provisioning ? t('browserRun.quick.redeploying') : t('browserRun.quick.redeployRunner')
+        }}
       </UiButton>
     </div>
 
@@ -226,7 +236,7 @@ const quickResultLang = computed(() =>
       class="muted"
       style="padding: 14px 16px; font-size: 12.5px"
     >
-      Loading Browser Run state…
+      {{ t('browserRun.loading') }}
     </div>
 
     <div
@@ -234,8 +244,8 @@ const quickResultLang = computed(() =>
       class="muted"
       style="padding: 12px 16px; font-size: 12.5px"
     >
-      This cell has not reported <span class="mono">browserRun</span> yet. Deploy the new cell image
-      before executing control-plane actions; older cells fail closed.
+      {{ t('browserRun.quick.unsupportedBefore') }} <span class="mono">browserRun</span>
+      {{ t('browserRun.quick.unsupportedAfter') }}
     </div>
 
     <div
@@ -250,12 +260,11 @@ const quickResultLang = computed(() =>
       "
     >
       <div style="max-width: 560px">
-        <div style="font-weight: 600; font-size: 13.5px"
-          >The runner is not enabled for this team</div
-        >
+        <div style="font-weight: 600; font-size: 13.5px">{{
+          t('browserRun.quick.setupTitle')
+        }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">
-          Quick Actions execute through a platform-managed runner worker that must be enabled once
-          per team before any action can run. Enabling deploys and activates it in one step.
+          {{ t('browserRun.quick.setupBody') }}
         </div>
       </div>
       <UiButton
@@ -264,13 +273,15 @@ const quickResultLang = computed(() =>
         :disabled="action.pending.value || provisioning"
         @click="provisionRunner"
       >
-        <UiIcon name="zap" />{{ provisioning ? 'Enabling runner…' : 'Enable runner' }}
+        <UiIcon name="zap" />{{
+          provisioning ? t('browserRun.quick.enabling') : t('browserRun.quick.enableRunner')
+        }}
       </UiButton>
     </div>
 
     <form v-else class="bra-form" @submit.prevent="runQuickAction">
       <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-        <span class="muted">Action</span>
+        <span class="muted">{{ t('browserRun.quick.action') }}</span>
         <UiSelect v-model="quickAction">
           <option value="content">content</option>
           <option value="screenshot">screenshot</option>
@@ -278,7 +289,7 @@ const quickResultLang = computed(() =>
         </UiSelect>
       </label>
       <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-        <span class="muted">URL</span>
+        <span class="muted">{{ t('browserRun.quick.url') }}</span>
         <input
           v-model="quickUrl"
           class="inp"
@@ -287,7 +298,9 @@ const quickResultLang = computed(() =>
         />
       </label>
       <UiButton variant="primary" type="submit" :disabled="running">
-        <UiIcon name="zap" />{{ running ? 'Running…' : 'Run action' }}
+        <UiIcon name="zap" />{{
+          running ? t('browserRun.quick.running') : t('browserRun.quick.runAction')
+        }}
       </UiButton>
       <label
         style="
@@ -298,7 +311,7 @@ const quickResultLang = computed(() =>
           font-size: 13px;
         "
       >
-        <span class="muted">Optional HTML input — when present it replaces URL</span>
+        <span class="muted">{{ t('browserRun.quick.htmlLabel') }}</span>
         <textarea
           v-model="quickHtml"
           rows="3"
@@ -308,7 +321,9 @@ const quickResultLang = computed(() =>
         ></textarea>
       </label>
       <div class="muted" style="grid-column: 1 / -1; font-size: 12.5px">
-        Runner is provisioned for team <span class="mono">{{ team }}</span>.
+        {{ t('browserRun.quick.provisionedBefore') }} <span class="mono">{{ team }}</span>{{
+          t('browserRun.quick.provisionedAfter')
+        }}
       </div>
     </form>
 
@@ -323,27 +338,28 @@ const quickResultLang = computed(() =>
       "
     >
       <div v-if="quickStatus" class="muted" style="font-size: 12.5px">
-        Op status: <span class="mono">{{ quickStatus }}</span>
+        {{ t('browserRun.quick.opStatus') }} <span class="mono">{{ quickStatus }}</span>
       </div>
       <p v-if="quickError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
         quickError
       }}</p>
       <div v-if="quickResult">
         <div class="muted" style="font-size: 12.5px; margin-bottom: 8px">
-          Result · <span class="mono">{{ quickResult.contentType }}</span> ·
+          {{ t('browserRun.quick.result') }} ·
+          <span class="mono">{{ quickResult.contentType }}</span> ·
           <span class="mono">{{ quickResult.encoding }}</span>
         </div>
         <img
           v-if="quickResult.contentType?.startsWith('image/') && quickResultDataUrl"
           :src="quickResultDataUrl"
-          alt="Browser Run screenshot"
+          :alt="t('browserRun.quick.screenshotAlt')"
           style="max-width: 100%; border: 1px solid var(--b1); border-radius: 8px"
         />
         <a
           v-else-if="quickResult.contentType === 'application/pdf' && quickResultDataUrl"
           :href="quickResultDataUrl"
           download="browser-run.pdf"
-          >Download generated PDF</a
+          >{{ t('browserRun.quick.downloadPdf') }}</a
         >
         <UiCodeHighlight
           v-else

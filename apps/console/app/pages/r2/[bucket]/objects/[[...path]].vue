@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import {
   encodeObject,
@@ -38,6 +39,7 @@ definePageMeta({
     { label: paramText(r.params.bucket), dynamic: true },
   ],
 })
+const { t } = useI18n()
 const route = useRoute()
 const bucket = computed(() => String((route.params as { bucket?: string }).bucket))
 /** Folder prefix. Keys may hold empty segments (`a//b`, a leading `/`) that
@@ -81,9 +83,10 @@ async function loadBucketInfo() {
 watch([activeCell, bucket], () => void loadBucketInfo(), { immediate: true })
 const backendBadge = computed(() => {
   const state = bucketInfo.value?.backend ? bucketInfo.value.backend_state : null
-  if (state === 'pending') return { tone: 'warn' as const, label: 'Backend pending' }
-  if (state === 'failed') return { tone: 'err' as const, label: 'Backend failed' }
-  if (state === 'detaching') return { tone: 'warn' as const, label: 'Detaching' }
+  if (state === 'pending') return { tone: 'warn' as const, label: t('r2Objects.backendPending') }
+  if (state === 'failed') return { tone: 'err' as const, label: t('r2Objects.backendFailed') }
+  if (state === 'detaching')
+    return { tone: 'warn' as const, label: t('r2Objects.backendDetaching') }
   return null
 })
 
@@ -133,7 +136,13 @@ function followPendingOp(
         if (latest.status === 'PENDING') continue
         hooks.terminal?.(latest)
         if (latest.status !== 'DONE')
-          toasts.err(`${latest.kind} ${latest.status}: ${latest.error ?? 'op did not complete'}`)
+          toasts.err(
+            t('r2Objects.opIncomplete', {
+              kind: latest.kind,
+              status: latest.status,
+              error: latest.error ?? t('r2Objects.opDidNotComplete'),
+            })
+          )
         statsChangedAt.value = Date.now()
         await load()
         return
@@ -225,8 +234,8 @@ async function load(more = false) {
     listState.value = 'error'
     listNote.value =
       op.status === 'PENDING'
-        ? 'List op is still PENDING — no cell is connected to execute it.'
-        : (op.error ?? `List op ${op.status}`)
+        ? t('r2Objects.listPending')
+        : (op.error ?? t('r2Objects.listStatus', { status: op.status }))
     return
   }
   const result = op.result as {
@@ -318,7 +327,13 @@ const uploadItems = ref<UploadItem[]>([])
 const customMetadata = ref('')
 const uploading = ref(false)
 const dragOver = ref(false)
-const metadataCheck = computed(() => parseCustomMetadata(customMetadata.value))
+const metadataCheck = computed(() =>
+  parseCustomMetadata(customMetadata.value, {
+    invalidJson: t('r2Objects.upload.errorMetadataJson'),
+    notObject: t('r2Objects.upload.errorMetadataObject'),
+    valueNotString: (key) => t('r2Objects.upload.errorMetadataValue', { key }),
+  })
+)
 const metadataError = computed(() => (metadataCheck.value.ok ? '' : metadataCheck.value.error))
 const multiUpload = computed(() => uploadItems.value.length > 1)
 const trimmedKey = computed(() => uploadKey.value.trim())
@@ -400,7 +415,7 @@ function applyUploadOp(item: UploadItem, op: OpInfo) {
   } else {
     Object.assign(item, {
       status: 'error' as const,
-      error: op.error ?? `op ${op.status}`,
+      error: op.error ?? t('r2Objects.opStatus', { status: op.status }),
     })
   }
   refreshUploadItems()
@@ -409,7 +424,7 @@ function markUploadUnknown(item: UploadItem, opId: string) {
   if (!uploadItems.value.includes(item) || item.opId !== opId) return
   Object.assign(item, {
     status: 'unknown' as const,
-    error: `Outcome unknown — not resubmitted (op ${opId})`,
+    error: t('r2Objects.upload.outcomeUnknownOp', { opId }),
   })
   refreshUploadItems()
 }
@@ -446,7 +461,9 @@ async function putObject(
   metadata: Record<string, string> | undefined,
   cell: string
 ) {
-  const body = file ? { bodyBase64: await encodeObject(file) } : { body: uploadText.value }
+  const body = file
+    ? { bodyBase64: await encodeObject(file, t('r2Objects.upload.errorFileTooLarge')) }
+    : { body: uploadText.value }
   return postOp('R2_PUT', { key, ...body, contentType, customMetadata: metadata }, cell)
 }
 async function submitUpload() {
@@ -503,7 +520,7 @@ async function submitUpload() {
       } catch (e) {
         failed++
         if (job.item) Object.assign(job.item, { status: 'error', error: errorMessage(e) })
-        else toasts.err(`upload failed: ${errorMessage(e)}`)
+        else toasts.err(t('r2Objects.uploadFailed', { error: errorMessage(e) }))
         refreshUploadItems()
         continue
       }
@@ -521,7 +538,7 @@ async function submitUpload() {
           followPendingUpload({ id: submitted.opId, kind: 'R2_PUT' }, cell, job.item)
         } else {
           failed++
-          toasts.err(`upload failed: ${errorMessage(e)}`)
+          toasts.err(t('r2Objects.uploadFailed', { error: errorMessage(e) }))
         }
         continue
       }
@@ -543,9 +560,9 @@ async function submitUpload() {
         } else followPendingOp(op, cell)
       } else {
         failed++
-        const msg = op.error ?? `op ${op.status}`
+        const msg = op.error ?? t('r2Objects.opStatus', { status: op.status })
         if (job.item) applyUploadOp(job.item, op)
-        else toasts.err(`upload ${op.status}: ${msg}`)
+        else toasts.err(t('r2Objects.uploadStatus', { status: op.status, error: msg }))
       }
       refreshUploadItems()
     }
@@ -555,16 +572,25 @@ async function submitUpload() {
   if (written.length) {
     statsChangedAt.value = Date.now()
     toasts.ok(
-      written.length === 1 ? `object ${written[0]} written` : `${written.length} objects written`
+      t(written.length === 1 ? 'r2Objects.objectWrittenOne' : 'r2Objects.objectWrittenMany', {
+        key: written[0] ?? '',
+        count: written.length,
+      })
     )
   }
   if (pending.length)
     toasts.ok(
-      `${pending.length === 1 ? `upload of ${pending[0]}` : `${pending.length} uploads`} submitted, waiting for a cell to run it`
+      t(pending.length === 1 ? 'r2Objects.uploadPendingOne' : 'r2Objects.uploadPendingMany', {
+        key: pending[0] ?? '',
+        count: pending.length,
+      })
     )
   if (unknown.length)
     toasts.err(
-      `${unknown.length === 1 ? `upload of ${unknown[0]}` : `${unknown.length} uploads`} submitted, but the outcome is unknown — not resubmitted`
+      t(unknown.length === 1 ? 'r2Objects.uploadUnknownOne' : 'r2Objects.uploadUnknownMany', {
+        key: unknown[0] ?? '',
+        count: unknown.length,
+      })
     )
   const hasPending = uploadItems.value.some((i) => i.status === 'pending')
   const hasUnknown = uploadItems.value.some((i) => i.status === 'unknown')
@@ -624,13 +650,13 @@ async function viewObject(key: string) {
       state: 'error',
       error:
         op.status === 'PENDING'
-          ? 'The read is still PENDING — no cell is connected to execute it.'
-          : (op.error ?? `Read ${op.status}`),
+          ? t('r2Objects.readPending')
+          : (op.error ?? t('r2Objects.readStatus', { status: op.status })),
     })
   const result = op.result as { found?: boolean; object?: R2ObjectRow }
   if (!result?.found) {
     removeLocal([key])
-    return patchViewing(seq, { state: 'error', error: 'This object no longer exists.' })
+    return patchViewing(seq, { state: 'error', error: t('r2Objects.objectNoLongerExists') })
   }
   const meta = { ...result.object, key }
   if ((meta.size ?? 0) > maxR2ObjectBytes)
@@ -663,8 +689,8 @@ async function fetchBody(
     }
     const msg =
       op.status === 'PENDING'
-        ? 'The read is still PENDING — no cell is connected to execute it.'
-        : (op.error ?? `Read ${op.status}`)
+        ? t('r2Objects.readPending')
+        : (op.error ?? t('r2Objects.readStatus', { status: op.status }))
     patchViewing(seq, withMeta ? { state: 'error', error: msg } : { preview: 'binary' })
     if (!withMeta) toasts.err(msg)
     return null
@@ -672,7 +698,7 @@ async function fetchBody(
   const result = op.result as { found?: boolean; bodyBase64?: string; object?: R2ObjectRow }
   if (!result?.found || typeof result.bodyBase64 !== 'string') {
     removeLocal([key])
-    patchViewing(seq, { state: 'error', error: 'This object no longer exists.' })
+    patchViewing(seq, { state: 'error', error: t('r2Objects.objectNoLongerExists') })
     return null
   }
   const bytes = decodeObject(result.bodyBase64)
@@ -736,7 +762,7 @@ async function downloadViewing() {
 /** Row-menu download: GET without opening the viewer. */
 async function downloadKey(row: R2ObjectRow) {
   if ((row.size ?? 0) > maxR2ObjectBytes) {
-    toasts.err(`${row.key} is larger than 4 MiB — read it through a Worker binding or the S3 API.`)
+    toasts.err(t('r2Objects.downloadTooLarge', { key: row.key }))
     return
   }
   const op = await downloadAction.run(() => submitOp('R2_GET', { key: row.key }), { silent: true })
@@ -744,9 +770,14 @@ async function downloadKey(row: R2ObjectRow) {
   const result = op.result as
     { found?: boolean; bodyBase64?: string; object?: R2ObjectRow } | undefined
   if (op.status !== 'DONE')
-    toasts.err(`download ${op.status}: ${op.error ?? 'op did not complete'}`)
+    toasts.err(
+      t('r2Objects.downloadStatus', {
+        status: op.status,
+        error: op.error ?? t('r2Objects.opDidNotComplete'),
+      })
+    )
   else if (!result?.found || typeof result.bodyBase64 !== 'string')
-    toasts.err(`${row.key} no longer exists`)
+    toasts.err(t('r2Objects.keyNoLongerExists', { key: row.key }))
   else
     saveBlob(
       new Blob([decodeObject(result.bodyBase64)], { type: r2SafeDownloadContentType }),
@@ -852,7 +883,10 @@ function restoreDeleteRecovery() {
       notSubmitted: num(parsed.notSubmitted),
       pendingOpId: typeof parsed.pendingOpId === 'string' ? parsed.pendingOpId : undefined,
       unknownOpId: typeof parsed.unknownOpId === 'string' ? parsed.unknownOpId : undefined,
-      summary: typeof parsed.summary === 'string' ? parsed.summary : 'A previous delete outcome is unknown',
+      summary:
+        typeof parsed.summary === 'string'
+          ? parsed.summary
+          : t('r2Objects.deleteRecovery.fallbackSummary'),
     }
   } catch {
     deleteRecovery.value = null
@@ -869,15 +903,13 @@ watch([activeCell, bucket], restoreDeleteRecovery, { immediate: true })
 function deleteRecoveryMismatch(recovery: DeleteRecovery): boolean {
   if (recovery.cell === activeCell.value && recovery.bucket === bucket.value) return false
   toasts.err(
-    `This unresolved delete belongs to cell ${recovery.cell} bucket ${recovery.bucket}. Switch back there to check or re-list it.`
+    t('r2Objects.deleteRecovery.otherBucket', { cell: recovery.cell, bucket: recovery.bucket })
   )
   return true
 }
 function deleteBlockedByRecovery(): boolean {
   if (!deleteRecovery.value) return false
-  toasts.err(
-    'A previous delete outcome is still unresolved. Check the operation or re-list below first — the original confirmation was cleared, so it cannot be replayed.'
-  )
+  toasts.err(t('r2Objects.deleteRecovery.blocked'))
   return true
 }
 function openDeleteRequest(req: DeleteRequest) {
@@ -913,8 +945,8 @@ async function scanFolderDelete(folder: string): Promise<boolean> {
       if (op.status !== 'DONE')
         throw new Error(
           op.status === 'PENDING'
-            ? 'List op is still PENDING — no cell is connected.'
-            : (op.error ?? `List op ${op.status}`)
+            ? t('r2Objects.folderListPending')
+            : (op.error ?? t('r2Objects.listStatus', { status: op.status }))
         )
       const r = op.result as {
         objects?: R2ObjectRow[]
@@ -969,9 +1001,7 @@ async function checkDeleteRecoveryOp() {
   try {
     const op = await waitForOp(recovery.cell, opId, 15_000)
     if (op.status === 'PENDING') {
-      toasts.ok(
-        `Operation ${op.id} is still pending — do not delete again until it finishes or you re-list.`
-      )
+      toasts.ok(t('r2Objects.deleteRecovery.opStillPending', { id: op.id }))
       return
     }
     await load()
@@ -980,18 +1010,21 @@ async function checkDeleteRecoveryOp() {
     if (listState.value !== 'error') clearDeleteRecovery()
     const refreshed =
       listState.value !== 'error'
-        ? 'The listing was refreshed; review the current objects before deleting anything again.'
-        : 'The listing could not be refreshed — use Refresh and review before deleting anything again.'
+        ? t('r2Objects.deleteRecovery.listingRefreshed')
+        : t('r2Objects.deleteRecovery.listingNotRefreshed')
     if (op.status === 'DONE')
-      toasts.ok(`Operation ${op.id} completed — its outcome is confirmed. ${refreshed}`)
+      toasts.ok(t('r2Objects.deleteRecovery.opDone', { id: op.id, refreshed }))
     else
       toasts.err(
-        `Operation ${op.id} ${op.status}: ${op.error ?? 'did not complete'} — those objects were not confirmed deleted. ${refreshed}`
+        t('r2Objects.deleteRecovery.opFailed', {
+          id: op.id,
+          status: op.status,
+          error: op.error ?? t('r2Objects.deleteRecovery.didNotComplete'),
+          refreshed,
+        })
       )
   } catch (e) {
-    toasts.err(
-      `Could not check operation ${opId}: ${errorMessage(e)} — its outcome is still unknown. Do not delete again yet.`
-    )
+    toasts.err(t('r2Objects.deleteRecovery.checkFailed', { id: opId, error: errorMessage(e) }))
   } finally {
     checkingRecoveryOp.value = false
   }
@@ -1017,7 +1050,7 @@ async function submitDelete() {
   const req = confirmDelete.value
   if (!req?.keys.length || req.counting || deleteAction.pending.value) return
   if (deleteRecovery.value) {
-    toasts.err('A previous delete outcome is still unresolved — check or re-list below before deleting again.')
+    toasts.err(t('r2Objects.deleteRecovery.submitBlocked'))
     return
   }
   if (req.folder && !r2FolderDeleteConfirmed(req.folder, folderDeleteTyped.value)) return
@@ -1051,10 +1084,18 @@ async function submitDelete() {
     statsChangedAt.value = Date.now()
   }
   if (allConfirmed) {
-    toasts.ok(keys.length === 1 ? `object ${keys[0]} deleted` : `${keys.length} objects deleted`)
+    toasts.ok(
+      t(keys.length === 1 ? 'r2Objects.objectDeletedOne' : 'r2Objects.objectDeletedMany', {
+        key: keys[0] ?? '',
+        count: keys.length,
+      })
+    )
     return
   }
-  const summary = r2DeleteAccountingSummary(accounting)
+  const summary = r2DeleteAccountingSummary(accounting, t)
+  const errorSuffix = accounting.errorMessage
+    ? t('r2Objects.deleteResult.errorSuffix', { error: accounting.errorMessage })
+    : ''
   if (r2DeleteNeedsRecovery(accounting)) {
     storeDeleteRecovery({
       cell,
@@ -1075,17 +1116,15 @@ async function submitDelete() {
   if (accounting.unknown.length) {
     // The batch may have been accepted (e.g. its 202 was lost on the way
     // back): say exactly that — never that the objects survived.
-    toasts.err(
-      `${summary}${accounting.errorMessage ? `: ${accounting.errorMessage}` : ''}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.`
-    )
+    toasts.err(t('r2Objects.deleteResult.unknown', { summary, error: errorSuffix }))
     await load()
     return
   }
   if (accounting.pending.length) {
     toasts.ok(
       keys.length === 1 && !accounting.confirmed.length
-        ? 'delete submitted, waiting for a cell to run it'
-        : `${summary}; waiting for a cell to run it. The confirmation was cleared — check the operation or re-list before deleting again.`
+        ? t('r2Objects.deletePendingOne')
+        : t('r2Objects.deleteResult.pending', { summary })
     )
     if (accounting.pendingOp)
       followPendingOp(accounting.pendingOp, cell, {
@@ -1096,27 +1135,30 @@ async function submitDelete() {
     return
   }
   if (accounting.failed.length) {
-    toasts.err(
-      `${summary}; the confirmation was cleared — reopen the delete from the refreshed listing to try again.`
-    )
+    toasts.err(t('r2Objects.deleteResult.failed', { summary }))
     await load()
     return
   }
-  toasts.err(
-    `${summary}${accounting.errorMessage ? `: ${accounting.errorMessage}` : ''}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.`
-  )
+  toasts.err(t('r2Objects.deleteResult.rejected', { summary, error: errorSuffix }))
   await load()
 }
 const deleteTitle = computed(() => {
   const req = confirmDelete.value
   if (!req) return ''
-  if (req.folder) return `Delete folder ${r2RelativeName(req.folder, prefixPath.value)}?`
-  return req.keys.length === 1 ? 'Delete object?' : `Delete ${req.keys.length} objects?`
+  if (req.folder)
+    return t('r2Objects.deleteFolderTitle', {
+      folder: r2RelativeName(req.folder, prefixPath.value),
+    })
+  return t(req.keys.length === 1 ? 'r2Objects.deleteObjectTitle' : 'r2Objects.deleteObjectsTitle', {
+    count: req.keys.length,
+  })
 })
 /** The destructive action is named on the button, not a bare "Delete":
  *  a folder delete wipes every key under the prefix. Single-object deletes
  *  stay one-click lightweight. */
-const deleteButtonLabel = computed(() => (confirmDelete.value?.folder ? 'Delete folder' : 'Delete'))
+const deleteButtonLabel = computed(() =>
+  confirmDelete.value?.folder ? t('r2Objects.deleteFolderButton') : t('common.delete')
+)
 const folderTypedReady = computed(() => {
   const req = confirmDelete.value
   return !req?.folder || r2FolderDeleteConfirmed(req.folder, folderDeleteTyped.value)
@@ -1151,18 +1193,23 @@ const publicDomains = computed(() =>
 const rowActions = computed<RowMenuAction[]>(() => {
   if (rowMenu.folder)
     return [
-      { key: 'open', label: 'Open folder', icon: 'folder' },
-      { key: 'copy', label: 'Copy prefix', icon: 'copy' },
-      { key: 'delete-folder', label: 'Delete folder…', icon: 'trash', danger: true },
+      { key: 'open', label: t('r2Objects.menu.openFolder'), icon: 'folder' },
+      { key: 'copy', label: t('r2Objects.menu.copyPrefix'), icon: 'copy' },
+      {
+        key: 'delete-folder',
+        label: t('r2Objects.menu.deleteFolder'),
+        icon: 'trash',
+        danger: true,
+      },
     ]
   return [
-    { key: 'view', label: 'View details', icon: 'file' },
-    { key: 'download', label: 'Download', icon: 'download' },
-    { key: 'copy', label: 'Copy key', icon: 'copy' },
+    { key: 'view', label: t('r2Objects.menu.viewDetails'), icon: 'file' },
+    { key: 'download', label: t('common.download'), icon: 'download' },
+    { key: 'copy', label: t('r2Objects.menu.copyKey'), icon: 'copy' },
     ...(publicDomains.value.length
-      ? [{ key: 'copy-public', label: 'Copy public URL', icon: 'globe' }]
+      ? [{ key: 'copy-public', label: t('r2Objects.menu.copyPublicUrl'), icon: 'globe' }]
       : []),
-    { key: 'delete', label: 'Delete', icon: 'trash', danger: true },
+    { key: 'delete', label: t('common.delete'), icon: 'trash', danger: true },
   ]
 })
 function pickRowAction(key: string) {
@@ -1188,7 +1235,9 @@ const publicAccessOpen = ref(false)
 const confirmBucketDelete = ref(false)
 const bucketDeleteTyped = ref('')
 const bucketIsRemote = computed(() => !!bucketInfo.value?.backend)
-const bucketDeleteLabel = computed(() => (bucketIsRemote.value ? 'Detach bucket' : 'Delete bucket'))
+const bucketDeleteLabel = computed(() =>
+  bucketIsRemote.value ? t('r2Objects.detachBucket') : t('r2Objects.deleteBucket')
+)
 function syncBucketInfo(updated: R2BucketInfo) {
   bucketInfo.value = { ...updated }
 }
@@ -1198,8 +1247,9 @@ function openBucketDelete() {
 }
 async function submitBucketDelete() {
   if (bucketDeleteTyped.value !== bucket.value) return
+  const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
-    success: bucketIsRemote.value ? 'Detach requested' : 'Bucket deleted',
+    success: () => (remote ? t('r2.detachRequested') : t('r2.bucketDeleted')),
   })
   if (done !== undefined) {
     confirmBucketDelete.value = false
@@ -1224,7 +1274,7 @@ const publicObjectLinks = computed(() => {
     <div class="r2o-head">
       <div style="min-width: 0">
         <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-          ><ResourceBindingChip kind="r2" />R2 bucket</div
+          ><ResourceBindingChip kind="r2" />{{ t('r2Objects.eyebrow') }}</div
         >
         <h1 class="r2o-title"
           >{{ bucket
@@ -1237,37 +1287,50 @@ const publicObjectLinks = computed(() => {
           ></h1
         >
         <p class="muted r2o-crumbs">
-          <NuxtLink class="lnk" :to="folderTo('')">root</NuxtLink>
+          <NuxtLink class="lnk" :to="folderTo('')">{{ t('r2Objects.root') }}</NuxtLink>
           <template v-for="c in crumbsPath" :key="c.to"
             >/ <NuxtLink class="lnk" :to="c.to">{{ c.label }}</NuxtLink></template
           >
         </p>
       </div>
       <div class="r2o-acts">
-        <UiButton variant="secondary" :disabled="!bucketInfo" :title="bucketInfoError ? 'Bucket information could not be loaded — use Retry below' : undefined" @click="publicAccessOpen = true"
-          ><UiIcon name="globe" />Public access</UiButton
+        <UiButton
+          variant="secondary"
+          :disabled="!bucketInfo"
+          :title="bucketInfoError ? t('r2Objects.bucketInfoUnavailable') : undefined"
+          @click="publicAccessOpen = true"
+          ><UiIcon name="globe" />{{ t('r2.publicAccess') }}</UiButton
         >
-        <UiButton variant="secondary" :disabled="!bucketInfo" :title="bucketInfoError ? 'Bucket information could not be loaded — use Retry below' : undefined" @click="openBucketDelete"
+        <UiButton
+          variant="secondary"
+          :disabled="!bucketInfo"
+          :title="bucketInfoError ? t('r2Objects.bucketInfoUnavailable') : undefined"
+          @click="openBucketDelete"
           ><UiIcon name="trash" />{{ bucketDeleteLabel }}</UiButton
         >
         <UiButton variant="primary" @click="openUpload"
-          ><UiIcon name="upload" />Upload object</UiButton
+          ><UiIcon name="upload" />{{ t('r2Objects.uploadObject') }}</UiButton
         >
       </div>
     </div>
 
-    <p v-if="bucketInfoError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">Could not load bucket information: {{ bucketInfoError }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="loadBucketInfo()">Retry</UiButton></p>
+    <p v-if="bucketInfoError" role="alert" style="color: var(--err); font-size: 13px; margin: 0"
+      >{{ t('r2Objects.bucketInfoLoadFailed', { error: bucketInfoError })
+      }}<UiButton
+        variant="secondary"
+        size="sm"
+        style="margin-left: 10px"
+        @click="loadBucketInfo()"
+        >{{ t('common.retry') }}</UiButton
+      ></p
+    >
 
     <section v-if="deleteRecovery" class="card del-recovery" role="alert">
       <p class="del-recovery-title"
-        ><strong>Delete outcome unresolved.</strong> {{ deleteRecovery.summary }}.</p
+        ><strong>{{ t('r2Objects.deleteRecovery.title') }}</strong>
+        {{ t('r2Objects.deleteRecovery.summaryLine', { summary: deleteRecovery.summary }) }}</p
       >
-      <p class="muted del-recovery-text">
-        The original confirmation was cleared, so it cannot replay its key list — objects recreated
-        under those keys are safe from it. Nothing else can be deleted until this is reconciled:
-        check the operation when its id is known, or re-list, then review the current objects and
-        confirm a fresh delete.
-      </p>
+      <p class="muted del-recovery-text">{{ t('r2Objects.deleteRecovery.body') }}</p>
       <div class="dlg-acts del-recovery-acts">
         <UiButton
           v-if="deleteRecovery.pendingOpId || deleteRecovery.unknownOpId"
@@ -1275,14 +1338,18 @@ const publicObjectLinks = computed(() => {
           :loading="checkingRecoveryOp"
           :disabled="checkingRecoveryOp || reconcilingDelete"
           @click="checkDeleteRecoveryOp"
-          >Check operation</UiButton
+          >{{ t('r2Objects.deleteRecovery.checkOp') }}</UiButton
         >
         <UiButton
           variant="primary"
           :loading="reconcilingDelete"
           :disabled="reconcilingDelete || checkingRecoveryOp"
           @click="reconcileDeleteRecovery"
-          >{{ deleteRecovery.folder ? 'Re-list folder and review' : 'Refresh listing and review' }}</UiButton
+          >{{
+            deleteRecovery.folder
+              ? t('r2Objects.deleteRecovery.relistFolder')
+              : t('r2Objects.deleteRecovery.refreshListing')
+          }}</UiButton
         >
       </div>
     </section>
@@ -1303,13 +1370,15 @@ const publicObjectLinks = computed(() => {
           <input
             v-model="search"
             type="search"
-            placeholder="prefix filter, then press Enter…"
-            aria-label="Filter objects by prefix"
+            :placeholder="t('r2Objects.filterPlaceholder')"
+            :aria-label="t('r2Objects.filterAria')"
             @keydown.enter="applySearch"
           />
         </div>
-        <UiButton variant="secondary" size="sm" @click="applySearch">Search</UiButton>
-        <span class="muted" style="font-size: 12px">or press Enter in the filter</span>
+        <UiButton variant="secondary" size="sm" @click="applySearch">{{
+          t('common.search')
+        }}</UiButton>
+        <span class="muted" style="font-size: 12px">{{ t('r2Objects.searchHint') }}</span>
         <div style="flex: 1"></div>
         <UiButton
           v-if="selected.length"
@@ -1318,10 +1387,12 @@ const publicObjectLinks = computed(() => {
           style="color: var(--err)"
           :disabled="!!deleteRecovery"
           @click="openDeleteRequest({ keys: [...selected] })"
-          ><UiIcon name="trash" :size="12" />Delete selected ({{ selected.length }})</UiButton
+          ><UiIcon name="trash" :size="12" />{{
+            t('r2Objects.deleteSelected', { count: selected.length })
+          }}</UiButton
         >
         <UiButton variant="secondary" size="sm" :loading="listState === 'pending'" @click="load()"
-          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         >
       </div>
       <div class="r2o-scroll">
@@ -1333,13 +1404,13 @@ const publicObjectLinks = computed(() => {
                   type="checkbox"
                   :checked="allSelected"
                   :disabled="!objects.length"
-                  aria-label="Select all objects"
+                  :aria-label="t('r2Objects.selectAll')"
                   @change="toggleAll(($event.target as HTMLInputElement).checked)"
               /></th>
-              <th>Object</th>
-              <th style="text-align: right">Size</th>
-              <th>Type</th>
-              <th>Uploaded</th>
+              <th>{{ t('r2Objects.table.object') }}</th>
+              <th style="text-align: right">{{ t('r2Objects.table.size') }}</th>
+              <th>{{ t('r2Objects.table.type') }}</th>
+              <th>{{ t('r2Objects.table.uploaded') }}</th>
               <th style="width: 120px"></th>
             </tr>
           </thead>
@@ -1348,7 +1419,7 @@ const publicObjectLinks = computed(() => {
               v-if="listState === 'pending' && !objects.length && !folders.length"
               :cols="6"
               :rows="3"
-              label="Listing objects…"
+              :label="t('r2Objects.listingObjects')"
             />
             <tr v-if="listState === 'error'"
               ><td colspan="6" role="alert" style="padding: 16px; color: var(--err)">{{
@@ -1358,8 +1429,8 @@ const publicObjectLinks = computed(() => {
             <tr v-else-if="listState === 'idle' && objects.length === 0 && folders.length === 0">
               <td colspan="6" class="muted" style="padding: 16px">{{
                 appliedSearch
-                  ? `No objects with prefix "${prefixPath + appliedSearch}".`
-                  : 'Empty here — upload the first object.'
+                  ? t('r2Objects.noObjectsPrefix', { prefix: prefixPath + appliedSearch })
+                  : t('r2Objects.empty')
               }}</td>
             </tr>
             <tr v-for="f in folders" :key="f" @contextmenu="openRowMenu($event, null, f)">
@@ -1373,7 +1444,7 @@ const publicObjectLinks = computed(() => {
                 ><UiIconButton
                   icon="more"
                   :size="15"
-                  :label="`More actions for folder ${f}`"
+                  :label="t('r2Objects.moreFolderActions', { folder: f })"
                   @click="openRowMenu($event, null, f)"
               /></td>
             </tr>
@@ -1382,7 +1453,7 @@ const publicObjectLinks = computed(() => {
                 ><input
                   type="checkbox"
                   :checked="selected.includes(o.key)"
-                  :aria-label="`Select ${o.key}`"
+                  :aria-label="t('r2Objects.selectObject', { key: o.key })"
                   @change="toggleSelected(o.key, ($event.target as HTMLInputElement).checked)"
               /></td>
               <td class="r2o-key"
@@ -1402,22 +1473,23 @@ const publicObjectLinks = computed(() => {
                   >{{ relativeAge(o.uploaded) }}</time
                 ><span v-else>—</span></td
               >
-              <td><div class="tbl-acts">
-                <UiButton
-                  variant="secondary"
-                  size="sm"
-                  :aria-label="`Delete ${o.key}`"
-                  :disabled="!!deleteRecovery"
-                  @click="openDeleteRequest({ keys: [o.key] })"
-                  >Delete</UiButton
-                >
-                <UiIconButton
-                  icon="more"
-                  :size="15"
-                  :label="`More actions for ${o.key}`"
-                  @click="openRowMenu($event, o)"
-                />
-              </div></td>
+              <td
+                ><div class="tbl-acts">
+                  <UiButton
+                    variant="secondary"
+                    size="sm"
+                    :aria-label="t('r2Objects.deleteObjectAria', { key: o.key })"
+                    :disabled="!!deleteRecovery"
+                    @click="openDeleteRequest({ keys: [o.key] })"
+                    >{{ t('common.delete') }}</UiButton
+                  >
+                  <UiIconButton
+                    icon="more"
+                    :size="15"
+                    :label="t('r2Objects.moreObjectActions', { key: o.key })"
+                    @click="openRowMenu($event, o)"
+                  /> </div
+              ></td>
             </tr>
           </tbody>
         </table>
@@ -1427,7 +1499,7 @@ const publicObjectLinks = computed(() => {
           :disabled="loadingMore || listState === 'pending'"
           :loading="loadingMore"
           @click="load(true)"
-          >Load more objects</UiButton
+          >{{ t('r2Objects.loadMore') }}</UiButton
         >
       </div>
     </section>
@@ -1443,10 +1515,10 @@ const publicObjectLinks = computed(() => {
 
     <!-- upload dialog -->
     <UiDialog :open="uploadOpen" width="520px" @close="uploadOpen = false">
-      <template #title>Upload object</template>
+      <template #title>{{ t('r2Objects.uploadObject') }}</template>
       <form class="dlg-body" @submit.prevent="submitUpload">
         <label v-if="!multiUpload">
-          Key
+          {{ t('r2Objects.upload.key') }}
           <input
             v-model="uploadKey"
             placeholder="notes/hello.txt"
@@ -1455,18 +1527,19 @@ const publicObjectLinks = computed(() => {
             @input="markUploadKeyCustom"
           />
           <span v-if="prefixPath" class="dlg-hint"
-            >Stored under <span class="mono">/{{ prefixPath }}</span></span
+            >{{ t('r2Objects.upload.storedUnder') }}
+            <span class="mono">/{{ prefixPath }}</span></span
           >
-          <span v-if="uploadKey && uploadKey !== trimmedKey" class="dlg-hint"
-            >Leading and trailing spaces are removed.</span
-          >
+          <span v-if="uploadKey && uploadKey !== trimmedKey" class="dlg-hint">{{
+            t('r2Objects.upload.trimmedHint')
+          }}</span>
         </label>
         <p v-else class="dlg-hint" style="margin: 0"
-          >Each file is stored under <span class="mono">/{{ prefixPath }}</span> with its own file
-          name.</p
+          >{{ t('r2Objects.upload.multiBefore') }} <span class="mono">/{{ prefixPath }}</span>
+          {{ t('r2Objects.upload.multiAfter') }}</p
         >
         <label>
-          Files
+          {{ t('r2Objects.upload.files') }}
           <div
             class="r2o-drop"
             :class="{ over: dragOver }"
@@ -1475,13 +1548,14 @@ const publicObjectLinks = computed(() => {
             @drop.prevent="dropFiles"
           >
             <input type="file" multiple class="file-inp" @change="chooseFiles" />
-            <span class="dlg-hint"
-              >Drop files here or choose them. Up to 4 MiB each. Leave empty to upload text
-              instead.</span
-            >
+            <span class="dlg-hint">{{ t('r2Objects.upload.dropHint') }}</span>
           </div>
         </label>
-        <ul v-if="uploadItems.length" class="r2o-files" aria-label="Files to upload">
+        <ul
+          v-if="uploadItems.length"
+          class="r2o-files"
+          :aria-label="t('r2Objects.upload.filesAria')"
+        >
           <li v-for="(item, i) in uploadItems" :key="i + ':' + item.file.name">
             <span class="mono r2o-fname">{{
               multiUpload ? prefixPath + item.file.name : item.file.name
@@ -1489,15 +1563,15 @@ const publicObjectLinks = computed(() => {
             <span class="dim"><UiNum :value="item.file.size" kind="bytes" /></span>
             <span class="r2o-fstate" :class="item.status">{{
               item.status === 'too-large'
-                ? 'Over 4 MiB'
+                ? t('r2Objects.upload.overLimit')
                 : item.status === 'uploading'
-                  ? 'Uploading…'
+                  ? t('r2Objects.upload.uploading')
                   : item.status === 'done'
-                    ? 'Written'
+                    ? t('r2Objects.upload.written')
                     : item.status === 'pending'
-                      ? 'Waiting for cell'
+                      ? t('r2Objects.upload.waitingForCell')
                       : item.status === 'unknown'
-                        ? (item.error ?? 'Outcome unknown — not resubmitted')
+                        ? (item.error ?? t('r2Objects.upload.outcomeUnknown'))
                         : item.status === 'error'
                           ? item.error
                           : ''
@@ -1506,22 +1580,25 @@ const publicObjectLinks = computed(() => {
               v-if="item.status !== 'uploading'"
               icon="x"
               :size="12"
-              :label="`Remove ${item.file.name}`"
+              :label="t('r2Objects.upload.removeFile', { name: item.file.name })"
               style="width: 22px; height: 22px; flex: none"
               @click="removeUploadItem(item)"
             />
           </li>
         </ul>
-        <p v-if="tooLarge.length" class="dlg-hint" role="alert" style="color: var(--err); margin: 0"
-          >Files over 4 MiB can't go through the console — remove them, or write them from a Worker
-          binding or the S3 API.</p
+        <p
+          v-if="tooLarge.length"
+          class="dlg-hint"
+          role="alert"
+          style="color: var(--err); margin: 0"
+          >{{ t('r2Objects.upload.tooLargeHint') }}</p
         >
         <label v-if="!uploadItems.length">
-          Text content
+          {{ t('r2Objects.upload.textContent') }}
           <textarea v-model="uploadText" rows="6" class="inp mono" />
         </label>
         <label v-if="!multiUpload">
-          Content type
+          {{ t('common.contentType') }}
           <input
             v-model="uploadContentType"
             class="inp mono"
@@ -1529,7 +1606,7 @@ const publicObjectLinks = computed(() => {
           />
         </label>
         <label>
-          Custom metadata (JSON)
+          {{ t('r2Objects.upload.customMetadata') }}
           <textarea
             v-model="customMetadata"
             class="inp mono"
@@ -1541,17 +1618,21 @@ const publicObjectLinks = computed(() => {
             metadataError
           }}</span>
         </label>
-        <p v-if="!activeCell" class="dlg-hint" style="margin: 0"
-          >Select a cell to upload objects.</p
-        >
+        <p v-if="!activeCell" class="dlg-hint" style="margin: 0">{{
+          t('r2Objects.upload.selectCell')
+        }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="uploadOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" @click="uploadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton
             variant="primary"
             type="submit"
             :disabled="uploadBlocked"
             :loading="uploading"
-            >{{ uploading ? 'Uploading…' : 'Upload' }}</UiButton
+            >{{
+              uploading ? t('r2Objects.upload.uploading') : t('r2Objects.upload.submit')
+            }}</UiButton
           >
         </div>
       </form>
@@ -1561,7 +1642,11 @@ const publicObjectLinks = computed(() => {
     <UiDialog :open="viewing" width="560px" @close="closeViewer">
       <template #title>{{ viewing!.key.split('/').pop() || viewing!.key }}</template>
       <div v-if="viewing" class="dlg-body">
-        <UiSkeleton v-if="viewing.state === 'loading'" :lines="4" label="Loading object…" />
+        <UiSkeleton
+          v-if="viewing.state === 'loading'"
+          :lines="4"
+          :label="t('r2Objects.viewer.loadingObject')"
+        />
         <p
           v-else-if="viewing.state === 'error'"
           role="alert"
@@ -1569,7 +1654,11 @@ const publicObjectLinks = computed(() => {
           >{{ viewing.error }}</p
         >
         <template v-else>
-          <UiSkeleton v-if="viewing.preview === 'loading'" :lines="3" label="Loading preview…" />
+          <UiSkeleton
+            v-if="viewing.preview === 'loading'"
+            :lines="3"
+            :label="t('r2Objects.viewer.loadingPreview')"
+          />
           <img
             v-else-if="viewing.preview === 'image' && viewing.imageUrl"
             :src="viewing.imageUrl"
@@ -1577,45 +1666,50 @@ const publicObjectLinks = computed(() => {
             class="obj-img"
           />
           <template v-else-if="viewing.preview === 'text'">
-            <pre aria-label="Text preview" class="dlg-pre mono">{{ viewing.text }}</pre>
-            <p v-if="viewing.truncated" class="dlg-hint" style="margin: 0"
-              >Showing the first 32 KB — download the object for the rest.</p
-            >
+            <pre :aria-label="t('r2Objects.viewer.textPreviewAria')" class="dlg-pre mono">{{
+              viewing.text
+            }}</pre>
+            <p v-if="viewing.truncated" class="dlg-hint" style="margin: 0">{{
+              t('r2Objects.viewer.truncated')
+            }}</p>
           </template>
-          <p v-else-if="viewing.preview === 'too-large'" class="dlg-hint" style="margin: 0"
-            >This object is larger than 4 MiB, the console's transfer limit. Read it through a
-            Worker binding or the S3 API.</p
-          >
-          <p v-else-if="viewing.preview === 'skipped'" class="dlg-hint" style="margin: 0"
-            >No inline preview for this content type. Download it to inspect the contents.</p
-          >
-          <p v-else class="dlg-hint" style="margin: 0"
-            >Binary object — no inline preview. Download it to inspect the contents.</p
-          >
+          <p v-else-if="viewing.preview === 'too-large'" class="dlg-hint" style="margin: 0">{{
+            t('r2Objects.viewer.tooLarge')
+          }}</p>
+          <p v-else-if="viewing.preview === 'skipped'" class="dlg-hint" style="margin: 0">{{
+            t('r2Objects.viewer.noPreviewType')
+          }}</p>
+          <p v-else class="dlg-hint" style="margin: 0">{{ t('r2Objects.viewer.binary') }}</p>
         </template>
         <div v-if="publicObjectLinks.length && viewing.state !== 'error'" class="public-links">
-          <div class="public-links-head"><span>Public links</span></div>
+          <div class="public-links-head"
+            ><span>{{ t('r2Objects.viewer.publicLinks') }}</span></div
+          >
           <div v-for="link in publicObjectLinks" :key="link.url" class="public-link-row">
             <a :href="link.url" target="_blank" rel="noopener" class="mono">{{ link.url }}</a>
             <UiIconButton
               icon="copy"
               :size="13"
-              :label="`Copy public URL for ${link.hostname}`"
+              :label="t('r2Objects.viewer.copyPublicUrl', { hostname: link.hostname })"
               style="width: 24px; height: 24px; flex: none"
               @click="copy(link.url)"
             />
           </div>
         </div>
         <dl v-if="viewing.state === 'ready'" class="dlg-meta">
-          <dt>Key</dt><dd class="mono" style="overflow-wrap: anywhere">{{ viewing.key }}</dd>
-          <dt>Size</dt><dd><UiNum :value="viewSize" kind="bytes" /></dd> <dt>Content type</dt
-          ><dd class="mono">{{ viewType || '—' }}</dd>
+          <dt>{{ t('r2Objects.viewer.key') }}</dt><dd
+            class="mono"
+            style="overflow-wrap: anywhere"
+            >{{ viewing.key }}</dd
+          >
+          <dt>{{ t('r2Objects.viewer.size') }}</dt><dd><UiNum :value="viewSize" kind="bytes" /></dd>
+          <dt>{{ t('common.contentType') }}</dt><dd class="mono">{{ viewType || '—' }}</dd>
           <template v-if="viewing.meta?.etag ?? viewing.meta?.httpEtag"
-            ><dt>ETag</dt
+            ><dt>{{ t('r2Objects.viewer.etag') }}</dt
             ><dd class="mono">{{ viewing.meta?.etag ?? viewing.meta?.httpEtag }}</dd></template
           >
           <template v-if="viewing.meta?.uploaded"
-            ><dt>Uploaded</dt
+            ><dt>{{ t('r2Objects.viewer.uploaded') }}</dt
             ><dd>{{ new Date(viewing.meta.uploaded).toLocaleString() }}</dd></template
           >
           <template v-for="[k, v] in viewHttpMeta" :key="'h:' + k"
@@ -1628,7 +1722,7 @@ const publicObjectLinks = computed(() => {
           >
         </dl>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="closeViewer">Close</UiButton>
+          <UiButton variant="secondary" @click="closeViewer">{{ t('common.close') }}</UiButton>
           <UiButton
             variant="primary"
             :disabled="
@@ -1638,7 +1732,7 @@ const publicObjectLinks = computed(() => {
             "
             :loading="downloadAction.pending.value"
             @click="downloadViewing"
-            ><UiIcon name="download" :size="13" />Download</UiButton
+            ><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton
           >
         </div>
       </div>
@@ -1649,7 +1743,10 @@ const publicObjectLinks = computed(() => {
       <template #title>{{ deleteTitle }}</template>
       <div v-if="confirmDelete" class="dlg-body">
         <p v-if="confirmDelete.counting" class="muted" style="font-size: 13px; margin: 0"
-          >Counting objects under <span class="mono">{{ confirmDelete.folder }}</span>…</p
+          >{{ t('r2Objects.delete.countingBefore') }}
+          <span class="mono">{{ confirmDelete.folder }}</span>{{
+            t('r2Objects.delete.countingAfter')
+          }}</p
         >
         <p
           v-else-if="confirmDelete.error"
@@ -1661,27 +1758,40 @@ const publicObjectLinks = computed(() => {
           <p class="muted" style="font-size: 13px; margin: 0">
             {{
               confirmDelete.keys.length
-                ? `${confirmDelete.capped ? 'The first ' : ''}${confirmDelete.keys.length} object${confirmDelete.keys.length === 1 ? '' : 's'} under`
-                : 'No objects under'
+                ? t(
+                    confirmDelete.capped
+                      ? confirmDelete.keys.length === 1
+                        ? 'r2Objects.delete.folderFirstOne'
+                        : 'r2Objects.delete.folderFirstMany'
+                      : confirmDelete.keys.length === 1
+                        ? 'r2Objects.delete.folderCountOne'
+                        : 'r2Objects.delete.folderCountMany',
+                    { count: confirmDelete.keys.length }
+                  )
+                : t('r2Objects.delete.folderNoneBefore')
             }}
             <span class="mono" style="word-break: break-all">{{ confirmDelete.folder }}</span>{{
-              confirmDelete.keys.length ? ' will be deleted.' : '.'
+              confirmDelete.keys.length
+                ? t('r2Objects.delete.folderAfter')
+                : t('r2Objects.delete.folderNoneAfter')
             }}
           </p>
-          <p v-if="confirmDelete.capped" class="dlg-hint" style="margin: 0"
-            >The folder holds more objects; run the delete again for the rest.</p
-          >
-          <p v-if="confirmDelete.keys.length" class="dlg-hint" style="margin: 0"
-            >This permanently deletes those objects; it cannot be undone.</p
-          >
+          <p v-if="confirmDelete.capped" class="dlg-hint" style="margin: 0">{{
+            t('r2Objects.delete.folderCappedHint')
+          }}</p>
+          <p v-if="confirmDelete.keys.length" class="dlg-hint" style="margin: 0">{{
+            t('r2Objects.delete.permanentHint')
+          }}</p>
           <label v-if="confirmDelete.keys.length">
-            Type <span class="mono">{{ confirmDelete.folder }}</span> to confirm deleting the folder
+            {{ t('r2Objects.delete.typeFolderBefore') }}
+            <span class="mono">{{ confirmDelete.folder }}</span>
+            {{ t('r2Objects.delete.typeFolderAfter') }}
             <input
               v-model="folderDeleteTyped"
               class="inp mono"
               autocomplete="off"
               spellcheck="false"
-              aria-label="Folder prefix"
+              :aria-label="t('r2Objects.delete.folderPrefixAria')"
               @keydown.enter="submitDelete"
             />
           </label>
@@ -1694,12 +1804,12 @@ const publicObjectLinks = computed(() => {
         >
         <ul v-else class="mono r2o-delkeys">
           <li v-for="k in confirmDelete.keys.slice(0, 8)" :key="k">{{ k }}</li>
-          <li v-if="confirmDelete.keys.length > 8" class="muted"
-            >…and {{ confirmDelete.keys.length - 8 }} more</li
-          >
+          <li v-if="confirmDelete.keys.length > 8" class="muted">{{
+            t('r2Objects.delete.andMore', { count: confirmDelete.keys.length - 8 })
+          }}</li>
         </ul>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="closeDelete">Cancel</UiButton>
+          <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton
             variant="primary"
             style="background: var(--err)"
@@ -1727,27 +1837,28 @@ const publicObjectLinks = computed(() => {
 
     <!-- bucket delete confirm -->
     <UiDialog :open="confirmBucketDelete" width="420px" alert @close="confirmBucketDelete = false">
-      <template #title>{{ bucketIsRemote ? 'Detach' : 'Delete' }} {{ bucket }}?</template>
+      <template #title>{{
+        t(bucketIsRemote ? 'r2.detachTitle' : 'r2.deleteTitle', { name: bucket })
+      }}</template>
       <form class="dlg-body" @submit.prevent="submitBucketDelete">
         <p class="muted" style="font-size: 13px; margin: 0">{{
-          bucketIsRemote
-            ? 'Detach this bucket and keep the remote objects.'
-            : 'Delete this bucket and all of its objects. This cannot be undone.'
+          bucketIsRemote ? t('r2.detachBody') : t('r2Objects.deleteBucketBody')
         }}</p>
         <label>
-          Type <span class="mono">{{ bucket }}</span> to confirm
+          {{ t('r2Objects.typeBucketBefore') }} <span class="mono">{{ bucket }}</span>
+          {{ t('r2Objects.typeBucketAfter') }}
           <input
             v-model="bucketDeleteTyped"
             class="inp mono"
             autocomplete="off"
             spellcheck="false"
-            aria-label="Bucket name"
+            :aria-label="t('r2Objects.bucketNameAria')"
           />
         </label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="confirmBucketDelete = false"
-            >Cancel</UiButton
-          >
+          <UiButton variant="secondary" type="button" @click="confirmBucketDelete = false">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton
             variant="primary"
             type="submit"

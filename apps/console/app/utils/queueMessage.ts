@@ -19,14 +19,14 @@ export function base64ToBytes(value: string): Uint8Array | null {
   }
 }
 
-function hexDump(bytes: Uint8Array, limit = 4096): string {
+function hexDump(bytes: Uint8Array, limit: number, moreBytes: (count: number) => string): string {
   const shown = bytes.subarray(0, limit)
   const lines: string[] = []
   for (let i = 0; i < shown.length; i += 16) {
     const row = Array.from(shown.subarray(i, i + 16), (b) => b.toString(16).padStart(2, '0'))
     lines.push(i.toString(16).padStart(6, '0') + '  ' + row.join(' '))
   }
-  if (bytes.length > limit) lines.push(`… ${bytes.length - limit} more bytes`)
+  if (bytes.length > limit) lines.push(moreBytes(bytes.length - limit))
   return lines.join('\n')
 }
 
@@ -35,13 +35,24 @@ function hexDump(bytes: Uint8Array, limit = 4096): string {
  * text as-is, binary (`bytes`/`v8`, delivered base64-encoded) as a hex dump.
  * Anything that does not parse as its declared type falls back to raw text.
  */
-export function queueBodyView(body: string, contentType: string | undefined): QueueBodyView {
+export interface QueueBodyViewMessages {
+  jsonUnparsed: string
+  binaryHex: (type: string, count: number) => string
+  asDelivered: (type: string) => string
+  moreBytes: (count: number) => string
+}
+
+export function queueBodyView(
+  body: string,
+  contentType: string | undefined,
+  messages: QueueBodyViewMessages
+): QueueBodyView {
   const type = (contentType ?? '').toLowerCase()
   if (type === 'json') {
     try {
       return { kind: 'json', label: 'JSON', text: JSON.stringify(JSON.parse(body), null, 2) }
     } catch {
-      return { kind: 'text', label: 'JSON (unparsed)', text: body }
+      return { kind: 'text', label: messages.jsonUnparsed, text: body }
     }
   }
   if (type === 'bytes' || type === 'v8') {
@@ -49,10 +60,10 @@ export function queueBodyView(body: string, contentType: string | undefined): Qu
     if (bytes)
       return {
         kind: 'binary',
-        label: `${type} · ${bytes.length} B · hex`,
-        text: hexDump(bytes),
+        label: messages.binaryHex(type, bytes.length),
+        text: hexDump(bytes, 4096, messages.moreBytes),
       }
-    return { kind: 'text', label: `${type} · as delivered`, text: body }
+    return { kind: 'text', label: messages.asDelivered(type), text: body }
   }
   return { kind: 'text', label: type ? type : 'text', text: body }
 }
@@ -71,25 +82,33 @@ export function sendPayloadBytes(body: string, encoding: QueueSendEncoding = 'ut
   return utf8Length(body)
 }
 
+export interface QueueSendBodyErrorMessages {
+  tooLarge: string
+  base64Only: string
+  invalidBase64: string
+  invalidJsonPrefix: string
+}
+
 /** Inline validation for the send dialog; '' means valid. */
 export function sendBodyError(
   body: string,
   contentType: QueueSendContentType,
-  encoding: QueueSendEncoding = 'utf8'
+  encoding: QueueSendEncoding,
+  messages: QueueSendBodyErrorMessages
 ): string {
   if (!body.trim()) return ''
   // The plane caps the wire string at 128 KiB; base64 is ASCII so this is its length.
-  if (utf8Length(body) > QUEUE_MESSAGE_MAX_BYTES) return 'Body exceeds the 128 KiB message limit'
+  if (utf8Length(body) > QUEUE_MESSAGE_MAX_BYTES) return messages.tooLarge
   if (encoding === 'base64') {
-    if (contentType !== 'bytes') return 'Base64 input is only for bytes messages'
-    if (!base64ToBytes(body)) return 'Invalid base64'
+    if (contentType !== 'bytes') return messages.base64Only
+    if (!base64ToBytes(body)) return messages.invalidBase64
     return ''
   }
   if (contentType === 'json') {
     try {
       JSON.parse(body)
     } catch (e) {
-      return 'Invalid JSON: ' + (e instanceof Error ? e.message : String(e))
+      return messages.invalidJsonPrefix + (e instanceof Error ? e.message : String(e))
     }
   }
   return ''
@@ -101,13 +120,23 @@ export function intInRange(value: unknown, min: number, max: number): value is n
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
+export interface SecondsHintUnits {
+  second: string
+  minute: string
+  hour: string
+}
+
 /** "90 s (1 min 30 s)" style hint for second-valued settings. */
-export function secondsHint(seconds: number | null | undefined): string {
+export function secondsHint(seconds: number | null | undefined, units: SecondsHintUnits): string {
   if (seconds == null || !Number.isFinite(seconds)) return ''
-  if (seconds < 60) return `${seconds} s`
+  if (seconds < 60) return `${seconds} ${units.second}`
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
   const s = seconds % 60
-  const parts = [h ? `${h} h` : '', m ? `${m} min` : '', s ? `${s} s` : ''].filter(Boolean)
-  return `${seconds} s (${parts.join(' ')})`
+  const parts = [
+    h ? `${h} ${units.hour}` : '',
+    m ? `${m} ${units.minute}` : '',
+    s ? `${s} ${units.second}` : '',
+  ].filter(Boolean)
+  return `${seconds} ${units.second} (${parts.join(' ')})`
 }
