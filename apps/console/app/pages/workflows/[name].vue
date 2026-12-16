@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
+import { OpOutcomeUnknownError, type OpInfo } from '~/composables/useConsoleApi'
 /** Real workflow detail: instances are created/inspected/driven through
  *  workflow ops (WF_CREATE/WF_GET/WF_ACTION/WF_DELETE). The engine runs
  *  on the cell; ops without a connected cell stay PENDING and the page
@@ -66,15 +67,28 @@ const wfBase = computed(() => {
   return `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/workflows/${encodeURIComponent(wf.value.name)}`
 })
 
-async function runOp(kind: string, extra: Record<string, unknown> = {}) {
+async function runOp(
+  kind: string,
+  extra: Record<string, unknown> = {},
+  hooks: {
+    accepted?: (submitted: { opId: string; statusUrl: string }, cellId: string) => void
+    pollError?: (error: unknown) => void
+  } = {}
+) {
   return action.run(
     async () => {
       const cell = activeCell.value
-      const submitted = await consoleApi<{ opId: string }>(wfBase.value + '/ops', {
+      const submitted = await consoleApi<{ opId: string; statusUrl: string }>(wfBase.value + '/ops', {
         method: 'POST',
         body: { kind, ...extra },
       })
-      return waitForOp(cell, submitted.opId, 15_000)
+      hooks.accepted?.(submitted, cell)
+      try {
+        return await waitForOp(cell, submitted.opId, 15_000)
+      } catch (error) {
+        hooks.pollError?.(error)
+        throw error
+      }
     },
     { silent: true }
   )
@@ -131,13 +145,107 @@ async function sendEvent() {
 }
 /* create instance */
 const createOpen = ref(false)
+const createSeparate = ref(false)
 function closeCreate() {
-  if (!action.pending.value) createOpen.value = false
+  if (!action.pending.value) {
+    createSeparate.value = false
+    createOpen.value = false
+  }
 }
 const instanceParams = ref('{}')
 const instanceParamsError = ref('')
 const lastCreated = ref<string | null>(null)
+interface CreateOpState {
+  opId: string
+  statusUrl: string
+  cellId: string
+  status: string
+}
+const createOp = ref<CreateOpState | null>(null)
+const createOpError = ref('')
+const createUnresolved = computed(
+  () => createOp.value?.status === 'PENDING' || createOp.value?.status === 'UNKNOWN'
+)
+const createSubmitLabel = computed(() =>
+  action.pending.value
+    ? t('workflowDetail.working')
+    : createUnresolved.value && !createSeparate.value
+      ? t('workflowDetail.resumeObservation')
+      : t('workflowDetail.startInstance')
+)
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+function markCreateUnknown(error: unknown) {
+  if (!createOp.value) return
+  createOp.value.status = 'UNKNOWN'
+  createOpError.value = errorMessage(error)
+}
+async function finishCreate(op: OpInfo) {
+  const tracked = createOp.value
+  if (!tracked || tracked.opId !== op.id) return
+  tracked.status = op.status
+  if (op.status === 'DONE') {
+    const result = op.result as { instanceId?: string; id?: string }
+    lastCreated.value = result?.instanceId ?? result?.id ?? null
+    useToasts().ok(t('workflowDetail.instanceCreated', { detail: lastCreated.value ? `: ${lastCreated.value}` : '' }))
+    createOpen.value = false
+    createOp.value = null
+    createSeparate.value = false
+    createOpError.value = ''
+    if (lastCreated.value) inspectId.value = lastCreated.value
+    await refreshInstances()
+    instanceParams.value = '{}'
+    instanceParamsError.value = ''
+    return
+  }
+  if (op.status === 'PENDING') {
+    createOpError.value = ''
+    useToasts().ok(t('workflowDetail.createPending', { id: op.id }))
+    return
+  }
+  createOpError.value = t('workflowDetail.createFailed', {
+    status: op.status ?? failedWord(),
+    error: op.error ?? t('workflowDetail.opDidNotCompleteNoCell'),
+  })
+  useToasts().err(createOpError.value)
+}
+async function observeCreate() {
+  const tracked = createOp.value
+  if (!tracked || action.pending.value) return
+  const result = await action.run(
+    async (): Promise<{ op: OpInfo; unknown?: never } | { unknown: string; op?: never }> => {
+      try {
+        return { op: await waitForOp(tracked.cellId, tracked.opId, 15_000) }
+      } catch (error) {
+        if (error instanceof OpOutcomeUnknownError) return { unknown: error.message }
+        throw error
+      }
+    },
+    { silent: true }
+  )
+  if (!result) {
+    tracked.status = 'UNKNOWN'
+    createOpError.value = action.error.value ?? t('workflowDetail.observationFailed')
+    return
+  }
+  if (result.unknown) {
+    tracked.status = 'UNKNOWN'
+    createOpError.value = result.unknown
+    return
+  }
+  if (result.op) await finishCreate(result.op)
+}
+function startSeparateCreate() {
+  createSeparate.value = true
+  createOpError.value = ''
+  instanceParamsError.value = ''
+}
 async function submitCreate() {
+  if (createUnresolved.value && !createSeparate.value) {
+    await observeCreate()
+    return
+  }
   let params: unknown = {}
   try {
     params = instanceParams.value.trim() ? JSON.parse(instanceParams.value) : {}
@@ -145,24 +253,33 @@ async function submitCreate() {
     instanceParamsError.value = t('workflowDetail.error.paramsInvalidJson')
     return
   }
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    instanceParamsError.value = t('workflowDetail.error.paramsObject')
+    return
+  }
   instanceParamsError.value = ''
 
-  const op = await runOp('WF_CREATE', { params })
+  const op = await runOp(
+    'WF_CREATE',
+    { params },
+    {
+      accepted: (submitted, cellId) => {
+        createOp.value = {
+          opId: submitted.opId,
+          statusUrl: submitted.statusUrl,
+          cellId,
+          status: 'PENDING',
+        }
+        createSeparate.value = false
+        createOpError.value = ''
+      },
+      pollError: markCreateUnknown,
+    }
+  )
   // Undefined means the pending guard blocked a duplicate submit (a real
   // failure already surfaced its own toast) — not an engine failure.
   if (!op) return
-  if (op.status === 'DONE') {
-    const result = op.result as { instanceId?: string; id?: string }
-    lastCreated.value = result?.instanceId ?? result?.id ?? null
-    useToasts().ok(t('workflowDetail.instanceCreated', { detail: lastCreated.value ? `: ${lastCreated.value}` : '' }))
-    createOpen.value = false
-    if (lastCreated.value) inspectId.value = lastCreated.value
-    await refreshInstances()
-    instanceParams.value = '{}'
-    instanceParamsError.value = ''
-  } else {
-    useToasts().err(t('workflowDetail.createFailed', { status: op.status ?? failedWord(), error: op.error ?? t('workflowDetail.opDidNotCompleteNoCell') }))
-  }
+  await finishCreate(op)
 }
 
 /* inspect instance */
@@ -328,9 +445,17 @@ async function confirmTerminate() {
                 >{{ instanceParamsError }}</span
               >
             </label>
+            <div v-if="createOp" class="wf-op" role="status">
+              <span class="muted">{{ createOp.status === 'UNKNOWN' ? t('workflowDetail.outcomeUnknown') : createOp.status }}</span>
+              <code class="mono">{{ createOp.opId }}</code>
+              <a class="lnk" :href="createOp.statusUrl" target="_blank" rel="noopener noreferrer">{{ t('workflowDetail.operationStatus') }}</a>
+            </div>
+            <p v-if="createSeparate && createOp" class="muted">{{ t('workflowDetail.separateStartNotice') }}</p>
+            <p v-if="createOpError" class="wf-error" role="alert">{{ createOpError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('workflowDetail.startInstance') }}</UiButton>
+              <UiButton v-if="createUnresolved && !createSeparate" variant="secondary" type="button" :disabled="action.pending.value" @click="startSeparateCreate">{{ t('workflowDetail.startSeparate') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ createSubmitLabel }}</UiButton>
             </div>
           </form>
     </UiDialog>
@@ -348,5 +473,6 @@ async function confirmTerminate() {
 .wf-event { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; align-items: end; gap: 10px; }
 .wf-event textarea { width: 100%; }
 .wf-inst { padding: 0; border: 0; background: none; cursor: pointer; }
+.wf-op { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .wf-event { grid-template-columns: minmax(0, 1fr); } }
 </style>
