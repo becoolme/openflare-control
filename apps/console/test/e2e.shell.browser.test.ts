@@ -495,9 +495,12 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       const pollsBeforeRun = opsPolls
       await page.getByTestId('ae-run').click()
       await page.getByTestId('ae-cancel').waitFor()
-      await expect.poll(() => opsPolls).toBeGreaterThan(pollsBeforeRun)
+      await expect.poll(() => opsPolls, { timeout: 5_000 }).toBeGreaterThan(pollsBeforeRun)
       await page.getByLabel('Cell', { exact: true }).selectOption(cellA)
       await expect.poll(() => page.getByTestId('ae-cancel').count()).toBe(0)
+      // Let any poll already in flight at the switch land before taking the
+      // baseline, so the count below only proves no *new* poll was sent.
+      await page.waitForTimeout(700)
       opsMode = 'done-b'
       const pollsAtSwitch = opsPolls
       await page.waitForTimeout(1_200)

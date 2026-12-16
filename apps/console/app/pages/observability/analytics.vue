@@ -209,7 +209,7 @@ async function run() {
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">
-        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The cell, team, dataset or SQL was edited after this run; the results below belong to cell <span class="mono">{{ completed.cell }}</span> · team <span class="mono">{{ completed.team }}</span> · dataset <span class="mono">{{ completed.dataset }}</span>, not the current editor.</div>
+        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The cell, team, dataset or SQL changed after this run; the results below belong to cell <span class="mono">{{ completed.cell }}</span> · team <span class="mono">{{ completed.team }}</span> · dataset <span class="mono">{{ completed.dataset }}</span>, not the current editor.</div>
         <table v-if="rows.length" class="tbl" style="width:100%">
           <caption data-testid="ae-result-context" style="padding:10px 18px;text-align:left;font-size:12.5px;color:var(--t2)">
             Results for cell <span class="mono">{{ completed?.cell }}</span> · team <span class="mono">{{ completed?.team }}</span> · dataset <span class="mono">{{ completed?.dataset }}</span> · query

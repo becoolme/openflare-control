@@ -274,9 +274,7 @@ describe('analytics engine page', () => {
 
     await page.find('textarea').setValue('SELECT * FROM my_dataset LIMIT 1')
     expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(true)
-    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain(
-      'dataset or SQL was edited'
-    )
+    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain('dataset or SQL changed')
     expect(page.find('table').text()).toContain('/a')
   })
 
@@ -297,7 +295,7 @@ describe('analytics engine page', () => {
     await flushPromises()
     const stale = page.find('[data-testid="ae-results-stale"]')
     expect(stale.exists()).toBe(true)
-    expect(stale.text()).toContain('dataset or SQL was edited')
+    expect(stale.text()).toContain('dataset or SQL changed')
     expect(stale.text()).toContain('cell-1')
     expect(stale.text()).toContain('team-1')
     // Kept visible, but identified as the other cell's results.
@@ -382,6 +380,30 @@ describe('analytics engine page', () => {
     expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
     expect(page.text()).not.toContain('/late')
     expect(page.text()).not.toContain('Timed out waiting')
+    expect(page.text()).toContain('Run a query to see results.')
+
+    // Same abandonment when the team changes mid-run.
+    api.mockResolvedValueOnce({ opId: 'op-8' }).mockResolvedValue({ op: { status: 'PENDING' } })
+    await page.find('[data-testid="ae-run"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(true)
+    const callsAtTeamSwitch = api.mock.calls.length
+
+    activeTeam.value = 'team-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-cancel"]').exists()).toBe(false)
+
+    api.mockResolvedValue({
+      op: { status: 'DONE', result: { rows: 1, rows_json: '[{"blob1":"/late-team"}]' } },
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(api.mock.calls.length).toBe(callsAtTeamSwitch)
+    expect(page.find('table').exists()).toBe(false)
+    expect(page.text()).not.toContain('/late-team')
     expect(page.text()).toContain('Run a query to see results.')
   })
 })
