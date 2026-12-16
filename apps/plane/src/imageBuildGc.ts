@@ -32,6 +32,7 @@ import {
   defaultImageBuildPushCredentialProvider,
 } from './imageBuilds.js'
 import { normalizeRegistryHost, parseImageReference } from './imageResolver.js'
+import { containerLock } from './containerLocks.js'
 
 /** Successful deployments whose digests image GC keeps per container. */
 export const DEFAULT_BUILD_IMAGE_KEEP = 10
@@ -106,6 +107,8 @@ export interface BuildImageCandidate {
   cellId: string
   containerId: string
   containerName: string
+  lockTeamId: string
+  lockCellId: string
   deploymentId: string | null
   digest: string
   imageRef: string
@@ -242,7 +245,8 @@ export async function pruneBuildImageTags(
 
   const { rows } = await pool.query(
     `select b.build_id, b.team_id, b.cell_id, b.container_id, b.deployment_id,
-            b.digest, b.image_ref, b.attempt_count, c.name as container_name
+            b.digest, b.image_ref, b.attempt_count, c.name as container_name,
+            c.team_id as container_team_id, c.cluster_id as container_cell_id
        from plane_image_builds b
        join plane_containers c on c.container_id = b.container_id
       where b.status = 'SUCCEEDED'
@@ -306,6 +310,8 @@ export async function pruneBuildImageTags(
       cellId: text(row.cell_id),
       containerId: text(row.container_id),
       containerName: text(row.container_name),
+      lockTeamId: text(row.container_team_id),
+      lockCellId: text(row.container_cell_id),
       deploymentId: row.deployment_id == null ? null : text(row.deployment_id),
       digest: text(row.digest),
       imageRef: text(row.image_ref),
@@ -318,58 +324,128 @@ export async function pruneBuildImageTags(
       report.buildImagesSkippedOutsideNamespace += 1
       continue
     }
-    // Re-check protection immediately before the external delete: a
-    // rollback or activation that committed since the candidate scan can
-    // have made this digest the active one.
-    if (await isDigestProtected(pool, candidate.containerId, candidate.digest, keep)) continue
     const credentials = await credentialsFor(candidate)
     if (!credentials) {
       report.buildImageDeleteFailures += 1
       continue
     }
-    let outcome: 'deleted' | 'gone'
+
+    const client = await pool.connect()
+    let inTransaction = false
+    let releaseError: Error | undefined
+    const rollback = async () => {
+      try {
+        await client.query('rollback')
+      } catch (error) {
+        // ignore: not swallowed; the rollback error is handed to
+        // client.release, which destroys the connection instead of pooling it.
+        releaseError = error instanceof Error ? error : new Error(String(error))
+      }
+      inTransaction = false
+    }
     try {
-      outcome = await deps.deleteTag({
+      await client.query('begin')
+      inTransaction = true
+      await containerLock(
+        candidate.lockTeamId,
+        candidate.lockCellId,
+        candidate.containerName
+      )(client)
+      const current = await client.query(
+        `select b.build_id
+           from plane_image_builds b
+           join plane_containers c on c.container_id = b.container_id
+          where b.build_id = $1
+            and b.container_id = $2
+            and b.status = 'SUCCEEDED'
+            and b.digest = $3
+            and b.image_ref = $4
+            and c.deleted_at is null
+            and c.team_id = $7
+            and c.cluster_id = $8
+            and c.name = $9
+            and not exists (
+              select 1 from plane_collected_build_images g
+               where g.registry = $5::text
+                 and g.repository = $6::text
+                 and g.digest = $3
+            )
+          for update of b, c`,
+        [
+          candidate.buildId,
+          candidate.containerId,
+          candidate.digest,
+          candidate.imageRef,
+          validated.registry,
+          validated.repository,
+          candidate.lockTeamId,
+          candidate.lockCellId,
+          candidate.containerName,
+        ]
+      )
+      // Re-check protection immediately before the external delete: a
+      // rollback or activation that committed since the candidate scan can
+      // have made this digest the active one.
+      if (
+        current.rows.length !== 1 ||
+        (await isDigestProtected(client, candidate.containerId, candidate.digest, keep))
+      ) {
+        await rollback()
+        continue
+      }
+
+      let outcome: 'deleted' | 'gone'
+      try {
+        outcome = await deps.deleteTag({
+          registry: validated.registry,
+          repository: validated.repository,
+          tag: validated.tag,
+          username: credentials.username,
+          password: credentials.password,
+        })
+      } catch {
+        // ignore: the tag stays, nothing is recorded, and the next pass
+        // retries. The error text is deliberately not surfaced: it must
+        // never carry a credential or token value into the report.
+        await rollback()
+        report.buildImageDeleteFailures += 1
+        continue
+      }
+      await client.query(
+        `insert into plane_collected_build_images
+           (registry, repository, digest, tag, team_id, container_id, build_id)
+         values ($1,$2,$3,$4,$5,$6,$7)
+         on conflict (registry, repository, digest) do update
+           set tag = excluded.tag, team_id = excluded.team_id,
+               container_id = excluded.container_id, build_id = excluded.build_id,
+               collected_at = now()`,
+        [
+          validated.registry,
+          validated.repository,
+          validated.digest,
+          validated.tag,
+          candidate.teamId,
+          candidate.containerId,
+          candidate.buildId,
+        ]
+      )
+      // The collected image no longer holds storage the image quota counts;
+      // drop its ledger rows so the ledger stays bounded.
+      await forgetTeamImageBlobs(client, {
         registry: validated.registry,
         repository: validated.repository,
-        tag: validated.tag,
-        username: credentials.username,
-        password: credentials.password,
+        digest: validated.digest,
       })
-    } catch {
-      // ignore: the tag stays, nothing is recorded, and the next pass
-      // retries. The error text is deliberately not surfaced: it must
-      // never carry a credential or token value into the report.
-      report.buildImageDeleteFailures += 1
-      continue
+      await client.query('commit')
+      inTransaction = false
+      if (outcome === 'deleted') report.buildImagesDeleted += 1
+      else report.buildImagesAlreadyGone += 1
+    } catch (error) {
+      if (inTransaction) await rollback()
+      throw error
+    } finally {
+      client.release(releaseError)
     }
-    await pool.query(
-      `insert into plane_collected_build_images
-         (registry, repository, digest, tag, team_id, container_id, build_id)
-       values ($1,$2,$3,$4,$5,$6,$7)
-       on conflict (registry, repository, digest) do update
-         set tag = excluded.tag, team_id = excluded.team_id,
-             container_id = excluded.container_id, build_id = excluded.build_id,
-             collected_at = now()`,
-      [
-        validated.registry,
-        validated.repository,
-        validated.digest,
-        validated.tag,
-        candidate.teamId,
-        candidate.containerId,
-        candidate.buildId,
-      ]
-    )
-    // The collected image no longer holds storage the image quota counts;
-    // drop its ledger rows so the ledger stays bounded.
-    await forgetTeamImageBlobs(pool, {
-      registry: validated.registry,
-      repository: validated.repository,
-      digest: validated.digest,
-    })
-    if (outcome === 'deleted') report.buildImagesDeleted += 1
-    else report.buildImagesAlreadyGone += 1
   }
   return report
 }
