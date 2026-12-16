@@ -323,6 +323,8 @@ export async function pruneBuildImageTags(
       try {
         await client.query('rollback')
       } catch (error) {
+        // ignore: not swallowed; the rollback error is handed to
+        // client.release, which destroys the connection instead of pooling it.
         releaseError = error instanceof Error ? error : new Error(String(error))
       }
       inTransaction = false
