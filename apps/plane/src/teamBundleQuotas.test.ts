@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import {
   claimTeamBundle,
+  effectiveStagedBundleQuotaBytes,
   effectiveTeamBundleQuotaBytes,
+  PLANE_STAGED_BUNDLE_QUOTA,
   lockTeamBundleQuota,
   PLANE_TEAM_BUNDLE_QUOTA,
   TEAM_BUNDLE_QUOTA_CODE,
@@ -55,6 +57,18 @@ describe('effectiveTeamBundleQuotaBytes', () => {
     expect(effectiveTeamBundleQuotaBytes(-1)).toBe(PLANE_TEAM_BUNDLE_QUOTA)
     expect(effectiveTeamBundleQuotaBytes(Number.NaN)).toBe(PLANE_TEAM_BUNDLE_QUOTA)
     expect(effectiveTeamBundleQuotaBytes(1.5)).toBe(PLANE_TEAM_BUNDLE_QUOTA)
+  })
+})
+
+describe('effectiveStagedBundleQuotaBytes', () => {
+  it('is its own setting with its own, larger default than the per-team quota', () => {
+    expect(effectiveStagedBundleQuotaBytes(undefined)).toBe(PLANE_STAGED_BUNDLE_QUOTA)
+    expect(PLANE_STAGED_BUNDLE_QUOTA).not.toBe(PLANE_TEAM_BUNDLE_QUOTA)
+    expect(PLANE_STAGED_BUNDLE_QUOTA).toBeGreaterThan(PLANE_TEAM_BUNDLE_QUOTA)
+    expect(effectiveStagedBundleQuotaBytes(0)).toBeNull()
+    expect(effectiveStagedBundleQuotaBytes(2048)).toBe(2048)
+    expect(effectiveStagedBundleQuotaBytes(-1)).toBe(PLANE_STAGED_BUNDLE_QUOTA)
+    expect(effectiveStagedBundleQuotaBytes(1.5)).toBe(PLANE_STAGED_BUNDLE_QUOTA)
   })
 })
 

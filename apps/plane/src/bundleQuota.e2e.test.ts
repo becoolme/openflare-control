@@ -3,8 +3,9 @@
  * Per-team bundle quota: repeated successful deploy-source submissions of
  * distinct sources must stop at the team's distinct-byte limit, before any
  * new bytes or registry rows land, while redeploying an already-charged
- * source stays allowed. The sibling ingestion paths (/versions admission
- * and direct PUT staging) are bounded by the same quota.
+ * source stays allowed. /versions admission is bounded by the same quota;
+ * direct PUT staging has no owning team yet and is bounded by its own
+ * plane-wide staged cap, independent of the per-team quota.
  * Requires DATABASE_URL; skipped otherwise.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -248,30 +249,107 @@ maybe('per-team bundle quota', () => {
     expect(await claimRows(team, bundle.digest)).toBe(0)
   })
 
-  it('refuses a direct bundle PUT once the staged-bytes budget is full', async () => {
-    // Fill the unattributed budget with a staged row no version references.
-    const filler = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+  /** Bytes currently staged plane-wide (registry rows no version references). */
+  const stagedBytes = async () =>
+    Number(
+      (
+        await pool.query(
+          `select coalesce(sum(b.bytes),0)::bigint as n
+             from plane_bundle_objects b
+            where not exists (select 1 from plane_versions v where v.bundle_sha256 = b.digest)`
+        )
+      ).rows[0].n
+    )
+  const fillerDigest = () =>
+    (randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')).slice(0, 64)
+
+  it('budgets team uploads per team and direct PUTs on their own cap (two teams)', async () => {
+    // Team A (`team`) is already at its per-team quota from the first test.
+    // Team B is a fresh team on its own cell.
+    const cellB = `bq-b-${suffix}`
+    const teamB = `bq-team-b-${suffix}`
+    await provision(cellB, teamB, worker)
+    const deps = (stagedBundleQuotaBytes: number) =>
+      ({
+        pool,
+        store: createPlaneStore(pool),
+        bundleStore: bundles,
+        teamBundleQuotaBytes: QUOTA,
+        stagedBundleQuotaBytes,
+      }) as unknown as Parameters<typeof uploadPlaneBundle>[0]
+    const roomy = (await stagedBytes()) + 64 * 1024 * 1024
+
+    // A direct PUT larger than the (tiny) per-team quota is admitted: the
+    // per-team setting no longer gates the unattributed staging path.
+    const raw = new TextEncoder().encode(`/* staged-two-teams-${suffix} */`.padEnd(QUOTA * 2, ' '))
+    const stagedDigest = sha256(raw)
+    try {
+      await uploadPlaneBundle(deps(roomy), stagedDigest, raw, { cellId: cellB })
+      expect(Number((await bundleRow(stagedDigest))?.bytes)).toBe(raw.byteLength)
+
+      // Team A's claims and staged bytes do not consume team B's budget:
+      // a team-attributed upload for B fits B's quota while A is full.
+      const forB = expectedBundle('teamb-' + suffix)
+      await uploadPlaneBundle(deps(roomy), forB.digest, new Uint8Array(forB.bytes), {
+        requireRuntimeBundle: true,
+        teamId: teamB,
+      })
+      expect(await claimRows(teamB, forB.digest)).toBe(1)
+      expect(await claimRows(team, forB.digest)).toBe(0)
+
+      // Team A, already at its quota, is still refused on its own budget.
+      const forA = expectedBundle('third-' + suffix)
+      await expect(
+        uploadPlaneBundle(deps(roomy), forA.digest, new Uint8Array(forA.bytes), {
+          requireRuntimeBundle: true,
+          teamId: team,
+        })
+      ).rejects.toMatchObject({ status: 409, errorCode: 'TEAM_BUNDLE_QUOTA_EXCEEDED' })
+      expect(await claimRows(team, forA.digest)).toBe(0)
+      expect(bundles.objects.has(bundleKeyFor(forA.digest))).toBe(false)
+    } finally {
+      await pool.query('delete from plane_bundle_objects where digest=$1', [stagedDigest])
+      await bundles.delete(bundleKeyFor(stagedDigest))
+    }
+  })
+
+  it('refuses a direct bundle PUT once the plane-wide staged cap is full', async () => {
+    // Its own cap, deliberately much larger than the per-team quota: fill
+    // the staged set up to it with a row no version references.
+    const cap = (await stagedBytes()) + QUOTA * 8
+    const stagedApp = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: bundles,
+      adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('bundle-quota-signing-secret-0123456789'),
+      secrets: createSecretsCipher('bundle-quota-secrets-key-000001'),
+      teamBundleQuotaBytes: QUOTA,
+      stagedBundleQuotaBytes: cap,
+    })
+    const filler = fillerDigest()
     await pool.query('insert into plane_bundle_objects (digest, bytes) values ($1,$2)', [
-      filler.slice(0, 64),
-      QUOTA,
+      filler,
+      cap - (await stagedBytes()),
     ])
     try {
       // Unique per run: re-uploading an already-registered digest is exempt
       // from the staged budget (no growth), so the test needs a fresh one.
       const raw = new TextEncoder().encode(`export default { /* staged-${suffix} */ }`)
       const digest = sha256(raw)
-      const put = await app.request(`${base}/bundles/${digest}`, {
+      const put = await stagedApp.request(`${base}/bundles/${digest}`, {
         method: 'PUT',
         headers: auth,
         body: raw,
       })
       const text = await put.text()
       expect(put.status).toBe(409)
-      expect(JSON.parse(text).error.code).toBe('TEAM_BUNDLE_QUOTA_EXCEEDED')
+      expect(JSON.parse(text).error.code).toBe('STAGED_BUNDLE_QUOTA_EXCEEDED')
       expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
       expect(await bundleRow(digest)).toBeUndefined()
     } finally {
-      await pool.query('delete from plane_bundle_objects where digest=$1', [filler.slice(0, 64)])
+      await pool.query('delete from plane_bundle_objects where digest=$1', [filler])
     }
   })
 

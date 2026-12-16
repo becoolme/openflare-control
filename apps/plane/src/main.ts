@@ -24,7 +24,7 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
-import { PLANE_TEAM_BUNDLE_QUOTA } from './teamBundleQuotas.js'
+import { PLANE_STAGED_BUNDLE_QUOTA, PLANE_TEAM_BUNDLE_QUOTA } from './teamBundleQuotas.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
 import { reconcileInterruptedComposeDeploys } from './admin/standaloneContainers.js'
 import {
@@ -607,6 +607,15 @@ const teamBundleQuotaBytes = intEnv(
   0,
   1024 * 1024 * 1024 * 1024
 )
+// Plane-wide cap on staged bundle bytes no version references yet; bounds
+// direct bundle PUTs, which have no owning team until a version admits them.
+// Independent of the per-team quota above. Zero disables the check.
+const stagedBundleQuotaBytes = intEnv(
+  'PLANE_STAGED_BUNDLE_QUOTA_BYTES',
+  PLANE_STAGED_BUNDLE_QUOTA,
+  0,
+  1024 * 1024 * 1024 * 1024
+)
 const d1TransferTeamQuotaBytes = Number(
   process.env.PLANE_D1_TRANSFER_TEAM_QUOTA_BYTES ?? 4 * 256 * 1024 * 1024
 )
@@ -862,6 +871,7 @@ const app = createApp({
   d1TransferArtifactMaxBytes,
   d1TransferTeamQuotaBytes,
   teamBundleQuotaBytes,
+  stagedBundleQuotaBytes,
   d1TransferTeamMaxArtifacts,
   containerUploadStore,
   imageBuilds,

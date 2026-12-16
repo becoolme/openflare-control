@@ -19,6 +19,21 @@ export const PLANE_TEAM_BUNDLE_QUOTA = 4 * 1024 * 1024 * 1024
 export const TEAM_BUNDLE_QUOTA_CODE = 'TEAM_BUNDLE_QUOTA_EXCEEDED'
 
 /**
+ * Plane-wide ceiling on staged bundle bytes that no version references yet.
+ *
+ * A direct management bundle PUT has no owning team at upload time (its
+ * bytes are charged to a team only when a version admits the digest), so it
+ * cannot be budgeted per team. It is bounded instead by this global cap on
+ * unreferenced bytes, which is deliberately its own setting: tying it to the
+ * per-team quota would let one team's staged uploads exhaust a budget every
+ * other team shares, and a small per-team override would make the PUT path
+ * unusable for everyone.
+ */
+export const PLANE_STAGED_BUNDLE_QUOTA = 16 * 1024 * 1024 * 1024
+
+export const STAGED_BUNDLE_QUOTA_CODE = 'STAGED_BUNDLE_QUOTA_EXCEEDED'
+
+/**
  * Resolve the configured quota to an enforceable limit: `undefined` uses
  * the platform default, `0` disables the check, any positive value is the
  * limit in bytes. Returns `null` when disabled.
@@ -26,6 +41,17 @@ export const TEAM_BUNDLE_QUOTA_CODE = 'TEAM_BUNDLE_QUOTA_EXCEEDED'
 export function effectiveTeamBundleQuotaBytes(configured: number | undefined): number | null {
   if (configured === undefined) return PLANE_TEAM_BUNDLE_QUOTA
   if (!Number.isSafeInteger(configured) || configured < 0) return PLANE_TEAM_BUNDLE_QUOTA
+  return configured === 0 ? null : configured
+}
+
+/**
+ * Resolve the configured global staged-bundle cap the same way as the team
+ * quota: `undefined` (or an invalid value) uses the platform default, `0`
+ * disables the check, any positive value is the limit in bytes.
+ */
+export function effectiveStagedBundleQuotaBytes(configured: number | undefined): number | null {
+  if (configured === undefined) return PLANE_STAGED_BUNDLE_QUOTA
+  if (!Number.isSafeInteger(configured) || configured < 0) return PLANE_STAGED_BUNDLE_QUOTA
   return configured === 0 ? null : configured
 }
 

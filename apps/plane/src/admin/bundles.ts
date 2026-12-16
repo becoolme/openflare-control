@@ -5,8 +5,9 @@ import { type AdminDeps, digest, parse, readBody, sha256 } from './context.js'
 import { deleteFailedDeployBytes } from '../bundleRetention.js'
 import {
   claimTeamBundle,
+  effectiveStagedBundleQuotaBytes,
   effectiveTeamBundleQuotaBytes,
-  TEAM_BUNDLE_QUOTA_CODE,
+  STAGED_BUNDLE_QUOTA_CODE,
 } from '../teamBundleQuotas.js'
 
 type TransactionalBundleStore = {
@@ -30,8 +31,10 @@ async function registerBundleInTransaction(
 
 /**
  * Refuse a direct (not yet team-attributed) upload whose new digest would push
- * the bytes of staged bundles that no version references past `quota`. The
- * caller holds the global bundle lock in `client`'s transaction.
+ * the bytes of staged bundles that no version references past `quota`, the
+ * plane-wide staged cap (`PLANE_STAGED_BUNDLE_QUOTA_BYTES`, independent of
+ * the per-team quota). The caller holds the global bundle lock in `client`'s
+ * transaction.
  */
 async function assertStagedBundleBudget(
   client: PoolClient,
@@ -50,8 +53,8 @@ async function assertStagedBundleBudget(
   if (staged + bytes > quota) {
     throw new OfControlError(
       409,
-      `Unreferenced bundle quota exceeded (${staged + bytes}/${quota} bytes)`,
-      TEAM_BUNDLE_QUOTA_CODE
+      `Staged bundle quota exceeded (${staged + bytes}/${quota} bytes)`,
+      STAGED_BUNDLE_QUOTA_CODE
     )
   }
 }
@@ -67,11 +70,11 @@ async function assertStagedBundleBudget(
  * team's bundle quota in the same transaction that registers and stores it,
  * so the runner cannot stage distinct bundles past the owning team's limit.
  * A `cellId` upload (the direct management PUT) has no team yet — its bytes
- * are charged at version creation — so it is bounded by a global budget on
- * staged bytes that no version references yet, serialized under the global
- * bundle lock; deploying a staged bundle moves it out of that unattributed
- * set and into its team's claims. With the quota disabled both checks are
- * skipped.
+ * are charged at version creation — so it is bounded by its own plane-wide
+ * cap on staged bytes that no version references yet, serialized under the
+ * global bundle lock; deploying a staged bundle moves it out of that
+ * unattributed set and into its team's claims. Each check is skipped when
+ * its own setting disables it.
  */
 export async function uploadPlaneBundle(
   deps: AdminDeps,
@@ -88,8 +91,9 @@ export async function uploadPlaneBundle(
     throw new OfControlError(400, 'Digest does not match the runtime bundle or body')
   }
   const quota = effectiveTeamBundleQuotaBytes(deps.teamBundleQuotaBytes)
+  const stagedQuota = effectiveStagedBundleQuotaBytes(deps.stagedBundleQuotaBytes)
   const quotaTeamId = quota !== null ? options.teamId : undefined
-  const stagedBudget = quota !== null && !quotaTeamId && Boolean(options.cellId)
+  const stagedBudget = stagedQuota !== null && !options.teamId && Boolean(options.cellId)
   const quotaEnforced = Boolean(quotaTeamId) || stagedBudget
   const key = bundleKeyFor(d)
   // Bytes first, registration second: a failed byte write must never leave a
@@ -118,8 +122,8 @@ export async function uploadPlaneBundle(
       await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['plane-bundles'])
       if (quotaTeamId && quota !== null) {
         await claimTeamBundle(client, quotaTeamId, d, bytes.byteLength, quota)
-      } else if (stagedBudget && quota !== null) {
-        await assertStagedBundleBudget(client, d, bytes.byteLength, quota)
+      } else if (stagedBudget && stagedQuota !== null) {
+        await assertStagedBundleBudget(client, d, bytes.byteLength, stagedQuota)
       }
       const present = deps.bundleStore.has ? await deps.bundleStore.has(key) : false
       if (!present) await deps.bundleStore.put(key, bytes)
