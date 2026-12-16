@@ -24,6 +24,7 @@ const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
   failNextDeletes = 0
+  readonly failingKeys = new Set<string>()
   beforeDelete?: (key: string) => Promise<void> | void
 
   async put(key: string, body: Uint8Array) {
@@ -35,6 +36,7 @@ class MemoryBundles implements BundleStore {
   }
   async delete(key: string) {
     await this.beforeDelete?.(key)
+    if (this.failingKeys.has(key)) throw new Error('injected persistent bundle delete failure')
     if (this.failNextDeletes > 0) {
       this.failNextDeletes -= 1
       throw new Error('injected bundle delete failure')
@@ -295,6 +297,49 @@ maybe('bundle retention failure handling', () => {
     await pruneBundleObjects(pool, bundles, 7)
     expect(await deletionRows(digest)).toBe(0)
     expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
+  })
+
+  it('keeps sweeping past a digest whose byte delete keeps failing', async () => {
+    const cell = `br-stuck-${suffix}`
+    const team = `br-stuck-team-${suffix}`
+    await provision(cell, team)
+    const stuckRaw = new TextEncoder().encode(`stuck-delete-${suffix}`)
+    const laterRaw = new TextEncoder().encode(`later-delete-${suffix}`)
+    const stuck = sha256(stuckRaw)
+    const later = sha256(laterRaw)
+    await seedExpiredBundle(stuck, stuckRaw, [team])
+    await seedExpiredBundle(later, laterRaw, [team])
+    // The stuck digest sorts first in the retention scan, so an aborting sweep
+    // would never reach the later one.
+    await pool.query(
+      `update plane_bundle_objects set last_referenced_at = now() - interval '120 days'
+        where digest = $1`,
+      [stuck]
+    )
+
+    bundles.failingKeys.add(bundleKeyFor(stuck))
+    try {
+      // Two passes: the second starts with the stuck digest already queued,
+      // which is exactly where an aborting sweep would wedge forever.
+      for (let pass = 0; pass < 2; pass++) {
+        await expect(pruneBundleObjects(pool, bundles, 7)).rejects.toThrow(
+          'injected persistent bundle delete failure'
+        )
+        expect(await bundleRow(later)).toBeUndefined()
+        expect(await deletionRows(later)).toBe(0)
+        expect(bundles.objects.has(bundleKeyFor(later))).toBe(false)
+        expect(await bundleRow(stuck)).toBeUndefined()
+        expect(await claimRows(team, stuck)).toBe(0)
+        expect(await deletionRows(stuck)).toBe(1)
+        expect(bundles.objects.has(bundleKeyFor(stuck))).toBe(true)
+      }
+    } finally {
+      bundles.failingKeys.delete(bundleKeyFor(stuck))
+    }
+
+    await pruneBundleObjects(pool, bundles, 7)
+    expect(await deletionRows(stuck)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(stuck))).toBe(false)
   })
 
   it('cancels a queued byte delete once the same digest is registered again', async () => {

@@ -19,6 +19,7 @@ import {
   type BatchedDeleteOptions,
   type BatchedDeleteResult,
 } from './retentionBatch.js'
+import { logPlaneEvent } from './observability.js'
 
 /** A bundle byte delete may be a remote request; keep the per-lock batch small. */
 const BUNDLE_OBJECT_BATCH = 200
@@ -158,6 +159,8 @@ async function withBundleMutationLock<T>(
         broken = new Error('bundle mutation advisory lock was not held at unlock time')
       }
     } catch (error) {
+      // ignore: not swallowed; the unlock error is handed to client.release
+      // below, which destroys the connection instead of pooling it.
       broken = error as Error
     }
     // A failed unlock leaves the connection's lock state unknown; discard it
@@ -194,11 +197,38 @@ async function deleteQueuedBundleBytes(
   await client.query('delete from plane_bundle_object_deletions where digest=$1', [digest])
 }
 
+/** Byte-delete failures collected across one sweep. A digest the store keeps
+ * refusing must not stop the rest of the sweep: every phase restarts at the
+ * lowest digest, so aborting on it would starve every later queued delete,
+ * orphan reconciliation and retention decision on every pass. The failing
+ * digest keeps its queue row as the retry record, and the sweep still fails
+ * loudly with the first error once the remaining work is done. */
+interface ByteDeleteFailures {
+  first: unknown
+}
+
+async function deleteQueuedBundleBytesOrRecord(
+  client: PoolClient,
+  store: BundleStore,
+  digest: string,
+  failures: ByteDeleteFailures
+): Promise<void> {
+  try {
+    await deleteQueuedBundleBytes(client, store, digest)
+  } catch (error) {
+    logPlaneEvent('error', 'bundle byte delete failed; kept queued for retry', {
+      details: { digest, error: error instanceof Error ? error.message : String(error) },
+    })
+    failures.first ??= error
+  }
+}
+
 async function deleteBundleObject(
   pool: Pool,
   store: BundleStore,
   digest: string,
-  retentionDays: number
+  retentionDays: number,
+  failures: ByteDeleteFailures
 ): Promise<boolean> {
   return withBundleMutationLock(pool, async (client) => {
     let queuedBytes = false
@@ -242,7 +272,7 @@ async function deleteBundleObject(
     // external delete, so a concurrent same-digest upload waits and then
     // rewrites/registers the content instead of losing it underneath its
     // committed row. A failure leaves the queued row for a later sweep.
-    if (queuedBytes) await deleteQueuedBundleBytes(client, store, digest)
+    if (queuedBytes) await deleteQueuedBundleBytesOrRecord(client, store, digest, failures)
     return true
   })
 }
@@ -291,7 +321,8 @@ async function retryQueuedBundleObjectDeletes(
   pool: Pool,
   store: BundleStore,
   deadline: number,
-  now: () => number
+  now: () => number,
+  failures: ByteDeleteFailures
 ): Promise<boolean> {
   let after: string | null = null
   for (;;) {
@@ -327,7 +358,7 @@ async function retryQueuedBundleObjectDeletes(
         // once the reference disappears the same entry becomes the retry for
         // the now-unreferenced object.
         if (state.referenced) return
-        await deleteQueuedBundleBytes(client, store, row.digest)
+        await deleteQueuedBundleBytesOrRecord(client, store, row.digest, failures)
       })
       if (now() >= deadline) return true
     }
@@ -345,7 +376,8 @@ async function reconcileOrphanedBundleClaims(
   pool: Pool,
   store: BundleStore,
   deadline: number,
-  now: () => number
+  now: () => number,
+  failures: ByteDeleteFailures
 ): Promise<boolean> {
   let after: string | null = null
   for (;;) {
@@ -391,7 +423,7 @@ async function reconcileOrphanedBundleClaims(
           if (inTransaction) await client.query('rollback').catch(() => undefined)
           throw error
         }
-        if (queuedBytes) await deleteQueuedBundleBytes(client, store, row.digest)
+        if (queuedBytes) await deleteQueuedBundleBytesOrRecord(client, store, row.digest, failures)
       })
       if (now() >= deadline) return true
     }
@@ -411,16 +443,30 @@ export async function pruneBundleObjects(
   retentionDays: number,
   opts: BatchedDeleteOptions = {}
 ): Promise<BatchedDeleteResult> {
+  const failures: ByteDeleteFailures = { first: undefined }
+  const result = await sweepBundleObjects(pool, store, retentionDays, opts, failures)
+  if (failures.first !== undefined) throw failures.first
+  return result
+}
+
+async function sweepBundleObjects(
+  pool: Pool,
+  store: BundleStore,
+  retentionDays: number,
+  opts: BatchedDeleteOptions,
+  failures: ByteDeleteFailures
+): Promise<BatchedDeleteResult> {
   const { deadline, now } = resolveBatchedDeleteOptions(opts)
   // Queued byte deletes and claims whose registry row is already gone are
   // repair work, not new retention decisions: the digest is unreachable
   // either way, so they run even when the policy window is disabled.
-  let truncated = await retryQueuedBundleObjectDeletes(pool, store, deadline, now)
+  let truncated = await retryQueuedBundleObjectDeletes(pool, store, deadline, now, failures)
   // Each phase only starts while the sweep still has budget. Otherwise one
   // backlogged repair queue could make every later phase overrun the caller's
   // deadline on every pass.
   if (!truncated) {
-    truncated = (await reconcileOrphanedBundleClaims(pool, store, deadline, now)) || truncated
+    truncated =
+      (await reconcileOrphanedBundleClaims(pool, store, deadline, now, failures)) || truncated
   }
   if (retentionDays <= 0) return { deleted: 0, truncated }
   if (truncated) return { deleted: 0, truncated }
@@ -435,7 +481,7 @@ export async function pruneBundleObjects(
     )
     if (rows.length === 0) break
     for (const row of rows) {
-      if (await deleteBundleObject(pool, store, row.digest, retentionDays)) deleted++
+      if (await deleteBundleObject(pool, store, row.digest, retentionDays, failures)) deleted++
       // A single large batch can already exceed the budget; check per object so
       // a slow backend cannot make one sweep unbounded.
       if (now() >= deadline) return { deleted, truncated: true }
