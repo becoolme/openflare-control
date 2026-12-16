@@ -9,6 +9,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/d1-ops",
       "fields": [
+        "ops[].bookmark",
         "ops[].createdAt",
         "ops[].databaseId",
         "ops[].error",
@@ -46,6 +47,7 @@
         "applied[].appliedAt",
         "applied[].name",
         "applied[].opId",
+        "failed[].bookmark",
         "failed[].createdAt",
         "failed[].databaseId",
         "failed[].error",
@@ -57,6 +59,7 @@
         "failed[].seq",
         "failed[].status",
         "failed[].workerId",
+        "pending[].bookmark",
         "pending[].createdAt",
         "pending[].databaseId",
         "pending[].error",
@@ -80,6 +83,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
       "fields": [
+        "ops[].bookmark",
         "ops[].createdAt",
         "ops[].databaseId",
         "ops[].error",

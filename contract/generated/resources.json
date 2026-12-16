@@ -3906,6 +3906,11 @@
         },
         {
           "repo": "control",
+          "id": "d1-sessions-typed",
+          "source": "contract/definitions/d1-sessions-typed.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "management-reads-d1",
           "source": "contract/definitions/management-reads-d1.v1.json"
         },
@@ -4099,6 +4104,13 @@
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.idempotencyKey.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.params[].null",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.params[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.max-length",

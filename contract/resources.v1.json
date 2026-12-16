@@ -1100,6 +1100,7 @@
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
       "d1-query-idempotency": ["d1"],
+      "d1-sessions-typed": ["d1"],
       "domains-tls-typed": ["domains-tls"],
       "env-batch-writes": ["containers", "secrets", "vars"],
       "extended-binding-smokes": [

@@ -838,6 +838,7 @@ export const mapOp = (r: Row) => {
     kind: s(r.kind),
     status,
     result: decodeKvResult(s(r.kind), r.result),
+    ...('bookmark' in r ? { bookmark: nullableString(r.bookmark) } : {}),
     error:
       status === 'EXPIRED' && s(r.status) === 'PENDING'
         ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)

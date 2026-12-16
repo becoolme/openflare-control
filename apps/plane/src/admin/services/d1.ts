@@ -38,6 +38,7 @@ import {
 } from '../../d1CsvImport.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
 import { assertNoPendingD1Work, d1QueryOpId, withD1OpTransaction } from './d1Ops.js'
+import { d1SessionConstraint } from '../../d1Session.js'
 import { mutateCellAndPublish } from '../../publish.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
@@ -90,6 +91,11 @@ export const d1QueryInput = z
       .min(1)
       .max(100 * 1024),
     params: z.array(z.unknown()).max(100).optional(),
+    /** D1 session constraint or bookmark: `first-primary`,
+     *  `first-unconstrained`, or a bookmark returned by an earlier query op.
+     *  Reads pinned to a bookmark are served at or after that commit
+     *  (read-your-writes); `first-primary` routes to the writer. */
+    session: d1SessionConstraint.optional(),
     expiresAt: opExpiresAt,
     /** Client idempotency key: a retried POST with the same key (lost
      *  response, console wait timed out while the op is still PENDING)
@@ -516,7 +522,11 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     await requireDatabase(deps, c.req.param('cellId'), id)
     const body = parse(d1QueryInput, await readJson(c))
     const cellId = c.req.param('cellId')
-    const payload = { sql: body.sql, ...(body.params ? { params: body.params } : {}) }
+    const payload = {
+      sql: body.sql,
+      ...(body.params ? { params: body.params } : {}),
+      ...(body.session ? { session: body.session } : {}),
+    }
     // Idempotency: sibling EXECUTEs are exempt from the pending-work fence,
     // so a console retry after a PENDING timeout would enqueue a second
     // copy of a non-idempotent write. A client key derives the op id
@@ -528,8 +538,8 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       // Canonical payload for replay comparison: a retry that omits
       // `params` and one that sends an empty array are the same statement.
       const canonical = (value: unknown): unknown => {
-        const p = (value ?? {}) as { sql?: unknown; params?: unknown }
-        return { sql: p.sql, params: p.params ?? [] }
+        const p = (value ?? {}) as { sql?: unknown; params?: unknown; session?: unknown }
+        return { sql: p.sql, params: p.params ?? [], session: p.session ?? null }
       }
       const replayMatches = async (): Promise<boolean> => {
         const existing = (
@@ -737,7 +747,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     )
     const pendingRows = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at
+      `select id, seq, database_id, kind, status, result, error, bookmark, expires_at, created_at
          from plane_d1_ops
         where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
           and status='PENDING'
@@ -747,7 +757,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     )
     const failedRows = await rows(
       deps,
-      `select id,seq,database_id,kind,status,result,error,created_at
+      `select id,seq,database_id,kind,status,result,error,bookmark,created_at
       from plane_d1_ops where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
       and status in ('FAILED','EXPIRED') order by seq desc limit 50`,
       [cell, id]
@@ -1388,7 +1398,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, payload, expires_at, created_at, delivered_at
+      `select id, seq, database_id, kind, status, result, error, bookmark, payload, expires_at, created_at, delivered_at
          from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )

@@ -1602,6 +1602,9 @@ create index if not exists plane_d1_ops_cell on plane_d1_ops (cell_id, id);
 -- sweeper expires it instead of leaving it PENDING until retention reaps
 -- the row. Delivered ops keep the late-ack grace path.
 alter table plane_d1_ops add column if not exists delivered_at timestamptz;
+-- Signed D1 session bookmark reported by the cell for a DONE EXECUTE op.
+-- Opaque to the plane; returned to clients so they can pin later reads.
+alter table plane_d1_ops add column if not exists bookmark text;
 create index if not exists plane_d1_ops_pending_undelivered
   on plane_d1_ops (expires_at) where status='PENDING' and delivered_at is null;
 create index if not exists plane_cell_ops_pending_undelivered

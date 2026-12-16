@@ -10162,6 +10162,13 @@
       ],
       "responseFields": [
         {
+          "path": "ops[].bookmark",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "ops[].createdAt",
           "type": "string",
           "optional": false,
@@ -10714,6 +10721,13 @@
           "defaulted": false
         },
         {
+          "path": "failed[].bookmark",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "failed[].createdAt",
           "type": "string",
           "optional": false,
@@ -10791,6 +10805,13 @@
           "path": "failed[].workerId",
           "type": "string",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "pending[].bookmark",
+          "type": "string",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -10883,6 +10904,13 @@
       "bodyFields": [],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "ops[].bookmark",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
         {
           "path": "ops[].createdAt",
           "type": "string",
@@ -13088,6 +13116,13 @@
         }
       ],
       "responseFields": [
+        {
+          "path": "bookmark",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
         {
           "path": "error",
           "type": "string",
@@ -41200,6 +41235,18 @@
           "optional": true,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "session",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512,
+            "check:custom": true
+          }
         },
         {
           "path": "sql",

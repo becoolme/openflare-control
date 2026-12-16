@@ -26,6 +26,7 @@ import {
   registerCellOpsReadRoutes,
 } from './cellOpsRoutes.js'
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
+import { isD1SessionToken } from '../d1Session.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -561,7 +562,13 @@ export function registerInternalCellRoutes(
         }
       }
       for (const raw of acks.slice(0, 500)) {
-        const ack = raw as { seq?: unknown; status?: unknown; result?: unknown; error?: unknown }
+        const ack = raw as {
+          seq?: unknown
+          status?: unknown
+          result?: unknown
+          error?: unknown
+          bookmark?: unknown
+        }
         const seq = Number(ack.seq)
         const status = ack.status
         if (
@@ -573,6 +580,17 @@ export function registerInternalCellRoutes(
           continue
         }
         const pending = pendingOps.get(seq)
+        let bookmark: string | null = null
+        if (ack.bookmark !== undefined && ack.bookmark !== null) {
+          if (typeof ack.bookmark !== 'string' || !isD1SessionToken(ack.bookmark)) {
+            malformed++
+            continue
+          }
+          // Only a DONE EXECUTE response carries a session bookmark. Other op
+          // kinds may reuse the cell's bookmark-enabled execute client but do
+          // not participate in D1 sessions.
+          if (status === 'DONE' && pending?.kind === 'EXECUTE') bookmark = ack.bookmark
+        }
         if (pending?.kind === 'PROMOTE' && status === 'DONE') {
           if (!signing) {
             console.warn('[openflare-plane] PROMOTE ack refused: signing is not configured')
@@ -593,6 +611,7 @@ export function registerInternalCellRoutes(
               status,
               result: ack.result ?? null,
               error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+              bookmark,
             })
             if (!op) return { acked: false, published: false }
             if (status !== 'DONE' || op.kind !== 'PROMOTE') {

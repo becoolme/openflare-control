@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "d1-sessions-typed",
+  "version": 1,
+  "owner": "d1",
+  "inputCoverage": [
+    {
+      "operation": "d1.session.query",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "io": "body",
+      "fields": ["session"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production d1QueryInput in apps/plane/src/admin/services/d1.ts is shared with the OpenAPI registry; the zod field uses d1SessionConstraint (1-512 visible non-whitespace token). apps/plane/src/d1Sessions.e2e.test.ts validates accepted constraints/bookmarks and rejects empty, overlong, control-character and wrong-type values through real HTTP, and verifies the token reaches the cell op payload."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "d1.session.poll",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/ops/{id}",
+      "fields": ["bookmark"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapOp in apps/plane/src/admin/context.ts returns the stored D1 op bookmark and apps/plane/src/openapi/registry.ts models it as an optional nullable field. apps/plane/src/d1Sessions.e2e.test.ts polls the real unified op route after a cell ACK and proves the bookmark is returned and usable as the next query's session pin."
+    }
+  ]
+}

@@ -7982,7 +7982,7 @@
                         "ops": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/OperationRecord"
+                            "$ref": "#/components/schemas/D1OperationRecord"
                           }
                         }
                       },
@@ -9771,13 +9771,13 @@
                         "pending": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/OperationRecord"
+                            "$ref": "#/components/schemas/D1OperationRecord"
                           }
                         },
                         "failed": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/OperationRecord"
+                            "$ref": "#/components/schemas/D1OperationRecord"
                           }
                         }
                       },
@@ -9893,6 +9893,12 @@
                               },
                               "result": {},
                               "error": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bookmark": {
                                 "type": [
                                   "string",
                                   "null"
@@ -10215,7 +10221,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_query",
         "summary": "Submit a SQL statement",
-        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `session` optionally pins the statement to a D1 session: `first-primary`, `first-unconstrained`, or a bookmark reported by an earlier DONE query op. A query carrying a bookmark sees at least that commit (read-your-writes within the session). The terminal op row reports the new signed `bookmark` when the cell supplies it.",
         "tags": [
           "cells",
           "d1"
@@ -10254,6 +10260,11 @@
                     "maxItems": 100,
                     "type": "array",
                     "items": {}
+                  },
+                  "session": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
                   },
                   "expiresAt": {
                     "type": "integer",
@@ -63946,6 +63957,79 @@
         ],
         "description": "One normalized query shape aggregated over the requested window."
       },
+      "D1OperationRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "databaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resourceKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "result": {},
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "bookmark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "databaseId",
+          "workerId",
+          "resourceKey",
+          "kind",
+          "status",
+          "result",
+          "error",
+          "expiresAt",
+          "createdAt"
+        ],
+        "description": "One D1 operation row, including the session bookmark reported by a DONE EXECUTE."
+      },
       "DeployHookParams": {
         "type": "object",
         "properties": {
@@ -65840,6 +65924,12 @@
           },
           "result": {},
           "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bookmark": {
             "type": [
               "string",
               "null"

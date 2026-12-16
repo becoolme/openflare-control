@@ -1087,7 +1087,7 @@ curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"sql":"select 1"}'
 # {"data":{"opId":"<id>","channel":"d1","statusUrl":"/api/v1/cells/<cell>/ops/<id>"}}
 curl -sS -H "$AUTH" "$PLANE<statusUrl-from-the-response>?waitMs=10000"
-# {"data":{"channel":"d1","op":{"id":"<id>","status":"DONE","result":[...],"error":null,...}}}
+# {"data":{"channel":"d1","op":{"id":"<id>","status":"DONE","result":[...],"bookmark":"<bm>","error":null,...}}}
 ```
 
 An op that passes its
@@ -1097,17 +1097,42 @@ late ack can still land. The per-resource `GET .../ops` routes stay collection
 reads (recent ops for that resource); there is no per-resource GET-by-id alias
 — poll the returned `statusUrl` for one operation.
 
-| Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
-| ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
-| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
-| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
-| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
-| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
-| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                          |
+| Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,session?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                                |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                                |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                                   |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                                  |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                          |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                                |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                              |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                                   |
+
+### D1 sessions and replica-aware reads
+
+`POST .../d1/databases/{id}/query` accepts an optional `session` string that
+selects the D1 session consistency for that statement. The value is one of:
+
+- `first-primary` — start or continue a session on the writer;
+- `first-unconstrained` — start a session without a primary requirement;
+- a bookmark returned by an earlier query operation — pin the read to at least
+  that commit.
+
+The terminal operation returned by `GET /api/v1/cells/{cell}/ops/{opId}` (and
+the D1 op listings) carries a `bookmark` field when the cell reports one. To
+get read-your-writes semantics within a session, wait for the write operation
+to reach `DONE`, read its `bookmark`, and pass that bookmark as `session` on
+later reads. A read pinned to a bookmark is served at or after that commit:
+the runtime routes eligible reads to a read replica only when its watermark
+covers the bookmark and otherwise uses the writer. `first-primary` always uses
+the writer. Bookmarks are opaque signed commit positions scoped to one
+database; they are not credentials. The `session` field is included in the
+idempotency payload comparison, so reusing an `idempotencyKey` with a different
+session answers `409`. A cell that supports the session payload forwards the
+constraint to its data plane and returns the response bookmark; an older cell
+ignores the field and executes the statement on its writer, so the op's
+`bookmark` stays `null` and the session constraint has no replica effect.
 
 `PATCH /d1/databases/{id}` and `PATCH /k2/streams/{id}` rename the catalog
 record in place (`{name}`, validated exactly like create). The `database_id` /
@@ -1753,8 +1778,11 @@ server-side.
 The cell channel pulls pending ops and ACKs them by `seq`:
 
 - `GET /api/internal/clusters/{cell}/of/d1-ops` / `POST .../d1-ops/ack`
-  (`{acks:[{seq,status,result?,error?}]}`, status `DONE` / `FAILED` / `EXPIRED`;
-  the response also reports `published` when a PROMOTE caused a new desired
+  (`{acks:[{seq,status,result?,error?,bookmark?}]}`, status `DONE` / `FAILED` /
+  `EXPIRED`; a DONE `EXECUTE` ack may include the signed session `bookmark`,
+  which is persisted on the op row and exposed by the op poll/listing
+  endpoints; malformed bookmarks are rejected before the ack commits. The
+  response also reports `published` when a PROMOTE caused a new desired
   revision);
 - `POST /api/internal/clusters/{cell}/of/d1-writer` (`{databaseId, epoch,
 lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
