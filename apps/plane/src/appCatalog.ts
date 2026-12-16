@@ -141,7 +141,7 @@ const tokenSchema = z
     (token) => token.helper !== 'password' || token.length === undefined || token.length >= 16,
     'password tokens must be at least 16 characters'
   )
-type CatalogToken = z.infer<typeof tokenSchema>
+export type CatalogToken = z.infer<typeof tokenSchema>
 
 const envEntrySchema = z.looseObject({ name: z.string(), value: z.string() })
 const recipeSchema = z
@@ -687,6 +687,34 @@ function substituteTokens(value: unknown, replacements: ReadonlyMap<string, stri
   return value
 }
 
+/** Generate a fresh value for a self-contained catalog token during stack
+ * rotation. Tokens whose definition references other generated values cannot
+ * be regenerated from the token alone; the rotation API requires an explicit
+ * replacement for those rather than signing or rendering with a public
+ * placeholder. */
+export function regenerateCatalogTokenValue(token: CatalogToken): string {
+  if (token.helper === 'domain' || token.helper === 'serviceHost')
+    throw new OfControlError(
+      409,
+      `Shared value helper '${token.helper}' cannot be rotated`,
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  const { token: _name, ...definition } = token
+  if (JSON.stringify(definition).match(GENERATED_TOKEN))
+    throw new OfControlError(
+      409,
+      'This shared value is derived from other generated values; provide an explicit replacement value',
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  return generateTokenValue(token, new Map(), () => {
+    throw new OfControlError(
+      409,
+      `Shared value helper '${token.helper}' cannot be rotated`,
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  })
+}
+
 function generateTokenValue(
   token: CatalogToken,
   replacements: ReadonlyMap<string, string>,
@@ -762,10 +790,24 @@ export interface ExpandedCatalogTemplate {
   readonly managedDomains: readonly { readonly hostname: string; readonly portName: string }[]
 }
 
+export interface CatalogSharedValueRef {
+  /** Stable token name inside the catalog template; never the generated value. */
+  readonly token: string
+  readonly kind: 'env' | 'secret'
+  readonly key: string
+  /**
+   * Materialized entry with every other token substituted and this shared
+   * token left in place. Rendering it with a replacement value reconstructs
+   * the complete entry, including values embedded in connection strings.
+   */
+  readonly template: string
+}
+
 export interface ExpandedCatalogService {
   readonly key: string
   readonly primary: boolean
   readonly dependsOn: readonly string[]
+  readonly sharedValueRefs: readonly CatalogSharedValueRef[]
   readonly expanded: ExpandedCatalogTemplate
 }
 
@@ -820,8 +862,8 @@ interface RecipeExpansionContext {
   readonly serviceHost?: (token: CatalogToken) => string
   /** Entry names the caller may not override. */
   readonly lockedKeys: ReadonlySet<string>
-  /** Sensitive tokens declared outside the recipe that still mark generated secrets. */
-  readonly sharedSensitiveTokens: readonly CatalogToken[]
+  /** Stack-level tokens whose generated value is shared across services. */
+  readonly sharedTokens: readonly CatalogToken[]
 }
 
 /**
@@ -834,7 +876,9 @@ interface RecipeExpansionContext {
 function expandRecipe(
   recipe: CatalogRecipe,
   ctx: RecipeExpansionContext
-): Pick<ExpandedCatalogTemplate, 'body' | 'generatedSecrets' | 'managedDomains'> {
+): Pick<ExpandedCatalogTemplate, 'body' | 'generatedSecrets' | 'managedDomains'> & {
+  sharedValueRefs: CatalogSharedValueRef[]
+} {
   const requestIndexByPort = new Map(
     recipe.domainRequests.map((request, index) => [request.portName, index] as const)
   )
@@ -898,6 +942,33 @@ function expandRecipe(
     )
     generatedTokens.set(token.token, token)
   }
+  const sharedValueRefs = ctx.sharedTokens.flatMap((shared) => {
+    const renderTemplate = (raw: string) => {
+      let out = raw
+      for (const [name, replacement] of replacements)
+        if (name !== shared.token) out = out.replaceAll(name, replacement)
+      return out
+    }
+    const refs: CatalogSharedValueRef[] = []
+    for (const entry of recipe.env)
+      if (entry.value.includes(shared.token))
+        refs.push({
+          token: shared.token,
+          kind: 'env',
+          key: entry.name,
+          template: renderTemplate(entry.value),
+        })
+    for (const entry of recipe.secrets)
+      if (entry.value.includes(shared.token))
+        refs.push({
+          token: shared.token,
+          kind: 'secret',
+          key: entry.name,
+          template: renderTemplate(entry.value),
+        })
+    return refs
+  })
+
   const materialized = scrubInputPlaceholders(
     substituteTokens(
       {
@@ -989,7 +1060,7 @@ function expandRecipe(
   assertDistinctHosts(domains, managedDomains)
 
   const sensitiveTokens = [
-    ...ctx.sharedSensitiveTokens,
+    ...ctx.sharedTokens.filter((token) => token.sensitive),
     ...recipe.tokens.filter((token) => token.sensitive),
   ]
   const generatedSecretNames = new Set(
@@ -1022,6 +1093,7 @@ function expandRecipe(
     },
     generatedSecrets,
     managedDomains,
+    sharedValueRefs,
   }
 }
 
@@ -1108,7 +1180,7 @@ export function expandCatalogTemplate(
     seed: new Map(),
     seedTokens: new Map(),
     lockedKeys: new Set(),
-    sharedSensitiveTokens: [],
+    sharedTokens: [],
   })
   return {
     body: expanded.body,
@@ -1253,7 +1325,7 @@ export function expandCatalogStack(
     )
     seedTokens.set(token.token, token)
   }
-  const sharedSensitiveTokens = stack.tokens.filter((token) => token.sensitive)
+  const sharedTokens = stack.tokens.filter((token) => token.helper !== 'serviceHost')
   const project = input.project ?? input.name
   const environment = input.environment ?? DEFAULT_STACK_ENVIRONMENT
 
@@ -1281,12 +1353,13 @@ export function expandCatalogStack(
       seedTokens,
       serviceHost,
       lockedKeys: lockedCatalogKeys(stack, service.key),
-      sharedSensitiveTokens,
+      sharedTokens,
     })
     return {
       key: service.key,
       primary,
       dependsOn: [...service.dependsOn],
+      sharedValueRefs: expanded.sharedValueRefs,
       expanded: {
         body: expanded.body,
         templateId: primary ? `catalog:${template.id}` : `catalog:${template.id}:${service.key}`,

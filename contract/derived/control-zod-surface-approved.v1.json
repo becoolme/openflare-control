@@ -1416,6 +1416,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers"
     },
     {
@@ -15787,6 +15791,91 @@
           "defaulted": false
         },
         {
+          "path": "containers[].stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "containers[].stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "containers[].status",
           "type": "enum",
           "optional": false,
@@ -16149,6 +16238,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -33640,6 +33814,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -42322,6 +42581,73 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "services[].container.status",
           "type": "enum",
           "optional": false,
@@ -42819,6 +43145,121 @@
         },
         {
           "path": "skippedServices[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "confirm",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "generated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "rotated[].revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rotated[].service",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stackId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "valueId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -45526,6 +45967,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -46515,6 +47041,73 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "services[].container.status",
@@ -47597,6 +48190,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -49965,6 +50643,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -54143,6 +54906,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -54819,6 +55667,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -55471,6 +56404,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -55844,6 +56862,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -64081,6 +65184,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",

@@ -14,6 +14,7 @@ import {
   isCatalogStack,
   lockedCatalogKeys,
   listCatalogTemplates,
+  regenerateCatalogTokenValue,
   resetCatalogCacheForTests,
 } from './appCatalog.js'
 
@@ -336,13 +337,33 @@ describe('catalog stack expansion', () => {
     expect(out.services.map((s) => s.key)).toEqual(['cache', 'db', 'web'])
   })
 
-  it('shares one generated value across services', () => {
+  it('shares one generated value across services and preserves its rotation templates', () => {
     const out = expandStack({})
     const password = entry(service(out, 'db').body.secrets, 'POSTGRES_PASSWORD')!
     expect(password).toMatch(/^[a-z0-9]{24}$/)
     expect(entry(service(out, 'web').body.secrets, 'DATABASE_URL')).toBe(
       `postgres://demo:${password}@myapp-db.internal:5432/demo`
     )
+    const token = '__OPENFLARE_GENERATED_1__'
+    expect(out.services.find((s) => s.key === 'db')!.sharedValueRefs).toEqual([
+      { token, kind: 'secret', key: 'POSTGRES_PASSWORD', template: token },
+    ])
+    expect(out.services.find((s) => s.key === 'web')!.sharedValueRefs).toEqual([
+      {
+        token,
+        kind: 'secret',
+        key: 'DATABASE_URL',
+        template: `postgres://demo:${token}@myapp-db.internal:5432/demo`,
+      },
+    ])
+  })
+
+  it('regenerates a shared password with its original length', () => {
+    load(stackFixture)
+    const token = catalogTemplateById('acme-demo-stack')!.stack!.tokens.find(
+      (entry) => entry.helper === 'password'
+    )!
+    expect(regenerateCatalogTokenValue(token)).toMatch(/^[a-z0-9]{24}$/)
   })
 
   it('scopes service-level tokens to their own service', () => {
@@ -367,7 +388,12 @@ describe('catalog stack expansion', () => {
   it('substitutes serviceHost', () => {
     const out = expandStack({})
     expect(entry(service(out, 'web').body.secrets, 'DATABASE_URL')).toContain('myapp-db.internal')
-    expect(JSON.stringify(out)).not.toContain('__OPENFLARE_GENERATED_')
+    // Rotation provenance deliberately keeps the shared token in
+    // `sharedValueRefs`; every materialized container body and one-time
+    // generated secret must still be fully substituted.
+    for (const item of out.services)
+      expect(JSON.stringify(item.expanded)).not.toContain('__OPENFLARE_GENERATED_')
+    expect(JSON.stringify(out.generatedSecrets)).not.toContain('__OPENFLARE_GENERATED_')
   })
 
   it('substitutes a service-level serviceHost token', () => {

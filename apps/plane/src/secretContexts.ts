@@ -48,6 +48,12 @@ export const secretContexts = {
     context('plane_containers', key({ container_id: containerId }), 'build_environment'),
   containerSecret: (containerId: string, secretKey: string) =>
     context('plane_container_secrets', key({ container_id: containerId, key: secretKey }), 'value'),
+  containerStackValueTemplate: (valueId: string, containerId: string, kind: string, key: string) =>
+    context(
+      'plane_container_stack_value_refs',
+      secretRowKey({ value_id: valueId, container_id: containerId, kind, key }),
+      'template_sealed'
+    ),
   cloudflareToken: (team: string, id: string) =>
     context('plane_cloudflare_tokens', key({ team_id: team, id }), 'sealed'),
   registryCredentialPassword: (credentialRef: string) =>

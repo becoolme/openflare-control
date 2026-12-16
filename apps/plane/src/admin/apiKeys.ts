@@ -330,9 +330,12 @@ const PARAM = ':'
  * surface (key management, members, config ops) that no API key may touch. */
 function pathScope(method: string, shape: readonly string[]): string | null {
   if (shape.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return null
-  const resource = [...shape]
-    .reverse()
-    .find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
+  // Stack operations mutate the member containers and are owned by the
+  // containers resource even though `container-stacks` is a path prefix of
+  // its own rather than a literal resource segment.
+  const resource = shape.includes('container-stacks')
+    ? 'containers'
+    : [...shape].reverse().find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`

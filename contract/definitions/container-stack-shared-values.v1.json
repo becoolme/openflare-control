@@ -1,0 +1,328 @@
+{
+  "schemaVersion": 1,
+  "id": "container-stack-shared-values",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "fields": ["confirm", "value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema rotateContainerStackSharedValueInput in apps/plane/src/admin/standaloneContainers.ts is shared by the route and OpenAPI registry. apps/plane/src/standaloneContainers.e2e.test.ts exercises the confirmed rotation through the real HTTP route.",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "containers[].stack.dependsOn[]",
+        "containers[].stack.id",
+        "containers[].stack.primary",
+        "containers[].stack.serviceKey",
+        "containers[].stack.sharedValues[].helper",
+        "containers[].stack.sharedValues[].references[].key",
+        "containers[].stack.sharedValues[].references[].kind",
+        "containers[].stack.sharedValues[].sensitive",
+        "containers[].stack.sharedValues[].valueId",
+        "containers[].stack.source",
+        "containers[].stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "services[].container.stack.dependsOn[]",
+        "services[].container.stack.id",
+        "services[].container.stack.primary",
+        "services[].container.stack.serviceKey",
+        "services[].container.stack.sharedValues[].helper",
+        "services[].container.stack.sharedValues[].sensitive",
+        "services[].container.stack.sharedValues[].valueId",
+        "services[].container.stack.source",
+        "services[].container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "fields": [
+        "generated",
+        "rotated[].containerId",
+        "rotated[].deploymentId",
+        "rotated[].name",
+        "rotated[].references[].key",
+        "rotated[].references[].kind",
+        "rotated[].revision",
+        "rotated[].service",
+        "stackId",
+        "value",
+        "valueId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind",
+        "services[].container.stack.dependsOn[]",
+        "services[].container.stack.id",
+        "services[].container.stack.primary",
+        "services[].container.stack.serviceKey",
+        "services[].container.stack.sharedValues[].helper",
+        "services[].container.stack.sharedValues[].sensitive",
+        "services[].container.stack.sharedValues[].valueId",
+        "services[].container.stack.source",
+        "services[].container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    },
+    {
+      "operation": "POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger",
+      "method": "POST",
+      "path": "/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger",
+      "fields": [
+        "container.stack.dependsOn[]",
+        "container.stack.id",
+        "container.stack.primary",
+        "container.stack.serviceKey",
+        "container.stack.sharedValues[].helper",
+        "container.stack.sharedValues[].references[].key",
+        "container.stack.sharedValues[].references[].kind",
+        "container.stack.sharedValues[].sensitive",
+        "container.stack.sharedValues[].valueId",
+        "container.stack.source",
+        "container.stack.sourceKind"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates one password across direct and embedded secret references, verifies reverse-order rollback after a downstream failure, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion."
+    }
+  ]
+}

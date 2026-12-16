@@ -53,6 +53,67 @@ const { data: graph, pending: graphPending, error: graphError, refresh: refreshG
 const workers = computed(() => (graph.value?.nodes ?? []).filter((n) => n.kind === 'worker'))
 const containers = computed(() => (graph.value?.nodes ?? []).filter((n) => n.kind !== 'worker'))
 
+type StackNode = (typeof containers.value)[number]
+interface StackGroup {
+  id: string
+  source: string
+  sourceKind: string
+  members: StackNode[]
+  status: string | null
+}
+
+function sortStackMembers(members: StackNode[]): StackNode[] {
+  const byService = new Map(members.map((member) => [member.stack?.serviceKey ?? '', member]))
+  const state = new Map<string, 'visiting' | 'done'>()
+  const ordered: StackNode[] = []
+  const visit = (member: StackNode) => {
+    const key = member.stack?.serviceKey ?? member.name
+    if (state.get(key) === 'done') return
+    if (state.get(key) === 'visiting') return
+    state.set(key, 'visiting')
+    for (const dependency of [...(member.stack?.dependsOn ?? [])].sort()) {
+      const upstream = byService.get(dependency)
+      if (upstream) visit(upstream)
+    }
+    state.set(key, 'done')
+    ordered.push(member)
+  }
+  for (const member of [...members].sort((a, b) => a.name.localeCompare(b.name))) visit(member)
+  return ordered
+}
+
+function aggregateStackStatus(members: StackNode[]): string | null {
+  const statuses = members.map((member) => member.status).filter((status): status is string => !!status)
+  if (!statuses.length) return null
+  for (const status of ['ERROR', 'BUILDING', 'STOPPED', 'ACTIVE'])
+    if (statuses.includes(status)) return status
+  return statuses[0] ?? null
+}
+
+const containerStacks = computed<StackGroup[]>(() => {
+  const grouped = new Map<string, Omit<StackGroup, 'status'>>()
+  for (const container of containers.value) {
+    const stack = container.stack
+    if (!stack?.id) continue
+    const existing = grouped.get(stack.id) ?? {
+      id: stack.id,
+      source: stack.source,
+      sourceKind: stack.sourceKind,
+      members: [],
+    }
+    existing.members.push(container)
+    grouped.set(stack.id, existing)
+  }
+  return [...grouped.values()]
+    .map((group) => ({
+      ...group,
+      members: sortStackMembers(group.members),
+      status: aggregateStackStatus(group.members),
+    }))
+    .sort((a, b) => a.source.localeCompare(b.source) || a.id.localeCompare(b.id))
+})
+const ungroupedContainers = computed(() => containers.value.filter((container) => !container.stack?.id))
+
 const envOpen = ref(false)
 const envName = ref('')
 const envEgress = ref<'internet' | 'none'>('internet')
@@ -114,7 +175,17 @@ async function createEnv() {
       <section class="card" style="padding: 16px" data-env-containers>
         <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
         <p v-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
-        <div v-for="c in containers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
+        <div v-for="stack in containerStacks" :key="stack.id" data-stack-group style="border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px">
+            <div style="min-width: 0; overflow-wrap: anywhere"><span style="font-weight: 600">{{ stack.source }}</span> <span class="dim" style="font-size: 12px">{{ stack.sourceKind }} stack · {{ stack.members.length }} services</span></div>
+            <UiBadge v-if="stack.status" :tone="containerStatusTone(stack.status)" dot>{{ stack.status }}</UiBadge>
+          </div>
+          <div v-for="c in stack.members" :key="c.name" data-stack-service style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 4px 14px; font-size: 13px">
+            <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="layers" :size="12" /> {{ c.name }} <span class="dim" style="font-size: 12px">{{ c.stack?.serviceKey }}{{ c.stack?.primary ? ' · primary' : '' }}</span></NuxtLink>
+            <span style="display: flex; gap: 6px; flex: none"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
+          </div>
+        </div>
+        <div v-for="c in ungroupedContainers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
           <span style="display: flex; gap: 6px; flex: none"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
         </div>
