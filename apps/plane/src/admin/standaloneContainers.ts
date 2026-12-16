@@ -442,8 +442,8 @@ function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown)
   const result = schema.safeParse(value)
   if (result.success) return result.data
   const issue = result.error.issues[0]
-  if (issue?.code === z.ZodIssueCode.custom)
-    throw new OfControlError(400, `Invalid request: ${issue.message}`)
+  if (issue?.code === z.ZodIssueCode.custom && issue.message.trim())
+    throw new OfControlError(400, `Invalid request: ${issue.message.trim()}`)
   throw new OfControlError(400, `Invalid request: ${validationIssueDetail(issue)}`)
 }
 
