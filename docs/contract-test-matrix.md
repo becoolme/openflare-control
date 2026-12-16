@@ -106,7 +106,7 @@ rather than treating CPU telemetry as request-synchronous. Both scenarios write
 `contract/reports/integrated-report.json`; skipped or absent integrated evidence is not a pass
 when `--require` is used.
 
-## Derived parser, sentinel, fixture-replay, and state-model pilots
+## Derived parser, sentinel, fixture-replay, and state-model checks
 
 Control-plane derived parser cases are generated from the approved Zod surface snapshot:
 
@@ -132,12 +132,12 @@ cargo test -p vrt-config --test render sentinel_registry_values_reach_final_work
 cargo test -p vrt-sql --test queue_model_clock --offline
 ```
 
-The bidirectional wire-fixture replay pilot runs from the control worktree. Point the two
-directories at the pinned runtime source and the runtime harness checkout explicitly when they
-differ:
+The bidirectional wire-fixture replay gate runs from the control worktree. Point
+`OPENFLARE_RUNTIME_DIR` at a full runtime checkout; the replay extracts the pinned, main and
+release runtime revisions from that checkout explicitly:
 
 ```sh
-OPENFLARE_PINNED_SOURCE_DIR=/path/to/pinned-runtime-source OPENFLARE_RUNTIME_DIR=/path/to/openflare-runtime pnpm check:contract-wire-replay
+OPENFLARE_RUNTIME_DIR=/path/to/openflare-runtime pnpm check:contract-wire-replay
 ```
 
 It compares canonical fixture bytes, replays Rust producer fixtures, replays the control-plane
@@ -249,10 +249,14 @@ the observed behavior until an explicit policy decision updates `basis` and
 | CLI handling invalid delay values                        | Existing normalization may omit invalid values                                                              | Pending owner decision |
 | Deployment inheritance from queue-row delay into binding | The explicit binding-delay end-to-end case is covered; implicit row inheritance is not an approved contract | Pending owner decision |
 
-The pilot matrix CI step is advisory (`continue-on-error`) and uploads its
-reports even on failure. Existing repository quality checks retain their own
-policies. GitHub branch protection settings are documented separately; this
-change does not claim those external settings were applied.
+The wire-replay CI step is blocking as part of the required `control` job and
+uploads its reports even on failure. Its negative controls deliberately mutate
+wire input and must be rejected, so a wire-incompatible fixture change fails the
+check rather than only being reported. Post-release incompatibilities in the
+versioned replay are enumerated as exact rejection issues, so a new incompatibility
+cannot hide inside a broadly expected failure. Existing repository quality checks
+retain their own policies. GitHub branch protection settings are documented
+separately; this change does not claim those external settings were applied.
 
 R2/usage and metric runners register a team only after a successful new-team
 creation, remove its workers and resources after both passing and failing

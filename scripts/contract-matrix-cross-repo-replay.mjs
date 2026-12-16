@@ -44,7 +44,7 @@ const results = []
 const absent = []
 
 const CONTROL_REVISIONS = {
-  pinned: 'c0fe8a70c14cccb433e020536155c05e3e44a970',
+  pinned: git(root, ['log', '-n', '1', '--format=%H', '--', 'OPENFLARE_CONTRACT_REV']).trim(),
   main: git(root, ['rev-parse', 'origin/main']).trim(),
   release: git(root, ['rev-parse', 'v0.10.2^{commit}']).trim(),
 }
@@ -194,10 +194,42 @@ for (const name of fixtureNames) {
 }
 
 // Runtime producer bytes -> pinned/main/release Control strict consumers.
-// Expectation provenance: all ACK fixtures use the stable rolling-upgrade ACK
-// shape. Cell reports gained resources.d1.*.queries after v0.10.2; the release
-// strict schema therefore must reject newer reports with exactly that unknown
-// key, while same-version and newer consumers accept them.
+// v0.10.2 is immutable, so its strict schemas cannot retroactively accept the
+// post-release additive fields below. Keep the exact rejection inventory
+// explicit: any additional or missing incompatibility fails the replay.
+const releaseAckAdditions = [
+  {
+    code: 'unrecognized_keys',
+    path: 'capabilities',
+    message: 'Unrecognized key: "ai"',
+  },
+]
+const releaseCellReportAdditions = [
+  {
+    code: 'unrecognized_keys',
+    path: 'resources.d1.01jqqm3b4y6zq8f0v2w5x7k9ae',
+    message: 'Unrecognized key: "queries"',
+  },
+  {
+    code: 'unrecognized_keys',
+    path: 'resources.durableObjects.team-001:api.Counter',
+    message: 'Unrecognized key: "usage"',
+  },
+]
+const expectedControlRejections = new Map()
+for (const producer of ['pinned', 'main']) {
+  expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
+  expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
+}
+function issueIdentity(issue) {
+  return [issue?.code, issue?.path, issue?.message].join('\0')
+}
+function sameIssues(actual, expected) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false
+  const actualKeys = actual.map(issueIdentity).sort()
+  const expectedKeys = expected.map(issueIdentity).sort()
+  return actualKeys.every((key, index) => key === expectedKeys[index])
+}
 const controlVersioned = []
 for (const producer of Object.keys(RUNTIME_REVISIONS)) {
   const producerDir = fixtureDir(path.join(scratch, 'runtime', producer))
@@ -224,12 +256,9 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
           fixture,
         ]
       )
-      let expectedOk = true
-      let expectedIssue = null
-      if (schema === 'cell-report' && consumer === 'release' && producer !== 'release') {
-        expectedOk = false
-        expectedIssue = 'Unrecognized key: "queries"'
-      }
+      const expectedIssues =
+        expectedControlRejections.get(`${producer}/${consumer}/${schema}`) ?? null
+      const expectedOk = expectedIssues === null
       let parsedOutput = null
       try {
         parsedOutput = JSON.parse(probe.stdoutTail ? readProbeOutput(probe) : '')
@@ -245,7 +274,7 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
         schema,
         expectedOk,
         actualOk: probe.ok,
-        expectedIssue,
+        expectedIssues,
         output: parsedOutput,
       }
       controlVersioned.push(entry)
@@ -256,13 +285,11 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
       }
       if (
         !expectedOk &&
-        !(
-          (probe.stdoutTail + probe.stderrTail).includes('unrecognized_keys') &&
-          (probe.stdoutTail + probe.stderrTail).includes('queries')
-        )
+        !probe.ok &&
+        !sameIssues(parsedOutput?.schemaParse?.issues, expectedIssues)
       ) {
         failures.push(
-          `control release cell-report rejection did not identify the independent expected queries key`
+          `control ${consumer}/${schema} consuming ${producer}: rejection issues differ from the reviewed legacy inventory`
         )
       }
     }
