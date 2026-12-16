@@ -122,6 +122,13 @@ for (const [name, mutate, message] of [
     /must not be allowed to fail/,
   ],
   [
+    'security-static job widened to write permissions',
+    (files) => {
+      files.ci.jobs['security-static'].permissions = { contents: 'write' }
+    },
+    /inherit read-only permissions/,
+  ],
+  [
     'static gate removed from PR CI',
     (files) => {
       const job = files.ci.jobs['security-static']
@@ -179,6 +186,13 @@ for (const [name, mutate, message] of [
     /pull requests/,
   ],
   [
+    'push main trigger removed',
+    (files) => {
+      files.ci.on.push.branches = ['develop']
+    },
+    /pushes to main/,
+  ],
+  [
     'release gate loses its production audit',
     (files) => {
       const job = files.releaseSecurity.jobs['static-invariants']
@@ -210,6 +224,14 @@ for (const [name, mutate, message] of [
       delete files.dependabot.updates.find((update) => update['package-ecosystem'] === 'npm').groups
     },
     /must be grouped/,
+  ],
+  [
+    'dependabot npm group drops package coverage',
+    (files) => {
+      const npm = files.dependabot.updates.find((update) => update['package-ecosystem'] === 'npm')
+      npm.groups = { limited: { patterns: ['lodash'] } }
+    },
+    /cover all packages/,
   ],
   [
     'dependabot Node-major ignore removed from npm',

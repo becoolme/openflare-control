@@ -25,7 +25,8 @@ jobs:
   # - pull_request: `installer` is true when a path the installer harness
   #   reads changed. `e2e` and `cache_e2e` are false when only prose
   #   Markdown changed (docs/ and the repo root, minus files tests read);
-  #   quality, control, plane and console still run on those PRs.
+  #   quality, security-static, control, plane and console still run on
+  #   those PRs.
   # - merge_group: every lane except `installer` runs, so the queue tests the
   #   combined result before it lands. `installer` uses the same path filter
   #   as pull_request, applied to the whole group's diff against its base
@@ -258,7 +259,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 24 }
       # Neither check needs node_modules: the static gate uses Node built-ins
       # and pnpm audit reads the lockfile, so skip installation.
       # Static invariants: authentication middleware placement, scoped token
