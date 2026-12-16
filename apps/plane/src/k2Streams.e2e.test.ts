@@ -489,6 +489,14 @@ maybe('k2 stream management e2e', () => {
       op: 'subscribe',
       args: { name: 'ingest', startAt: 'earliest' },
     })
+    // Complete the waitMs=0 op so later subscribe lookups cannot match it.
+    await pool.query(`update plane_cell_ops set status='DONE', result=$2::jsonb where id=$1`, [
+      sub.body.data.opId,
+      JSON.stringify({
+        success: true,
+        subscription: { id: 'd'.repeat(32), name: 'ingest', startAt: 'earliest', createdMs: 1 },
+      }),
+    ])
 
     // Simulate the cell claiming and completing ops while the handler waits.
     async function completeNextOp(op: string, setup: (opId: string) => Promise<void>) {
@@ -565,6 +573,94 @@ maybe('k2 stream management e2e', () => {
     const extended = await extendPromise
     expect(extended.status).toBe(409)
     expect(extended.body.error.code).toBe('OF_K2_LEASE_LOST')
+
+    // Synchronous completions: subscribe returns the created subscription,
+    // ack/nack settle, extend returns the new lease bound, config round-trips.
+    const batchId = 'b'.repeat(32)
+    const subscribePromise = call('POST', `${base}/subscriptions`, {
+      name: 'sync-sub',
+      startAt: 'latest',
+    })
+    await completeNextOp('subscribe', async (opId) =>
+      finishOp(opId, {
+        success: true,
+        subscription: { id: subId, name: 'sync-sub', startAt: 'latest', createdMs: 42 },
+      })
+    )
+    const subscribed = await subscribePromise
+    expect(subscribed.status, JSON.stringify(subscribed.body)).toBe(201)
+    expect(subscribed.body.data.subscription).toMatchObject({ id: subId, name: 'sync-sub' })
+
+    for (const [action, op, expectKey] of [
+      ['ack', 'ack', 'acked'],
+      ['nack', 'nack', 'released'],
+    ] as const) {
+      const p = call('POST', `${base}/subscriptions/${subId}/batches/${batchId}/${action}`, {})
+      await completeNextOp(op, async (opId) => finishOp(opId, { success: true }))
+      const res = await p
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toMatchObject({ batchId, [expectKey]: true })
+    }
+
+    const extendOk = call('POST', `${base}/subscriptions/${subId}/batches/${batchId}/extend`, {
+      workerId: 'worker-1',
+    })
+    await completeNextOp('extend', async (opId) =>
+      finishOp(opId, { success: true, leasedUntilMs: 777 })
+    )
+    expect((await extendOk).body.data).toEqual({ leasedUntilMs: 777 })
+
+    const getSub = call('GET', `${base}/subscriptions/${subId}`)
+    await completeNextOp('subscriptions', async (opId) =>
+      finishOp(opId, {
+        success: true,
+        subscriptions: [{ id: subId, name: 'sync-sub', startAt: 'latest', createdMs: 42 }],
+      })
+    )
+    const gotSub = await getSub
+    expect(gotSub.status, JSON.stringify(gotSub.body)).toBe(200)
+    expect(gotSub.body.data.subscription.name).toBe('sync-sub')
+
+    const getMissing = call('GET', `${base}/subscriptions/${'c'.repeat(32)}`)
+    await completeNextOp('subscriptions', async (opId) =>
+      finishOp(opId, { success: true, subscriptions: [] })
+    )
+    const missingSub = await getMissing
+    expect(missingSub.status).toBe(404)
+    expect(missingSub.body.error.code).toBe('OF_K2_SUBSCRIPTION_NOT_FOUND')
+
+    const unsub = call('DELETE', `${base}/subscriptions/${subId}`)
+    await completeNextOp('unsubscribe', async (opId) =>
+      finishOp(opId, { success: true, deleted: true })
+    )
+    expect((await unsub).status).toBe(200)
+
+    const configure = call('PUT', `${base}/config`, { retentionSeconds: 86_400 })
+    await completeNextOp('configure', async (opId) => finishOp(opId, { success: true }))
+    const configured = await configure
+    expect(configured.status, JSON.stringify(configured.body)).toBe(200)
+    expect(configured.body.data.config).toEqual({ name: 'orders', retentionSeconds: 86_400 })
+
+    const getConfig = call('GET', `${base}/config`)
+    await completeNextOp('config', async (opId) =>
+      finishOp(opId, {
+        success: true,
+        config: { name: 'orders', retentionSeconds: 86_400 },
+      })
+    )
+    expect((await getConfig).body.data.config.retentionSeconds).toBe(86_400)
+
+    // A FAILED cell op surfaces its typed code prefix as the HTTP error.
+    const failing = call('GET', `${base}/subscriptions`)
+    await completeNextOp('subscriptions', async (opId) => {
+      await pool.query(`update plane_cell_ops set status='FAILED', error=$2 where id=$1`, [
+        opId,
+        'OF_K2_NOT_FOUND: k2 not found',
+      ])
+    })
+    const failed = await failing
+    expect(failed.status).toBe(404)
+    expect(failed.body.error.code).toBe('OF_K2_NOT_FOUND')
 
     // A scoped read-only key may list subscriptions but not consume.
     const keyCreated = await call('POST', '/api/v1/api-keys', {
