@@ -68,9 +68,10 @@ test('README proof follows the stack start before the operator CLI section', () 
     hello < cliHeading,
     'the hello proof must not be separated from the Try it flow by the CLI section'
   )
+  const details = section.indexOf('Details:')
   assert.ok(
-    cliHeading !== -1 && cliHeading < installer,
-    'operator CLI installation stays inside the later CLI reference section'
+    cliHeading !== -1 && details !== -1 && details < cliHeading && cliHeading < installer,
+    'operator CLI installation stays inside the later CLI reference section after the try-it details'
   )
   const between = section.slice(up, hello)
   assert.doesNotMatch(
