@@ -259,6 +259,14 @@ describe('EnvVarsSecrets composing Enter and in-flight drafts', () => {
       (inputByLabel(wrapper, 'New value for secret API_SECRET').element as HTMLInputElement).value
     ).toBe('partial-secret')
 
+    // Escape while composing cancels the candidate, not the edit.
+    dispatchKeydown(inputByLabel(wrapper, 'New value for secret API_SECRET').element, {
+      key: 'Escape',
+      isComposing: true,
+    })
+    await nextTick()
+    expect(wrapper.find('input[aria-label="New value for secret API_SECRET"]').exists()).toBe(true)
+
     dispatchKeydown(inputByLabel(wrapper, 'New value for secret API_SECRET').element, {
       key: 'Enter',
     })
@@ -333,6 +341,38 @@ describe('EnvVarsSecrets composing Enter and in-flight drafts', () => {
       'draft-value'
     )
     expect(api).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('preserves the mount-as-file choice changed while the secret add is in flight', async () => {
+    const resolveApi = deferredApi()
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [], secretKeys: [], fileSecrets: true },
+      global: { components: { UiButton, UiIcon } },
+    })
+    await flushPromises()
+    await inputByLabel(wrapper, 'Secret name').setValue('FILE_SECRET')
+    await inputByLabel(wrapper, 'Secret value').setValue('file-value')
+    const mountAsFile = wrapper.get('input[aria-label="Mount as file"]')
+    await mountAsFile.setValue(true)
+    await submitFormContaining(wrapper, 'Secret name')
+    await nextTick()
+    expect(api).toHaveBeenCalledWith('/api/v1/x/secrets/FILE_SECRET', {
+      method: 'PUT',
+      body: { value: 'file-value', asFile: true },
+    })
+
+    // Untick while pending: the success must not reset the newer choice,
+    // and must not clear the (unchanged) key/value either.
+    await mountAsFile.setValue(false)
+    resolveApi()
+    await flushPromises()
+    await nextTick()
+    expect((inputByLabel(wrapper, 'Secret name').element as HTMLInputElement).value).toBe(
+      'FILE_SECRET'
+    )
+    expect((mountAsFile.element as HTMLInputElement).checked).toBe(false)
     expect(wrapper.emitted('changed')).toHaveLength(1)
     wrapper.unmount()
   })
