@@ -388,6 +388,136 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
+  it('analytics preserves edited SQL and scopes completed and in-flight runs to the cell', async () => {
+    const beforeA =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellA]
+        )
+      ).rows[0]?.capabilities ?? null
+    const beforeB =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellB]
+        )
+      ).rows[0]?.capabilities ?? null
+    for (const cell of [cellA, cellB])
+      await h.pool.query(
+        "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+        [JSON.stringify({ analyticsEngine: true }), cell]
+      )
+    let opsMode: 'done-a' | 'pending' | 'done-b' = 'done-a'
+    let opsPolls = 0
+    let submissions = 0
+    const page = await openPage('/observability/analytics', {
+      cookies: { 'openflare-cell': cellA },
+      beforeOpen: async (newPage) => {
+        await newPage.route('**/analytics/datasets**', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback()
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              data: {
+                datasets: [
+                  { dataset: 'clicks', workers: ['web'] },
+                  { dataset: 'orders', workers: ['web'] },
+                ],
+              },
+            }),
+          })
+        })
+        await newPage.route('**/analytics/query', async (route) => {
+          if (route.request().method() !== 'POST') return route.fallback()
+          submissions++
+          await route.fulfill({
+            status: 202,
+            contentType: 'application/json',
+            body: JSON.stringify({ data: { opId: `op-${submissions}` } }),
+          })
+        })
+        await newPage.route('**/analytics/ops/**', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback()
+          opsPolls++
+          const op =
+            opsMode === 'pending'
+              ? { status: 'PENDING' }
+              : {
+                  status: 'DONE',
+                  result: {
+                    rows: 1,
+                    truncated: false,
+                    rows_json: JSON.stringify([
+                      { blob1: opsMode === 'done-a' ? '/from-a' : '/late' },
+                    ]),
+                  },
+                }
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ data: { op } }),
+          })
+        })
+      },
+    })
+    try {
+      const declared = page.getByTestId('ae-declared')
+      const clicksChip = declared.getByRole('button', { name: 'clicks', exact: true })
+      const ordersChip = declared.getByRole('button', { name: 'orders', exact: true })
+      await ordersChip.waitFor()
+      // The untouched example template follows the first declared dataset.
+      await expect.poll(() => clicksChip.getAttribute('aria-pressed')).toBe('true')
+      // User-edited SQL is preserved verbatim when switching datasets:
+      // the literal and filter keep their original meaning.
+      const sqlBox = page.getByLabel('SQL query', { exact: true })
+      const edited = "SELECT 'clicks' as category FROM clicks WHERE blob1 = 'clicks'"
+      await sqlBox.fill(edited)
+      await ordersChip.click()
+      await expect.poll(() => ordersChip.getAttribute('aria-pressed')).toBe('true')
+      await expect.poll(() => sqlBox.inputValue()).toBe(edited)
+
+      // Completed run on cellA.
+      await page.getByTestId('ae-run').click()
+      await page.locator('table').getByText('/from-a', { exact: true }).waitFor()
+      await expect.poll(() => page.getByTestId('ae-result-context').innerText()).toContain(cellA)
+      expect(await page.getByTestId('ae-results-stale').count()).toBe(0)
+
+      // Switching cells must not leave cellA's rows looking current on cellB.
+      await page.getByLabel('Cell', { exact: true }).selectOption(cellB)
+      await page.getByTestId('ae-results-stale').waitFor()
+      expect(await page.getByTestId('ae-results-stale').innerText()).toContain(cellA)
+      expect(await page.locator('table').innerText()).toContain('/from-a')
+
+      // An in-flight run abandoned by a cell switch must not poll or write.
+      opsMode = 'pending'
+      const pollsBeforeRun = opsPolls
+      await page.getByTestId('ae-run').click()
+      await page.getByTestId('ae-cancel').waitFor()
+      await expect.poll(() => opsPolls).toBeGreaterThan(pollsBeforeRun)
+      await page.getByLabel('Cell', { exact: true }).selectOption(cellA)
+      await expect.poll(() => page.getByTestId('ae-cancel').count()).toBe(0)
+      opsMode = 'done-b'
+      const pollsAtSwitch = opsPolls
+      await page.waitForTimeout(1_200)
+      expect(opsPolls).toBe(pollsAtSwitch)
+      expect(await page.getByText('/late', { exact: true }).count()).toBe(0)
+      expect(await page.getByTestId('ae-results-stale').count()).toBe(0)
+      await page.getByText('Run a query to see results.').waitFor()
+    } finally {
+      await page.context().close()
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeA === null ? null : JSON.stringify(beforeA),
+        cellA,
+      ])
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeB === null ? null : JSON.stringify(beforeB),
+        cellB,
+      ])
+    }
+  })
+
   it('command palette: opens from the top bar, entries navigate, Escape and backdrop close it', async () => {
     const page = await openPage('/workers', { cookies: { 'openflare-cell': cellA } })
     try {
