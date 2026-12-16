@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "container-upload-detection-preview",
+  "version": 1,
+  "owner": "containers",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+      "fields": [
+        "dockerfilePresent",
+        "portHint",
+        "portHintSource",
+        "plan.error.checked[]",
+        "plan.error.code",
+        "plan.error.message",
+        "plan.ok",
+        "plan.plan.detection.build",
+        "plan.plan.detection.confidence",
+        "plan.plan.detection.evidence[]",
+        "plan.plan.detection.framework",
+        "plan.plan.detection.hasPublicDir",
+        "plan.plan.detection.install",
+        "plan.plan.detection.lockfile",
+        "plan.plan.detection.manifestFiles[]",
+        "plan.plan.detection.outputDir",
+        "plan.plan.detection.outputMode",
+        "plan.plan.detection.packageManager",
+        "plan.plan.detection.packageManagerVersion",
+        "plan.plan.detection.port",
+        "plan.plan.detection.runtimeVersion",
+        "plan.plan.detection.start",
+        "plan.plan.detection.templateId",
+        "plan.plan.dockerfile",
+        "plan.plan.dockerfilePath",
+        "plan.plan.dockerignore",
+        "plan.plan.dockerignorePath",
+        "plan.plan.evidence[]",
+        "plan.plan.port",
+        "plan.plan.strategy",
+        "plan.plan.strategyVersion",
+        "plan.plan.templateId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema ContainerUploadDetectionPreview in openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts uploads gzip tar contexts and checks the generated plan and Dockerfile EXPOSE port hint through the route; apps/plane/src/containerUploadDetection.test.ts covers the bounded tar parser and malformed/oversized archives."
+    }
+  ]
+}

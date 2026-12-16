@@ -1,0 +1,61 @@
+{
+  "name": "openflare-plane",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference control plane for the OF Workers runtime (Postgres, single owner)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql && cp src/appCatalog.default.v1.json dist/appCatalog.default.v1.json && cp ../../docs/management-api.md dist/mcp/management-api.md",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "migrate": "tsx src/migrate.ts",
+    "migrate:hostnames": "tsx src/migrateHostnames.ts",
+    "mfa:break-glass": "tsx src/mfaBreakGlass.ts",
+    "seed": "tsx src/seed.ts",
+    "seed:scale": "tsx src/scale/seed.ts",
+    "test": "vitest run",
+    "test:scale": "vitest run src/scale/scale.e2e.test.ts",
+    "test:coverage": "vitest run --coverage",
+    "maintain": "tsx src/maintain.ts",
+    "openapi:generate": "tsx src/openapi/cli.ts",
+    "openapi:check": "tsx src/openapi/cli.ts --check"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@peculiar/x509": "2.2.0",
+    "@simplewebauthn/server": "14.1.0",
+    "hono": "^4.6.0",
+    "nodemailer": "^10.6.0",
+    "openflare-advisory-feed": "workspace:*",
+    "openflare-app-build": "workspace:*",
+    "openflare-control": "workspace:*",
+    "openflare-runner-core": "workspace:*",
+    "pg": "^8.13.0",
+    "quickjs-emscripten": "0.32.0",
+    "reflect-metadata": "0.2.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "@vitest/coverage-v8": "^4.1.12",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/becoolme/openflare-control.git",
+    "directory": "apps/plane"
+  },
+  "bugs": {
+    "url": "https://github.com/becoolme/openflare-control/issues"
+  },
+  "homepage": "https://github.com/becoolme/openflare-control#readme"
+}

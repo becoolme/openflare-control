@@ -1,0 +1,789 @@
+--- a/cell-controller/src/ack.rs
++++ b/cell-controller/src/ack.rs
+@@ -258,6 +258,10 @@
+     /// cells that claim it. Omitted while false (rolling upgrade).
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub streaming_tail_consumers: bool,
++    /// Batched Tail Workers render to `tails` on this generation. Omitted
++    /// while false so older strict control planes retain rolling compatibility.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub tail_consumers: bool,
+     /// `{"type":"flagship"}` bindings + `flagshipApps` tenant entries
+     /// render to a `wrapped` binding over the
+     /// `cloudflare-internal:flagship` module — a cell whose workerd
+--- a/cell-controller/src/bin/cell-controller.rs
++++ b/cell-controller/src/bin/cell-controller.rs
+@@ -340,6 +340,7 @@
+         // `streamingTailConsumers` renders with this generation --
+         // unconditionally on (same reasoning).
+         streaming_tail_consumers: true,
++        tail_consumers: true,
+         // `flagship` bindings + `flagshipApps` render with this
+         // generation (the pinned workerd ships
+         // `cloudflare-internal:flagship`) -- unconditionally on.
+@@ -849,25 +850,23 @@
+             }
+         }
+     }
+-    // Usage meter: scrape each pod's trusted counters and push per-window
+-    // deltas to the control plane. Same scoped token + `[[pods]]` bases as
+-    // the log shipper; commit-on-push keeps retries idempotent.
+-    if !config.pods.is_empty() {
++    // Meter host requests and provider binding subrequests independently.
++    // Extra counter endpoints are not pods and never enter routing/log delivery.
++    if !config.pods.is_empty() || !config.meter_sources.is_empty() {
+         let cp = config.control_plane_url.clone();
+         let cell = config.cell_id.clone();
+         let token = std::fs::read_to_string(&config.token_file)
+             .expect("token_file unreadable")
+             .trim()
+             .to_string();
+-        let pods: Vec<(String, String)> = config
+-            .pods
+-            .iter()
+-            .map(|p| (p.id.clone(), p.readyz.clone()))
+-            .collect();
+         let timeout = std::time::Duration::from_secs(10);
+         let tick_every = std::time::Duration::from_secs(10);
+         match (
+-            cell_controller::meter::HttpMeterSource::new(&pods, timeout),
++            cell_controller::meter::HttpMeterSource::for_cell(
++                &config.pods,
++                &config.meter_sources,
++                timeout,
++            ),
+             cell_controller::meter::HttpMeterSink::new(&cp, &cell, token, timeout),
+         ) {
+             (Ok(src), Ok(sink)) => {
+@@ -1166,30 +1165,6 @@
+     loop {
+         interval.tick().await;
+         let now = Utc::now();
+-        match controller.reconcile_once(now).await {
+-            ReconcileOutcome::Applied { revision, .. } => {
+-                tracing::info!(revision, "desired applied")
+-            }
+-            ReconcileOutcome::Partial {
+-                revision,
+-                ref failed_pods,
+-                ..
+-            } => {
+-                tracing::warn!(revision, ?failed_pods, "desired partially applied")
+-            }
+-            ReconcileOutcome::Rejected { reason, .. } => {
+-                tracing::warn!(reason = reason.code(), "desired rejected")
+-            }
+-            ReconcileOutcome::PullFailed(ref e) => {
+-                cell_controller::metrics::poll_error("desired");
+-                tracing::warn!(%e, "desired pull failed")
+-            }
+-            ReconcileOutcome::NoPublication => tracing::debug!("no publication yet"),
+-            ReconcileOutcome::EgressUnavailable { revision } => {
+-                tracing::warn!(revision, "egress policy unconfirmed — tenants held back")
+-            }
+-            ReconcileOutcome::AlreadyApplied { .. } => {}
+-        }
+         if let Some((source, dir)) = &render_inputs {
+             match source.fetch().await {
+                 Ok(Some(fetched)) => {
+@@ -1210,6 +1185,30 @@
+                     tracing::warn!(error = %e, "render-inputs pull failed — previous file kept")
+                 }
+             }
++        }
++        match controller.reconcile_once(now).await {
++            ReconcileOutcome::Applied { revision, .. } => {
++                tracing::info!(revision, "desired applied")
++            }
++            ReconcileOutcome::Partial {
++                revision,
++                ref failed_pods,
++                ..
++            } => {
++                tracing::warn!(revision, ?failed_pods, "desired partially applied")
++            }
++            ReconcileOutcome::Rejected { reason, .. } => {
++                tracing::warn!(reason = reason.code(), "desired rejected")
++            }
++            ReconcileOutcome::PullFailed(ref e) => {
++                cell_controller::metrics::poll_error("desired");
++                tracing::warn!(%e, "desired pull failed")
++            }
++            ReconcileOutcome::NoPublication => tracing::debug!("no publication yet"),
++            ReconcileOutcome::EgressUnavailable { revision } => {
++                tracing::warn!(revision, "egress policy unconfirmed — tenants held back")
++            }
++            ReconcileOutcome::AlreadyApplied { .. } => {}
+         }
+         controller.probe_tick(now).await;
+         let cron_outcome = controller.cron_tick(&mut cron, now).await;
+--- a/cell-controller/src/meter.rs
++++ b/cell-controller/src/meter.rs
+@@ -235,6 +235,14 @@
+     async fn push(&self, batch: &MeterBatch) -> Result<(), String>;
+ }
+ 
++/// Additional trusted counters; these endpoints are never host routing targets.
++#[derive(Debug, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct MeterSourceConfig {
++    pub id: String,
++    pub base: String,
++}
++
+ /// Loopback-only HTTP source over `[[pods]]` bases, mirroring the log source.
+ pub struct HttpMeterSource {
+     pods: BTreeMap<String, String>,
+@@ -242,9 +250,25 @@
+ }
+ 
+ impl HttpMeterSource {
++    pub fn for_cell(
++        pods: &[crate::file_channel::FilePodSpec],
++        extra: &[MeterSourceConfig],
++        timeout: Duration,
++    ) -> Result<Self, String> {
++        let mut sources: Vec<(String, String)> = pods
++            .iter()
++            .map(|p| (p.id.clone(), p.readyz.clone()))
++            .collect();
++        sources.extend(extra.iter().map(|s| (s.id.clone(), s.base.clone())));
++        Self::new(&sources, timeout)
++    }
+     pub fn new(pods: &[(String, String)], timeout: Duration) -> Result<Self, String> {
+         let mut map = BTreeMap::new();
++        let mut bases = std::collections::BTreeSet::new();
+         for (id, base) in pods {
++            if id.is_empty() || map.contains_key(id) {
++                return Err(format!("duplicate or empty meter source id: {id}"));
++            }
+             let url = reqwest::Url::parse(base).map_err(|e| format!("pod {id} base: {e}"))?;
+             if url.scheme() != "http" {
+                 return Err(format!("pod {id} base must be http"));
+@@ -260,7 +284,21 @@
+             if !loopback {
+                 return Err(format!("pod {id} base {host} is not loopback"));
+             }
+-            map.insert(id.clone(), base.trim_end_matches('/').to_string());
++            if url.username() != ""
++                || url.password().is_some()
++                || url.query().is_some()
++                || url.fragment().is_some()
++                || url.path() != "/"
++            {
++                return Err(format!(
++                    "meter source {id} must be an origin without credentials"
++                ));
++            }
++            let normalized = url.to_string().trim_end_matches('/').to_string();
++            if !bases.insert(normalized.clone()) {
++                return Err(format!("duplicate meter source base: {normalized}"));
++            }
++            map.insert(id.clone(), normalized);
+         }
+         let http = reqwest::Client::builder()
+             .timeout(timeout)
+--- a/cell-controller/src/prod.rs
++++ b/cell-controller/src/prod.rs
+@@ -60,6 +60,11 @@
+     /// then `Unavailable` and every delivery fails loudly.
+     #[serde(default)]
+     pub pods: Vec<crate::file_channel::FilePodSpec>,
++    /// Extra trusted counter endpoints (e.g. provider subrequests), separate
++    /// from routable host pods. Every base must be loopback HTTP; ids and
++    /// bases must be unique across both sets to prevent double billing.
++    #[serde(default)]
++    pub meter_sources: Vec<crate::meter::MeterSourceConfig>,
+     /// T21/F1: declared replica count for THIS controller deployment.
+     /// Cron leadership needs a distributed lease; the in-memory lease
+     /// only covers a single replica, so `replicas > 1` WITHOUT a
+--- a/cell-controller/tests/wire_fixtures.rs
++++ b/cell-controller/tests/wire_fixtures.rs
+@@ -229,6 +229,7 @@
+             unsafe_eval: true,
+             observability: true,
+             streaming_tail_consumers: true,
++            tail_consumers: false,
+             flagship: true,
+             k2: true,
+             email: true,
+@@ -404,3 +405,66 @@
+     assert!(!back.analytics_engine);
+     assert!(!back.browser_run);
+ }
++
++#[test]
++fn batched_tail_capability_is_optional_and_has_the_control_plane_wire_name() {
++    let definition: serde_json::Value = serde_json::from_str(include_str!(
++        "../../contract/definitions/runtime-ack-tail-capability.v1.json"
++    ))
++    .unwrap();
++    for case in definition["cases"].as_array().unwrap() {
++        let parsed =
++            serde_json::from_value::<cell_controller::ack::AckCapabilities>(case["input"].clone());
++        assert_eq!(
++            parsed.is_ok(),
++            case["accept"].as_bool().unwrap(),
++            "case {}",
++            case["id"]
++        );
++        if let Ok(caps) = parsed {
++            assert_eq!(caps.tail_consumers, case["value"].as_bool().unwrap());
++            let wire = serde_json::to_value(caps).unwrap();
++            assert_eq!(
++                wire.get("tailConsumers").is_some(),
++                case["emits"].as_bool().unwrap()
++            );
++            assert!(wire.get("tail_consumers").is_none());
++        }
++    }
++}
++
++#[tokio::test]
++async fn definition_driven_meter_sources() {
++    use cell_controller::{
++        file_channel::FilePodSpec,
++        meter::{HttpMeterSource, MeterSourceConfig},
++    };
++    use serde_json::Value;
++    use std::time::Duration;
++
++    let definition: Value = serde_json::from_str(include_str!(
++        "../../contract/definitions/runtime-meter-sources.v1.json"
++    ))
++    .unwrap();
++    for case in definition["cases"].as_array().unwrap() {
++        let parsed = serde_json::from_value::<Vec<MeterSourceConfig>>(case["sources"].clone());
++        if case["parseError"] == true {
++            assert!(parsed.is_err(), "{}", case["id"]);
++            continue;
++        }
++        let pods: Vec<FilePodSpec> =
++            serde_json::from_value(case.get("pods").cloned().unwrap_or(serde_json::json!([])))
++                .unwrap();
++        let result = HttpMeterSource::for_cell(&pods, &parsed.unwrap(), Duration::from_secs(1));
++        if let Some(error) = case["error"].as_str() {
++            assert!(result.err().unwrap().contains(error), "{}", case["id"]);
++        } else {
++            assert_eq!(
++                serde_json::json!(result.unwrap().pod_ids()),
++                case["expected"],
++                "{}",
++                case["id"]
++            );
++        }
++    }
++}
+--- /dev/null
++++ b/contract/definitions/runtime-ack-tail-capability.v1.json
+@@ -0,0 +1,82 @@
++{
++  "schemaVersion": 1,
++  "id": "runtime.ack.tailConsumers",
++  "version": 1,
++  "owner": "cell-controller",
++  "basis": {
++    "kind": "pinned-protocol",
++    "ref": "cell-controller/src/ack.rs#AckCapabilities"
++  },
++  "adapter": "ack-capabilities-serde",
++  "evidenceTest": "cell-controller/tests/wire_fixtures.rs#batched_tail_capability_is_optional_and_has_the_control_plane_wire_name",
++  "cases": [
++    {
++      "id": "true",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": true
++      },
++      "accept": true,
++      "value": true,
++      "emits": true
++    },
++    {
++      "id": "false",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": false
++      },
++      "accept": true,
++      "value": false,
++      "emits": false
++    },
++    {
++      "id": "absent",
++      "input": {
++        "cron": false,
++        "assets": false
++      },
++      "accept": true,
++      "value": false,
++      "emits": false
++    },
++    {
++      "id": "null",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": null
++      },
++      "accept": false
++    },
++    {
++      "id": "string",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": "true"
++      },
++      "accept": false
++    },
++    {
++      "id": "number",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": 1
++      },
++      "accept": false
++    },
++    {
++      "id": "array",
++      "input": {
++        "cron": false,
++        "assets": false,
++        "tailConsumers": []
++      },
++      "accept": false
++    }
++  ]
++}
+--- /dev/null
++++ b/contract/definitions/runtime-meter-sources.v1.json
+@@ -0,0 +1,128 @@
++{
++  "schemaVersion": 1,
++  "description": "Meter sources stay distinct from routable pods; reject ambiguous billing and untrusted endpoints.",
++  "cases": [
++    {
++      "id": "host-only",
++      "pods": [
++        {
++          "id": "host",
++          "dir": "/unused",
++          "readyz": "http://127.0.0.1:9091"
++        }
++      ],
++      "sources": [],
++      "expected": [
++        "host"
++      ]
++    },
++    {
++      "id": "host-and-provider",
++      "pods": [
++        {
++          "id": "host",
++          "dir": "/unused",
++          "readyz": "http://127.0.0.1:9091"
++        }
++      ],
++      "sources": [
++        {
++          "id": "provider",
++          "base": "http://127.0.0.1:9493"
++        }
++      ],
++      "expected": [
++        "host",
++        "provider"
++      ]
++    },
++    {
++      "id": "duplicate-id",
++      "sources": [
++        {
++          "id": "a",
++          "base": "http://127.0.0.1:9091"
++        },
++        {
++          "id": "a",
++          "base": "http://127.0.0.1:9493"
++        }
++      ],
++      "error": "duplicate or empty"
++    },
++    {
++      "id": "duplicate-normalized-base",
++      "sources": [
++        {
++          "id": "a",
++          "base": "http://127.0.0.1:9091"
++        },
++        {
++          "id": "b",
++          "base": "http://127.0.0.1:9091/"
++        }
++      ],
++      "error": "duplicate meter source base"
++    },
++    {
++      "id": "non-loopback",
++      "sources": [
++        {
++          "id": "p",
++          "base": "http://provider:9493"
++        }
++      ],
++      "error": "not loopback"
++    },
++    {
++      "id": "https",
++      "sources": [
++        {
++          "id": "p",
++          "base": "https://127.0.0.1:9493"
++        }
++      ],
++      "error": "must be http"
++    },
++    {
++      "id": "credentials",
++      "sources": [
++        {
++          "id": "p",
++          "base": "http://u:p@127.0.0.1:9493"
++        }
++      ],
++      "error": "without credentials"
++    },
++    {
++      "id": "path",
++      "sources": [
++        {
++          "id": "p",
++          "base": "http://127.0.0.1:9493/extra"
++        }
++      ],
++      "error": "without credentials"
++    },
++    {
++      "id": "unknown-config",
++      "sources": [
++        {
++          "id": "p",
++          "base": "http://127.0.0.1:9493",
++          "token": "forbidden"
++        }
++      ],
++      "parseError": true
++    }
++  ],
++  "id": "runtime.meter.sources",
++  "version": 1,
++  "owner": "cell-controller",
++  "basis": {
++    "kind": "pinned-protocol",
++    "ref": "cell-controller/src/meter.rs#HttpMeterSource::for_cell"
++  },
++  "adapter": "meter-source-config",
++  "evidenceTest": "cell-controller/tests/wire_fixtures.rs#definition_driven_meter_sources"
++}
+--- a/of-host/src/assemble.rs
++++ b/of-host/src/assemble.rs
+@@ -408,10 +408,14 @@
+     /// inputs (T17/F1). The inputs are loaded here — a provider
+     /// failure makes the fingerprint uncomputable and converge fails
+     /// closed (`render-inputs-unavailable`), never a stale digest.
+-    fn fingerprint(&self) -> Result<String, AssembleError> {
+-        let inputs = self.inputs.load().inspect_err(|_| {
++    fn fingerprint(&self, tenant_id: Option<&str>) -> Result<String, AssembleError> {
++        let mut inputs = self.inputs.load().inspect_err(|_| {
+             crate::metrics::registry().inc("of_host_render_inputs_unavailable", &[], 1.0);
+         })?;
++        if let Some(tenant_id) = tenant_id {
++            inputs.vars.retain(|id, _| id == tenant_id);
++            inputs.secrets.retain(|id, _| id == tenant_id);
++        }
+         Ok(match &self.mode {
+             #[cfg(feature = "dev-stub")]
+             EmitMode::StubJson => {
+@@ -516,7 +520,11 @@
+     }
+ 
+     fn params_fingerprint(&self) -> Result<String, AssembleError> {
+-        self.fingerprint()
++        self.fingerprint(None)
++    }
++
++    fn tenant_params_fingerprint(&self, tenant_id: &str) -> Result<String, AssembleError> {
++        self.fingerprint(Some(tenant_id))
+     }
+ 
+     fn sweep_assets(
+@@ -604,7 +612,7 @@
+         };
+         // Spec digest: semantic fingerprint of the tenant fragment +
+         // params + FRESH inputs, generation-path independent.
+-        spec.config_digest = spec_fingerprint(tenant, &self.fingerprint()?);
++        spec.config_digest = spec_fingerprint(tenant, &self.fingerprint(Some(&tenant.tenant_id))?);
+         Ok(spec)
+     }
+ 
+@@ -827,6 +835,7 @@
+             external_addrs: Vec::new(),
+             env: spec_env,
+             base_env: self.base_env.clone(),
++            images_endpoints: Default::default(),
+             worker_endpoints: endpoints,
+             qconsumer_endpoints,
+             wfops_endpoints: BTreeMap::new(),
+@@ -1187,6 +1196,7 @@
+         let mut endpoints = BTreeMap::new();
+         let mut qconsumer_endpoints = BTreeMap::new();
+         let mut wfops_endpoints = BTreeMap::new();
++        let mut images_endpoints = BTreeMap::new();
+         let mut cron_endpoints = BTreeMap::new();
+         for worker in &tenant.workers {
+             if rendered.skipped_workers.contains(&worker.worker_id) {
+@@ -1196,6 +1206,20 @@
+                 worker.worker_id.clone(),
+                 WorkerEndpoint::Unix(of_securefs::socket_path(&socket_dir, &worker.worker_id)),
+             );
++            if worker.bindings.iter().any(|b| {
++                matches!(
++                    b,
++                    snapshot_protocol::compute_desired::BindingDesired::Images(_)
++                )
++            }) {
++                images_endpoints.insert(
++                    worker.worker_id.clone(),
++                    WorkerEndpoint::Unix(of_securefs::socket_path(
++                        &socket_dir,
++                        &format!("{}-images", worker.worker_id),
++                    )),
++                );
++            }
+             // T37b: `sock-qconsumer-<id>` — capnp binds
+             // `<id>-qconsumer.sock`; `-` survives segment_encode.
+             if !worker.queue_consumers.is_empty() {
+@@ -1245,6 +1269,7 @@
+             external_addrs: rendered.external_addrs,
+             env: rendered.env,
+             base_env: self.base_env.clone(),
++            images_endpoints,
+             worker_endpoints: endpoints,
+             qconsumer_endpoints,
+             wfops_endpoints,
+--- a/of-host/src/ready.rs
++++ b/of-host/src/ready.rs
+@@ -173,6 +173,8 @@
+     let expected: BTreeSet<String> = spec.worker_endpoints.keys().cloned().collect();
+     let expected_q: BTreeSet<String> = spec.qconsumer_endpoints.keys().cloned().collect();
+     let expected_w: BTreeSet<String> = spec.wfops_endpoints.keys().cloned().collect();
++    let expected_i: BTreeSet<String> = spec.images_endpoints.keys().cloned().collect();
++    let mut seen_i: BTreeMap<String, WorkerEndpoint> = BTreeMap::new();
+     let expected_c: BTreeSet<String> = spec.cron_endpoints.keys().cloned().collect();
+     let mut seen: BTreeMap<String, WorkerEndpoint> = BTreeMap::new();
+     let mut seen_q: BTreeMap<String, WorkerEndpoint> = BTreeMap::new();
+@@ -194,6 +196,7 @@
+             && seen_q.len() == expected_q.len()
+             && seen_w.len() == expected_w.len()
+             && seen_c.len() == expected_c.len()
++            && seen_i.len() == expected_i.len()
+         {
+             // All events seen — verify connectability per endpoint.
+             let remain = end.saturating_duration_since(Instant::now());
+@@ -204,6 +207,8 @@
+             let wfops = probe_all(&seen_w, remain.min(probe_timeout)).await?;
+             let remain = end.saturating_duration_since(Instant::now());
+             let cron = probe_all(&seen_c, remain.min(probe_timeout)).await?;
++            let remain = end.saturating_duration_since(Instant::now());
++            probe_all(&seen_i, remain.min(probe_timeout)).await?;
+             return Ok(ReadyEndpoints {
+                 ingress,
+                 qconsumer,
+@@ -233,6 +238,15 @@
+                     // T37b: `sock-qconsumer-` MUST be classified before
+                     // `sock-` — the former contains the latter's payload
+                     // as a suffix (`qconsumer-<id>` is not a worker).
++                    if let Some(worker_id) = event.socket.strip_prefix("sock-images-") {
++                        if !expected_i.contains(worker_id) {
++                            return Err(ReadyError::UnexpectedSocket);
++                        }
++                        let resolved =
++                            resolve_endpoint(worker_id, &spec.images_endpoints[worker_id], &event)?;
++                        seen_i.insert(worker_id.to_string(), resolved);
++                        continue;
++                    }
+                     if let Some(worker_id) = socket_qconsumer_name(&event.socket) {
+                         if !expected_q.contains(worker_id) {
+                             return Err(ReadyError::UnexpectedSocket);
+--- a/of-host/src/spec.rs
++++ b/of-host/src/spec.rs
+@@ -53,6 +53,8 @@
+     pub base_env: BTreeMap<String, String>,
+     /// `workerId -> ingress socket` the process must open. Socket names
+     /// on the wire are `sock-<workerId>`.
++    /// Images transform sockets, present only for declared Images bindings.
++    pub images_endpoints: BTreeMap<String, WorkerEndpoint>,
+     pub worker_endpoints: BTreeMap<String, WorkerEndpoint>,
+     /// T37b: `workerId -> queue-consumer dispatch socket` for workers
+     /// carrying `queueConsumers` — wire name `sock-qconsumer-<workerId>`,
+--- a/of-host/src/supervisor.rs
++++ b/of-host/src/supervisor.rs
+@@ -8686,6 +8686,15 @@
+     /// treats that as `render-inputs-unavailable` for every tenant.
+     fn params_fingerprint(&self) -> Result<String, crate::assemble::AssembleError>;
+ 
++    /// Render parameters affecting this tenant's generation.
++    /// Assemblers without tenant-specific inputs may share one fingerprint.
++    fn tenant_params_fingerprint(
++        &self,
++        _tenant_id: &str,
++    ) -> Result<String, crate::assemble::AssembleError> {
++        self.params_fingerprint()
++    }
++
+     /// RV-R53.5: bounded asset-store mark-and-sweep. `keep` maps
+     /// tenant → manifest digests still referenced by desired state.
+     /// Default no-op (None) for assemblers without an asset store.
+@@ -8784,12 +8793,12 @@
+                 .map(|t| t.tenant_id.clone())
+                 .collect::<Vec<_>>(),
+         );
+-        let inputs_ok = assembler.params_fingerprint();
+-        let params_fp = match &inputs_ok {
+-            Ok(fp) => fp.clone(),
+-            Err(_) => "render-inputs-unavailable".to_string(),
+-        };
+         for tenant in &desired.tenants {
++            let inputs_ok = assembler.tenant_params_fingerprint(&tenant.tenant_id);
++            let params_fp = match &inputs_ok {
++                Ok(fp) => fp.clone(),
++                Err(_) => "render-inputs-unavailable".to_string(),
++            };
+             seen.insert(tenant.tenant_id.clone());
+             // T15/R2: the expected fingerprint derives from the adopted
+             // desired itself — computable WITHOUT a successful
+@@ -9676,6 +9685,7 @@
+             external_addrs: vec![],
+             env: Default::default(),
+             base_env: Default::default(),
++            images_endpoints: Default::default(),
+             worker_endpoints: Default::default(),
+             qconsumer_endpoints: Default::default(),
+             wfops_endpoints: Default::default(),
+--- a/of-host/tests/common/mod.rs
++++ b/of-host/tests/common/mod.rs
+@@ -168,6 +168,7 @@
+             external_addrs: Vec::new(),
+             env: BTreeMap::new(),
+             base_env,
++            images_endpoints: Default::default(),
+             worker_endpoints: endpoints,
+             qconsumer_endpoints: BTreeMap::new(),
+             wfops_endpoints: BTreeMap::new(),
+@@ -501,6 +502,7 @@
+         external_addrs: Vec::new(),
+         env: BTreeMap::new(),
+         base_env,
++        images_endpoints: Default::default(),
+         worker_endpoints: endpoints,
+         qconsumer_endpoints: BTreeMap::new(),
+         wfops_endpoints: BTreeMap::new(),
+--- a/of-host/tests/do_native_ws_hibernation.rs
++++ b/of-host/tests/do_native_ws_hibernation.rs
+@@ -301,6 +301,7 @@
+             .collect(),
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([(
+             W1.to_string(),
+             WorkerEndpoint::Tcp(format!("127.0.0.1:{p_w1}").parse().unwrap()),
+--- a/of-host/tests/do_w1r4_workerd.rs
++++ b/of-host/tests/do_w1r4_workerd.rs
+@@ -357,6 +357,7 @@
+             .collect(),
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([(
+             WORKER_ID.to_string(),
+             WorkerEndpoint::Tcp(format!("127.0.0.1:{port}").parse().unwrap()),
+--- /dev/null
++++ b/of-host/tests/images_readiness.rs
+@@ -0,0 +1,21 @@
++mod common;
++use common::*;
++use of_host::{endpoint::WorkerEndpoint, state::TenantState, supervisor::{SupervisorCmd,TenantRuntime}};
++use std::time::Duration;
++
++async fn image_socket_case(declared: bool, emitted: bool, correct_address: bool, ready: bool) {
++    let mut fx=Fixture::new();
++    let mut spec=fx.stub_spec("t-images", &["w1"], &[]);
++    let mut config:serde_json::Value=serde_json::from_slice(&std::fs::read(&spec.config_path).unwrap()).unwrap();
++    if emitted {config["sockets"]["sock-images-w1"]=serde_json::json!("tcp:127.0.0.1:0");}
++    if declared {spec.images_endpoints.insert("w1".into(),WorkerEndpoint::Tcp(if correct_address {"127.0.0.1:0"} else {"127.0.0.1:1"}.parse().unwrap()));}
++    std::fs::write(&spec.config_path,serde_json::to_vec(&config).unwrap()).unwrap();
++    let runtime=TenantRuntime::new("t-images");let handle=spawn(&runtime,spec);
++    if ready {wait_state(&runtime,TenantState::Ready,Duration::from_secs(8)).await;}
++    else {wait_for(|| runtime.stats().launch_fails.load(std::sync::atomic::Ordering::Relaxed)>0 || runtime.stats().ready_timeouts.load(std::sync::atomic::Ordering::Relaxed)>0,Duration::from_secs(8),"image readiness rejection").await;assert_ne!(runtime.state(),TenantState::Ready);}
++    handle.send(SupervisorCmd::Stop).await;wait_state(&runtime,TenantState::Stopped,Duration::from_secs(8)).await;handle.join().await;
++}
++#[tokio::test] async fn declared_images_socket_is_probed(){image_socket_case(true,true,true,true).await;}
++#[tokio::test] async fn undeclared_images_socket_is_rejected(){image_socket_case(false,true,true,false).await;}
++#[tokio::test] async fn missing_images_socket_is_not_ready(){image_socket_case(true,false,true,false).await;}
++#[tokio::test] async fn mismatched_images_address_is_rejected(){image_socket_case(true,true,false,false).await;}
+--- a/of-host/tests/m13r2_swap_workerd.rs
++++ b/of-host/tests/m13r2_swap_workerd.rs
+@@ -303,6 +303,7 @@
+         external_addrs: vec![],
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([(
+             WORKER_ID.to_string(),
+             WorkerEndpoint::Tcp(format!("127.0.0.1:{}", ports[WORKER_ID]).parse().unwrap()),
+--- a/of-host/tests/m13r5_swap_unix_workerd.rs
++++ b/of-host/tests/m13r5_swap_unix_workerd.rs
+@@ -333,6 +333,7 @@
+         external_addrs: vec![],
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([
+             (
+                 DO_WORKER.to_string(),
+--- a/of-host/tests/runaway_workerd.rs
++++ b/of-host/tests/runaway_workerd.rs
+@@ -253,6 +253,7 @@
+             .collect(),
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([(
+             WORKER_ID.to_string(),
+             WorkerEndpoint::Tcp(format!("127.0.0.1:{port}").parse().unwrap()),
+--- a/of-host/tests/s2z_hibernate_workerd.rs
++++ b/of-host/tests/s2z_hibernate_workerd.rs
+@@ -384,6 +384,7 @@
+             .collect(),
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([
+             (
+                 W1.to_string(),
+--- a/of-host/tests/waituntil_workerd.rs
++++ b/of-host/tests/waituntil_workerd.rs
+@@ -392,6 +392,7 @@
+             .collect(),
+         env: BTreeMap::new(),
+         base_env: BTreeMap::new(),
++        images_endpoints: Default::default(),
+         worker_endpoints: BTreeMap::from([
+             (
+                 W1.to_string(),

@@ -1,0 +1,214 @@
+# Development override — builds every image from source instead of pulling
+# the published release set. Use:
+#
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.dev.yml up -d --build
+#
+# or export COMPOSE_FILE=docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml
+# and use plain compose / the e2e scripts unchanged.
+#
+# Cell images build from the sibling openflare checkout (OPENFLARE_DIR);
+# of-host needs the pinned workerd binary fetched there first:
+#   node scripts/of-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
+#
+# CI exercises THIS path so a source build can never rot while users ride
+# the prebuilt one.
+
+services:
+  plane:
+    image: openflare-plane:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  console:
+    image: openflare-console:local
+    build: { context: ., dockerfile: apps/console/Dockerfile }
+    pull_policy: never
+
+  updater:
+    image: openflare-updater:local
+    build: { context: ., dockerfile: apps/updater/Dockerfile }
+    pull_policy: never
+
+  cell-router:
+    image: openflare-cell-router:local
+    build: { context: ., dockerfile: apps/cell-router/Dockerfile }
+    pull_policy: never
+    # Source-build/test-only loopback publication. The release topology keeps
+    # tenant traffic inside the compose network (Traefik -> router); exposing
+    # it here lets the all-in-one e2e prove that exact router data path.
+    ports: ['127.0.0.1:8791:8791']
+
+  backup-runner:
+    image: openflare-backup-runner:local
+    build: { context: ., dockerfile: apps/backup-runner/Dockerfile }
+    pull_policy: never
+
+  cell-init:
+    # Same Dockerfile as the plane — the layer cache makes this a no-op
+    # rebuild; the entrypoint override lives in the base file.
+    image: openflare-cell-init:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  tls-materializer:
+    # Same plane image content as the base compose reference. Without an
+    # override the source lane silently pulls the released plane image, which
+    # can predate the materializer entrypoint and restart-loop on a missing
+    # /app/dist/tlsMaterializer.js.
+    image: openflare-tls-materializer:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  build-registry:
+    # Same plane image content as the base compose reference, for the same
+    # reason as tls-materializer: without this override the source lane
+    # would run a released plane image that may predate the
+    # buildRegistryProxy entrypoint.
+    profiles: ['builds']
+    image: openflare-build-registry:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  build-runner:
+    profiles: ['builds']
+    image: openflare-build-runner:local
+    build: { context: ., dockerfile: apps/build-runner/Dockerfile }
+    pull_policy: never
+
+  git-runner:
+    # Without this override a source lane with the gitdeploy profile pulls
+    # the released git-runner tag named in the base file. During a release
+    # that tag does not exist yet: the release gate runs before any image is
+    # published, so the pull fails with "manifest unknown".
+    profiles: ['gitdeploy']
+    image: openflare-git-runner:local
+    build:
+      context: .
+      dockerfile: apps/git-runner/Dockerfile
+      args:
+        # The Dockerfile builds the artifact-capable `of` CLI from this exact
+        # upstream commit and fails closed when it is empty. Export it from
+        # scripts/release/openflare-cli-lock.env (resolve-openflare-cli-pin.mjs).
+        OPENFLARE_CLI_REPOSITORY: https://github.com/becoolme/openflare.git
+        OPENFLARE_CLI_COMMIT: ${OPENFLARE_CLI_COMMIT:-}
+    pull_policy: never
+
+  of-host:
+    image: openflare-cell-host:local
+    build:
+      context: ${OPENFLARE_DIR:-../openflare}
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: of-host
+      args:
+        WORKERD_SOURCE: ${WORKERD_SOURCE:-file}
+        WORKERD_SHA256: ${WORKERD_SHA256:-}
+        OF_UID: ${OF_UID:-10001}
+        OF_GID: ${OF_GID:-10001}
+    pull_policy: never
+
+  cell-controller:
+    image: openflare-cell-controller:local
+    build:
+      context: ${OPENFLARE_DIR:-../openflare}
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: cell-controller
+    pull_policy: never
+
+  of-provider:
+    image: openflare-cell-provider:local
+    build:
+      context: ${OPENFLARE_DIR:-../openflare}
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: of-provider
+    pull_policy: never
+
+  of-sql:
+    image: openflare-cell-sql:local
+    build:
+      context: ${OPENFLARE_DIR:-../openflare}
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: of-sql
+    pull_policy: never
+
+  of-sql-follower:
+    image: openflare-cell-sql:local
+    pull_policy: never
+
+  # Hyperdrive e2e fixture — a REAL PostgreSQL origin on the tenant
+  # data-plane network, TLS-enabled with a self-signed CA minted at
+  # container start (openssl ships in the postgres image, so nothing
+  # else is pulled). scripts/verify-hyperdrive.mjs reads the CA through
+  # docker exec and pins it into a verify-full hyperdrive origin; the
+  # `hyperdrive-pg-alt` alias is the same server under a name the
+  # certificate does NOT cover, so hostname verification has a negative
+  # control. Test-only by construction: no host port, a fixed dev-grade
+  # credential, unresolvable from anywhere but the compose network. The
+  # base release compose never carries it — the prebuilt/smoke lane
+  # exits before the hyperdrive assertions.
+  hyperdrive-pg:
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        set -e
+        dir=/tmp/hyperdrive-pg-tls
+        if [ ! -s "$$dir/ca.crt" ]; then
+          mkdir -p "$$dir"
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$$dir/ca.key" -out "$$dir/ca.crt" -days 3650 \
+            -subj "/CN=hyperdrive-e2e-ca" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign"
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$$dir/server.key" -out "$$dir/server.csr" \
+            -subj "/CN=hyperdrive-pg"
+          printf '%s\n' \
+            'basicConstraints=critical,CA:FALSE' \
+            'keyUsage=critical,digitalSignature,keyEncipherment' \
+            'extendedKeyUsage=serverAuth' \
+            'subjectAltName=DNS:hyperdrive-pg' \
+            > "$$dir/san.ext"
+          openssl x509 -req -in "$$dir/server.csr" \
+            -CA "$$dir/ca.crt" -CAkey "$$dir/ca.key" -CAcreateserial \
+            -out "$$dir/server.crt" -days 3650 -extfile "$$dir/san.ext"
+          chown postgres:postgres "$$dir/server.key" "$$dir/server.crt" "$$dir/ca.crt"
+          chmod 0600 "$$dir/server.key"
+          chmod 0644 "$$dir/server.crt" "$$dir/ca.crt"
+        fi
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file="$$dir/server.crt" \
+          -c ssl_key_file="$$dir/server.key"
+    environment:
+      POSTGRES_USER: hde2e
+      # Dev-grade fixture credential — never a real database, never
+      # reachable off the compose network. verify-hyperdrive.mjs reads
+      # the same variable with the same default.
+      POSTGRES_PASSWORD: ${HYPERDRIVE_E2E_PG_PASSWORD:-hyperdrive-e2e-fixture-credential}
+      POSTGRES_DB: hdtest
+    networks:
+      default:
+        aliases: ['hyperdrive-pg-alt']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hde2e -d hdtest']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Opt-in Containers supervisor (docker-compose.all-in-one.containers.yml).
+  # Profile-gated so this source overlay alone never starts it; the
+  # containers overlay supplies the command, socket and capabilities.
+  of-container-agent:
+    profiles: ['containers']
+    image: openflare-container-agent:local
+    build:
+      context: ${OPENFLARE_DIR:-../openflare}
+      dockerfile: deploy/docker/Dockerfile.of-local
+      target: runtime
+      args:
+        WORKERD_SOURCE: none
+        OF_UID: ${OF_UID:-10001}
+        OF_GID: ${OF_GID:-10001}
+    pull_policy: never
