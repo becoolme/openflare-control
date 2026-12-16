@@ -15,7 +15,10 @@ const memoryOnly = new Set<string>()
 export function getSessionKey(key: string): string | null {
   try {
     const stored = globalThis.sessionStorage.getItem(key)
-    if (stored !== null) return stored
+    if (stored !== null) {
+      memoryOnly.delete(key)
+      return stored
+    }
   } catch {
     return memory.get(key) ?? null
   }
