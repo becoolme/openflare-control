@@ -7,26 +7,34 @@
  * the request is sent.
  */
 const memory = new Map<string, string>()
+/** Keys whose write failed while reads still work (for example a quota or
+ *  private-mode error). Only those override an empty storage read; keys that
+ *  were persisted stay authoritative in sessionStorage. */
+const memoryOnly = new Set<string>()
 
 export function getSessionKey(key: string): string | null {
   try {
-    return globalThis.sessionStorage.getItem(key)
+    const stored = globalThis.sessionStorage.getItem(key)
+    if (stored !== null) return stored
   } catch {
     return memory.get(key) ?? null
   }
+  return memoryOnly.has(key) ? (memory.get(key) ?? null) : null
 }
 
 export function setSessionKey(key: string, value: string): void {
   memory.set(key, value)
   try {
     globalThis.sessionStorage.setItem(key, value)
+    memoryOnly.delete(key)
   } catch {
-    /* the in-memory key still makes retries inside this page idempotent */
+    memoryOnly.add(key)
   }
 }
 
 export function removeSessionKey(key: string): void {
   memory.delete(key)
+  memoryOnly.delete(key)
   try {
     globalThis.sessionStorage.removeItem(key)
   } catch {

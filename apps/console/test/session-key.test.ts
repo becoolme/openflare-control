@@ -44,6 +44,22 @@ describe('sessionKey', () => {
     expect(getSessionKey(key)).toBeNull()
   })
 
+  it('keeps the memory key when reads work but writes throw', () => {
+    const key = 'session-key-blocked-writes'
+    const storage = {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(() => {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      }),
+      removeItem: vi.fn(),
+    }
+    vi.stubGlobal('sessionStorage', storage)
+    setSessionKey(key, 'value-1')
+    expect(getSessionKey(key)).toBe('value-1')
+    removeSessionKey(key)
+    expect(getSessionKey(key)).toBeNull()
+  })
+
   it('falls back to memory when accessing sessionStorage itself throws', () => {
     const key = 'session-key-blocked-access'
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
