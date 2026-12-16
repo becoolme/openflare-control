@@ -820,7 +820,8 @@ For a Worker, `build=current` and the no-git-binding `build=latest` publish
 the version that is still active when the hook mutation is serialized. They do
 not restore the version's original text-var snapshot: live additions, edits,
 and deletions remain. Explicit version activation still restores the version
-snapshot.
+snapshot. If concurrent activations keep changing the selected version, the
+hook returns `409 OF_DEPLOY_HOOK_ACTIVE_VERSION_CHANGED`; retry the trigger.
 
 Unknown or repeated parameters are a `400 OF_DEPLOY_HOOK_PARAM_INVALID`
 naming the key. The same trigger is also reachable through the ordinary

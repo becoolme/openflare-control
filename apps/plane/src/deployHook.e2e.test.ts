@@ -6,7 +6,7 @@
 import { gzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
@@ -279,10 +279,6 @@ maybe('deploy hook e2e', () => {
 
       const original = store.getVersionByVersionId
       let releasePause!: () => void
-      let markPaused!: () => void
-      const paused = new Promise<void>((resolve) => {
-        markPaused = resolve
-      })
       const pause = new Promise<void>((resolve) => {
         releasePause = resolve
       })
@@ -291,7 +287,6 @@ maybe('deploy hook e2e', () => {
         const version = await original.call(store, workerId, versionId)
         if (!barrierUsed && workerId === workerIdValue && versionId === firstVersionId) {
           barrierUsed = true
-          markPaused()
           await pause
         }
         return version
@@ -299,12 +294,7 @@ maybe('deploy hook e2e', () => {
 
       try {
         const hookPromise = call('POST', `${workers}/${name}/deploy-hook?build=${build}`)
-        await Promise.race([
-          paused,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('deploy hook did not select a version')), 10000)
-          ),
-        ])
+        await vi.waitFor(() => expect(barrierUsed).toBe(true), { timeout: 10000 })
         const activated = await call(
           'POST',
           `${workers}/${name}/versions/${secondVersionId}/activate`,
