@@ -65,8 +65,10 @@ import {
   signInLocation,
 } from './session.mjs'
 
-// Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
+// Mirrors the plane's CLI_AUTH_EXCHANGE_PATH and CLI_AUTH_REGISTER_PATH
+// (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
+const CLI_AUTH_REGISTER_PATH = '/api/v1/cli-auth/requests'
 // Mirrors the plane's step-up header and the updater proxy hooks bound to the
 // installation.* actions (apps/plane/src/admin/installationUpdate.ts).
 const STEP_UP_HEADER = 'x-openflare-step-up'
@@ -917,15 +919,18 @@ const server = createServer(async (req, res) => {
       return
     }
     // `of login --browser --url <console>` reaches the plane through this
-    // origin: the CLI preflights `/healthz` and then redeems its one-time code.
-    // Both are unauthenticated on the plane itself (the PKCE verifier is the
-    // proof for the exchange), so they pass without the console credential —
-    // and without one: any caller-supplied authorization is dropped so the
-    // console never lends ambient privilege to them.
+    // origin: the CLI preflights `/healthz`, registers its pending login
+    // request and then redeems its one-time code. All three are
+    // unauthenticated on the plane itself (registration grants nothing and
+    // the PKCE verifier is the proof for the exchange), so they pass without
+    // the console credential — and without one: any caller-supplied
+    // authorization is dropped so the console never lends ambient privilege
+    // to them.
     const path0 = url.split('?')[0]
     const publicTarget =
       (path0 === '/healthz' && (req.method ?? 'GET') === 'GET') ||
-      (path0 === CLI_AUTH_EXCHANGE_PATH && req.method === 'POST')
+      (path0 === CLI_AUTH_EXCHANGE_PATH && req.method === 'POST') ||
+      (path0 === CLI_AUTH_REGISTER_PATH && req.method === 'POST')
     if (publicTarget) {
       delete req.headers.authorization
       await scopedProxy(req, res, path0)

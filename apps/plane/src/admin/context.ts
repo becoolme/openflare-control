@@ -40,6 +40,8 @@ export interface AdminDeps {
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** Test override for the unauthenticated CLI login exchange limiter. */
   cliAuthExchangeLimit?: import('../ingressRateLimit.js').IngressLimit
+  /** Test override for the unauthenticated CLI login registration limiter. */
+  cliAuthRegisterLimit?: import('../ingressRateLimit.js').IngressLimit
   /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */

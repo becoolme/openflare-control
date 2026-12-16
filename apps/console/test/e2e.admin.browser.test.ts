@@ -533,6 +533,94 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     }
   }, 60_000)
 
+  it('cli-auth: approves the registered request, not the values in the link', async () => {
+    const hits: URL[] = []
+    const cb = createServer((req, res) => {
+      hits.push(new URL(req.url ?? '/', 'http://127.0.0.1'))
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('cli callback ok')
+    })
+    await new Promise<void>((r) => cb.listen(0, '127.0.0.1', r))
+    const port = (cb.address() as { port: number }).port
+    try {
+      const verifier = randomBytes(48).toString('base64url')
+      const challenge = createHash('sha256').update(verifier).digest('base64url')
+      const state = randomBytes(16).toString('base64url')
+      const label = `cli-registered-${suffix}`
+      // The CLI registers its pending request before it opens the browser.
+      const reg = await fetch(`http://127.0.0.1:${h.consolePort}/api/v1/cli-auth/requests`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ challenge, port, label }),
+      })
+      expect(reg.status).toBe(200)
+      const id = ((await reg.json()) as { data: { id: string } }).data.id
+
+      // The link also carries different values. The page must show the
+      // registered port and label, and approve the registered row.
+      const page = await openPage(
+        `/cli-auth?id=${id}&state=${state}&port=1&label=not-the-registered-label`
+      )
+      await expect.poll(() => page.getByText(`127.0.0.1:${port}`).isVisible()).toBe(true)
+      await expect.poll(() => page.locator('code', { hasText: label }).isVisible()).toBe(true)
+      expect(await page.getByText('not-the-registered-label').count()).toBe(0)
+      await Promise.all([
+        page.waitForURL(`http://127.0.0.1:${port}/callback?**`, { timeout: 15_000 }),
+        page.getByRole('button', { name: 'Approve' }).click(),
+      ])
+      const approved = hits.find((u) => u.searchParams.get('code'))!
+      expect(approved.searchParams.get('state')).toBe(state)
+      const ex = await fetch(`http://127.0.0.1:${planePort()}/api/v1/cli-auth/exchange`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: approved.searchParams.get('code'), verifier }),
+      })
+      expect(ex.status).toBe(200)
+      expect((await listKeys()).find((k) => k.label === label)).toBeTruthy()
+      await page.context().close()
+
+      // An id the plane never registered cannot be approved, and the page
+      // offers no approval controls for it.
+      const bad = await openPage(`/cli-auth?id=${'B'.repeat(22)}&state=${state}`)
+      await expect.poll(() => bad.getByText('This login request is unknown').isVisible()).toBe(true)
+      expect(await bad.getByRole('button', { name: 'Approve' }).count()).toBe(0)
+      await bad.context().close()
+
+      // Denying a registered request sends the CLI its access_denied answer
+      // to the registered port and mints nothing.
+      const denyLabel = `cli-denied-${suffix}`
+      const denyVerifier = randomBytes(48).toString('base64url')
+      const denyRegistration = await fetch(
+        `http://127.0.0.1:${h.consolePort}/api/v1/cli-auth/requests`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            challenge: createHash('sha256').update(denyVerifier).digest('base64url'),
+            port,
+            label: denyLabel,
+          }),
+        }
+      )
+      expect(denyRegistration.status).toBe(200)
+      const denyId = ((await denyRegistration.json()) as { data: { id: string } }).data.id
+      const denyPage = await openPage(`/cli-auth?id=${denyId}&state=${state}`)
+      const before = hits.length
+      await Promise.all([
+        denyPage.waitForURL(`http://127.0.0.1:${port}/callback?**`, { timeout: 15_000 }),
+        denyPage.getByRole('button', { name: 'Deny' }).click(),
+      ])
+      expect(hits.length).toBe(before + 1)
+      const denied = hits[hits.length - 1]!
+      expect(denied.searchParams.get('error')).toBe('access_denied')
+      expect(denied.searchParams.get('state')).toBe(state)
+      expect(denied.searchParams.get('code')).toBeNull()
+      expect((await listKeys()).filter((k) => k.label === denyLabel)).toHaveLength(0)
+      await denyPage.context().close()
+    } finally {
+      cb.close()
+    }
+  }, 60_000)
+
   // ---------------------------------------------------------------- cells
   it('cells: endpoints save / cancel / clear, drain and activate with confirmation', async () => {
     const page = await openPage('/cells')

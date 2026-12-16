@@ -332,6 +332,19 @@ maybe('step-up enforcement e2e', () => {
       code: 'OF_STEP_UP_REQUIRED',
       action: 'cli_auth.approve',
     })
+    // The registered-request approval is the same action and is protected
+    // before the id is looked up.
+    const registeredCli = await call(
+      'POST',
+      `/api/v1/cli-auth/requests/${'A'.repeat(22)}/approve`,
+      session(token),
+      {}
+    )
+    expect(registeredCli.status).toBe(403)
+    expect(registeredCli.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'cli_auth.approve',
+    })
     const log = await call('GET', '/api/v1/audit-events', session(token))
     expect(log.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action: 'audit.read' })
     const exportCell = `su-d1-${randomBytes(5).toString('hex')}`

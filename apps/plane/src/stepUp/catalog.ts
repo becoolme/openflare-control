@@ -70,6 +70,11 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       'Authenticated by the PKCE verifier of an `of login` run, not by a console principal; the approval that precedes it is `cli_auth.approve`.',
   },
   {
+    route: 'POST /api/v1/cli-auth/requests',
+    reason:
+      'Unauthenticated: the CLI has no credential before login. It only records a pending request and grants nothing; approval of that request is `cli_auth.approve`.',
+  },
+  {
     route: 'POST /api/v1/audit-events',
     reason:
       'The console server reports its own audit events (update lifecycle) with the master token; there is no operator action to confirm.',
@@ -313,7 +318,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'cli_auth.approve',
       'critical',
       'Approve a CLI browser login (mints an API key)',
-      ['POST /api/v1/cli-auth/approve'],
+      ['POST /api/v1/cli-auth/approve', 'POST /api/v1/cli-auth/requests/:id/approve'],
     ],
     [
       'mcp.consent.approve',

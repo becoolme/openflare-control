@@ -291,6 +291,7 @@ export async function recordAudit(
 const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/token': 'cell.token.rotate',
   'DELETE /api/v1/api-keys/:id': 'api_key.revoke',
+  'POST /api/v1/cli-auth/requests/:id/approve': 'cli_auth.approve',
   'DELETE /api/v1/members/:login': 'member.revoke',
   'PUT /api/v1/teams/:teamId/members/:login': 'team.member.grant',
   'DELETE /api/v1/teams/:teamId/members/:login': 'team.member.revoke',
@@ -362,6 +363,9 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Unauthenticated CLI registration: anyone may record a pending request,
+  // and it grants nothing. The approval that uses it is audited.
+  'POST /api/v1/cli-auth/requests',
   // Issues a WebAuthn challenge; the verification that answers it is audited.
   'POST /api/v1/auth/verify/options',
 ])
