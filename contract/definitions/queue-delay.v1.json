@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "id": "queue-delay",
+  "version": 1,
+  "owner": "queues",
+  "domains": {
+    "queue.delay-seconds": {
+      "id": "queue.delay-seconds",
+      "type": "integer",
+      "unit": "seconds",
+      "min": 0,
+      "max": 86400,
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:snapshot-protocol#MAX_QUEUE_DELIVERY_DELAY_SECS"
+      },
+      "owner": "queues"
+    }
+  },
+  "entries": [
+    {
+      "id": "binding.queue.deliveryDelaySeconds",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "queue.delay-seconds",
+      "path": "deliveryDelaySeconds",
+      "onOmit": "absent",
+      "onNull": "keep-null",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "git-deploy.queue.deliveryDelaySeconds",
+      "adapter": "gitQueueDelay",
+      "layer": "structure",
+      "domain": "queue.delay-seconds",
+      "path": "deliveryDelaySeconds",
+      "onOmit": "absent",
+      "onNull": "absent",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.create.deliveryDelaySeconds",
+      "adapter": "planeHttp",
+      "layer": "plane-http",
+      "domain": "queue.delay-seconds",
+      "path": "deliveryDelaySeconds",
+      "operation": "queue.create",
+      "onOmit": "store-null",
+      "onNull": "reject",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch.deliveryDelaySeconds",
+      "adapter": "planeHttp",
+      "layer": "plane-http",
+      "domain": "queue.delay-seconds",
+      "path": "deliveryDelaySeconds",
+      "operation": "queue.patch",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": { "kind": "status-quo" },
+      "status": "pending",
+      "owner": "queues"
+    }
+  ],
+  "operations": [
+    {
+      "id": "queue.create",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues",
+      "fixture": "queue-create-scope",
+      "input": ["queue.create.deliveryDelaySeconds"],
+      "errorOrder": ["validate-body", "resolve-team"],
+      "onValid": {
+        "status": 201,
+        "readBack": { "delivery_delay_seconds": "$input.deliveryDelaySeconds" }
+      },
+      "onInvalid": {
+        "status": 400,
+        "errorPath": "deliveryDelaySeconds",
+        "readBack": { "recordCountDelta": 0 }
+      },
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}",
+      "fixture": "authorized-existing-queue-with-delay-17",
+      "input": ["queue.patch.deliveryDelaySeconds"],
+      "errorOrder": ["validate-body", "resolve-resource"],
+      "onValid": {
+        "status": 200,
+        "readBack": { "delivery_delay_seconds": "$input.deliveryDelaySeconds" }
+      },
+      "onInvalid": {
+        "status": 400,
+        "errorPath": "deliveryDelaySeconds",
+        "readBack": { "delivery_delay_seconds": 17 }
+      },
+      "onMissingResource": { "status": 404 },
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  ],
+  "stateCases": [
+    {
+      "id": "queue.create.duplicate-same-name-keeps-first",
+      "kind": "queue-duplicate-create",
+      "layer": "plane-http",
+      "first": 17,
+      "second": 5,
+      "must": ["first-201", "second-200", "same-id", "value-stays-17", "list-unique"],
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.create.concurrent-same-name-converges",
+      "kind": "queue-concurrent-create",
+      "layer": "plane-http",
+      "first": 17,
+      "second": 5,
+      "must": ["one-201-one-200", "same-id", "list-unique"],
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch.missing-resource-valid-body",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 5,
+      "expectStatus": 404,
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch.missing-resource-invalid-body-validation-first",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 86401,
+      "expectStatus": 400,
+      "errorPath": "deliveryDelaySeconds",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "baseRevision": "e2a856a4d93e7b423612cb7af9584f0ef20b9ebb",
+  "patch": "render-input-isolation.patch",
+  "sha256": "3e530c0ee3652684aee0bdfeb9eb6467ce9a4be36a4cc1fb65bc3693a262c935",
+  "source": "Runtime worktree host tenant fingerprint isolation and controller render-input refresh ordering",
+  "purpose": "Apply source fixes to the pinned renamed-crate runtime build context for end-to-end verification"
+}

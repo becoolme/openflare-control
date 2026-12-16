@@ -1,0 +1,37 @@
+# Contributing
+
+```sh
+pnpm install
+pnpm --filter openflare-control build
+pnpm --filter openflare-control test        # pure unit tests, no database
+pnpm --filter openflare-plane typecheck
+DATABASE_URL=postgresql://.../openflare_plane_test pnpm --filter openflare-plane test
+# without DATABASE_URL most of the plane suite silently skips (16+ files
+# gate `describe` on it) — a green local run without it proves little.
+pnpm lint && pnpm format:check
+OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
+```
+
+Requirements for a change:
+
+- **Tests.** Pure logic gets a unit test under `packages/control/test/`. Store
+  semantics get a case in `packages/control/src/storeConformance.ts` so both
+  the Prisma and the Postgres implementations are held to the same contract.
+  The reference plane's HTTP surface gets a route test in `apps/plane/src`.
+- **Formatting and lint.** `pnpm lint` and `pnpm format:check` must pass.
+  `pnpm install` sets up a husky pre-commit hook that runs eslint `--fix` and
+  Prettier on staged files (lint-staged), so most of this is fixed before CI.
+  It then builds each workspace package with staged changes plus its
+  dependents (`scripts/pre-commit-build.mjs`; typecheck where a package has no
+  build), which catches template errors Prettier and typecheck miss. It checks
+  the working tree, not just the staged content. Skip it once with
+  `SKIP_BUILD_CHECK=1 git commit ...`.
+- **Portable boundary.** `packages/control/src` may import only `node:*`,
+  `zod` and same-directory modules. `boundary.test.ts` enforces it; Prisma and
+  platform path aliases belong outside.
+- **Manifests.** Anything under `deploy/k8s` must render in template mode and
+  must not contain real addresses, secrets or registry names:
+  `pnpm run check:sanitized` fails on private host addresses, cell tokens,
+  private keys or product-brand references.
+
+Security issues: see [SECURITY.md](SECURITY.md); do not open a public issue.
