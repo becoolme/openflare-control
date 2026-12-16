@@ -1660,6 +1660,21 @@ maybe('container volume backups e2e', () => {
     expect(rows[0].remaining).toBe(0)
   })
 
+  it('reclaims a failed upload after an abandoned release claim expires', async () => {
+    await seedFailedUploads('vbk_lease', 1)
+    await pool.query(
+      `update plane_volume_backups
+          set upload_release_claimed_at=now() - interval '2 hours'
+        where id='vbk_lease_001'`
+    )
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    const { rows } = await pool.query(
+      `select upload_id, upload_release_claimed_at
+         from plane_volume_backups where id='vbk_lease_001'`
+    )
+    expect(rows[0]).toMatchObject({ upload_id: null, upload_release_claimed_at: null })
+  })
+
   it('prunes through a single-connection pool', async () => {
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],
