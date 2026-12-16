@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-backups",
+  "version": 1,
+  "owner": "backups",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/backups",
+      "method": "GET",
+      "path": "/api/v1/backups",
+      "fields": [
+        "backups[].artifactBytes",
+        "backups[].artifactFile",
+        "backups[].artifactSha256",
+        "backups[].encrypted",
+        "backups[].error",
+        "backups[].finishedAt",
+        "backups[].id",
+        "backups[].kind",
+        "backups[].requestedAt",
+        "backups[].startedAt",
+        "backups[].status",
+        "backups[].uploads[]"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/backups.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/backups/{id}",
+      "method": "GET",
+      "path": "/api/v1/backups/{id}",
+      "fields": [
+        "backup.artifactBytes",
+        "backup.artifactFile",
+        "backup.artifactSha256",
+        "backup.encrypted",
+        "backup.error",
+        "backup.finishedAt",
+        "backup.id",
+        "backup.kind",
+        "backup.requestedAt",
+        "backup.startedAt",
+        "backup.status",
+        "backup.uploads[]"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/backups.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

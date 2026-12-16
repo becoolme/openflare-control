@@ -1,0 +1,198 @@
+<script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
+type Value = string | boolean | number
+interface Field {
+  key: string
+  label: string
+  kind: 'text' | 'select' | 'password' | 'number' | 'checkbox'
+  value?: Value
+  options?: string[]
+  configured?: boolean
+  min?: number
+  max?: number
+  step?: number
+}
+interface Group {
+  id: string
+  title: string
+  revision: number
+  fields: Field[]
+}
+const { t } = useI18n()
+const auth = useConsoleAuth()
+const admin = computed(
+  () => auth.legacyBasicAuth.value === true || auth.principal.value?.kind === 'admin'
+)
+const action = useAction()
+const groups = ref<Group[]>([])
+const active = ref('')
+const draft = ref<Record<string, Value>>({})
+const clearing = ref(false)
+const confirmRetention = ref(false)
+const selected = computed(() => groups.value.find((g) => g.id === active.value))
+function select(id: string) {
+  active.value = id
+  draft.value = Object.fromEntries(
+    groups.value.find((g) => g.id === id)?.fields.map((f) => [f.key, f.value ?? '']) ?? []
+  )
+  clearing.value = false
+  confirmRetention.value = false
+}
+const retentionChange = computed(() => ['retention', 'metrics'].includes(active.value))
+const changes = computed(() => {
+  const result: Record<string, Value> = {}
+  for (const f of selected.value?.fields ?? []) {
+    const value = draft.value[f.key]
+    if (f.kind === 'password' && clearing.value) result[f.key] = ''
+    else if (value !== undefined && value !== (f.value ?? '')) result[f.key] = value
+  }
+  return result
+})
+const dirty = computed(() => Object.keys(changes.value).length > 0)
+const path = '/api/v1/system/settings'
+async function load() {
+  const result = await action.run(() => consoleApi<{ groups: Group[] }>(path))
+  if (result && admin.value) {
+    groups.value = result.groups
+    select(active.value || result.groups[0]?.id || '')
+  }
+}
+watch(
+  admin,
+  (enabled) => {
+    if (enabled) void load()
+    else {
+      groups.value = []
+      select('')
+    }
+  },
+  { immediate: true }
+)
+async function save() {
+  const group = selected.value
+  if (!group || !dirty.value || action.pending.value) return
+  if (retentionChange.value && !confirmRetention.value) return
+  const body = { group: group.id, revision: group.revision, changes: changes.value }
+  const result = await action.run(
+    () => consoleApi<{ groups: Group[] }>(path, { method: 'PUT', body }),
+    { success: t('runtimeSettings.saved') }
+  )
+  if (result && admin.value) {
+    groups.value = result.groups
+    select(group.id)
+  }
+}
+</script>
+
+<template>
+  <section v-if="admin" class="card runtime-settings">
+    <div class="ch-h"
+      ><span class="t">{{ t('runtimeSettings.title') }}</span>
+      <select
+        v-if="selected"
+        class="inp"
+        :aria-label="t('runtimeSettings.groupAria')"
+        :value="active"
+        :disabled="action.pending.value || dirty"
+        :title="dirty ? 'Save or discard changes first' : undefined"
+        @change="select(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.title }}</option>
+      </select>
+      <span v-if="dirty" class="muted" role="status">Save or discard changes first</span>
+    </div>
+    <div v-if="action.error.value" role="alert"
+      >{{ action.error.value }}
+      <UiButton variant="secondary" size="sm" @click="load">{{
+        t('runtimeSettings.reload')
+      }}</UiButton></div
+    >
+    <form v-if="selected" @submit.prevent="save">
+      <fieldset :disabled="action.pending.value">
+        <label v-for="f in selected.fields" :key="active + f.key">
+          <span>{{ f.label }}</span>
+          <select v-if="f.kind === 'select'" v-model="draft[f.key]" class="inp"
+            ><option v-for="option in f.options" :key="option">{{ option }}</option></select
+          >
+          <input v-else-if="f.kind === 'checkbox'" v-model="draft[f.key]" type="checkbox" />
+          <input
+            v-else-if="f.kind === 'number'"
+            v-model.number="draft[f.key]"
+            class="inp"
+            type="number"
+            required
+            :min="f.min"
+            :max="f.max"
+            :step="f.step"
+          />
+          <input
+            v-else
+            v-model="draft[f.key]"
+            class="inp"
+            :type="f.kind"
+            :disabled="f.kind === 'password' && clearing"
+            :placeholder="f.configured ? t('runtimeSettings.savedPasswordPlaceholder') : ''"
+            :autocomplete="f.kind === 'password' ? 'new-password' : 'off'"
+          />
+        </label>
+        <label v-if="selected.fields.some((f) => f.kind === 'password' && f.configured)"
+          >{{ t('runtimeSettings.clearSavedPassword') }}<input v-model="clearing" type="checkbox"
+        /></label>
+      </fieldset>
+      <div v-if="dirty" class="actions">
+        <label v-if="retentionChange"
+          ><input v-model="confirmRetention" type="checkbox" required />
+          {{ t('runtimeSettings.retentionWarning') }}</label
+        >
+        <UiButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          :disabled="action.pending.value"
+          @click="select(active)"
+          >{{ t('runtimeSettings.discard') }}</UiButton
+        >
+        <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value">{{
+          t('runtimeSettings.save')
+        }}</UiButton>
+      </div>
+    </form>
+  </section>
+</template>
+<style scoped>
+.runtime-settings {
+  padding: 16px;
+}
+.ch-h,
+.actions,
+label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.ch-h select {
+  width: auto;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 16px 0 0;
+  display: grid;
+  gap: 12px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+label {
+  font-size: 13px;
+}
+label .inp {
+  width: 48%;
+  min-width: 0;
+}
+.actions {
+  margin-top: 16px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+</style>

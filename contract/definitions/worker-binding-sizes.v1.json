@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-binding-sizes",
+  "version": 1,
+  "owner": "workers",
+  "responseCoverage": [
+    {
+      "operation": "worker.bindings.sizes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
+      "fields": ["sizes.*", "versionId"],
+      "evidence": "apps/plane/src/admin/bindingSizes.test.ts covers D1/DO/workflow/R2 observation mapping, cross-team omission, missing observations and per-kind failure isolation; apps/console/test/e2e.workers.browser.test.ts asserts the real HTTP response through the Bindings table and exact tooltips",
+      "basis": { "kind": "status-quo" },
+      "owner": "workers"
+    }
+  ]
+}

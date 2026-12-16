@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+.wrangler/
+.opencode-tmp/
+
+# worktree-local symlinks (directories and links)
+node_modules
+.aio-config/
+
+# Local private-CA compose override for manual image builds.
+docker-compose.build-ca.local.yml
+
+# contract matrix execution reports (case evidence is written per run)
+contract/reports/
+
+# Generated runner-core JavaScript declaration output.
+packages/runner-core/types/

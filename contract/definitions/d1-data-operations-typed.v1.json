@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "id": "d1-data-operations-typed",
+  "version": 1,
+  "owner": "d1",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+      "io": "body",
+      "fields": ["expiresAt", "mode", "tables[]"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema d1ExportInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1Transfer.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+      "io": "body",
+      "fields": ["assetId", "expiresAt"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema d1ImportInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1Transfer.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+      "io": "body",
+      "fields": ["expiresAt", "migrations[].name", "migrations[].sql"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema d1MigrationsInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1Migrations.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+      "io": "body",
+      "fields": ["expectedEpoch", "expectedLsn", "expiresAt", "generation", "reason", "writerAddr"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+      "io": "body",
+      "fields": ["atMs", "bookmark", "dryRun", "expiresAt"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema d1TimeTravelInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1TimeTravel.e2e.test.ts exercises the route via real HTTP."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1Transfer.e2e.test.ts enqueues an export through the real route and polls the returned statusUrl to DONE; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url",
+      "fields": ["expiresAt", "path"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1Transfer.e2e.test.ts mints a download URL for a DONE export through the real route and downloads the artifact with it; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1Transfer.e2e.test.ts binds an uploaded asset through the real route and polls the returned statusUrl to DONE; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets",
+      "fields": ["assetId", "bytes", "sha256"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1Transfer.e2e.test.ts streams a script through the real route and verifies the attested digest and byte count against the stored artifact; the raw octet-stream body is validated by the streaming store, not a JSON schema; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+      "fields": [
+        "alreadyApplied[]",
+        "applied[]",
+        "channel",
+        "opId",
+        "reused",
+        "seq",
+        "status",
+        "statusUrl"
+      ],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1Migrations.e2e.test.ts applies migrations through the real route, proves already-applied names are skipped, and pins the NOOP response when nothing is pending; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1OpSerialization.e2e.test.ts enqueues a promotion through the real route and polls the returned statusUrl; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1TimeTravel.e2e.test.ts time-travels through the real route by bookmark and by atMs and reads the restored rows back; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

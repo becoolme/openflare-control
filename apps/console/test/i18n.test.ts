@@ -1,0 +1,341 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
+import { en } from '~/locales/en'
+import { zhCN } from '~/locales/zh-CN'
+import {
+  CRUMB_LABEL_KEYS,
+  NAV_FOOTER,
+  NAV_GROUPS,
+  NAV_SETTINGS,
+  crumbDisplayLabel,
+  crumbLabelKey,
+} from '~/utils/nav'
+import {
+  LOCALE_STORAGE_KEY,
+  detectLocale,
+  resolveLocale,
+  translate,
+  useI18n,
+} from '~/composables/useI18n'
+
+const navKey = (key: string) =>
+  `nav.${key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`
+
+describe('console locale catalogs', () => {
+  it('keeps en and zh-CN on exactly the same keys', () => {
+    expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
+  })
+
+  it('has no empty messages', () => {
+    for (const catalog of [en, zhCN]) {
+      for (const [key, value] of Object.entries(catalog)) {
+        expect(value.trim(), key).not.toBe('')
+      }
+    }
+  })
+
+  it('uses the same interpolation placeholders in both locales', () => {
+    const placeholders = (value: string) =>
+      [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
+    for (const key of Object.keys(en) as (keyof typeof en)[]) {
+      expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
+    }
+  })
+
+  it('resolves every literal catalog key used in app source', () => {
+    const appRoot = join(process.cwd(), 'app')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (/\.(vue|ts)$/.test(entry.name) && !path.includes(join('app', 'locales')))
+          files.push(path)
+      }
+    }
+    walk(appRoot)
+    const missing = new Set<string>()
+    for (const file of files) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)) {
+        const key = match[1]!
+        // Dynamic keys are concatenated from a literal prefix ending in a dot.
+        if (!key.endsWith('.') && !(key in en)) missing.add(`${key} (${file})`)
+      }
+    }
+    expect([...missing]).toEqual([])
+  })
+
+  it('resolves every static breadcrumb label while dynamic names pass through', () => {
+    for (const [label, key] of Object.entries(CRUMB_LABEL_KEYS)) {
+      const catalogKey = key as keyof typeof en
+      expect(en[catalogKey], key).toBe(label)
+      expect(zhCN[catalogKey], key).toBeTruthy()
+    }
+    expect(crumbLabelKey('alpha-main')).toBeNull()
+    expect(translate('zh-CN', crumbLabelKey('durable objects')!)).toBe('Durable Objects')
+    expect(translate('zh-CN', crumbLabelKey('audit log')!)).toBe('\u5ba1\u8ba1\u65e5\u5fd7')
+    const zh = (key: string) => translate('zh-CN', key)
+    expect(crumbDisplayLabel({ label: 'logs' }, zh)).toBe('\u65e5\u5fd7')
+    expect(crumbDisplayLabel({ label: 'logs', dynamic: true }, zh)).toBe('logs')
+  })
+
+  it('resolves every navigation label and group heading', () => {
+    const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
+    for (const locale of ['en', 'zh-CN'] as const) {
+      for (const item of items) {
+        expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
+      }
+      for (const group of NAV_GROUPS) {
+        if (group.headingKey)
+          expect(translate(locale, group.headingKey), group.headingKey).not.toBe(group.headingKey)
+      }
+      expect(translate(locale, 'nav.general')).not.toBe('nav.general')
+    }
+  })
+})
+
+describe('locale resolution', () => {
+  it('defaults to English and follows a Chinese browser language', () => {
+    expect(resolveLocale(undefined)).toBe('en')
+    expect(resolveLocale([])).toBe('en')
+    expect(resolveLocale(['en-US', 'de'])).toBe('en')
+    expect(resolveLocale(['zh-CN'])).toBe('zh-CN')
+    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-CN')
+  })
+
+  it('prefers a saved choice over the browser language', () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'en')
+    expect(detectLocale()).toBe('en')
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN')
+    expect(detectLocale()).toBe('zh-CN')
+    localStorage.removeItem(LOCALE_STORAGE_KEY)
+  })
+})
+
+describe('translate and useI18n', () => {
+  beforeEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('interpolates parameters and falls back to the key', () => {
+    expect(translate('en', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
+      'No workers on cell-a — create one above.'
+    )
+    expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
+      'cell-a \u4e0a\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
+    )
+    expect(translate('en', 'missing.key')).toBe('missing.key')
+  })
+
+  it('persists the choice, updates <html lang> and exposes a reactive locale', () => {
+    const { locale, setLocale, t } = useI18n()
+    setLocale('zh-CN')
+    expect(locale.value).toBe('zh-CN')
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+    expect(t('signIn.title')).toBe('\u767b\u5f55')
+    setLocale('en')
+    expect(document.documentElement.lang).toBe('en')
+  })
+
+  it('resolves the batched i18n keys in zh-CN instead of falling back to English', () => {
+    const samples: (keyof typeof en)[] = [
+      'hyperdrive.createConfig',
+      'hyperdrive.detail.rotateTitle',
+      'notifications.addChannel',
+      'notifications.secretTitle',
+      'r2.remoteBucket',
+      'r2.testAndRotate',
+      'settings.channelDialogHeading',
+      'settings.edgePreflightAfter',
+      'settings.scaleDialogHeadingEnable',
+      'signIn.passkey.wrongOrigin',
+      'worker.analytics.topPaths',
+      'worker.bindings.onActiveVersion',
+      'worker.containers.noContainersTitle',
+      'worker.cron.run.stillQueued',
+      'worker.domains.attached',
+      'worker.files.saveDeploy',
+      'worker.hostnames.dnsLeadAfter',
+      'workerSettings.redeploymentQueued',
+      'workflows.deleteTitle',
+      'workflowDetail.inspectSection',
+    ]
+    for (const key of samples) {
+      expect(translate('zh-CN', key, { name: 'x', target: 'y' }), key).not.toBe(
+        translate('en', key, { name: 'x', target: 'y' })
+      )
+      expect(translate('zh-CN', key), key).not.toBe(key)
+    }
+  })
+
+  it('switches locale from the shared language picker', async () => {
+    const wrapper = mount(LanguageSwitcher)
+    const select = wrapper.get('select')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      'Simplified Chinese',
+    ])
+    await select.setValue('zh-CN')
+    expect(useI18n().locale.value).toBe('zh-CN')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      '\u7b80\u4f53\u4e2d\u6587',
+    ])
+  })
+})
+
+const LOCALIZED_SOURCES = [
+  'app/pages/hyperdrive/index.vue',
+  'app/pages/hyperdrive/[name].vue',
+  'app/pages/notifications.vue',
+  'app/pages/r2/index.vue',
+  'app/pages/settings.vue',
+  'app/pages/sign-in.vue',
+  'app/pages/setup.vue',
+  'app/pages/forgot-password.vue',
+  'app/pages/invite/[token].vue',
+  'app/pages/users.vue',
+  'app/pages/reset-password/[token].vue',
+  'app/components/account/AccountCard.vue',
+  'app/utils/accountLinks.ts',
+  'app/composables/useCopy.ts',
+  'app/pages/workers/[name].vue',
+  'app/pages/workers/[name]/analytics.vue',
+  'app/pages/workers/[name]/bindings.vue',
+  'app/pages/workers/[name]/containers.vue',
+  'app/pages/workers/[name]/cron.vue',
+  'app/pages/workers/[name]/domains.vue',
+  'app/pages/workers/[name]/files.vue',
+  'app/pages/workers/[name]/settings.vue',
+  'app/pages/workflows/index.vue',
+  'app/pages/workflows/[name].vue',
+  'app/components/WorkerHostnames.vue',
+  'app/components/HyperdriveConnectionDialog.vue',
+  'app/utils/passkeys.ts',
+  'app/utils/hostnames.ts',
+  'app/utils/bindingSize.ts',
+]
+
+describe('localized page sources', () => {
+  it('only references catalog keys that exist', () => {
+    const missing: string[] = []
+    for (const rel of LOCALIZED_SOURCES) {
+      const source = readFileSync(join(process.cwd(), rel), 'utf8')
+      for (const [, key] of source.matchAll(/\bt\(\s*'([^']+)'/g)) {
+        if (!(key in en)) missing.push(`${rel}: ${key}`)
+      }
+      for (const [, prefix] of source.matchAll(/\bt\(\s*`([^`$]+)\$\{/g)) {
+        if (!Object.keys(en).some((candidate) => candidate.startsWith(prefix)))
+          missing.push(`${rel}: ${prefix}*`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('does not reintroduce literal toast or validation strings', () => {
+    const literalPatterns = [
+      /success:\s*['`][A-Z]/,
+      /\.(?:ok|err)\(\s*['`][A-Za-z]/,
+      /Error\.value\s*=\s*['`][A-Z]/,
+      /message:\s*['`][A-Z]/,
+      /(?:^|[\s<])(?:label|aria-label)="(?![`{:/][^"]*$)[A-Z][^"]*"/,
+    ]
+    // Capitalized multi-word sentence literals anywhere in the script
+    // section, including ternary branches the patterns above cannot reach.
+    const sentencePattern = /['`][A-Z][a-z]+(?: [a-z]+){2,}[^'\n]*['`]/
+    const offenders: string[] = []
+    for (const rel of LOCALIZED_SOURCES) {
+      const source = readFileSync(join(process.cwd(), rel), 'utf8')
+      for (const pattern of literalPatterns) {
+        for (const match of source.matchAll(new RegExp(pattern.source, 'gm'))) {
+          offenders.push(`${rel}: ${match[0].slice(0, 60)}`)
+        }
+      }
+      const script = rel.endsWith('.vue') ? source.slice(0, source.indexOf('</script>')) : source
+      for (const match of script.matchAll(new RegExp(sentencePattern.source, 'gm'))) {
+        offenders.push(`${rel}: ${match[0].slice(0, 60)}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('has catalog entries for every dynamically built key family', () => {
+    const families: [string, string[]][] = [
+      ['worker.cron.phase', ['queued', 'done', 'failed', 'expired', 'pending']],
+      [
+        'workflowDetail.status',
+        ['queued', 'running', 'waiting', 'paused', 'errored', 'terminated', 'complete'],
+      ],
+      ['worker.hostnames.tls', ['untested', 'active', 'pending', 'failed']],
+      [
+        'notifications.hint',
+        [
+          'webhook',
+          'slack',
+          'discord',
+          'gotify',
+          'telegram',
+          'ntfy',
+          'pushover',
+          'lark',
+          'mattermost',
+        ],
+      ],
+      [
+        'worker.hostnames.dcFallback',
+        [
+          'no_domain_connect',
+          'template_not_supported',
+          'no_synchronous_flow',
+          'apex_not_supported',
+          'unavailable',
+        ],
+      ],
+      ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['users.roles', ['owner', 'admin', 'member']],
+      ['users.teamRoles', ['viewer', 'deployer']],
+      [
+        'worker.hostnames.tls.hint',
+        [
+          'renewalOverdue',
+          'dnsPending',
+          'dnsFailed',
+          'connectPending',
+          'connectFailed',
+          'noCertPending',
+          'noCertFailed',
+          'certExpired',
+          'certMismatch',
+          'certUntrusted',
+          'tlsHandshake',
+          'blocked',
+        ],
+      ],
+    ]
+    for (const [prefix, suffixes] of families) {
+      for (const suffix of suffixes) {
+        expect(en, `${prefix}.${suffix}`).toHaveProperty(`${prefix}.${suffix}`)
+        expect(zhCN, `${prefix}.${suffix}`).toHaveProperty(`${prefix}.${suffix}`)
+      }
+    }
+    for (const key of [
+      'worker.cron.scheduleOne',
+      'worker.cron.scheduleMany',
+      'settings.scaleSwitchingEnable',
+      'settings.scaleSwitchingDisable',
+      'workflows.countOne',
+      'workflows.countMany',
+    ] as const) {
+      expect(en, key).toHaveProperty(key)
+      expect(zhCN, key).toHaveProperty(key)
+    }
+  })
+})

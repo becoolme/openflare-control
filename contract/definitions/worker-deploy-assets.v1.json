@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-deploy-assets",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "io": "body",
+      "fields": [
+        "activate",
+        "assetsBasePath",
+        "assetsRouting",
+        "assetsRunWorkerFirst[]",
+        "baseVersionId",
+        "bindings[]",
+        "cache.crossVersionCache",
+        "cache.enabled",
+        "cache.key.excludeQuery[]",
+        "cache.key.includeQuery[]",
+        "changeNote",
+        "compatibilityDate",
+        "compatibilityFlags[]",
+        "containers[].className",
+        "containers[].imageCredentialRef",
+        "containers[].imageName",
+        "containers[].instance.diskMb",
+        "containers[].instance.memoryMib",
+        "containers[].instance.vcpuMicros",
+        "containers[].maxInstances",
+        "containers[].namedImages[].credentialRef",
+        "containers[].namedImages[].image",
+        "containers[].namedImages[].name",
+        "containers[].schedulingPolicy",
+        "crons[].expression",
+        "crons[].scheduleId",
+        "durableObjectClasses[].className",
+        "durableObjectClasses[].enableSql",
+        "exportedClassNames[]",
+        "jsonVars",
+        "mainModule",
+        "modules[]",
+        "observability.enabled",
+        "observability.headSamplingRatePpm",
+        "observability.invocationLogs",
+        "observability.logsEnabled",
+        "observability.requestBodyCapture",
+        "observability.requestBodyMaskContact",
+        "observability.requestBodyMaxBytes",
+        "publish",
+        "queueConsumers[].deadLetterQueueId",
+        "queueConsumers[].maxBatchSize",
+        "queueConsumers[].maxBatchTimeoutMs",
+        "queueConsumers[].maxConcurrency",
+        "queueConsumers[].maxRetries",
+        "queueConsumers[].queueId",
+        "queueConsumers[].queueName",
+        "queueConsumers[].retryDelaySeconds",
+        "quotas.cpuMs",
+        "quotas.memoryMb",
+        "quotas.outboundConnections",
+        "quotas.subrequests",
+        "streamingTailConsumers[]",
+        "tag",
+        "tailConsumers[]",
+        "vars.*",
+        "versionId",
+        "versionMetadata"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema deploySourceInput in apps/plane/src/admin/workerVersionSchemas.ts: the deploySourceBody validator the handler runs on the merged body, plus the baseVersionId (baseVersionSchema) and jsonVars (jsonVariableMap) selectors it strips first. apps/plane/src/deploySource.test.ts posts source deploys over HTTP and rejects missing/blank modules; apps/plane/src/versionFields.e2e.test.ts covers baseVersionId inheritance, jsonVars patches, compatibility fields and stale-base conflicts."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+      "io": "body",
+      "fields": ["attemptId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema templateDeploymentBody in apps/plane/src/admin/workers.ts, parsed by the combined deploy-source/template-deployment handler. apps/plane/src/versionFields.e2e.test.ts posts template-deployment with the stored attempt id, asserts the deployed version and template replay receipt, and rejects a mismatched attempt."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "fields": ["deploymentState.path", "deploymentState.revision"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts adds the exact revisioned deployment-state poll when deploy activates a version and publishes that cell revision; apps/plane/src/workerLifecycle.e2e.test.ts asserts the pointer, follows it before and after the cell ack, and observes readiness become true."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "fields": ["deploymentState.path", "deploymentState.revision"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts returns the exact revisioned deployment-state poll when activation publishes that cell revision; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "fields": [
+        "activated",
+        "bundleDigest",
+        "created",
+        "deploymentState.path",
+        "deploymentState.revision",
+        "revision",
+        "version"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts returns the create/activate result with revision, bundleDigest and, when the deploy activates a version and publishes that cell revision, the exact revisioned deployment-state poll (201 on create, 200 on replay); member and worker-token actors receive only version.versionId. apps/plane/src/deploySource.test.ts asserts the returned version, revision and bundle digest over HTTP, and apps/plane/src/versionFields.e2e.test.ts asserts the deployment-state pointer and its omission for publish:false."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+      "fields": ["deploymentState.path", "deploymentState.revision", "revision", "versionId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/workers.ts returns {versionId, revision, deploymentState} with 201 for a fresh template deployment and the stored receipt with 200 on replay. apps/plane/src/versionFields.e2e.test.ts asserts both outcomes and the exact revisioned deployment-state path."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
+      "fields": ["bytes", "digest"],
+      "owner": "assets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/assets.ts uploadForWorker returns {digest, bytes} with 201 after storing the hashed raw bytes for the team. apps/plane/src/assets.e2e.test.ts uploads an object through the worker-scoped route and asserts digest and byte count."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
+      "fields": ["digest", "files"],
+      "owner": "assets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/assets.ts uploadForWorker returns {digest, files} with 201 after validating and claiming the manifest. apps/plane/src/assets.e2e.test.ts uploads a manifest through the worker-scoped route and asserts digest and file count."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}",
+      "fields": ["bytes", "digest"],
+      "owner": "assets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/assets.ts returns {digest, bytes} with 201 and rejects a body whose SHA-256 differs from the path digest. apps/plane/src/assets.e2e.test.ts covers the digest-addressed PUT and the mismatch rejection."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}",
+      "fields": ["digest", "files"],
+      "owner": "assets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/assets.ts returns {digest, files} with 201 and rejects digest mismatches, missing objects, wrong sizes and bad paths. apps/plane/src/assets.e2e.test.ts covers the PUT plus those rejection cases."
+    }
+  ]
+}
