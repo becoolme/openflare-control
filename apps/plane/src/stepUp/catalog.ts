@@ -710,6 +710,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a standalone app preview access token in a share link',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
+    [
+      'workers.version_preview.link',
+      'critical',
+      'Reveal a saved version preview access token in a share link',
+      [`POST ${WORKER}/version-previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -743,6 +749,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Activate (or roll back to) a worker version',
       [`POST ${WORKER}/versions/:versionId/activate`],
+    ],
+    [
+      'workers.version.preview.create',
+      'medium',
+      'Create a preview of a saved worker version',
+      [`POST ${WORKER}/versions/:versionId/preview`],
+    ],
+    [
+      'workers.version_preview.delete',
+      'low',
+      'Delete a saved version preview',
+      [`DELETE ${WORKER}/version-previews/:previewId`],
     ],
     ['bundles.upload', 'low', 'Upload a worker bundle', [`PUT ${CELL}/bundles/:digest`]],
     [

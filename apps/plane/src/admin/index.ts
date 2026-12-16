@@ -62,6 +62,7 @@ import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
 import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
@@ -258,6 +259,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerLogs(app, normalizedDeps)
   registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerVersionPreviews(app, normalizedDeps)
   registerWorkerDeployHook(app, normalizedDeps)
   registerGitHubApps(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)

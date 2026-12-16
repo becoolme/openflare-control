@@ -41180,6 +41180,399 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_version_previews",
+        "summary": "List saved-version previews",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "live",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,3}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "previews": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/VersionPreview"
+                          }
+                        }
+                      },
+                      "required": [
+                        "previews"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_version_previews_by_previewId",
+        "summary": "Tear down a saved-version preview",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/VersionPreview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "preview"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_version_previews_by_previewId",
+        "summary": "Get a saved-version preview",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "$ref": "#/components/schemas/VersionPreview"
+                        }
+                      },
+                      "required": [
+                        "preview"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}/link": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_version_previews_by_previewId_link",
+        "summary": "Get a shareable saved-version preview link",
+        "description": "For `TOKEN` previews the link carries the preview access token.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "$ref": "#/components/schemas/VersionPreview"
+                        },
+                        "accessUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "preview",
+                        "accessUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
@@ -42020,6 +42413,123 @@
                         "versionId",
                         "activated",
                         "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/preview": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_preview",
+        "summary": "Create a preview of a saved Worker version",
+        "description": "The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ttlSeconds": {
+                    "type": "integer",
+                    "minimum": 300,
+                    "maximum": 2592000
+                  },
+                  "accessMode": {
+                    "type": "string",
+                    "enum": [
+                      "TOKEN",
+                      "PUBLIC"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "preview": {
+                          "$ref": "#/components/schemas/VersionPreview"
+                        }
+                      },
+                      "required": [
+                        "preview"
                       ]
                     }
                   },
@@ -68245,6 +68755,105 @@
           "metric",
           "created_at"
         ]
+      },
+      "VersionPreview": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "baseWorkerId": {
+            "type": "string"
+          },
+          "baseWorkerName": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "previewWorkerId": {
+            "type": "string"
+          },
+          "previewWorkerName": {
+            "type": "string"
+          },
+          "previewVersionId": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "accessMode": {
+            "type": "string",
+            "enum": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "statusReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "previewId",
+          "teamId",
+          "cellId",
+          "baseWorkerId",
+          "baseWorkerName",
+          "versionId",
+          "previewWorkerId",
+          "previewWorkerName",
+          "previewVersionId",
+          "hostname",
+          "url",
+          "accessMode",
+          "status",
+          "statusReason",
+          "expiresAt",
+          "createdAt",
+          "updatedAt",
+          "closedAt"
+        ],
+        "description": "A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL."
       },
       "VolumeBackup": {
         "type": "object",

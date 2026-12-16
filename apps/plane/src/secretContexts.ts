@@ -56,6 +56,8 @@ export const secretContexts = {
     context('plane_git_preview_settings', key({ binding_id: bindingId }), 'environment'),
   gitPreviewAccessToken: (previewId: string) =>
     context('plane_git_previews', key({ preview_id: previewId }), 'access_token'),
+  versionPreviewAccessToken: (previewId: string) =>
+    context('plane_version_previews', key({ preview_id: previewId }), 'access_token'),
   notificationChannelUrl: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'url_sealed'),
   notificationChannelSecret: (channelId: string) =>

@@ -824,9 +824,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the active row has no Review; another row opens the dialog comparing
     // the active version (From) to that row's version (To)
     expect(
-      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Review' }).count()
+      await page
+        .locator('tr', { hasText: v3 })
+        .getByRole('button', { name: 'Review', exact: true })
+        .count()
     ).toBe(0)
-    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Review' }).click()
+    await page
+      .locator('tr', { hasText: v1 })
+      .getByRole('button', { name: 'Review', exact: true })
+      .click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected

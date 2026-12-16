@@ -2347,7 +2347,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     // activation goes through the Review dialog: the operator sees the diff
     // against the active version, then activates from there
     const row = page.locator('tr', { hasText: first }).first()
-    const review = row.getByRole('button', { name: 'Review' })
+    const review = row.getByRole('button', { name: 'Review', exact: true })
     await review.waitFor()
     await review.click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })

@@ -9676,6 +9676,11 @@
           "repo": "control",
           "id": "container-upload-intake",
           "source": "contract/definitions/container-upload-intake.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "worker-version-previews",
+          "source": "contract/definitions/worker-version-previews.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -10880,6 +10885,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -10941,6 +10951,16 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -11010,12 +11030,22 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}/link",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/preview",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -11326,6 +11356,11 @@
           "source": "contract/definitions/worker-deploy-assets.v1.json"
         },
         {
+          "repo": "control",
+          "id": "worker-version-previews",
+          "source": "contract/definitions/worker-version-previews.v1.json"
+        },
+        {
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
@@ -11427,6 +11462,14 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.windowMs.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.windowMs.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.windowMs.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.limit.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.limit.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.limit.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.state.invalid-choice",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.state.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.state.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_version_previews.query.state.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.null",
         "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.omit",
         "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.wrong-type",
@@ -12298,6 +12341,17 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.versionMetadata.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.versionMetadata.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.versionMetadata.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.above-max",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.below-min",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.max",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.min",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_workers.body.compatibilityDate.null",
         "derived.operation.POST_api_v1_cells_cellId_workers.body.compatibilityDate.omit",
         "derived.operation.POST_api_v1_cells_cellId_workers.body.compatibilityDate.pattern-negative",

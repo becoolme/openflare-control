@@ -4279,6 +4279,50 @@ create index if not exists plane_git_previews_sweep
 create index if not exists plane_git_previews_binding_pr_created
   on plane_git_previews (binding_id, pr_number, created_at desc);
 
+-- Saved Worker version previews: one row per preview lifetime of an arbitrary
+-- stored version, served by a plane-owned preview Worker pinned to a clone of
+-- that version. Terminal rows (DELETED, EXPIRED, ORPHANED) are kept for
+-- history. The preview Worker id/name and hostname are removed at teardown,
+-- so they are not foreign keys here.
+create table if not exists plane_version_previews (
+  preview_id text primary key check (preview_id ~ '^pv[a-z0-9]{24}$'),
+  team_id text not null,
+  cell_id text not null,
+  base_worker_id text not null,
+  base_worker_name text not null,
+  version_id text not null,
+  preview_worker_id text not null,
+  preview_worker_name text not null,
+  preview_version_id text not null,
+  hostname text not null,
+  access_mode text not null check (access_mode in ('TOKEN','PUBLIC')),
+  access_token text,
+  access_token_sha256 text check (
+    access_token_sha256 is null or access_token_sha256 ~ '^[0-9a-f]{64}$'
+  ),
+  status text not null check (status in (
+    'ACTIVE','TEARDOWN_PENDING','DELETED','EXPIRED','ORPHANED'
+  )),
+  status_reason text check (status_reason is null or length(status_reason) <= 512),
+  teardown_status text check (teardown_status is null or teardown_status in ('DELETED','EXPIRED','ORPHANED')),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  closed_at timestamptz,
+  check ((access_mode = 'TOKEN') = (access_token_sha256 is not null))
+);
+create unique index if not exists plane_version_previews_live_version
+  on plane_version_previews (base_worker_id, version_id)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+create unique index if not exists plane_version_previews_live_worker
+  on plane_version_previews (preview_worker_id)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+create index if not exists plane_version_previews_team
+  on plane_version_previews (team_id, status);
+create index if not exists plane_version_previews_sweep
+  on plane_version_previews (expires_at)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed
 -- by a trusted git-runner, which owns the forge credentials. The external id
@@ -5334,6 +5378,15 @@ create trigger plane_route_index_git_previews_update
   on plane_git_previews
   for each statement execute function plane_route_index_touch();
 
+drop trigger if exists plane_route_index_version_previews_write on plane_version_previews;
+create trigger plane_route_index_version_previews_write after insert or delete on plane_version_previews
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_version_previews_update on plane_version_previews;
+create trigger plane_route_index_version_previews_update
+  after update of preview_worker_id, access_mode, access_token_sha256, status
+  on plane_version_previews
+  for each statement execute function plane_route_index_touch();
+
 create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
@@ -5349,6 +5402,7 @@ alter table plane_git_connections drop constraint if exists plane_git_connection
 alter table plane_git_connections drop constraint if exists plane_git_connections_webhook_secret_check;
 alter table plane_git_preview_settings drop constraint if exists plane_git_preview_settings_environment_check;
 alter table plane_git_previews drop constraint if exists plane_git_previews_access_token_check;
+alter table plane_version_previews drop constraint if exists plane_version_previews_access_token_check;
 do $$
 begin
   if not exists (
@@ -5377,6 +5431,13 @@ begin
   ) then
     alter table plane_git_previews
       add constraint plane_git_previews_access_token_sealed_v2
+      check (access_token is null or access_token like 'enc:v2:%') not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_version_previews_access_token_sealed_v2'
+  ) then
+    alter table plane_version_previews
+      add constraint plane_version_previews_access_token_sealed_v2
       check (access_token is null or access_token like 'enc:v2:%') not valid;
   end if;
 end $$;

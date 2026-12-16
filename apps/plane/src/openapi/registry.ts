@@ -107,6 +107,7 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
+import { versionPreviewCreateInput, versionPreviewListQuery } from '../admin/versionPreviews.js'
 import {
   appGitDetectionPreviewQuery,
   gitDetectionPreviewQuery,
@@ -2449,6 +2450,31 @@ export const Preview = named(
   'A pull request preview: a short-lived Worker or standalone app container deployed from a pull request head.'
 )
 
+export const VersionPreview = named(
+  'VersionPreview',
+  z.looseObject({
+    previewId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    baseWorkerId: z.string(),
+    baseWorkerName: z.string(),
+    versionId: z.string(),
+    previewWorkerId: z.string(),
+    previewWorkerName: z.string(),
+    previewVersionId: z.string(),
+    hostname: z.string(),
+    url: z.string(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']),
+    status: z.string(),
+    statusReason: z.string().nullable(),
+    expiresAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    closedAt: timestamp,
+  }),
+  'A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL.'
+)
+
 export const OperationRecord = named(
   'OperationRecord',
   z.looseObject({
@@ -3430,6 +3456,34 @@ export const contracts: Record<string, OperationContract> = {
         'Present when activation published that cell revision.'
       ),
     }),
+  },
+  // -------------------------------------------------- saved-version previews
+  [`GET ${W}/version-previews`]: {
+    summary: 'List saved-version previews',
+    query: versionPreviewListQuery,
+    response: z.looseObject({ previews: z.array(VersionPreview) }),
+  },
+  [`GET ${W}/version-previews/:previewId`]: {
+    summary: 'Get a saved-version preview',
+    response: z.looseObject({ preview: VersionPreview }),
+  },
+  [`POST ${W}/version-previews/:previewId/link`]: {
+    summary: 'Get a shareable saved-version preview link',
+    description: 'For `TOKEN` previews the link carries the preview access token.',
+    response: z.looseObject({ preview: VersionPreview, accessUrl: z.string().nullable() }),
+  },
+  [`DELETE ${W}/version-previews/:previewId`]: {
+    summary: 'Tear down a saved-version preview',
+    response: z.looseObject({ preview: VersionPreview.nullable() }),
+  },
+  [`POST ${W}/versions/:versionId/preview`]: {
+    summary: 'Create a preview of a saved Worker version',
+    description:
+      'The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. ' +
+      'The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).',
+    body: versionPreviewCreateInput,
+    status: 201,
+    response: z.looseObject({ preview: VersionPreview }),
   },
   // -------------------------------------------------------- vars/secrets
   [`GET ${W}/vars`]: {

@@ -21,7 +21,7 @@ import {
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { assertWorkerCompatibility, OfControlError, missingCapabilities } from 'openflare-control'
-import { isPreviewWorkerName } from '../gitPreviews.js'
+import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
@@ -177,6 +177,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
           and w.name not like 'sys-%'
           and w.name !~ '^pr-[0-9]+--'
+          and w.name !~ '^vp-[a-z0-9-]*-[0-9a-f]{8}-'
         order by w.team_id, w.name`,
       [cell, team ?? null]
     )
@@ -206,8 +207,8 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       throw new OfControlError(400, 'Queue Worker names must be at most 57 characters')
     if (body.name.startsWith('sys-'))
       throw new OfControlError(400, 'The sys- name prefix is reserved')
-    if (isPreviewWorkerName(body.name))
-      throw new OfControlError(400, 'The pr-<number>-- name prefix is reserved for previews')
+    if (isAnyPreviewWorkerName(body.name))
+      throw new OfControlError(400, 'The preview name prefix is reserved for previews')
     const mainModule = body.entrypoint ?? (body.template ? 'main.js' : 'src/index.ts')
     const compatibilityDate = body.compatibilityDate ?? '2025-01-01'
     assertWorkerCompatibility(compatibilityDate, [])

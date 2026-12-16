@@ -115,6 +115,7 @@ const RECOMMENDED_GRACE = [
   'audit.read',
   'workers.git.preview.link',
   'containers.git.preview.link',
+  'workers.version_preview.link',
 ]
 
 describe('step-up action catalog', () => {
@@ -187,6 +188,10 @@ describe('step-up action catalog', () => {
       [
         '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
         'containers.git.preview.link',
+      ],
+      [
+        '/api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId/link',
+        'workers.version_preview.link',
       ],
     ] as const) {
       expect(stepUpActionForRoute('POST', route)).toMatchObject({

@@ -522,6 +522,26 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
+## Saved Worker version previews
+
+The saved-version preview routes (`/version-previews`,
+`/version-previews/:previewId`, `/version-previews/:previewId/link` and
+`POST /versions/:versionId/preview`) sit under the `workers` API-key resource:
+reads need `workers:read` or `workers:write`; creation, link minting and
+deletion need `workers:write`. Members and worker tokens are not on this
+allow-list, so these routes are operator-only. Minting a share link is the
+`workers.version_preview.link` step-up action (critical sensitive read,
+Recommended `grace`): the POST only reads, but for `TOKEN` previews its answer
+decrypts the persistent preview access token. Only the token SHA-256 is
+stored in plain form and published to the edge route index; the token itself
+is sealed with the secrets cipher and never appears in a preview DTO.
+
+Preview Workers (`vp-...-<digest>-<worker>`) are excluded from Worker lists,
+refuse `PATCH`/`DELETE` through the Worker routes with `403 OF_PREVIEW_MANAGED`,
+and the reserved hostname shape cannot be claimed by user hostnames under the
+preview or worker base zone. Pinned by `authz.e2e.test.ts` and
+`versionPreviews.e2e.test.ts`.
+
 ## Standalone app previews
 
 `GET` and `PUT

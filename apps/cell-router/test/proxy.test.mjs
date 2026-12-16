@@ -1040,6 +1040,7 @@ test('parseRouteIndex carries preview access policies and rejects malformed ones
 test('an unrouted preview host is denied instead of falling back', () => {
   const table = tableWith({ cells: { local: ['127.0.0.1:1'] }, routes: {} })
   assert.equal(resolveUpstream(table, 'pr-7--app.preview.test', 'local').kind, 'denied')
+  assert.equal(resolveUpstream(table, 'vp-v2-abcd1234-app.preview.test', 'local').kind, 'denied')
   assert.notEqual(resolveUpstream(table, 'app.preview.test', 'local').kind, 'denied')
 })
 
