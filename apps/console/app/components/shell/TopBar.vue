@@ -266,7 +266,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
   const base = focused >= 0 ? focused : paletteActive.value
   if (event.key === 'Home') focusPaletteItem(0)
   else if (event.key === 'End') focusPaletteItem(links.length - 1)
-  else if (event.key === 'ArrowDown') focusPaletteItem(focused >= 0 ? base + 1 : base + 1)
+  else if (event.key === 'ArrowDown') focusPaletteItem(base + 1)
   else focusPaletteItem(focused >= 0 ? base - 1 : links.length - 1)
 }
 </script>

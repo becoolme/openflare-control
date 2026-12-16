@@ -477,10 +477,12 @@ describe('command palette keyboard interaction', () => {
   }
   function deferred<T>() {
     let resolve!: (value: T) => void
-    const promise = new Promise<T>((res) => {
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
       resolve = res
+      reject = rej
     })
-    return { promise, resolve }
+    return { promise, resolve, reject }
   }
   const workersOf = (name: string) => ({ workers: [{ name, teamId: 'team-1' }] })
 
@@ -577,6 +579,39 @@ describe('command palette keyboard interaction', () => {
     w.unmount()
   })
 
+  it('ignores a late failure for the previous cell after a switch while open', async () => {
+    const cell1 = deferred<ReturnType<typeof workersOf>>()
+    const api = vi.fn(async (path: string) => {
+      if (path.includes('cell-1')) return cell1.promise
+      return workersOf('beta-only')
+    })
+    vi.stubGlobal('consoleApi', api)
+    cellRefs.cells.value = [
+      { cellId: 'cell-1', status: 'ACTIVE' },
+      { cellId: 'cell-2', status: 'ACTIVE' },
+    ]
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+
+    await search.trigger('click')
+    await flushPromises()
+    cellRefs.cellId.value = 'cell-2'
+    cellRefs.activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-2/workers')
+
+    cell1.reject(new Error('cell-1 workers failed'))
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    setPaletteQuery(input, 'beta-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('beta-only'))).toBe(true)
+    w.unmount()
+  })
+
   it('keeps Home and End in Search as caret keys while preserving them on results', async () => {
     const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
     const search = w.get<HTMLButtonElement>('button.search')
@@ -653,6 +688,10 @@ describe('command palette keyboard interaction', () => {
     const dialog = document.body.querySelector<HTMLElement>('.dlg')!
     const input = dialog.querySelector<HTMLInputElement>('input')!
     input.focus()
+
+    // Navigation keys during composition belong to the input method too.
+    keydown(input, 'ArrowDown', { isComposing: true })
+    expect(document.activeElement).toBe(input)
 
     keydown(input, 'Enter', { isComposing: true })
     await flushPromises()
