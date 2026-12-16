@@ -8275,6 +8275,14 @@ EOF_BUILDS
   assert_eq 1 "$DOCTOR_TEST_RC" "builds shared auto runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires BUILD_RUNNER_RUNTIME=runsc for image builds \(got auto\)' || return 1
 
+  # An invalid runtime value fails even when dockerd provides runsc.
+  sed -i.bak -e 's/^OPENFLARE_TRUST_MODE=.*/OPENFLARE_TRUST_MODE=single-owner/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'BUILD_RUNNER_RUNTIME=kata\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds invalid runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +BUILD_RUNNER_RUNTIME must be runsc, auto or runc \(got kata\)' || return 1
+
   # Builds profile on but the required settings missing: every gap fails.
   doctor_test_fixture doctor-builds-missing
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
