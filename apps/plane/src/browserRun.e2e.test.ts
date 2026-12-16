@@ -203,7 +203,9 @@ maybe('browser-run management API', () => {
       {
         vars: {
           KEEP_ME: 'yes',
-          DELETE_ME: 'gone',
+          ATTACH_DELETE: 'attach',
+          RENAME_DELETE: 'rename',
+          REMOVE_DELETE: 'remove',
           JSON_CFG: { enabled: true },
         },
       },
@@ -223,40 +225,53 @@ maybe('browser-run management API', () => {
     }
 
     expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'edited' })).status).toBe(200)
-    expect((await call('DELETE', `${path}/vars/DELETE_ME`)).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/ATTACH_DELETE`)).status).toBe(200)
+    const beforeAttach = { KEEP_ME: 'edited', RENAME_DELETE: 'rename', REMOVE_DELETE: 'remove' }
+    await expectLiveVars(beforeAttach)
 
     const attached = await call('POST', `${path}/browser-binding`, {
       action: 'upsert',
       name: 'BROWSER',
     })
     expect(attached.status, JSON.stringify(attached.body)).toBe(201)
-    expect(attached.body.data.version.varValues).toEqual({ KEEP_ME: 'edited' })
+    expect(attached.body.data.version.varValues).toEqual(beforeAttach)
     expect(attached.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
-    await expectLiveVars({ KEEP_ME: 'edited' })
+    await expectLiveVars(beforeAttach)
 
     expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'renamed' })).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/RENAME_DELETE`)).status).toBe(200)
+    const beforeRename = { KEEP_ME: 'renamed', REMOVE_DELETE: 'remove' }
+    await expectLiveVars(beforeRename)
     const renamed = await call('POST', `${path}/browser-binding`, {
       action: 'upsert',
       name: 'BROWSER_ALT',
     })
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(201)
-    expect(renamed.body.data.version.varValues).toEqual({ KEEP_ME: 'renamed' })
+    expect(renamed.body.data.version.varValues).toEqual(beforeRename)
     expect(renamed.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
-    await expectLiveVars({ KEEP_ME: 'renamed' })
+    await expectLiveVars(beforeRename)
 
     expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'removed' })).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/REMOVE_DELETE`)).status).toBe(200)
+    const beforeRemove = { KEEP_ME: 'removed' }
+    await expectLiveVars(beforeRemove)
     const removed = await call('POST', `${path}/browser-binding`, { action: 'remove' })
     expect(removed.status, JSON.stringify(removed.body)).toBe(201)
-    expect(removed.body.data.version.varValues).toEqual({ KEEP_ME: 'removed' })
+    expect(removed.body.data.version.varValues).toEqual(beforeRemove)
     expect(removed.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
     expect(
       removed.body.data.version.bindings.some((binding: any) => binding.type === 'BROWSER')
     ).toBe(false)
-    await expectLiveVars({ KEEP_ME: 'removed' })
+    await expectLiveVars(beforeRemove)
 
     const rollback = await call('POST', `${path}/versions/${originalVersion}/activate`, {})
     expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
-    await expectLiveVars({ DELETE_ME: 'gone', KEEP_ME: 'yes' })
+    await expectLiveVars({
+      KEEP_ME: 'yes',
+      ATTACH_DELETE: 'attach',
+      RENAME_DELETE: 'rename',
+      REMOVE_DELETE: 'remove',
+    })
   })
 
   it('provisions the system runner, enforces browser-run op scope and redacts tokens after ack', async () => {
