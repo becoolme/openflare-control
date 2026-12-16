@@ -1,0 +1,75 @@
+name: Template image manifests
+
+# Resolve every container template image through the registry manifest API
+# (no layer pulls) and compare it with templates/manifest-lock.json. When an
+# image disappears, a digest changes, or a new image is not recorded, this
+# opens one issue instead of silently accepting drift.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    # Only reviewed code on main may run with the issues:write token. A
+    # manual dispatch from any other branch would otherwise let anyone
+    # with write access execute that branch's install scripts with the
+    # token. The schedule already runs on the default branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 10
+    steps:
+      # No later step needs git credentials: the check talks to public
+      # registries and the issue step uses GH_TOKEN from its own env.
+      # Keep the job token out of the git config that install scripts read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Check template image manifests
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/templates/check-manifests.mjs --json \
+            | tee "$RUNNER_TEMP/template-manifest-report.json"
+      - name: Open or keep the failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/template-manifest-report.json"
+          body="$RUNNER_TEMP/template-manifest-issue.md"
+          {
+            echo 'The nightly container template image manifest check failed.'
+            echo
+            if [ -s "$report" ]; then
+              echo '```json'
+              cat "$report"
+              echo '```'
+            else
+              echo 'The check failed before producing a report; see the workflow log.'
+            fi
+            echo
+            echo 'Confirm the change is expected, then run `pnpm templates:check-manifests --write` and commit `templates/manifest-lock.json`.'
+          } > "$body"
+          existing="$(gh issue list --state open \
+            --search '"[templates] image manifest check failed" in:title' \
+            --json number -q '.[0].number')"
+          if [ -z "$existing" ]; then
+            gh issue create \
+              --title '[templates] image manifest check failed' \
+              --body-file "$body"
+          else
+            echo "Keeping existing issue #$existing"
+          fi

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-system-advisories",
+  "version": 1,
+  "owner": "system-advisories",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/system/advisories",
+      "method": "GET",
+      "path": "/api/v1/system/advisories",
+      "fields": [
+        "advisories[].action",
+        "advisories[].matchingDigest",
+        "feed.publishedAt",
+        "feed.sha256",
+        "feed.signatureVerified",
+        "feed.url"
+      ],
+      "owner": "system-advisories",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/advisories.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/advisories.e2e.test.ts evaluates feeds against the read; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}
