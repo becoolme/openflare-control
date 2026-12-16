@@ -139,7 +139,7 @@ async function runPollerTick(poller) {
   }
 }
 
-function emptyTable() {
+export function emptyTable() {
   return { version: null, loadedAt: null, cells: new Map(), routes: new Map(), access: new Map() }
 }
 

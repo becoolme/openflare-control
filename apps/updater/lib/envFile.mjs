@@ -154,8 +154,16 @@ export async function writeEnvAtomic(envPath, text) {
     try {
       await chown(tmp, prior.uid, prior.gid)
     } catch {
-      // Some Docker Desktop filesystems do not expose chown semantics. The
-      // atomic rename below still preserves content correctness.
+      // A non-root updater cannot take ownership of a host-root-owned file,
+      // but it can still preserve the shared state group so backup-runner can
+      // read the replaced env file.
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        try {
+          await chown(tmp, -1, prior.gid)
+        } catch {
+          // Docker Desktop filesystems may not expose chown semantics.
+        }
+      }
     }
     await chmod(tmp, mode)
     await rename(tmp, envPath)

@@ -152,6 +152,10 @@ export async function ensureDaemonPathAlias(hostPath, containerPath) {
   const existing = await lstat(hostPath).catch(() => null)
   if (existing) {
     if (existing.isSymbolicLink() && (await readlink(hostPath)) === containerPath) return
+    // Compose can mount the checkout at its absolute host path inside the
+    // updater container; that path already exists as a real directory and
+    // needs no alias symlink.
+    if (existing.isDirectory()) return
     throw new Error(`cannot create docker path alias ${hostPath} -> ${containerPath}: path exists`)
   }
   await mkdir(dirname(hostPath), { recursive: true })

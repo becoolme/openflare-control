@@ -739,6 +739,7 @@ compose_record_image_digests_or_die() {
 
   [[ -n $content ]] || die_unavailable 'E_IMAGE_DIGEST' 'compose image list was empty'
   atomic_write_text "$OPENFLARE_CONFIG_ROOT/image-digests.txt" 0644 "$content"
+  chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/image-digests.txt"
 }
 
 compose_up_or_die() {
@@ -892,7 +893,7 @@ compose_recreate_traefik_if_static_changed_or_die() {
 compose_wait_for_stack_or_die() {
   local services service container state health exit_code pending restart
   local deadline=$((SECONDS + ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}))
-  local oneshots=' cell-init silo-init '
+  local oneshots=' cell-init silo-init storage-init '
 
   services=$(compose_command config --services 2>/dev/null) || \
     die_unavailable 'E_COMPOSE_UP' 'cannot enumerate compose services after startup'

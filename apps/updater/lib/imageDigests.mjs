@@ -250,7 +250,13 @@ export async function writeImageDigestRecordAtomic(filePath, entries) {
       try {
         await chown(tmp, prior.uid, prior.gid)
       } catch {
-        // Docker Desktop filesystems do not always expose chown semantics.
+        if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+          try {
+            await chown(tmp, -1, prior.gid)
+          } catch {
+            // Docker Desktop filesystems do not always expose chown semantics.
+          }
+        }
       }
     }
     await chmod(tmp, mode)

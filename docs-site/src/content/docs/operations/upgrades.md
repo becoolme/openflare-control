@@ -52,7 +52,7 @@ If `COMPOSE_PROFILES` already lists other profiles (for example `tls`), add `upd
 |---|---|
 | `/opt/openflare` | Git checkout of the exact release tag |
 | `/var/lib/openflare` | Configuration root and generated state (`OPENFLARE_CONFIG_ROOT`) |
-| `/var/lib/openflare/.env` | Authoritative env file, mode 0600 (`OPENFLARE_ENV_FILE`). Every Compose call passes it with `--env-file` |
+| `/var/lib/openflare/.env` | Authoritative env file, mode `0640` with state group `10002` (`OPENFLARE_ENV_FILE`). Every Compose call passes it with `--env-file` |
 | Volume `updater-state` | Job history and Postgres dumps, mounted at `/state` inside the updater |
 
 The updater mounts the config root at the same absolute path inside its container. The env file must be reachable through a directory bind mount, because the updater replaces it with an atomic rename.

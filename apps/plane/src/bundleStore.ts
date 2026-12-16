@@ -14,11 +14,13 @@ export class DirBundleStore implements BundleStore {
     // body; this store only owns the content-addressed file.
     const digest = key.split('/').pop() ?? ''
     if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('bundle key must end in a 64-hex digest')
-    await mkdir(this.dir, { recursive: true })
+    // Group-readable (fixed state group 10002 on the shared volume) so the
+    // unprivileged backup-runner can archive bundles without running as root.
+    await mkdir(this.dir, { recursive: true, mode: 0o750 })
     // Crash mid-write must never leave a partial bundle at the digest path —
     // readers treat the file as the content-addressed truth.
     const tmp = join(this.dir, `${digest}.${randomUUID()}.tmp`)
-    await writeFile(tmp, body)
+    await writeFile(tmp, body, { mode: 0o640 })
     await rename(tmp, join(this.dir, digest))
     return { key, sha256: digest }
   }

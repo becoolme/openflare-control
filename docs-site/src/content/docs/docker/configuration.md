@@ -45,7 +45,7 @@ Rules applied by the plane when it reads a secret named `<NAME>`:
 
 The three GitHub push-deploy sources (`github_app_private_key`, `github_webhook_secret`, `git_runner_token`) are optional. When push deploy is off they point at an empty placeholder file shipped in the repository, and the plane treats the feature as disabled.
 
-Some values are still passed as plain environment variables because the underlying images expect them: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY`, `OF_R2_BINDING_ACCESS_KEY`, `OF_R2_BINDING_SECRET_KEY`, and `OPENFLARE_UPDATER_TOKEN` for the console. (`PLANE_BACKUP_TOKEN` likewise lives in `.env` as the source of the file-backed `plane_backup_token` secret.) Protect the env file accordingly: mode `0600`, never committed, never in a shared location.
+Some values are still passed as plain environment variables because the underlying images expect them: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY`, `OF_R2_BINDING_ACCESS_KEY`, `OF_R2_BINDING_SECRET_KEY`, and `OPENFLARE_UPDATER_TOKEN` for the console. (`PLANE_BACKUP_TOKEN` likewise lives in `.env` as the source of the file-backed `plane_backup_token` secret.) Protect the env file accordingly: mode `0640` with the fixed state group `10002` (never world-readable), never committed, never in a shared location.
 
 ### Minimum lengths and format
 

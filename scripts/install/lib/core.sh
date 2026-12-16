@@ -480,6 +480,7 @@ validate_existing_exclusive_dir_or_die() {
   local path=$1
   local mode=$2
   local label=$3
+  local alternate_mode=${4:-}
   local owner actual expected euid
 
   require_absolute_path_for_write "$path"
@@ -499,8 +500,14 @@ validate_existing_exclusive_dir_or_die() {
     die_input 'E_CONFIG_OWNERSHIP' "$label must be owned by the installer user (uid $euid) when reusing an existing directory (owner uid $owner): $path"
 
   printf -v expected '%o' "$((8#$mode))"
-  [[ $actual == "$expected" ]] || \
+  if [[ $actual != "$expected" ]]; then
+    if [[ -n $alternate_mode ]]; then
+      local alternate_expected
+      printf -v alternate_expected '%o' "$((8#$alternate_mode))"
+      [[ $actual == "$alternate_expected" ]] && return 0
+    fi
     die_input 'E_CONFIG_MODE' "$label must be mode $mode when reusing an existing directory (mode $actual); fix it yourself or choose a dedicated path — the installer never chmods a pre-existing directory: $path"
+  fi
 }
 
 # Create-or-validate an installer-managed directory. Only a successful fresh
@@ -728,10 +735,28 @@ atomic_copy_file() {
   atomic_copy_file_bounded "$1" "$2" "$3" 0
 }
 
+# Fixed group shared by the unprivileged updater and backup-runner containers.
+# The installer grants group access to the config root tree so neither service
+# needs to run as root; the owner remains the installing user.
+OPENFLARE_STATE_GID=10002
+
+chgrp_state_gid() {
+  local path=$1
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    return 0
+  fi
+  if [ "$(id -u)" = "0" ]; then
+    chgrp "$OPENFLARE_STATE_GID" -- "$path" || \
+      die_input 'E_SECRET' "cannot chgrp $(basename "$path") to the container state group (gid $OPENFLARE_STATE_GID)"
+  fi
+}
+
 write_secret_atomically() {
   local path=$1
   local value=$2
+  local mode=${3:-0600}
   [[ -n $value ]] || die_input 'E_SECRET' "refusing to write an empty secret to $path"
   register_secret_value "$value"
-  atomic_write_text "$path" 0600 "$value"
+  atomic_write_text "$path" "$mode" "$value"
+  chgrp_state_gid "$path"
 }

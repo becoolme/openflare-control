@@ -1190,14 +1190,21 @@ test('every long-running service carries a healthcheck or a documented skip', ()
     .map(([name]) => name)
     .sort()
   // Documented skips:
-  //   cell-init, silo-init — one-shot init tasks; their contract is
-  //     service_completed_successfully / exit-0, health is meaningless.
+  //   cell-init, silo-init, storage-init — one-shot init tasks; their
+  //     contract is service_completed_successfully / exit-0, health is
+  //     meaningless.
   //   worker-dns — the coredns image is distroless: the server binary is the
   //     only executable inside, so no probe command could exec at all.
   //   build-registry-upstream — the Distribution image is scratch-based (the
   //     registry binary is the only executable inside); the auth shim's
   //     /healthz probes it over HTTP instead.
-  assert.deepEqual(missing, ['build-registry-upstream', 'cell-init', 'silo-init', 'worker-dns'])
+  assert.deepEqual(missing, [
+    'build-registry-upstream',
+    'cell-init',
+    'silo-init',
+    'storage-init',
+    'worker-dns',
+  ])
 })
 
 test('console and git-runner probes match their serving contracts', () => {

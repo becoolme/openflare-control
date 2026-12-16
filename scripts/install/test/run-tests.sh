@@ -1841,6 +1841,7 @@ test_trust_tightening_preflight_leaves_env_untouched() {
   set_valid_inputs
   use_isolated_install_paths trust-preflight-untouched
   mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   cat >"$OPENFLARE_ENV_FILE" <<EOF
 OPENFLARE_IMAGE_TAG=v1.2.3
 OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
@@ -2696,6 +2697,7 @@ test_release_upgrade_bypass_guard() {
   set_valid_inputs
   use_isolated_install_paths release-guard
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   printf 'OPENFLARE_IMAGE_TAG=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
 
   load_existing_release_version
@@ -3094,14 +3096,14 @@ test_env_and_secret_file_writing() {
   write_env_configuration
 
   [[ -f $OPENFLARE_ENV_FILE ]] || { test_fail 'env file was not written'; return 1; }
-  assert_eq 600 "$(file_mode "$OPENFLARE_ENV_FILE")" 'env file mode' || return 1
+  assert_eq 640 "$(file_mode "$OPENFLARE_ENV_FILE")" 'env file mode' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'WORKERS_DOMAIN=example.com' || return 1
 
   local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
   local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
-  assert_eq 600 "$(file_mode "$zone_file")" 'zone token file mode' || return 1
-  assert_eq 600 "$(file_mode "$dns_file")" 'DNS token file mode' || return 1
+  assert_eq 640 "$(file_mode "$zone_file")" 'zone token file mode' || return 1
+  assert_eq 640 "$(file_mode "$dns_file")" 'DNS token file mode' || return 1
   assert_eq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN" "$(cat "$zone_file")" 'zone token file content' || return 1
   assert_eq "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" "$(cat "$dns_file")" 'DNS token file content' || return 1
 
@@ -3129,7 +3131,7 @@ test_database_url_secret_file() {
 
   local db_file="$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   [[ -f $db_file ]] || { test_fail 'database_url secret file was not written'; return 1; }
-  assert_eq 600 "$(file_mode "$db_file")" 'database_url file mode' || return 1
+  assert_eq 640 "$(file_mode "$db_file")" 'database_url file mode' || return 1
 
   local env_password
   env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
@@ -3198,8 +3200,8 @@ test_gitdeploy_env_and_secret_files() {
 
   local key_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   local webhook_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
-  assert_eq 600 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
-  assert_eq 600 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
+  assert_eq 640 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
+  assert_eq 640 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
   cmp -s "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" "$key_copy" || {
     test_fail 'GitHub App key copy content differs'; return 1; }
   # As root the installer hands both plane-read copies to uid 1000 (#810):
@@ -3225,7 +3227,7 @@ test_gitdeploy_env_and_secret_files() {
   mv "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
 
   local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
-  assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
+  assert_eq 640 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
   local runner_token_value
   runner_token_value=$(cat "$runner_token_copy")
   ((${#runner_token_value} >= 32)) || { test_fail 'generated git runner token is too short'; return 1; }
@@ -3317,8 +3319,8 @@ test_acme_ca_pem_copy_pipeline() {
   local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
   local copy_one="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-1.pem"
   [[ -f $copy_zero && -f $copy_one ]] || { test_fail 'PEM copies missing from config root'; return 1; }
-  assert_eq 600 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
+  assert_eq 640 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
   cmp -s "$pem_one_expected" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem,/acme-ca/ca-1.pem' || return 1
   if grep -Fq "$pem_one" "$OPENFLARE_ENV_FILE"; then
@@ -6205,24 +6207,24 @@ test_config_root_exclusive_dir_contract() {
   INSTALLER_DRY_RUN=0
 
   prepare_config_layout
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'fresh config root mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'fresh secrets directory mode' || return 1
-  assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/config")" 'fresh generated config directory mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'fresh ACME CA directory mode' || return 1
-  assert_eq 755 "$(file_mode "$OPENFLARE_TRAEFIK_DYNAMIC_DIR")" 'fresh Traefik dynamic directory mode' || return 1
+  assert_eq 770 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'fresh config root mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'fresh secrets directory mode' || return 1
+  assert_eq 775 "$(file_mode "$OPENFLARE_CONFIG_ROOT/config")" 'fresh generated config directory mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'fresh ACME CA directory mode' || return 1
+  assert_eq 775 "$(file_mode "$OPENFLARE_TRAEFIK_DYNAMIC_DIR")" 'fresh Traefik dynamic directory mode' || return 1
   prepare_config_layout
 
   use_isolated_install_paths shared-config-root
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   chmod 755 "$OPENFLARE_CONFIG_ROOT"
-  expect_failure_with 'must be mode 0700' prepare_config_layout || return 1
+  expect_failure_with 'must be mode 0770' prepare_config_layout || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'shared config-root mode was not chmodded' || return 1
 
   use_isolated_install_paths drifted-secret-dir
   mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
-  chmod 700 "$OPENFLARE_CONFIG_ROOT"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   chmod 755 "$OPENFLARE_CONFIG_ROOT/secrets"
-  expect_failure_with 'config secrets directory must be mode 0700' prepare_config_layout || return 1
+  expect_failure_with 'config secrets directory must be mode 0750' prepare_config_layout || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'drifted secrets directory mode was not chmodded' || return 1
 
   # Ownership is independent evidence from mode. The mock is subshell-scoped
@@ -6243,11 +6245,11 @@ test_config_root_exclusive_dir_contract() {
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/workspace-contract/workspace"
   mkdir -p "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
   chmod 755 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
-  expect_failure_with 'git runner workspace must be mode 0700' prepare_git_runner_workspace || return 1
+  expect_failure_with 'git runner workspace must be mode 0770' prepare_git_runner_workspace || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'pre-existing workspace mode was not chmodded' || return 1
-  chmod 700 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+  chmod 770 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
   prepare_git_runner_workspace
-  assert_eq 700 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'compliant pre-existing workspace accepted unchanged' || return 1
+  assert_eq 770 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'compliant pre-existing workspace accepted unchanged' || return 1
 
   # Dry-run can inspect an existing path but must not create a missing one.
   use_isolated_install_paths config-contract-dry
@@ -8846,7 +8848,7 @@ test_ofctl_fixture_installation() {
   local config_name=${2:-config}
   local root="$TEST_TMP/$name"
   mkdir -p "$root/install" "$root/$config_name"
-  chmod 700 "$root/$config_name"
+  chmod 770 "$root/$config_name"
   : >"$root/install/docker-compose.all-in-one.yml"
   : >"$root/install/docker-compose.all-in-one.containers.yml"
   : >"$root/install/docker-compose.all-in-one.standalone-containers.yml"
@@ -9431,7 +9433,7 @@ test_ofctl_uninstall_reinstall_adopts_existing_state() {
   }
   assert_file_line "$root/config/.env" "POSTGRES_PASSWORD=$password" || \
     { test_fail 'reinstall rotated the database password the existing volume needs'; return 1; }
-  assert_eq 600 "$(file_mode "$root/config/.env")" \
+  assert_eq 640 "$(file_mode "$root/config/.env")" \
     'reinstall changed the env file mode' || return 1
 }
 

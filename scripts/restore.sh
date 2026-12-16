@@ -242,30 +242,41 @@ fi
 
 # Archive ownership is intentionally discarded during extraction. Re-derive
 # the small ownership/mode contract the compose file depends on instead of
-# trusting uid/gid or permission metadata supplied by the artifact.
-chmod 700 "$CONFIG_ROOT" 2>/dev/null || true
-[ ! -f "$CONFIG_ROOT/.env" ] || chmod 600 "$CONFIG_ROOT/.env"
+# trusting uid/gid or permission metadata supplied by the artifact. Group
+# 10002 is the fixed state group used by the unprivileged updater and
+# backup-runner containers.
+chmod 770 "$CONFIG_ROOT" 2>/dev/null || true
+chgrp 10002 "$CONFIG_ROOT" 2>/dev/null || true
+[ ! -f "$CONFIG_ROOT/.env" ] || chmod 640 "$CONFIG_ROOT/.env"
+[ ! -f "$CONFIG_ROOT/.env" ] || chgrp 10002 "$CONFIG_ROOT/.env" || true
 if [ -d "$CONFIG_ROOT/secrets" ]; then
-  chmod 700 "$CONFIG_ROOT/secrets" 2>/dev/null || true
-  find "$CONFIG_ROOT/secrets" -type d -exec chmod 700 {} +
-  find "$CONFIG_ROOT/secrets" -type f -exec chmod 600 {} +
+  chmod 750 "$CONFIG_ROOT/secrets" 2>/dev/null || true
+  chgrp 10002 "$CONFIG_ROOT/secrets" 2>/dev/null || true
+  find "$CONFIG_ROOT/secrets" -type d -exec chmod 750 {} +
+  find "$CONFIG_ROOT/secrets" -type d -exec chgrp 10002 {} +
+  find "$CONFIG_ROOT/secrets" -type f -exec chmod 640 {} +
+  find "$CONFIG_ROOT/secrets" -type f -exec chgrp 10002 {} +
   # Compose bind-mounts these files with host ownership intact and the plane
   # container runs as uid/gid 1000. The installer has the same ownership rule.
   for plane_secret in database_url git_runner_token github_app_private_key github_webhook_secret; do
     if [ -f "$CONFIG_ROOT/secrets/$plane_secret" ]; then
-      chown 1000:1000 "$CONFIG_ROOT/secrets/$plane_secret" \
+      chown 1000:10002 "$CONFIG_ROOT/secrets/$plane_secret" \
         || die "unable to give secrets/$plane_secret to the plane container user"
     fi
   done
 fi
 if [ -d "$CONFIG_ROOT/config" ]; then
-  find "$CONFIG_ROOT/config" -type d -exec chmod 755 {} +
+  find "$CONFIG_ROOT/config" -type d -exec chmod 775 {} +
+  find "$CONFIG_ROOT/config" -type d -exec chgrp 10002 {} +
   find "$CONFIG_ROOT/config" -type f -exec chmod 644 {} +
-  find "$CONFIG_ROOT/config" -type f -name '*.key' -exec chmod 600 {} +
+  find "$CONFIG_ROOT/config" -type f -exec chgrp 10002 {} +
+  find "$CONFIG_ROOT/config" -type f -name '*.key' -exec chmod 640 {} +
 fi
 if [ -d "$CONFIG_ROOT/acme-ca" ]; then
-  chmod 700 "$CONFIG_ROOT/acme-ca" 2>/dev/null || true
-  find "$CONFIG_ROOT/acme-ca" -type f -exec chmod 600 {} +
+  chmod 750 "$CONFIG_ROOT/acme-ca" 2>/dev/null || true
+  chgrp 10002 "$CONFIG_ROOT/acme-ca" 2>/dev/null || true
+  find "$CONFIG_ROOT/acme-ca" -type f -exec chmod 640 {} +
+  find "$CONFIG_ROOT/acme-ca" -type f -exec chgrp 10002 {} +
 fi
 
 # ---------- boot postgres only ----------

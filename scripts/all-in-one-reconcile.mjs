@@ -54,6 +54,23 @@ const GENERATED_CONFIG_BACKUP_LIMIT = 2 * 1024 * 1024
 // direction.
 const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY|_KEY)/
 
+// Fixed group shared with the unprivileged updater/backup-runner containers.
+// The installer/storage-init normalize the config root to this group; legacy
+// owner-only layouts remain accepted for the first upgrade reconcile.
+export const STATE_GID = 10002
+
+function processHasStateGroup() {
+  if (typeof process.getgroups === 'function' && process.getgroups().includes(STATE_GID)) {
+    return true
+  }
+  return typeof process.getgid === 'function' && process.getgid() === STATE_GID
+}
+
+function hasStateGroupReadableMode(info, mode) {
+  if ((mode & 0o077) === 0) return true
+  return mode === 0o640 && info.gid === STATE_GID
+}
+
 export class ReconcileError extends Error {
   constructor(code, message, options = {}) {
     super(message, options)
@@ -193,10 +210,10 @@ function assertReadableRegularFile(path, key, { refuseSymlink = true } = {}) {
 export function readAuthoritativeEnv(envFile) {
   assertAbsoluteNormalizedPath(envFile, 'OPENFLARE_ENV_FILE')
   const info = assertReadableRegularFile(envFile, 'authoritative env file')
-  if ((info.mode & 0o077) !== 0) {
+  if (!hasStateGroupReadableMode(info, info.mode & 0o777)) {
     fail(
       'E_RECONCILE_ENV',
-      `authoritative env file ${envFile} must not be readable by group/other (expected mode 0600)`
+      `authoritative env file ${envFile} must be mode 0600 (or 0640 with the fixed state group), not group/other-readable`
     )
   }
   let text
@@ -875,30 +892,44 @@ export function renderTraefikConfigurations({ repo, input }) {
   return { staticRendered, dynamicRendered, webhookRendered }
 }
 
-function validateExistingDirectory(path, mode) {
+function validateExistingDirectory(path, allowedModes) {
+  const modes = Array.isArray(allowedModes) ? allowedModes : [allowedModes]
   const info = lstatSync(path)
   if (info.isSymbolicLink() || !info.isDirectory()) {
     fail('E_RECONCILE_FILE', `required directory is not a real directory: ${path}`)
   }
   const expectedOwner = typeof process.getuid === 'function' ? process.getuid() : 0
-  if (info.uid !== expectedOwner) {
+  const rootGroupLayout =
+    expectedOwner !== 0 && info.uid === 0 && info.gid === STATE_GID && processHasStateGroup()
+  if (info.uid !== expectedOwner && !rootGroupLayout) {
     fail(
       'E_RECONCILE_PATH',
-      `required directory must be owned by uid ${expectedOwner} when reusing an existing directory (owner uid ${info.uid}): ${path}`
+      `required directory must be owned by uid ${expectedOwner} (or root with the fixed state group) when reusing an existing directory (owner uid ${info.uid}, gid ${info.gid}): ${path}`
     )
   }
   const actualMode = info.mode & 0o777
-  if (actualMode !== mode) {
+  if (!modes.includes(actualMode)) {
+    const expected = modes.map((mode) => mode.toString(8).padStart(4, '0')).join(' or ')
     fail(
       'E_RECONCILE_PATH',
-      `required directory must be mode ${mode.toString(8).padStart(4, '0')} when reusing an existing directory (mode ${actualMode.toString(8)}); fix it yourself — reconcile never chmods a pre-existing directory: ${path}`
+      `required directory must be mode ${expected} when reusing an existing directory (mode ${actualMode.toString(8)}); fix it yourself — reconcile never chmods a pre-existing directory: ${path}`
+    )
+  }
+  if (rootGroupLayout && info.gid !== STATE_GID) {
+    fail(
+      'E_RECONCILE_PATH',
+      `required directory must belong to the fixed state group when root-owned: ${path}`
     )
   }
 }
 
-function ensureDirectory(path, mode) {
+function ensureDirectory(
+  path,
+  allowedModes,
+  createMode = Array.isArray(allowedModes) ? Math.max(...allowedModes) : allowedModes
+) {
   if (existsSync(path)) {
-    validateExistingDirectory(path, mode)
+    validateExistingDirectory(path, allowedModes)
     return
   }
 
@@ -909,35 +940,38 @@ function ensureDirectory(path, mode) {
   // mirroring the shell installer contract.
   mkdirSync(dirname(path), { recursive: true })
   try {
-    mkdirSync(path, { mode })
+    mkdirSync(path, { mode: createMode })
   } catch (error) {
     if (error && error.code === 'EEXIST') {
-      validateExistingDirectory(path, mode)
+      validateExistingDirectory(path, allowedModes)
       return
     }
     throw error
   }
   // mkdir mode is filtered through umask. Tightening a directory we just
   // created is safe; only pre-existing operator paths are validate-only.
-  chmodSync(path, mode)
+  chmodSync(path, createMode)
 }
 
 function validateSecretFile(path) {
   const info = assertReadableRegularFile(path, 'required secret file')
   if (info.size === 0) fail('E_RECONCILE_FILE', `required secret file is empty: ${path}`)
-  if ((info.mode & 0o077) !== 0) {
-    fail('E_RECONCILE_FILE', `required secret file must not be readable by group/other: ${path}`)
+  if (!hasStateGroupReadableMode(info, info.mode & 0o777)) {
+    fail(
+      'E_RECONCILE_FILE',
+      `required secret file must be mode 0600 (or 0640 with the fixed state group), not group/other-readable: ${path}`
+    )
   }
 }
 
 export function ensureRequiredLayout(input) {
   if (resolve(input.configRoot) === '/')
     fail('E_RECONCILE_PATH', 'OPENFLARE_CONFIG_ROOT must not be /')
-  ensureDirectory(input.configRoot, 0o700)
-  ensureDirectory(join(input.configRoot, 'secrets'), 0o700)
-  ensureDirectory(join(input.configRoot, 'config'), 0o755)
-  ensureDirectory(dirname(input.staticConfig), 0o755)
-  ensureDirectory(input.dynamicDir, 0o755)
+  ensureDirectory(input.configRoot, [0o700, 0o770], 0o770)
+  ensureDirectory(join(input.configRoot, 'secrets'), [0o700, 0o750], 0o750)
+  ensureDirectory(join(input.configRoot, 'config'), [0o755, 0o775], 0o775)
+  ensureDirectory(dirname(input.staticConfig), [0o755, 0o775], 0o775)
+  ensureDirectory(input.dynamicDir, [0o755, 0o775], 0o775)
   validateSecretFile(join(input.configRoot, 'secrets', 'cloudflare_zone_api_token'))
   validateSecretFile(join(input.configRoot, 'secrets', 'cloudflare_dns_api_token'))
 }

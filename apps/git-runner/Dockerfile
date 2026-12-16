@@ -73,11 +73,14 @@ RUN set -eux; \
     mkdir -p /workspace; \
     chmod 0700 /workspace
 
-# Root is not a meaningful extra privilege in this particular container: access
-# to /var/run/docker.sock is already host-root equivalent. The socket mount is
-# therefore restricted to this internal service, and the public API surface is
-# deliberately absent (the runner only polls the plane).
-USER root
+# The runner runs as the unprivileged node user (uid 1000) and reaches the
+# host container engine through the Docker socket group added at deploy time.
+# The socket mount is restricted to this internal service and the public API
+# surface is deliberately absent (the runner only polls the plane). The
+# default builder identity is 1000:1000, matching this user, so handing the
+# per-job checkout to the build container needs no root privilege; a custom
+# GIT_BUILDER_USER requires an explicit root override in compose.
+USER node
 VOLUME ["/workspace"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD grep -aq server.mjs /proc/1/cmdline || exit 1

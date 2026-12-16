@@ -402,7 +402,7 @@ CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token
 
 这样符合项目已有的 file-backed secret 模式，避免把 token 直接放进容器环境变量。安装器需要验证 Traefik 使用的 lego 版本确实读取 `_FILE`；如果实测不支持，必须记录原因并退回 env 方案，而不是静默失败。
 
-token 只写入服务器本地 secret 文件，权限 `0600`，不得写入日志、console API response 或浏览器。
+token 只写入服务器本地 secret 文件，权限 `0640`（固定状态组 `10002`，不可 world 读取），不得写入日志、console API response 或浏览器。
 
 ### 7.6 DNS 自动验证和创建
 
@@ -630,7 +630,7 @@ OPENFLARE_TRAEFIK_DYNAMIC_DIR=/var/lib/openflare/config/traefik-dynamic
 - installer、诊断脚本和 updater 的所有 compose invocation 都必须显式传 `--env-file "$OPENFLARE_ENV_FILE"`；
 - updater 容器必须挂载 `/var/lib/openflare`，并能原子更新 env 文件；
 - updater 只更新 `OPENFLARE_IMAGE_TAG`，不得重写其他字段；
-- mode `0600`，owner 固定为安装用户/root；
+- mode `0640`（固定状态组 `10002`，不可被 world 读取），owner 固定为安装用户/root；
 - 禁止提交、打包或通过日志输出；
 - installer reconfigure 必须 atomic，并保留已有 secrets。
 
@@ -799,7 +799,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
 
 - 安装前 fail-closed 校验：文件必须存在、非 symlink、可读、不超过 32 MiB，内容是可解析的 PEM 证书 bundle，且不包含私钥材料；
-- installer 用原子写入把 PEM 复制到 `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<index>.pem`（目录 `0700`、文件 `0600`），多余的旧 index 副本会被清理，operator 自己放的其他文件不受影响；
+- installer 用原子写入把 PEM 复制到 `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<index>.pem`（目录 `0750`、文件 `0640`、组 `10002`），多余的旧 index 副本会被清理，operator 自己放的其他文件不受影响；
 - compose 把该目录只读挂载到 Traefik 的 `/acme-ca`（`create_host_path: false`，缺失时 fail closed）；渲染器只接受 `/acme-ca/ca-N.pem` 形式的 installer 托管路径，operator 主机路径永远不会进入渲染配置或 `.env`；
 - `.env` 中持久化的是容器路径，reconfigure/重复安装不显式传参时会沿用已复制的副本；副本被人工删除时 fail closed，提示用 `--acme-ca-certificates` 重新提供主机 PEM 路径；
 - 信任范围严格分离：installer 为 TLS 校验构建两份 CA bundle——纯系统根的 bundle 用于一切公网下载与探测（Docker 仓库 key、sigstore 材料、release digest、GitHub/GHCR/Cloudflare 连通性），追加了 staged CA 的 bundle 只用于校验该 ACME CA 合法背书的证书（ACME server 连通性探测、以及由它签发的 edge 证书）。staged 私有 CA 永远不会扩大对公网下载的信任，因此即使它被人植入或密钥泄漏，也无法用于中间人攻击 installer 的下载路径。
@@ -837,17 +837,17 @@ GitHub App private key 与 webhook secret 文件必须是非 symlink 的可读�
 
 installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只认识后者；`.env` 中手写 installer 输入名不会改变任何行为。
 
-| installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                                                                     |
-| --------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性                                                     |
-| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                   |
-| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                          |
-| `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                                                                         |
-| `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                                                                             |
-| `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                                                                          |
-| `OPENFLARE_GIT_BUILDER_PIDS_LIMIT`      | `GIT_BUILDER_PIDS_LIMIT`                                                       | `128`                                                                                                                                                                           |
-| `OPENFLARE_GIT_BUILDER_TIMEOUT_MS`      | `GIT_BUILDER_TIMEOUT_MS`                                                       | `600000`                                                                                                                                                                        |
-| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`；新建专用目录时 installer 设 mode `0700`，复用已有目录时只校验（root 所有 + mode `0700`）绝不修改权限；宿主机与容器内同一绝对路径 |
+| installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性                                                                   |
+| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                                 |
+| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                                        |
+| `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                                                                                       |
+| `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                                                                                           |
+| `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                                                                                        |
+| `OPENFLARE_GIT_BUILDER_PIDS_LIMIT`      | `GIT_BUILDER_PIDS_LIMIT`                                                       | `128`                                                                                                                                                                                         |
+| `OPENFLARE_GIT_BUILDER_TIMEOUT_MS`      | `GIT_BUILDER_TIMEOUT_MS`                                                       | `600000`                                                                                                                                                                                      |
+| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`；新建专用目录时 installer 设 mode `0770`（组 `10002`），复用已有目录时只校验（root 所有 + mode `0770`）绝不修改权限；宿主机与容器内同一绝对路径 |
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
@@ -1533,7 +1533,7 @@ artifact 至少包含：
 - 不挂载任何宿主机路径；可信 runner 只在 build 前把 checkout 复制进本次 job 的内核限额 tmpfs workspace volume，并在 build 后把 artifact 从只读 scanner 视图复制回宿主机；
 - 使用 per-job isolated Docker network，不加入 compose 的 backend/default service network；
 - 设置 CPU、memory、pids、timeout、输出字节限制；唯一可写 workspace 是 per-job tmpfs volume，其字节与 inode 上限分别来自 `GIT_BUILDER_WORKSPACE_LIMIT_BYTES`（默认 2 GiB）和 `GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES`（默认 250000）。tmpfs 在内核层记账，即使 build 打开文件后 unlink 并继续写入，占用也不能绕过限额，也不再依赖 build 期间的目录采样；artifact 在复制回宿主机前还会按 logical/allocated 两者较大值重新测量，防止 sparse 输出在宿主机上超预算展开，并要求目标文件系统在复制后仍保留至少一个 workspace budget 的空闲字节与 inode 安全余量。tmpfs 是 memory-backed，写入的字节计入 build 容器的 memory cgroup，因此 build 容器的 `--memory` 上限为 `GIT_BUILDER_MEMORY`（只给 build 进程）加上 workspace、`/tmp`（128 MiB）与 `/dev/shm`（64 MiB）的大小：workspace 写满时得到的是 tmpfs 的 ENOSPC，而不是 OOM kill；该预算同时要求宿主机有足够的 memory/swap headroom，而不是普通 runner disk 空间；被 SIGKILL（退出码 137）的 build 会在错误里提示提高 `GIT_BUILDER_MEMORY`；build 脚本还会设置不可提升的单文件 `RLIMIT_FSIZE` 硬上限作为纵深防御；
-- 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（root）在复制输入前用 `lchown`（不跟随 symlink）把本次 job 的 repo checkout 交给该 uid，`HOME=/tmp` 是 128 MiB、mode 1777 的 tmpfs，`/dev/shm` 固定为 64 MiB。`0:0` 只作为显式、不推荐的逃生门；
+- 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（node，uid 1000；默认 `GIT_BUILDER_USER=1000:1000` 与该用户一致）在复制输入前用 `lchown`（不跟随 symlink）把本次 job 的 repo checkout 交给该 uid；自定义 `GIT_BUILDER_USER` 需要显式用 compose 覆盖为 root，`HOME=/tmp` 是 128 MiB、mode 1777 的 tmpfs，`/dev/shm` 固定为 64 MiB。`0:0` 只作为显式、不推荐的逃生门；
 - 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`（普通 bridge 出口，无按域名 allowlist）；
 - 结束后强制删除，workspace 清理或短期保留用于 debugging。
 
@@ -1592,9 +1592,9 @@ openflare-git-builder   # ephemeral build image
 当前 compose 已包含 `git-runner` 服务；`git-builder` 不是 compose 服务，而是由 runner 为每个 job 启动的短生命周期镜像。实际架构：
 
 - plane 与 runner 共享同一个 file-backed scoped token：plane 读 `PLANE_GIT_RUNNER_TOKEN_FILE`，runner 读 `GIT_RUNNER_TOKEN_FILE`，两者都指向 `/run/secrets/git_runner_token`。plane 只接受该 scoped token；raw token 不进入 `.env`、日志或 compose model。
-- token 文件由 installer 在 `$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token` 生成/复用（至少 32 字符、`0600`、非 symlink、非空）。自动 rotation 不支持；已存在但内容不同即 `E_SECRET_ROTATION`。GitHub App private key/webhook secret 同样采用宿主机输入文件 → config root `0600` 副本 → compose file secret 的模式。
+- token 文件由 installer 在 `$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token` 生成/复用（至少 32 字符、`0640`（组 `10002`）、非 symlink、非空）。自动 rotation 不支持；已存在但内容不同即 `E_SECRET_ROTATION`。GitHub App private key/webhook secret 同样采用宿主机输入文件 → config root `0640`（组 `10002`）副本 → compose file secret 的模式。
 - runner 无发布端口，只加入私有 `gitdeploy` network 轮询 plane；它不监听公共 HTTP API。runner 是 gitdeploy 中唯一挂载 `/var/run/docker.sock` 的服务。updater 是另一个独立、显式 opt-in 的高权限服务；二者不是同一个信任域，也不因启用 gitdeploy 自动启用 updater。
-- installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。这些目录只是可信 runner 的输入/输出暂存区，绝不再以可写形式进入 untrusted build container。
+- installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0770`，固定状态组 `10002`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。这些目录只是可信 runner 的输入/输出暂存区，绝不再以可写形式进入 untrusted build container。
 - runner 为每个 job 创建独立 Docker network、容器和带字节/inode 限额的 tmpfs workspace volume。build 容器不挂载宿主路径；可信 runner 用 `docker cp` 把 checkout 复制进 volume，untrusted build 结束后先让只读 scanner 持有同一 volume、强删 build 容器以终止后台写入，再测量并复制 artifact 回宿主机。容器环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
@@ -1614,7 +1614,7 @@ openflare-git-builder   # ephemeral build image
 - `build-registry`：第一方 auth shim（plane 镜像的 `buildRegistryProxy` 入口）。提供 Distribution token 流程，按 `<teamId>/` 前缀强制 per-team 仓库 ACL 与 per-team 存储配额，终止 TLS，并把请求代理到 upstream（不转发客户端 `Authorization`）。它通过 plane 的窄范围认证内部端点查询隐藏凭据的当前 revision，因此 revision 递增会立即淘汰旧密码，同时 shim 不挂载控制面数据库凭据。默认只绑定 loopback（`BUILD_REGISTRY_BIND` 可调）。
 - `build-runner`：pull-model 镜像构建执行器（plane 镜像之外的独立 release 镜像），只持有专用的 build-runner token，build 容器看不到 Docker socket 或该 token；compose 的 `stop_grace_period` 为 45s，必须大于 runner 的默认关闭宽限（30s）加 lease 释放请求。
 
-启用 `builds` 前必须在 env 文件中显式设置（完整表格见 `docs/operations.md` 的 “First-party build registry (builds profile)” 一节，`ofctl doctor` 的 `builds` 检查会逐项验证）：`COMPOSE_PROFILES` 包含 `builds`、`PLANE_IMAGE_BUILDS=1`、`PLANE_BUILD_REGISTRY_HOST`（例如 `registry.example.com`）、`PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret`，以及四个 file-backed secret 源文件（build-runner token、registry credential secret、TLS cert/key，均至少 32 字符、mode `0600`，放在 config root 的 `secrets/` 下）。未启用时这些源默认指向仓库内的零字节 placeholder，每个消费者都会 fail closed，存量安装无需任何操作。TLS cert/key 缺失时 shim 拒绝启动，除非显式设置 `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1`（仅限本地开发，doctor 会 WARN）。
+启用 `builds` 前必须在 env 文件中显式设置（完整表格见 `docs/operations.md` 的 “First-party build registry (builds profile)” 一节，`ofctl doctor` 的 `builds` 检查会逐项验证）：`COMPOSE_PROFILES` 包含 `builds`、`PLANE_IMAGE_BUILDS=1`、`PLANE_BUILD_REGISTRY_HOST`（例如 `registry.example.com`）、`PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret`，以及四个 file-backed secret 源文件（build-runner token、registry credential secret、TLS cert/key，均至少 32 字符、mode `0640`（组 `10002`），放在 config root 的 `secrets/` 下）。未启用时这些源默认指向仓库内的零字节 placeholder，每个消费者都会 fail closed，存量安装无需任何操作。TLS cert/key 缺失时 shim 拒绝启动，除非显式设置 `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1`（仅限本地开发，doctor 会 WARN）。
 
 注意：plane 会按 team 签发并隐藏保存 pull 凭据（HMAC 派生，见设计文档 §7.3 契约），claim 时派生 push 凭据；旋转通过 revision 递增并重新发布 cell 完成。shim 每次验证都向 plane 查询当前 revision，所以旧 revision 的密码与轮换前签发的 bearer token 都会立即失效。镜像 GC 仍是后续工作。
 

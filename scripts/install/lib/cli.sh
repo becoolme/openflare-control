@@ -1988,7 +1988,7 @@ ofctl_assert_purge_root_safe_or_die() {
   esac
 
   if [[ -e $root || -L $root ]]; then
-    validate_existing_exclusive_dir_or_die "$root" 0700 'config root'
+    validate_existing_exclusive_dir_or_die "$root" 0770 'config root' 0700
   fi
 }
 

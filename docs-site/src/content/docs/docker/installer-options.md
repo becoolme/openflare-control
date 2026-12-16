@@ -37,7 +37,7 @@ In non-interactive mode all of these must be supplied. In interactive mode, miss
 | none | `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` | secret | none | Cloudflare token with **Zone Read**. Environment or hidden prompt only. |
 | none | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` | secret | none | Cloudflare token with **DNS Edit**. Environment or hidden prompt only. |
 
-Both Cloudflare tokens must be 20 to 160 characters from `A-Z a-z 0-9 _ -`. They are stored as `0600` files under `<config-root>/secrets/`. See [DNS and Cloudflare](/docker/dns-cloudflare/) for how to create them.
+Both Cloudflare tokens must be 20 to 160 characters from `A-Z a-z 0-9 _ -`. They are stored as `0640` files under `<config-root>/secrets/`. See [DNS and Cloudflare](/docker/dns-cloudflare/) for how to create them.
 
 ## Domains and hostnames
 
@@ -115,7 +115,7 @@ These apply only with `--enable-git-deploy`. The GitHub App setup is described i
 | `--github-app-id ID` | `OPENFLARE_GITHUB_APP_ID` | number | none | Numeric GitHub App ID (legacy installer-supplied App). Optional: omit all three App inputs and create/connect the App in the console instead. If any one is supplied, all three are required. |
 | `--github-app-private-key-path PATH` | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | file path | none | Host path to the App's private key PEM (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
 | `--github-webhook-secret-path PATH` | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | file path | none | Host path to a file holding the webhook secret (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
-| none | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | absolute path | `/var/lib/openflare-gitrunner/workspace` | Host directory for build checkouts. Must be outside `/opt/openflare` and `/var/lib/openflare` and contain no commas. If it already exists it must be owned by root with mode `0700`. Environment only. |
+| none | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | absolute path | `/var/lib/openflare-gitrunner/workspace` | Host directory for build checkouts. Must be outside `/opt/openflare` and `/var/lib/openflare` and contain no commas. If it already exists it must be owned by root with mode `0770` (state group `10002`). Environment only. |
 | `--git-builder-egress MODE` | `OPENFLARE_GIT_BUILDER_EGRESS` | `internal` or `bridge` | `internal` | Network access for build containers. `internal` has no outbound access; `bridge` allows it. |
 | `--git-builder-cpus N` | `OPENFLARE_GIT_BUILDER_CPUS` | positive decimal, at most 16 | `1` | CPU limit for a build container. |
 | `--git-builder-memory SIZE` | `OPENFLARE_GIT_BUILDER_MEMORY` | integer plus `b`, `k`, `m` or `g` | `512m` | Memory limit for a build container. |

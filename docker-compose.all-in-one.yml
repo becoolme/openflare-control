@@ -61,6 +61,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
     environment:
       # WORKERS_DOMAIN is the single compose-level source for the worker
       # base domain (plane default worker domain, worker-dns zone). The
@@ -293,6 +295,8 @@ services:
     depends_on:
       plane:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
     environment:
       GIT_RUNNER_CATALOG_PORT: '8791'
       GIT_RUNNER_PLANE_URL: http://plane:8787
@@ -317,6 +321,10 @@ services:
     secrets:
       - git_runner_token
       - github_app_private_key
+    # The runner runs as node (uid/gid 1000) and reaches the Docker socket
+    # through its group; group 10002 grants write access to the root-owned
+    # host workspace prepared by storage-init.
+    group_add: ['${OF_DOCKER_SOCKET_GID:-999}', '10002']
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # The workspace bind gives the trusted runner a stable host staging area
@@ -514,6 +522,27 @@ services:
       retries: 6
       start_period: 10s
 
+  # One-shot permission normalizer for the host state consumed by the
+  # unprivileged runtime services. It runs offline as root only to repair
+  # ownership/modes on upgrades and fresh installs; it never reads or writes
+  # file contents. See deploy/docker/all-in-one/storage-init.mjs.
+  storage-init:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.18.1}
+    user: '0:0'
+    restart: 'no'
+    network_mode: 'none'
+    entrypoint: ['node', '/init/storage-init.mjs']
+    volumes:
+      - ./deploy/docker/all-in-one:/init:ro
+      - .:/checkout:rw
+      - ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}:/config-root:rw
+      - ${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}:/workspace:rw
+      - updater-state:/state
+      - backup-data:/backups
+      - plane-bundles:/bundles
+      - plane-assets:/assets
+      - edge-secrets:/edge
+
   # Optional in-panel update agent (profile `update`, explicitly enabled in
   # .env). This service is independent of gitdeploy and is the other
   # high-privilege service with write access to the Docker socket. It is never
@@ -525,10 +554,16 @@ services:
     profiles: ['update']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
     environment:
       UPDATER_PORT: '8790'
       OPENFLARE_REGISTRY: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
-      OPENFLARE_REPO_DIR: /openflare
+      # Mount the checkout at the same absolute host path inside the container
+      # so compose bind sources resolve identically on the client and daemon
+      # without the updater creating a root-only path alias.
+      OPENFLARE_REPO_DIR: ${OPENFLARE_INSTALL_DIR:-/openflare}
       # Container-internal job state only; host configuration lives in the
       # external config root below. Keep these names distinct.
       OPENFLARE_STATE_DIR: /state
@@ -552,14 +587,18 @@ services:
       OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
     secrets:
       - openflare_updater_token
+    # The service runs as node (uid 1000); the socket group is added for the
+    # Docker API, and fixed state group 10002 for the config root/checkout.
+    group_add: ['${OF_DOCKER_SOCKET_GID:-999}', '10002']
     volumes:
       # Docker-in-Docker compose control. The API is fixed-purpose; do not
       # mount this socket into console/traefik or any internet-facing service.
       - /var/run/docker.sock:/var/run/docker.sock
       # The deployment checkout is the release artifact in the git-based MVP.
-      # The updater inspects this bind mount to translate client paths into
-      # daemon-visible host paths before running compose.
-      - .:/openflare:rw
+      # It is mounted at the same absolute path as on the host when
+      # OPENFLARE_INSTALL_DIR is recorded, so compose bind sources are valid
+      # on both sides without a root-created alias.
+      - .:${OPENFLARE_INSTALL_DIR:-/openflare}:rw
       # Mount the external config root at the same absolute path inside the
       # updater container. The updater writes the env pin atomically and runs
       # reconcile hooks; mounting the directory (never just the env file)
@@ -997,6 +1036,9 @@ services:
       EDGE_UPSTREAM_HOLD_MAX_REQUESTS: ${OPENFLARE_EDGE_UPSTREAM_HOLD_MAX_REQUESTS:-2000}
     volumes:
       - edge-secrets:/run/edge:ro
+    # cell-init writes the edge token root:10004 mode 0640; this fixed group
+    # is the only additional capability needed by the node-user router.
+    group_add: ['10004']
     # Pinned inside OF_NET_SUBNET: of-host sees this address as the TCP peer
     # of every tenant request and trusts its X-Forwarded-For (cell-init adds
     # OF_CELL_ROUTER_IP to [ingress.clientIp].trustedCidrs).
@@ -1026,6 +1068,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
     environment:
       PLANE_URL: 'http://plane:8787'
       BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
@@ -1065,6 +1109,9 @@ services:
       # dynamic without service recreation.
     secrets:
       - plane_backup_token
+    # The dedicated backup uid must be able to hand finished 0640 artifacts to
+    # the plane's uid/gid 1000 group without root (BACKUP_ARTIFACT_GID=1000).
+    group_add: ['1000']
     volumes:
       - backup-data:/backups
       - plane-bundles:/bundles-ro:ro

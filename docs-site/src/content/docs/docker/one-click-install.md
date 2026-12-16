@@ -180,17 +180,19 @@ The installer creates the config root (`/var/lib/openflare`) with these director
 
 | Directory | Mode |
 | --- | --- |
-| `/var/lib/openflare` | `0700` |
-| `/var/lib/openflare/secrets` | `0700` |
-| `/var/lib/openflare/config` | `0755` |
-| `/var/lib/openflare/acme-ca` | `0700` |
-| The Traefik static and dynamic config directories | `0755` |
+| `/var/lib/openflare` | `0770` |
+| `/var/lib/openflare/secrets` | `0750` |
+| `/var/lib/openflare/config` | `0775` |
+| `/var/lib/openflare/acme-ca` | `0750` |
+| The Traefik static and dynamic config directories | `0775` |
 
-It then generates any secret that is missing, using the character set `A-Z a-z 0-9 . _ ~ -`, and writes `/var/lib/openflare/.env` with mode `0600`. The generated secrets are `PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`, `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN` and the four `OF_R2_*` object-storage keys. It also writes the file-backed secrets under `secrets/`: `database_url`, `cloudflare_zone_api_token` and `cloudflare_dns_api_token` (and the GitHub files when push deploy is on).
+On Linux the directories and managed files are owned by group `10002`, the fixed state group shared by the unprivileged updater and backup-runner containers; `storage-init` re-applies the same contract on every `compose up` (including upgrades from older owner-only layouts).
+
+It then generates any secret that is missing, using the character set `A-Z a-z 0-9 . _ ~ -`, and writes `/var/lib/openflare/.env` with mode `0640` (group `10002`). The generated secrets are `PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`, `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN` and the four `OF_R2_*` object-storage keys. It also writes the file-backed secrets under `secrets/`: `database_url`, `cloudflare_zone_api_token` and `cloudflare_dns_api_token` (and the GitHub files when push deploy is on).
 
 Existing secrets are never rotated. If a secret file already exists with different content from what the installer would write, it stops with `E_SECRET_ROTATION`. For how containers read these values from files, see [Configuration](/docker/configuration/#secrets-as-files-_file).
 
-With `--enable-git-deploy`, it also creates the build workspace with mode `0700`.
+With `--enable-git-deploy`, it also creates the build workspace with mode `0770` and group `10002`.
 
 ### 6. Edge configuration
 

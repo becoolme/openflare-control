@@ -33,8 +33,15 @@ const integerInRange = (value, name, fallback, min, max) => {
   return parsed
 }
 
-/** @param {Record<string, string | undefined>} [env] */
-export function loadConfig(env = process.env) {
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{ tolerateUnreadableToken?: boolean }} [options] when true, an
+ *   unreadable EDGE_TOKEN_FILE (EACCES, e.g. a pre-upgrade root-owned token
+ *   while cell-router starts as its unprivileged user) yields an empty token
+ *   so the server can bind its listener and retry until storage-init repairs
+ *   the volume permissions. Missing/short tokens still fail normally.
+ */
+export function loadConfig(env = process.env, { tolerateUnreadableToken = false } = {}) {
   const planeUrl = env.PLANE_URL ?? 'http://plane:8787'
   let parsed
   try {
@@ -49,9 +56,18 @@ export function loadConfig(env = process.env) {
     throw new Error('PLANE_URL must not contain credentials, query, or fragment')
   }
 
-  const edgeToken = envSecret('EDGE_TOKEN', env)
-  if (!edgeToken) throw new Error('EDGE_TOKEN_FILE/EDGE_TOKEN is required')
-  if (edgeToken.length < 32) throw new Error('EDGE_TOKEN must be at least 32 characters')
+  let edgeToken = ''
+  try {
+    edgeToken = envSecret('EDGE_TOKEN', env)
+  } catch (error) {
+    if (!(tolerateUnreadableToken && error?.code === 'EACCES')) throw error
+  }
+  if (!edgeToken && !tolerateUnreadableToken) {
+    throw new Error('EDGE_TOKEN_FILE/EDGE_TOKEN is required')
+  }
+  if (edgeToken && edgeToken.length < 32) {
+    throw new Error('EDGE_TOKEN must be at least 32 characters')
+  }
 
   const fallbackCell = env.EDGE_FALLBACK_CELL ?? 'local'
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(fallbackCell)) {

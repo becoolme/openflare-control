@@ -112,14 +112,14 @@ With the one-click installer and its defaults:
 | Path | Contents |
 | --- | --- |
 | `/opt/openflare` | The exact release checkout (a git working tree at the release tag). It holds `docker-compose.all-in-one.yml`, the Traefik templates and the init scripts. Do not edit tracked files here; the installer refuses to continue with local modifications. |
-| `/var/lib/openflare` | The config root: all generated state. Mode `0700`. |
-| `/var/lib/openflare/.env` | The authoritative Compose env file, mode `0600`. It contains your generated secrets. |
-| `/var/lib/openflare/secrets/` | File-backed secrets (mode `0700` directory): `database_url`, the two Cloudflare tokens, and, with GitHub push deploy, the runner token plus — only for installer-supplied legacy App credentials — the GitHub App key and webhook secret. |
+| `/var/lib/openflare` | The config root: all generated state. Mode `0770`, group `10002` (the fixed state group used by the unprivileged updater and backup-runner containers). |
+| `/var/lib/openflare/.env` | The authoritative Compose env file, mode `0640` (owner and fixed state group), never world-readable. It contains your generated secrets. |
+| `/var/lib/openflare/secrets/` | File-backed secrets (mode `0750` directory, files mode `0640`): `database_url`, the two Cloudflare tokens, and, with GitHub push deploy, the runner token plus — only for installer-supplied legacy App credentials — the GitHub App key and webhook secret. |
 | `/var/lib/openflare/config/traefik.yml` | The rendered Traefik static configuration. |
 | `/var/lib/openflare/config/traefik-dynamic/` | The rendered Traefik routes, `edge-routes.yml`, plus `github-webhook.yml` when push deploy is on. |
-| `/var/lib/openflare/acme-ca/` | Copies of custom ACME CA certificates, only if you supplied any (mode `0700`). |
+| `/var/lib/openflare/acme-ca/` | Copies of custom ACME CA certificates, only if you supplied any (mode `0750`, files `0640`). |
 | `/var/lib/openflare/image-digests.txt` | The digests of the images that were pulled. |
-| `/var/lib/openflare-gitrunner/workspace` | Build workspace for push deploy (mode `0700`, root-owned), only when push deploy is on. |
+| `/var/lib/openflare-gitrunner/workspace` | Build workspace for push deploy (mode `0770`, root-owned with fixed state group `10002`), only when push deploy is on. |
 | Docker named volumes | Database, bundles, cell state, KV, object storage and certificates. See [Services and ports](/docker/services-and-ports/#named-volumes). |
 
 You can change the install directory, config root and env file location with installer flags. The env file must live inside the config root, and the config root must be outside the release checkout. See [Installer options](/docker/installer-options/).

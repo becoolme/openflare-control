@@ -100,7 +100,7 @@ Use these options for Let's Encrypt staging or a private CA such as Pebble. Each
 
 The Let's Encrypt staging directory is a valid value. The installer's CAA check recognizes both the production and staging Let's Encrypt hosts.
 
-PEM files are validated strictly: they must exist, be readable, not be symlinks, use absolute paths without whitespace, parse as certificate bundles, and contain no private key. The installer copies them to `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<n>.pem` (directory `0700`, files `0600`), and Traefik mounts them read-only at `/acme-ca`. Later runs reuse those copies. If a copy is deleted, provide the host PEM again.
+PEM files are validated strictly: they must exist, be readable, not be symlinks, use absolute paths without whitespace, parse as certificate bundles, and contain no private key. The installer copies them to `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<n>.pem` (directory `0750`, files `0640`), and Traefik mounts them read-only at `/acme-ca`. Later runs reuse those copies. If a copy is deleted, provide the host PEM again.
 
 :::caution
 Browsers do not trust staging or private CAs. Use them to rehearse an install, then re-install with the production CA.

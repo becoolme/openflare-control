@@ -299,7 +299,7 @@ doctor_check_containers() {
     [[ -n $service ]] || continue
     total=$((total + 1))
     case $service in
-      cell-init|silo-init)
+      cell-init|silo-init|storage-init)
         # One-shot initializers: a clean exit is their healthy end state.
         if [[ $state == exited && $status == 'Exited (0)'* ]]; then
           continue

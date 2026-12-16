@@ -110,7 +110,13 @@ await waitFor(
     // depends on the router, the plane AND the local cell (the 404
     // exclusion probe), and a degraded base service failing only downstream
     // assertions would masquerade as a routing problem.
-    const oneShots = new Set(['cell-init', 'silo-init', 'cell-init-node', 'silo-init-node'])
+    const oneShots = new Set([
+      'cell-init',
+      'silo-init',
+      'storage-init',
+      'cell-init-node',
+      'silo-init-node',
+    ])
     const notReady = current
       .filter((s) => {
         if (oneShots.has(s.Service)) return s.State !== 'exited' || Number(s.ExitCode) !== 0

@@ -21,10 +21,10 @@
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   fetchReleaseImageDigests,
   fixtureFromCheckout,
@@ -159,7 +159,7 @@ class Deployment {
       () => {
         const states = this.ps()
         if (states.length === 0) throw new Error('no compose containers found')
-        const oneShots = new Set(['cell-init', 'silo-init'])
+        const oneShots = new Set(['cell-init', 'silo-init', 'storage-init'])
         const pending = []
         for (const state of states) {
           if (oneShots.has(state.Service)) {
@@ -287,6 +287,15 @@ function materializeDeploymentEnv({
   text = setEnvValue(text, 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT', '1')
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
+  // The updater and git-runner run unprivileged and use the socket group;
+  // keep the workspace inside the harness temp root so cleanup stays local.
+  const socketGid = statSync('/var/run/docker.sock').gid
+  text = setEnvValue(text, 'OF_DOCKER_SOCKET_GID', String(socketGid))
+  const workspaceDir = join(dirname(configRoot), 'git-runner-workspace')
+  mkdirSync(workspaceDir, { recursive: true, mode: 0o700 })
+  chmodSync(workspaceDir, 0o700)
+  text = setEnvValue(text, 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE', workspaceDir)
+  text = setEnvValue(text, 'GIT_RUNNER_WORKSPACE_ROOT', workspaceDir)
   // The updater replaces this exact host file through a dedicated mount after
   // a verified upgrade. Seeding it beside the deployment keeps the harness
   // independent of /usr/local/bin on the runner.
@@ -393,6 +402,11 @@ function checkoutRelease(tag, directory, repo) {
  *  tag is still the observable difference. */
 function seedInstalledOfctl({ checkoutDir, tag, binDir }) {
   mkdirSync(binDir, { recursive: true, mode: 0o755 })
+  // A baseline updater predating the explicit helper --user flag invokes the
+  // target image's non-root ofctl helper without a user override. Keep the
+  // fixture directory writable by the container uid so the upgrade lane
+  // exercises the CLI replacement rather than permissions of the temp dir.
+  chmodSync(binDir, 0o777)
   const destination = join(binDir, 'ofctl')
   if (!existsSync(join(checkoutDir, 'scripts', 'ofctl'))) {
     writeFileSync(

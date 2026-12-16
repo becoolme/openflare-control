@@ -109,6 +109,9 @@ if (existsSync(target) && !force) {
     additions.push('', '# Added by --upgrade-env for the file-backed database_url secret.')
     additions.push(`OPENFLARE_CONFIG_ROOT=${configRoot}`)
   }
+  if (!hasActive('OPENFLARE_INSTALL_DIR')) {
+    additions.push(`OPENFLARE_INSTALL_DIR=${root}`)
+  }
   // The database_url secret file is required regardless of whether any env
   // keys were missing: derive it from the existing persisted password —
   // never rotate, just materialize what the compose secret mount needs.
@@ -171,6 +174,7 @@ const lines = [
   '',
   '# --- file-backed secret location (dev path keeps it inside the checkout) ---',
   `OPENFLARE_CONFIG_ROOT=${join(root, '.aio-config')}`,
+  `OPENFLARE_INSTALL_DIR=${root}`,
   '',
   '# --- in-panel updater (uncomment to opt into the privileged sidecar) ---',
   '# COMPOSE_PROFILES=update',

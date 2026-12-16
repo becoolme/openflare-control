@@ -407,7 +407,7 @@ installer_acquire_install_lock() {
     # Validate an existing root read-only before trusting it as the lock
     # location. Creation remains forbidden in dry-run.
     if [[ -e $OPENFLARE_CONFIG_ROOT || -L $OPENFLARE_CONFIG_ROOT ]]; then
-      validate_existing_exclusive_dir_or_die "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
+      validate_existing_exclusive_dir_or_die "$OPENFLARE_CONFIG_ROOT" 0770 'config root'
     fi
     # Dry-run promises no host changes, and a mutation-free run has nothing
     # to protect: creating the config root or a lock file would itself break
@@ -431,7 +431,7 @@ installer_acquire_install_lock() {
   # The lock lives inside the config root, so the same exclusivity contract
   # applies before the lock file is written. A shared directory must fail here,
   # not after the installer has already dropped a lock into it.
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0770 'config root'
 
   # A command sequence that delegates back into the installer flow (ofctl
   # upgrade --enable-updater runs a reconfigure and then keeps mutating) must

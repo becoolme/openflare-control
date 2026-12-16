@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { loadConfig } from './lib/config.mjs'
-import { RouteIndexPoller, resolveUpstream } from './lib/routeIndex.mjs'
+import { RouteIndexPoller, resolveUpstream, emptyTable } from './lib/routeIndex.mjs'
 import { createHttpHandler, createUpgradeHandler } from './lib/proxy.mjs'
 import { createUpstreamHold } from './lib/hold.mjs'
 
@@ -12,15 +12,22 @@ import { createUpstreamHold } from './lib/hold.mjs'
  * edge token, so it can be restarted or replaced at any time — the worst
  * case is seconds of route-index staleness.
  */
-const config = loadConfig()
-const poller = new RouteIndexPoller({
-  planeUrl: config.planeUrl,
-  token: config.edgeToken,
-  intervalMs: config.pollIntervalMs,
-  fetchTimeoutMs: config.fetchTimeoutMs,
-})
+const config = loadConfig(process.env, { tolerateUnreadableToken: true })
+let poller = null
+let tokenRetryTimer = null
+const empty = emptyTable()
 
-const resolve = (host) => resolveUpstream(poller.current(), host, config.fallbackCell)
+function createPoller(token) {
+  return new RouteIndexPoller({
+    planeUrl: config.planeUrl,
+    token,
+    intervalMs: config.pollIntervalMs,
+    fetchTimeoutMs: config.fetchTimeoutMs,
+  })
+}
+
+const resolve = (host) =>
+  resolveUpstream(poller ? poller.current() : empty, host, config.fallbackCell)
 
 // One hold budget shared by HTTP requests and WebSocket upgrades: both park
 // a client connection while of-host restarts during an update.
@@ -44,7 +51,36 @@ server.on('clientError', (error, socket) => {
 // serving once that first attempt fails (tick never rejects), because the
 // fallback cell answer ("unknown worker" from of-host) is more useful
 // than a dead edge.
-await poller.start()
+if (config.edgeToken) {
+  poller = createPoller(config.edgeToken)
+  await poller.start()
+} else {
+  // Upgrade path: the router runs as an unprivileged user while an older
+  // install's edge token is still root-owned/0700 on the shared volume.
+  // Bind the listener so the edge stage stays healthy, then pick up the
+  // token once storage-init/cell-init repairs its permissions.
+  console.error(
+    '[cell-router] edge token is not readable yet; serving fallback until permissions are repaired'
+  )
+  tokenRetryTimer = setInterval(() => {
+    let next
+    try {
+      next = loadConfig(process.env, { tolerateUnreadableToken: true })
+    } catch (error) {
+      console.error(
+        `[cell-router] edge token retry failed: ${error instanceof Error ? error.message : String(error)}`
+      )
+      return
+    }
+    if (!next.edgeToken) return
+    if (tokenRetryTimer) clearInterval(tokenRetryTimer)
+    tokenRetryTimer = null
+    const nextPoller = createPoller(next.edgeToken)
+    poller = nextPoller
+    void nextPoller.start()
+  }, config.pollIntervalMs)
+  tokenRetryTimer.unref()
+}
 server.listen(config.port, () => {
   console.log(
     `openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell} hold=${config.upstreamHoldMs}ms/${config.upstreamHoldMaxRequests}`
@@ -53,7 +89,8 @@ server.listen(config.port, () => {
 
 const shutdown = (signal) => {
   console.log(`openflare-cell-router received ${signal}, draining`)
-  poller.stop()
+  if (tokenRetryTimer) clearInterval(tokenRetryTimer)
+  if (poller) poller.stop()
   server.close(() => process.exit(0))
   const force = setTimeout(() => process.exit(1), 5_000)
   force.unref()

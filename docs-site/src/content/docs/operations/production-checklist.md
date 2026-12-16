@@ -53,7 +53,7 @@ OpenFlare is a single trusted owner platform. This checklist assumes one install
 
 - [ ] `PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`, `PLANE_SECRETS_KEY` generated and at least 32 characters. `CONSOLE_AUTH_PASSWORD` at least 16 characters.
 - [ ] `PLANE_SECRETS_KEY` and `PLANE_SIGNING_SECRET` stored in a password manager or vault, **separately** from database backups.
-- [ ] `/var/lib/openflare/.env` and everything under `/var/lib/openflare/secrets/` are mode 0600.
+- [ ] `/var/lib/openflare/.env` and everything under `/var/lib/openflare/secrets/` are mode `0640` (group `10002`), never world-readable.
 - [ ] Administrator credential stored safely. Each person has their own member credential rather than a shared admin password.
 - [ ] Cloudflare tokens stored in the vault as well as on the host.
 

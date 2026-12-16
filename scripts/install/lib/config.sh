@@ -1226,6 +1226,11 @@ render_env_content() {
     *) die_input 'E_ENV_RENDER' "OPENFLARE_TRUST_MODE must be single-owner or shared, got $OPENFLARE_TRUST_MODE" ;;
   esac
   content+="OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}"$'\n'
+  # Needed by every optional service that reaches the Docker socket without
+  # running as root (updater, git-runner, and the Containers agent).
+  if [[ -n ${INSTALLER_DOCKER_SOCKET_GID:-} ]]; then
+    content+="OF_DOCKER_SOCKET_GID=$INSTALLER_DOCKER_SOCKET_GID"$'\n'
+  fi
   # Containers keys exist only when enabled: the default env stays unchanged.
   # OPENFLARE_ENABLE_CONTAINERS=1 also tells the updater and reconcile hook to
   # layer docker-compose.all-in-one.containers.yml on every compose call.
@@ -1238,7 +1243,6 @@ render_env_content() {
     content+="OF_CONTAINER_INTERCEPTOR_IMAGE='$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE'"$'\n'
     content+="OF_CONTAINER_RUNTIME=$OPENFLARE_CONTAINER_RUNTIME"$'\n'
     content+="OF_CONTAINER_ALLOW_RUNC_DEV=$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"$'\n'
-    content+="OF_DOCKER_SOCKET_GID=${INSTALLER_DOCKER_SOCKET_GID:-}"$'\n'
     # Standalone keys likewise exist only when enabled; =1 layers
     # docker-compose.all-in-one.standalone-containers.yml after the
     # containers overlay (installer, updater and reconcile hook alike).
@@ -1463,18 +1467,30 @@ prepare_git_runner_workspace() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
     return 0
   fi
-  ensure_exclusive_dir "$path" 0700 'git runner workspace'
+  ensure_exclusive_dir "$path" 0770 'git runner workspace'
+  chgrp_state_gid "$path"
 }
 
 prepare_config_layout() {
   local static_parent=${OPENFLARE_TRAEFIK_STATIC_CONFIG%/*}
   [[ -n $static_parent ]] || static_parent=/
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0700 'config secrets directory'
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/config" 0755 'generated config directory'
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700 'ACME CA directory'
-  ensure_exclusive_dir "$static_parent" 0755 'Traefik static config directory'
-  ensure_exclusive_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755 'Traefik dynamic config directory'
+  # Group 10002 grants the unprivileged updater read/write access to the
+  # config root and rendered config, and backup-runner read access to the
+  # whole tree; secrets stay non-world-readable.
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0770 'config root'
+  chgrp_state_gid "$OPENFLARE_CONFIG_ROOT"
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0750 'config secrets directory'
+  chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/secrets"
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/config" 0775 'generated config directory'
+  chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/config"
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0750 'ACME CA directory'
+  chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/acme-ca"
+  if [[ $static_parent != "$OPENFLARE_CONFIG_ROOT/config" ]]; then
+    ensure_exclusive_dir "$static_parent" 0775 'Traefik static config directory'
+    chgrp_state_gid "$static_parent"
+  fi
+  ensure_exclusive_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0775 'Traefik dynamic config directory'
+  chgrp_state_gid "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
   prepare_git_runner_workspace
 }
 
@@ -1524,15 +1540,16 @@ write_database_url_secret_file() {
   preflight_database_url_secret_file
   write_secret_atomically \
     "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
-    "$(database_url_secret_content)"
+    "$(database_url_secret_content)" 0640
   chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
 }
 
-# The plane container runs as the node user (uid/gid 1000) and compose
+# The plane container runs as the node user (uid 1000) and compose
 # bind-mounts file secrets with host ownership intact — uid/gid/mode grants
 # in the secrets long syntax are silently ignored outside swarm. Ownership
 # must therefore be handed to uid 1000 or the plane cannot read its own
-# credentials on Linux (macOS Docker Desktop masks this). Only root may
+# credentials on Linux (macOS Docker Desktop masks this); group 10002 lets
+# the unprivileged backup-runner archive the same files. Only root may
 # chown; non-root dev/test runs already own the file as their own uid.
 # Dry-run never touches ownership: the file may not even exist yet.
 chown_secret_for_plane() {
@@ -1541,8 +1558,8 @@ chown_secret_for_plane() {
     return 0
   fi
   if [ "$(id -u)" = "0" ]; then
-    chown 1000:1000 "$path" || \
-      die_input 'E_SECRET' "cannot chown $(basename "$path") to the plane container user (uid 1000)"
+    chown "1000:$OPENFLARE_STATE_GID" "$path" || \
+      die_input 'E_SECRET' "cannot chown $(basename "$path") to the plane container user (uid 1000) and state group"
   fi
 }
 
@@ -1552,8 +1569,8 @@ write_cloudflare_secret_files() {
 
   secret_file_must_match_if_present "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
   secret_file_must_match_if_present "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
-  write_secret_atomically "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
-  write_secret_atomically "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+  write_secret_atomically "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN" 0640
+  write_secret_atomically "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" 0640
 }
 
 validate_git_runner_token_material_or_die() {
@@ -1607,9 +1624,9 @@ write_git_runner_token_file() {
     return 0
   fi
   preflight_git_runner_token_file
-  write_secret_atomically "$path" "$INSTALLER_GIT_RUNNER_TOKEN"
+  write_secret_atomically "$path" "$INSTALLER_GIT_RUNNER_TOKEN" 0640
   # The plane verifies runner calls against this file and runs as uid 1000;
-  # the runner itself is root and reads any ownership.
+  # the runner reads it through the shared state group.
   chown_secret_for_plane "$path"
 }
 
@@ -1699,19 +1716,20 @@ write_github_secret_files() {
     atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
-      0600 \
+      0640 \
       "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
+    chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
     # The plane (uid 1000) imports this key into its sealed App store at boot;
-    # a root-owned copy is unreadable there. The git runner runs as root and
-    # can read it either way.
+    # a root-owned copy is unreadable there.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   fi
   if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
     atomic_copy_file_bounded \
       "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
       "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
-      0600 \
+      0640 \
       "$INSTALLER_GITHUB_SECRET_FILE_MAX_BYTES"
+    chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
     # The plane validates webhook signatures against this copy and runs as
     # uid 1000.
     chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
@@ -1733,7 +1751,8 @@ write_acme_ca_certificate_files() {
 
   for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
     target="$dir/ca-$index.pem"
-    atomic_copy_file_bounded "$host_path" "$target" 0600 "$INSTALLER_ACME_CA_PEM_MAX_BYTES"
+    atomic_copy_file_bounded "$host_path" "$target" 0640 "$INSTALLER_ACME_CA_PEM_MAX_BYTES"
+    chgrp_state_gid "$target"
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
       validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
     fi
@@ -1769,9 +1788,10 @@ write_env_configuration() {
   preflight_git_runner_token_file
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
-    log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0600)"
+    log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0640, group $OPENFLARE_STATE_GID)"
   else
-    atomic_write_text "$OPENFLARE_ENV_FILE" 0600 "$content"$'\n'
+    atomic_write_text "$OPENFLARE_ENV_FILE" 0640 "$content"$'\n'
+    chgrp_state_gid "$OPENFLARE_ENV_FILE"
   fi
 
   write_cloudflare_secret_files

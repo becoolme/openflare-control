@@ -1411,6 +1411,17 @@ test('manifest covers exactly the secrets and secret files reconcile requires', 
   )
 })
 
+test('reconcile accepts the group-enabled config layout used by unprivileged services', () => {
+  const fixture = makeFixture()
+  chmodSync(fixture.configRoot, 0o770)
+  chmodSync(join(fixture.configRoot, 'secrets'), 0o750)
+  mkdirSync(join(fixture.configRoot, 'config'), { recursive: true })
+  chmodSync(join(fixture.configRoot, 'config'), 0o775)
+  const { result, calls } = runFixture(fixture)
+  assert.equal(result.ok ?? true, true)
+  assert.equal(calls.length, 2)
+})
+
 test('Standalone containers layers its overlay after the containers overlay', () => {
   const fixture = makeFixture()
   for (const overlay of [

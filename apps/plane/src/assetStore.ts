@@ -111,9 +111,11 @@ export class DirAssetStore implements AssetStore {
   }
 
   private async write(path: string, bytes: Uint8Array): Promise<void> {
-    await mkdir(join(path, '..'), { recursive: true, mode: 0o700 })
+    // Group-readable so the unprivileged backup-runner (fixed state group
+    // 10002 on the shared volume) can archive assets without running as root.
+    await mkdir(join(path, '..'), { recursive: true, mode: 0o750 })
     const tmp = `${path}.${randomUUID()}.tmp`
-    await writeFile(tmp, bytes, { mode: 0o600 })
+    await writeFile(tmp, bytes, { mode: 0o640 })
     await rename(tmp, path)
   }
 

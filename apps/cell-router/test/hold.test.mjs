@@ -4,6 +4,9 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import http from 'node:http'
 import net from 'node:net'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createHttpHandler, createUpgradeHandler } from '../lib/proxy.mjs'
 import { createUpstreamHold, isRetryableConnectError, startHoldSession } from '../lib/hold.mjs'
 import { loadConfig } from '../lib/config.mjs'
@@ -244,6 +247,32 @@ test('config parses the hold knobs with bounds', () => {
   assert.throws(() => loadConfig({ ...base, EDGE_UPSTREAM_HOLD_MS: '300001' }), /between/)
   assert.throws(() => loadConfig({ ...base, EDGE_UPSTREAM_HOLD_MAX_REQUESTS: '0' }), /between/)
   assert.throws(() => loadConfig({ ...base, EDGE_UPSTREAM_HOLD_MS: '1s' }), /integer/)
+})
+
+test('config tolerates an unreadable token for the upgrade path and recovers once readable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cell-router-token-'))
+  const tokenFile = join(dir, 'edge-token')
+  try {
+    writeFileSync(tokenFile, `${'x'.repeat(64)}\n`, { mode: 0o600 })
+    chmodSync(tokenFile, 0o000)
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      assert.throws(
+        () => loadConfig({ EDGE_TOKEN_FILE: tokenFile }),
+        (error) => error.code === 'EACCES'
+      )
+      const pending = loadConfig({ EDGE_TOKEN_FILE: tokenFile }, { tolerateUnreadableToken: true })
+      assert.equal(pending.edgeToken, '')
+      chmodSync(tokenFile, 0o600)
+      const recovered = loadConfig(
+        { EDGE_TOKEN_FILE: tokenFile },
+        { tolerateUnreadableToken: true }
+      )
+      assert.equal(recovered.edgeToken, 'x'.repeat(64))
+    }
+    chmodSync(tokenFile, 0o600)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('a POST to a down upstream is held and delivered exactly once when it comes back', async () => {

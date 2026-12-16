@@ -1401,10 +1401,10 @@ export async function performUpdate(job, store, config) {
     await retryPendingContainerCleanups({ store, compose, composeEnv, execTextImpl, log })
 
     await log('preflight: checking git deployment checkout')
-    // The updater runs as root inside its container while the bind-mounted
-    // checkout belongs to the host user. Git >=2.35 refuses such "dubious
-    // ownership" repositories outright; scoping safe.directory to this one
-    // path per invocation avoids a global container config mutation.
+    // The updater runs as an unprivileged user while the bind-mounted
+    // checkout may be owned by another host uid. Git >=2.35 refuses such
+    // "dubious ownership" repositories outright; scoping safe.directory to
+    // this one path per invocation avoids a global container config mutation.
     const git = (args) =>
       execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
         timeoutMs: GIT_OPERATION_TIMEOUT_MS,
@@ -2030,6 +2030,10 @@ export async function performUpdate(job, store, config) {
         const helperArgs = [
           'run',
           '--rm',
+          // Narrow fixed-purpose helper container; root is required to
+          // atomically replace the host-root-owned CLI in the bind mount.
+          '--user',
+          '0:0',
           '--entrypoint',
           'node',
           '-v',
@@ -2321,6 +2325,10 @@ export async function performUpdate(job, store, config) {
         'run',
         '-d',
         '--rm',
+        // Narrow fixed-purpose helper container; root is required to write
+        // the completion marker and drive the host compose recreate.
+        '--user',
+        '0:0',
         '--entrypoint',
         'node',
         '-v',

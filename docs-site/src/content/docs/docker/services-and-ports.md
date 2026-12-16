@@ -65,8 +65,9 @@ In public TLS mode, outside traffic reaches the stack only through Traefik on 80
 | Purpose | Pull-model backup execution: claims jobs from the plane queue, dumps Postgres over TCP, archives the content-addressed stores plus installer state, and prunes by retention. Always on, on the `backend` network only; no Docker socket. |
 | Networks | `backend` |
 | Volumes | `backup-data` at `/backups`, `plane-bundles`/`plane-assets` (read-only), the config root at `/state` (read-only) |
-| Depends on | `plane` (healthy), `postgres` (healthy) |
+| Depends on | `plane` (healthy), `postgres` (healthy), `storage-init` (completed) |
 | Health check | Process-alive check (`test -d /proc/1`) every 30 seconds |
+| Runs as | dedicated uid `10003`, group `10002` (state group); group `1000` lets it hand 0640 artifacts to the plane |
 
 ## Cell services
 
@@ -118,6 +119,7 @@ All three have health checks (`plane-loopback` probes its loopback listener).
 | Volumes | `edge-secrets` at `/run/edge` (read-only) |
 | Depends on | `plane` (healthy), `cell-init` (completed) |
 | Health check | `node /app/healthcheck.mjs` (process and listener) every 10 seconds |
+| Runs as | `node` (uid 1000) with fixed group `10004` for the edge token |
 
 ### of-sql
 
@@ -174,6 +176,17 @@ All three have health checks (`plane-loopback` probes its loopback listener).
 
 Traefik only reads configuration files (no Docker provider) and does not have the Docker socket. The host-path mounts are not auto-created; if a rendered file is missing, `up` fails rather than starting without TLS.
 
+### storage-init
+
+| | |
+| --- | --- |
+| Image | `openflare-updater` with entrypoint `node /init/storage-init.mjs` |
+| Purpose | One-shot, networkless root helper that normalizes ownership and modes of the host config root, release checkout, git workspace and updater/backup volumes for the unprivileged runtime services. It never reads or writes file contents. |
+| Networks | none (`network_mode: none`) |
+| Volumes | config root, release checkout, git workspace, `updater-state`, `backup-data` |
+| Depends on | none |
+| Restart | never (it exits when finished) |
+
 ### tls-materializer (profile `tls`)
 
 | | |
@@ -191,9 +204,10 @@ Traefik only reads configuration files (no Docker provider) and does not have th
 | Image | `openflare-updater` |
 | Purpose | Performs upgrades requested from the console: checks the release requirements, rewrites `OPENFLARE_IMAGE_TAG`, and restarts the stack. See [Upgrades](/operations/upgrades/). |
 | Networks | `updatectl` (shared only with the console) |
-| Volumes | Docker socket, the compose directory at `/openflare` (read-write), the config root at the same absolute path, `updater-state` at `/state` |
+| Volumes | Docker socket, the compose directory at its absolute host path (read-write), the config root at the same absolute path, `updater-state` at `/state` |
 | Ports | none |
 | Health check | HTTP request to `/healthz` on port 8790 |
+| Runs as | `node` (uid 1000) with the Docker socket group and fixed state group `10002`; the narrow ofctl/self-refresh one-shot helpers explicitly request root for their host bind-mount operations |
 
 The Docker socket gives this container control over the host's Docker. Enable it only if you want in-console upgrades.
 
@@ -206,8 +220,9 @@ The Docker socket gives this container control over the host's Docker. Enable it
 | Networks | `gitdeploy` (shared only with the plane) |
 | Volumes | Docker socket, the workspace directory (host path `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`, mounted at the same path) |
 | Limits | 1 CPU, 512 MB memory, 256 processes |
-| Depends on | `plane` (healthy) |
+| Depends on | `plane` (healthy), `storage-init` (completed) |
 | Ports | none |
+| Runs as | `node` (uid 1000) with the Docker socket group and fixed state group `10002`; the default builder user is `1000:1000`, matching the runner |
 
 The build image (`openflare-git-builder`) is not a Compose service; the runner starts it on demand with the limits from `GIT_BUILDER_*`.
 

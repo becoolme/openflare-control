@@ -1040,6 +1040,11 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(hargs.includes('-d'))
   assert.ok(hargs.includes('--rm'))
   assert.equal(hargs[hargs.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(
+    hargs[hargs.indexOf('--user') + 1],
+    '0:0',
+    'fixed-purpose helper requests root explicitly'
+  )
   assert.ok(hargs.includes('sha256:beefbeefbeef'), 'helper uses the updater image already local')
   assert.equal(
     hargs.at(-1),
@@ -1096,6 +1101,7 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.equal(ofctlHelper.timeoutMs, 300_000, 'ofctl download+verification is bounded')
   assert.ok(ofctlHelper.args.includes('--rm'))
   assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--user') + 1], '0:0')
   const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
     arg === '-v' ? [ofctlHelper.args[index + 1]] : []
   )
@@ -1124,8 +1130,8 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     'the CLI is refreshed from the converged target image before the updater self-refresh'
   )
 
-  // Git runs as root inside the container against a host-owned checkout; every
-  // invocation must carry the per-repo safe.directory override.
+  // The unprivileged updater runs against a potentially host-owned checkout;
+  // every invocation must carry the per-repo safe.directory override.
   const gitCalls = calls.filter((call) => call.cmd === 'git')
   assert.ok(gitCalls.length > 0)
   for (const call of gitCalls) {
