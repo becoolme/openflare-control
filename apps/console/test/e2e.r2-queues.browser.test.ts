@@ -689,6 +689,142 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   }, 60_000)
 
   // -------------------------------------------------------------------------
+  it('/r2/:bucket/objects: folder delete needs typing, a lost response is unknown (never "not deleted"), and a refusal frees a fresh retry', async () => {
+    const bucket = `folderdel-${sfx}`
+    await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })
+    const page = await openPage(`/r2/${bucket}/objects`)
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('Empty here')
+    const bucketId = String((await bucketRow(bucket))?.bucket_id)
+    const seed = (...keys: string[]) => {
+      if (!store.has(bucketId)) store.set(bucketId, new Map())
+      for (const k of keys)
+        store.get(bucketId)!.set(k, { body: Buffer.from(k), contentType: 'text/plain' })
+    }
+    const inBucket = (prefix: string) =>
+      [...(store.get(bucketId)?.keys() ?? [])].filter((k) => k.startsWith(prefix)).length
+    const refreshListing = async () => {
+      await page
+        .locator('section', { has: page.locator('tbody') })
+        .getByRole('button', { name: 'Refresh' })
+        .click()
+    }
+    // Error toasts stay until dismissed (by design) and stack bottom-centre
+    // over dialog footers; the operator dismisses each acknowledged error
+    // before the next dialog action, and so does this test. The recovery
+    // banner, not the toast, is the persistent record.
+    const dismissErrorToasts = async () => {
+      for (;;) {
+        const x = page.locator('.toasts .toast.err button.x').first()
+        if ((await x.count()) === 0) return
+        await x.click()
+      }
+    }
+    // Intercept only R2_DELETE submits: drop-next forwards the request, waits
+    // for the real plane answer, then drops that response before the page;
+    // refuse-next answers 403 without forwarding anything.
+    let mode: 'pass' | 'drop' | 'refuse' = 'pass'
+    const droppedStatuses: number[] = []
+    await page.route(`**/r2/buckets/${bucket}/ops`, async (route) => {
+      const request = route.request()
+      let kind: string | undefined
+      if (request.method() === 'POST') {
+        try {
+          kind = (request.postDataJSON() as { kind?: string }).kind
+        } catch {
+          kind = undefined
+        }
+      }
+      if (kind !== 'R2_DELETE' || mode === 'pass') return route.continue()
+      if (mode === 'refuse')
+        return route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { code: 'OF_FORBIDDEN', message: 'refused by test' } }),
+        })
+      const response = await route.fetch()
+      droppedStatuses.push(response.status())
+      return route.abort('failed')
+    })
+
+    // Lost response after acceptance: the cell really deletes, the page must
+    // say "unknown", clear its confirmation, and gate the next delete.
+    seed('docs/a.txt', 'docs/b.txt', 'docs/c.txt')
+    await refreshListing()
+    await expect.poll(() => page.locator('tbody').textContent()).toContain('docs/')
+    mode = 'drop'
+    await rowMenu(page, 'docs/', 'Delete folder…')
+    const confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain('3 objects under')
+    const deleteFolder = confirm.getByRole('button', { name: 'Delete folder', exact: true })
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(true)
+    await confirm.getByLabel('Folder prefix').fill('docs/')
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(false)
+    await deleteFolder.click()
+    await expect.poll(() => droppedStatuses).toHaveLength(1)
+    expect(droppedStatuses[0]).toBeLessThan(300)
+    await expect.poll(() => inBucket('docs/'), T).toBe(0)
+    await expect.poll(() => toast(page, 'outcome unknown').isVisible(), T).toBe(true)
+    await expect.poll(() => confirm.isVisible()).toBe(false)
+    const banner = page.locator('[role="alert"]', { hasText: 'Delete outcome unresolved.' })
+    await expect
+      .poll(() => banner.textContent())
+      .toContain('0 of 3 confirmed deleted; 3 outcome unknown')
+    await dismissErrorToasts()
+
+    // An object recreated under a deleted key must not fall to a stale retry.
+    seed('docs/a.txt')
+    mode = 'pass'
+    await refreshListing()
+    await expect.poll(() => page.locator('tbody').textContent()).toContain('docs/')
+    await rowMenu(page, 'docs/', 'Delete folder…')
+    await expect.poll(() => toast(page, 'still unresolved').isVisible(), T).toBe(true)
+    await expect.poll(() => page.getByLabel('Folder prefix').count()).toBe(0)
+    expect(inBucket('docs/')).toBe(1)
+    await dismissErrorToasts()
+
+    // Reconciling re-lists: fresh scope (1 object), fresh typing, and only
+    // the current key is submitted.
+    await page.getByRole('button', { name: 'Re-list folder and review' }).click()
+    await expect.poll(() => confirm.textContent()).toContain('1 object under')
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(true)
+    await confirm.getByLabel('Folder prefix').fill('docs/')
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(false)
+    await deleteFolder.click()
+    await expect.poll(() => inBucket('docs/'), T).toBe(0)
+    await expect.poll(() => toast(page, 'object docs/a.txt deleted').isVisible(), T).toBe(true)
+    await expect.poll(() => banner.count()).toBe(0)
+
+    // Rejection before acceptance: nothing is forwarded, the outcome is
+    // known (refused), no recovery gate is raised, and a fresh typed retry
+    // from a fresh scan deletes.
+    seed('keep/x.txt', 'keep/y.txt')
+    await refreshListing()
+    await expect.poll(() => page.locator('tbody').textContent()).toContain('keep/')
+    mode = 'refuse'
+    await rowMenu(page, 'keep/', 'Delete folder…')
+    await expect.poll(() => confirm.textContent()).toContain('2 objects under')
+    await confirm.getByLabel('Folder prefix').fill('keep/')
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(false)
+    await deleteFolder.click()
+    await expect.poll(() => toast(page, 'refused before acceptance').isVisible(), T).toBe(true)
+    await expect.poll(() => confirm.isVisible()).toBe(false)
+    await expect.poll(() => banner.count()).toBe(0)
+    expect(inBucket('keep/')).toBe(2)
+    await dismissErrorToasts()
+    mode = 'pass'
+    await rowMenu(page, 'keep/', 'Delete folder…')
+    await expect.poll(() => confirm.textContent()).toContain('2 objects under')
+    await expect.poll(() => deleteFolder.isDisabled()).toBe(true)
+    await confirm.getByLabel('Folder prefix').fill('keep/')
+    await deleteFolder.click()
+    await expect.poll(() => inBucket('keep/'), T).toBe(0)
+    await expect.poll(() => toast(page, '2 objects deleted').isVisible(), T).toBe(true)
+    await page.context().close()
+  }, 180_000)
+
+  // -------------------------------------------------------------------------
   const q1 = `orders-${sfx}`
   const q2 = `emails-${sfx}`
   it('/queues list: create, filter, open, delete', async () => {

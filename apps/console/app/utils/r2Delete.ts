@@ -97,7 +97,7 @@ export async function runR2DeleteBatches<T extends R2DeleteOp>(
     notSubmitted: [],
     attempted: false,
   }
-  const size = Math.max(1, Math.floor(batchSize))
+  const size = Math.max(1, Math.floor(batchSize) || 1)
   for (let i = 0; i < keys.length; i += size) {
     const batch = keys.slice(i, i + size)
     accounting.attempted = true

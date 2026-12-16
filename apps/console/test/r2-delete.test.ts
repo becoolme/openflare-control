@@ -171,6 +171,13 @@ describe('runR2DeleteBatches', () => {
     )
   })
 
+  it('falls back to single-key batches for a degenerate batch size', async () => {
+    const submit = vi.fn(async () => ({ status: 'DONE', id: 'op-1' }))
+    const accounting = await runR2DeleteBatches(['a', 'b'], submit, Number.NaN)
+    expect(submit.mock.calls.map((c) => c[0])).toEqual([['a'], ['b']])
+    expect(accounting.confirmed).toEqual(['a', 'b'])
+  })
+
   it('never marks an unattempted run as attempted', async () => {
     const submit = vi.fn(async () => ({ status: 'DONE', id: 'op-1' }))
     const accounting = await runR2DeleteBatches([], submit)
