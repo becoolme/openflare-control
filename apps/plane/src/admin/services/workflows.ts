@@ -25,8 +25,18 @@ import {
 } from '../context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
-const WF_KINDS = ['WF_CREATE', 'WF_GET', 'WF_ACTION', 'WF_EVENT', 'WF_DELETE'] as const
 const workflowNameSchema = z.string().regex(WORKFLOW_NAME_RE)
+const workflowInstanceId = z.string().regex(/^[A-Za-z0-9_:-]{1,100}$/)
+const workflowEventType = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/)
+const workflowEventPayload = z
+  .unknown()
+  .optional()
+  .refine(
+    (value) => value === undefined || Buffer.byteLength(JSON.stringify(value), 'utf8') <= 64 * 1024,
+    'event payload is too large'
+  )
+const workflowObjectParams = z.record(z.string(), z.unknown())
+const workflowActions = ['pause', 'resume', 'restart', 'terminate'] as const
 
 export const createWorkflowInput = z
   .object({
@@ -49,17 +59,47 @@ export const createWorkflowInput = z
   })
   .strict()
 
-export const workflowOpsInput = z
-  .object({
-    kind: z.enum(WF_KINDS),
-    instanceId: z.string().min(1).max(256).optional(),
-    params: z.unknown().optional(),
-    action: z.string().min(1).max(64).optional(),
-    eventType: z.string().min(1).max(128).optional(),
-    payload: z.unknown().optional(),
-    expiresAt: opExpiresAt,
-  })
-  .strict()
+export const workflowOpsInput = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('WF_CREATE'),
+      instanceId: workflowInstanceId.optional(),
+      params: workflowObjectParams.optional(),
+      expiresAt: opExpiresAt,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('WF_GET'),
+      instanceId: workflowInstanceId,
+      expiresAt: opExpiresAt,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('WF_ACTION'),
+      instanceId: workflowInstanceId,
+      action: z.enum(workflowActions),
+      expiresAt: opExpiresAt,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('WF_EVENT'),
+      instanceId: workflowInstanceId,
+      eventType: workflowEventType,
+      payload: workflowEventPayload,
+      expiresAt: opExpiresAt,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('WF_DELETE'),
+      instanceId: workflowInstanceId,
+      expiresAt: opExpiresAt,
+    })
+    .strict(),
+])
 const MAX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const RETENTION_UNITS: Record<string, number> = {
   ms: 1,
@@ -390,10 +430,18 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     if (!workflow) throw new OfControlError(404, 'Workflow not found')
     const payload: Record<string, unknown> = { workflow: workflowName }
     if (body.instanceId !== undefined) payload.instanceId = body.instanceId
-    if (body.params !== undefined) payload.params = body.params
-    if (body.action !== undefined) payload.action = body.action
-    if (body.eventType !== undefined) payload.eventType = body.eventType
-    if (body.payload !== undefined) payload.payload = body.payload
+    switch (body.kind) {
+      case 'WF_CREATE':
+        if (body.params !== undefined) payload.params = body.params
+        break
+      case 'WF_ACTION':
+        payload.action = body.action
+        break
+      case 'WF_EVENT':
+        payload.eventType = body.eventType
+        if (body.payload !== undefined) payload.payload = body.payload
+        break
+    }
     const opId = randomUUID()
     await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)

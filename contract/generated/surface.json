@@ -64674,89 +64674,274 @@
       "typed": true,
       "bodyFields": [
         {
-          "path": "action",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 64
-          }
-        },
-        {
-          "path": "eventType",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 128
-          }
-        },
-        {
-          "path": "expiresAt",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 0,
-            "minimumInclusive": true,
-            "maximum": 4102444800,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "instanceId",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 256
-          }
-        },
-        {
-          "path": "kind",
-          "type": "enum",
+          "path": "<root>",
+          "type": "union",
           "optional": false,
           "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "values": [
-              "WF_CREATE",
-              "WF_GET",
-              "WF_ACTION",
-              "WF_EVENT",
-              "WF_DELETE"
+          "branches": [
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "WF_CREATE"
+                  ]
+                },
+                "values": [
+                  "WF_CREATE"
+                ]
+              },
+              {
+                "path": "instanceId",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                }
+              },
+              {
+                "path": "params.*",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "expiresAt",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 4102444800,
+                  "maximumInclusive": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "WF_GET"
+                  ]
+                },
+                "values": [
+                  "WF_GET"
+                ]
+              },
+              {
+                "path": "instanceId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                }
+              },
+              {
+                "path": "expiresAt",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 4102444800,
+                  "maximumInclusive": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "WF_ACTION"
+                  ]
+                },
+                "values": [
+                  "WF_ACTION"
+                ]
+              },
+              {
+                "path": "instanceId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                }
+              },
+              {
+                "path": "action",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "pause",
+                    "resume",
+                    "restart",
+                    "terminate"
+                  ]
+                },
+                "values": [
+                  "pause",
+                  "resume",
+                  "restart",
+                  "terminate"
+                ]
+              },
+              {
+                "path": "expiresAt",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 4102444800,
+                  "maximumInclusive": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "WF_EVENT"
+                  ]
+                },
+                "values": [
+                  "WF_EVENT"
+                ]
+              },
+              {
+                "path": "instanceId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                }
+              },
+              {
+                "path": "eventType",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                }
+              },
+              {
+                "path": "payload",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "expiresAt",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 4102444800,
+                  "maximumInclusive": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "WF_DELETE"
+                  ]
+                },
+                "values": [
+                  "WF_DELETE"
+                ]
+              },
+              {
+                "path": "instanceId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_:-]{1,100}$"
+                }
+              },
+              {
+                "path": "expiresAt",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 4102444800,
+                  "maximumInclusive": true
+                }
+              }
             ]
-          },
-          "values": [
-            "WF_CREATE",
-            "WF_GET",
-            "WF_ACTION",
-            "WF_EVENT",
-            "WF_DELETE"
           ]
-        },
-        {
-          "path": "params",
-          "type": "unknown",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "payload",
-          "type": "unknown",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
         }
       ],
       "queryFields": [],
