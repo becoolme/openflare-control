@@ -1,0 +1,295 @@
+import type { Hono } from 'hono'
+import type { PoolClient } from 'pg'
+import { createHash, randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { OfControlError } from 'openflare-control'
+import { collectRenderInputs } from '../renderInputs.js'
+import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
+import { validateCellEndpoints } from '../cellEndpoints.js'
+import {
+  type AdminDeps,
+  cellId,
+  mapCell,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+} from './context.js'
+
+export const CELL_DELETE_LOCK_TIMEOUT_MS = 5_000
+export const CELL_DELETE_STATEMENT_TIMEOUT_MS = 30_000
+
+type BatchedCellDeleteTable =
+  'plane_publications' | 'plane_d1_ops' | 'plane_cell_ops' | 'plane_logs'
+
+/** Delete one cell-owned large table in bounded primary-key batches. Every
+ * table named here is expanded literally from the union above; user input is
+ * never interpolated. The batches remain inside the cell-delete transaction
+ * so the catalog still disappears atomically, while no single statement may
+ * lock and WAL-log an unbounded row set. */
+async function deleteCellRowsBatched(
+  client: PoolClient,
+  cell: string,
+  table: BatchedCellDeleteTable
+): Promise<void> {
+  await deleteBatched(
+    client,
+    (limit) => ({
+      text: `delete from ${table} where id in (
+        select id from ${table} where cell_id=$1 limit $2
+      )`,
+      values: [cell, limit],
+    }),
+    { batchSize: RETENTION_DELETE_BATCH_SIZE, budgetMs: 0 }
+  )
+}
+
+export const createCellInput = z.object({ cellId }).strict()
+
+export const cellEndpointsInput = z
+  .object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) })
+  .strict()
+
+export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
+
+export function registerCells(app: Hono, deps: AdminDeps): void {
+  app.get('/api/v1/cells', async (c) => {
+    const list = await rows(
+      deps,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status,
+              e.endpoints, e.updated_at as endpoints_updated_at,
+              (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
+              (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision
+         from plane_cells c
+         left join plane_cell_endpoints e on e.cell_id=c.cell_id
+        order by c.cell_id`
+    )
+    return c.json({ data: { cells: list.map(mapCell) } })
+  })
+
+  app.post('/api/v1/cells', async (c) => {
+    const body = parse(createCellInput, await readJson(c))
+    await deps.pool.query(
+      `insert into plane_cells (cell_id, cluster_id) values ($1,$1)
+       on conflict (cell_id) do nothing`,
+      [body.cellId]
+    )
+    return c.json({ data: { cellId: body.cellId } }, 201)
+  })
+
+  // Issue (or rotate) the cell's pull credential. The plaintext is returned
+  // exactly once and only the sha256 is stored — there is no GET for it, and
+  // a rotation invalidates the previous token on the next cell poll.
+  // Master-only (also a master-only segment in the API-key matrix): the cell
+  // token is the sole credential for the internal render-inputs and r2-mounts
+  // pulls, which carry decrypted tenant secrets.
+  app.post('/api/v1/cells/:cellId/token', async (c) => {
+    requireMasterToken(c, deps)
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    const token = randomBytes(32).toString('hex')
+    const tokenHash = createHash('sha256').update(token).digest('hex')
+    await deps.pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+       on conflict (cell_id) do update set token_hash=excluded.token_hash,
+         created_at=now()`,
+      [cell, tokenHash]
+    )
+    return c.json({ data: { cellId: cell, token } }, 201)
+  })
+
+  // Edge-registry writes: the addresses the edge router uses to reach this
+  // cell's of-host ingress. The plane never dials them (strict cell-pull
+  // sync), so the registry is operator-authored truth, validated in shape
+  // only — reachability is the installer/operator's responsibility and is
+  // verified end-to-end by the first real request through the edge.
+  app.put('/api/v1/cells/:cellId/endpoint', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(cellEndpointsInput, await readJson(c))
+    const endpoints = validateCellEndpoints(body.endpoints)
+    if (!endpoints) {
+      throw new OfControlError(
+        400,
+        'Invalid endpoints: expect 1-8 distinct host:port entries (bracketed IPv6 allowed), no scheme/credentials/path'
+      )
+    }
+    const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    const result = await deps.pool.query(
+      `insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2)
+       on conflict (cell_id) do update set endpoints=excluded.endpoints, updated_at=now()
+       returning endpoints, updated_at`,
+      [cell, JSON.stringify(endpoints)]
+    )
+    const row = result.rows[0] as { endpoints: string[]; updated_at: Date }
+    return c.json({
+      data: { cellId: cell, endpoints: row.endpoints, updatedAt: row.updated_at.toISOString() },
+    })
+  })
+
+  app.delete('/api/v1/cells/:cellId/endpoint', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const deleted = await deps.pool.query('delete from plane_cell_endpoints where cell_id=$1', [
+      cell,
+    ])
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+  })
+
+  // Placement lifecycle. DRAINING refuses new worker creation in this cell
+  // (enforced in the workers route) while existing workers keep publishing —
+  // evacuation itself is a deliberate operator workflow, never an automatic
+  // migration, because cell-local state (KV/D1/R2/queues/DO) does not move.
+  app.put('/api/v1/cells/:cellId/status', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(cellStatusInput, await readJson(c))
+    const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
+      cell,
+      body.status,
+    ])
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    }
+    return c.json({ data: { cellId: cell, status: body.status } })
+  })
+
+  app.get('/api/v1/cells/:cellId', async (c) => {
+    const cell = c.req.param('cellId')
+    const [state] = await rows(
+      deps,
+      `select c.*, e.endpoints, e.updated_at as endpoints_updated_at
+         from plane_cells c
+         left join plane_cell_endpoints e on e.cell_id=c.cell_id
+        where c.cell_id=$1`,
+      [cell]
+    )
+    if (!state) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    const [counts] = await rows(
+      deps,
+      `select
+         (select count(*)::int from plane_workers where cluster_id=$1) as workers,
+         (select count(*)::int from plane_publications where cell_id=$1) as publications,
+         (select count(*)::int from plane_d1_ops where cell_id=$1) as d1_ops,
+         (select count(*)::int from plane_cell_ops where cell_id=$1) as cell_ops`,
+      [cell]
+    )
+    const [latest] = await rows(
+      deps,
+      `select revision, ack_status, issued_at, expires_at from plane_publications
+        where cell_id=$1 order by revision desc limit 1`,
+      [cell]
+    )
+    return c.json({
+      data: { ...mapCell({ ...state, ...counts }), latestPublication: latest ?? null },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/render-inputs', async (c) => {
+    const inputs = await collectRenderInputs(deps.pool, c.req.param('cellId'), deps.secrets)
+    return c.json({ data: inputs })
+  })
+
+  app.delete('/api/v1/cells/:cellId', async (c) => {
+    const cell = c.req.param('cellId')
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      // Bound every lock wait and each individual batch. The delete remains
+      // retryable: a pathological table fails the transaction instead of
+      // pinning the cell row and a pooled connection indefinitely.
+      await client.query("select set_config('lock_timeout', $1, true)", [
+        `${CELL_DELETE_LOCK_TIMEOUT_MS}ms`,
+      ])
+      await client.query("select set_config('statement_timeout', $1, true)", [
+        `${CELL_DELETE_STATEMENT_TIMEOUT_MS}ms`,
+      ])
+      // Lock the cell before anything else. A missing cell must 404 before
+      // the cleanup runs, not after it commits, and the lock serialises this
+      // delete with writers that follow the same cell-lock convention (cell
+      // publish, resource delete and activation): a resource they create
+      // before this lock is granted is removed with the cell, and one they
+      // create afterwards starts from a fresh cell row.
+      const locked = await client.query('select 1 from plane_cells where cell_id=$1 for update', [
+        cell,
+      ])
+      if (locked.rowCount === 0) {
+        throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+      }
+      // Standalone containers carry no cascade from the cell, and their
+      // runtime teardown (signed container tombstones, volume retention)
+      // needs the cell itself. Deleting the cell underneath them would leave
+      // their hostnames claimed and routed at a cell id that a later
+      // re-creation would silently inherit. Refuse until they are deleted.
+      const live = await client.query(
+        'select count(*)::int as n from plane_containers where cluster_id=$1 and deleted_at is null',
+        [cell]
+      )
+      if (Number(live.rows[0]?.n ?? 0) > 0) {
+        throw new OfControlError(
+          409,
+          'Cell still hosts standalone containers; delete them before removing the cell',
+          'OF_CELL_NOT_EMPTY'
+        )
+      }
+      await client.query(
+        'delete from plane_workers where cluster_id in (select cell_id from plane_cells where cell_id=$1)',
+        [cell]
+      )
+      await deleteCellRowsBatched(client, cell, 'plane_publications')
+      await deleteCellRowsBatched(client, cell, 'plane_d1_ops')
+      await deleteCellRowsBatched(client, cell, 'plane_cell_ops')
+      await deleteCellRowsBatched(client, cell, 'plane_logs')
+      await client.query('delete from plane_vectorize_indexes where cluster_id=$1', [cell])
+      // R2 remote mounts are the only table holding encrypted credentials and
+      // they have no FK to the bucket or the cell, so a bucket delete alone
+      // leaves the credentials behind forever.
+      await client.query('delete from plane_r2_mounts where cell_id=$1', [cell])
+      // Cluster-scoped resources carry no cascade FK — without these a
+      // re-created cell id resurrects the old cell's resource catalog.
+      await client.query('delete from plane_hyperdrives where cluster_id=$1', [cell])
+      await client.query('delete from plane_d1_databases where cluster_id=$1', [cell])
+      await client.query('delete from plane_r2_buckets where cluster_id=$1', [cell])
+      await client.query('delete from plane_kv_namespaces where cluster_id=$1', [cell])
+      await client.query('delete from plane_queues where cluster_id=$1', [cell])
+      await client.query('delete from plane_k2_streams where cluster_id=$1', [cell])
+      await client.query('delete from plane_pg_tenants where cluster_id=$1', [cell])
+      await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
+      // Only soft-deleted containers remain after the guard. Their volume
+      // retention and tombstones are meaningful only while the cell can still
+      // receive them; keeping them would hand a re-created cell id volumes
+      // that point at a node that no longer exists. Deleting the container
+      // cascades deployments, secrets, volumes, runtime rows, public ports and
+      // volume-backup policies. Volume-backup history rows have no FK and are
+      // left in place.
+      await client.query('delete from plane_cell_container_status where cluster_id=$1', [cell])
+      await client.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+      await client.query('delete from plane_containers where cluster_id=$1', [cell])
+      // Alarm snapshots are keyed only by the cell id and carry no cascade
+      // FK — leaving one behind hands a re-created cell id alarm visibility
+      // state the previous incarnation planted.
+      await client.query('delete from plane_cell_alarm_snapshots where cell_id=$1', [cell])
+      await client.query('delete from plane_cells where cell_id=$1', [cell])
+      await client.query('commit')
+      // The metrics store is not transactional with Postgres: drop the cell's
+      // series once its catalog is gone.
+      // A failure here must not turn the committed delete into a 500.
+      for (const bucket of deps.metrics.bucketNames()) {
+        try {
+          deps.metrics.deleteSeries(bucket, { cell })
+        } catch (error) {
+          console.warn('cell metrics cleanup failed', { cell, bucket, error })
+        }
+      }
+      return c.json({ data: { deleted: true } })
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+  })
+}

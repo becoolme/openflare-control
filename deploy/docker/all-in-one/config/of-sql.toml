@@ -1,0 +1,24 @@
+# of-sql — D1 data plane (all-in-one docker variant).
+dbRoot = "/data/db"
+listenTcp = "0.0.0.0:8082"
+metricsListen = "127.0.0.1:9492"
+bookmarkSecretFile = "/run/of/secrets/of-sql-bookmark-secret"
+authSecretFile = "/run/of/secrets/of-sql-auth-secret"
+globalConcurrency = 64
+operationTimeoutMs = 5000
+drainTimeoutMs = 30000
+bodyMaxBytes = 1048576
+
+[persistence]
+# fs on the volume — durable across recreates but SINGLE COPY (the
+# same dev waiver as the k8s base); production should use backend="s3".
+backend = "fs"
+fs = { root = "/data/persistence" }
+allowSameDeviceDurability = true
+# Time Travel retention: without this the default (0) keeps only the
+# bounded two-snapshot follower window, so the console's Time Travel
+# surface could never restore anything older than the latest checkpoints —
+# a feature that exists in the UI but is effectively dead in the shipped
+# install. 7 days matches the runtime documentation example; GC keeps one
+# snapshot per checkpoint inside the window plus one baseline before it.
+timeTravelRetentionMs = 604800000

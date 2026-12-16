@@ -1,0 +1,452 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in route tests */
+/**
+ * R2 public bucket hostname ownership.
+ *
+ * A caller-supplied hostname used to be inserted verbatim and claimed as
+ * MANAGED/VERIFIED, so any holder of an r2:write credential could take over a
+ * reserved platform label or another tenant's dangling name and serve bucket
+ * content there. These tests pin the fail-closed path: only the automatic
+ * `<bucket>.<worker base domain>` name is platform-managed, every other name
+ * stays PENDING behind a TXT challenge, and verification is what promotes it.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { bundleKeyFor, type BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { applySchema } from './applySchema.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { publishCell } from './publish.js'
+import { r2PublicWorkerId, sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'r2-public-domain-token'
+const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+const BASE_DOMAIN = `r2-public-${suffix}.example.test`
+const SIGNING_SECRET = 'r2-public-domain-signing-key-0123456789'
+
+class MemoryBundles implements BundleStore {
+  readonly objects = new Map<string, Uint8Array>()
+  /** When true, put() throws — injected bundle-store failure for syncs. */
+  failPut = false
+  async put(_key: string, body: Uint8Array) {
+    if (this.failPut) throw new Error('injected bundle store failure')
+    const digest = createHash('sha256').update(body).digest('hex')
+    this.objects.set(digest, body)
+    return { key: bundleKeyFor(digest), sha256: digest }
+  }
+  async get(key: string) {
+    const body = this.objects.get(key.slice(key.lastIndexOf('/') + 1))
+    if (!body) return null
+    return {
+      stream: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(body)
+          controller.close()
+        },
+      }),
+      bytes: body.byteLength,
+    }
+  }
+}
+
+maybe('R2 public bucket domain ownership', () => {
+  const dns = new Map<string, string[][]>()
+  let pool: Pool
+  const bundles = new MemoryBundles()
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: ReturnType<typeof resolvePlaneSigningKey>
+  let app: ReturnType<typeof createApp>
+  const cell = `r2pub-${suffix}`
+  const teamA = `r2pa-${suffix}`
+  const teamB = `r2pb-${suffix}`
+  const base = `/api/v1/cells/${cell}`
+  const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<{ status: number; body: any }> {
+    const res = await app.request(path, {
+      method,
+      headers: json,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  const createBucket = (team: string, bucket: string) =>
+    call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })
+  const attachDomain = (bucket: string, hostname?: string) =>
+    call('POST', `${base}/r2/buckets/${bucket}/domains`, hostname === undefined ? {} : { hostname })
+  const verifyDomain = (bucket: string, hostname: string) =>
+    call('POST', `${base}/r2/buckets/${bucket}/domains/${hostname}/verify`)
+  const claim = async (hostname: string) => {
+    const { rows } = await pool.query(
+      'select status, kind, verification_token from plane_hostnames where hostname=$1',
+      [hostname]
+    )
+    return rows[0] as
+      { status: string; kind: string; verification_token: string | null } | undefined
+  }
+  const publishedHostnames = async (): Promise<string[]> => {
+    const publication = await store.latestPublication(cell)
+    const payload = (publication?.envelope as { payload?: unknown } | undefined)?.payload as
+      { tenants?: { workers?: { routes?: { hostname: string }[] }[] }[] } | undefined
+    return (payload?.tenants ?? []).flatMap((tenant) =>
+      (tenant.workers ?? []).flatMap((worker) => (worker.routes ?? []).map((r) => r.hostname))
+    )
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await applySchema(pool)
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey(SIGNING_SECRET)
+    app = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool,
+      resolveHostnameTxt: async (host) => dns.get(host) ?? [],
+      bundleStore: bundles,
+      adminToken: TOKEN,
+      signing,
+      secrets: createSecretsCipher('r2-public-domain-secrets-01'),
+      defaultWorkerDomain: BASE_DOMAIN,
+    })
+    // The cell has acked with its inventory: null capabilities fail closed
+    // (#911), so the R2-bound public-access worker needs the `r2` bit.
+    await pool.query(
+      `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)
+         on conflict (cell_id) do nothing`,
+      [cell, { cron: true, assets: true, r2: true }]
+    )
+    await pool.query(
+      `insert into plane_teams (team_id, name) values ($1,'A'),($2,'B')
+       on conflict (team_id) do nothing`,
+      [teamA, teamB]
+    )
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('rejects reserved platform labels before writing a domain or claim', async () => {
+    const bucket = `guard-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+
+    const reserved = await attachDomain(bucket, `console.${BASE_DOMAIN}`)
+    expect(reserved.status).toBe(400)
+    expect(reserved.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
+
+    const domains = await pool.query('select 1 from plane_r2_bucket_domains where bucket_name=$1', [
+      bucket,
+    ])
+    expect(domains.rows).toEqual([])
+    expect(await claim(`console.${BASE_DOMAIN}`)).toBeUndefined()
+  })
+
+  it('holds caller-supplied hostnames pending until the TXT challenge passes', async () => {
+    const bucket = `pending-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    const hostname = `site-${suffix}.${BASE_DOMAIN}`
+
+    const added = await attachDomain(bucket, hostname)
+    expect(added.status).toBe(201)
+    expect(added.body.data).toMatchObject({ hostname, status: 'PENDING', kind: 'CUSTOM' })
+    const challenge = added.body.data.verification as {
+      name: string
+      value: string
+      expiresAt: string
+    }
+    expect(challenge.name).toBe(`_openflare.${hostname}`)
+    expect(challenge.value).not.toBe('')
+    expect(await claim(hostname)).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verification_token: challenge.value,
+    })
+    // Enable public access to exercise the full serving path. A pending claim
+    // still never reaches the signed snapshot, so the edge cannot serve
+    // bucket content on the name before ownership is proven.
+    const enabled = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+      enabled: true,
+    })
+    expect(enabled.status).toBe(200)
+    expect(await publishedHostnames()).not.toContain(hostname)
+
+    expect((await verifyDomain(bucket, hostname)).status).toBe(409)
+    dns.set(challenge.name, [['not-the-token']])
+    expect((await verifyDomain(bucket, hostname)).status).toBe(409)
+    expect((await claim(hostname))?.status).toBe('PENDING')
+
+    dns.set(challenge.name, [[challenge.value]])
+    const verified = await verifyDomain(bucket, hostname)
+    expect(verified.status).toBe(200)
+    expect(verified.body.data).toMatchObject({ hostname, status: 'VERIFIED' })
+    expect(await claim(hostname)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'CUSTOM',
+      verification_token: null,
+    })
+    expect(await publishedHostnames()).toContain(hostname)
+
+    // Later reconciles (toggling public access) must keep a proven claim
+    // verified instead of sending it back through the challenge.
+    for (const enabled of [false, true]) {
+      expect(
+        (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled })).status
+      ).toBe(200)
+    }
+    expect(await claim(hostname)).toMatchObject({ status: 'VERIFIED', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).toContain(hostname)
+
+    const removed = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
+    expect(removed.status).toBe(200)
+    expect(await claim(hostname)).toBeUndefined()
+    expect(await publishedHostnames()).not.toContain(hostname)
+  })
+
+  it('keeps the automatic bucket hostname platform-managed without a challenge', async () => {
+    const bucket = `auto-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    const enabled = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+      enabled: true,
+    })
+    expect(enabled.status).toBe(200)
+
+    const hostname = `${bucket}.${BASE_DOMAIN}`
+    const domains = await pool.query(
+      'select hostname from plane_r2_bucket_domains where bucket_name=$1',
+      [bucket]
+    )
+    expect(domains.rows).toEqual([{ hostname }])
+    expect(await claim(hostname)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+      verification_token: null,
+    })
+    expect(await publishedHostnames()).toContain(hostname)
+  })
+
+  it('downgrades legacy verified claims and republishes the cell', async () => {
+    const bucket = `legacy-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    const legacy = `unproven-${suffix}.${BASE_DOMAIN}`
+    const reserved = `console.${BASE_DOMAIN}`
+    for (const hostname of [legacy, reserved]) {
+      await pool.query('insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2)', [
+        bucket,
+        hostname,
+      ])
+      await pool.query(
+        `insert into plane_hostnames(id,hostname,worker_id,status,kind,team_id)
+         values($1,$2,$3,'VERIFIED','MANAGED',$4)`,
+        [randomUUID(), hostname, workerId, teamA]
+      )
+    }
+    await publishCell(store, { cellId: cell, signing, cause: 'TEST_LEGACY_R2_PUBLISH' })
+    const beforeSweep = await store.latestPublication(cell)
+    expect(await publishedHostnames()).toEqual(expect.arrayContaining([legacy, reserved]))
+
+    const report = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+    })
+    expect(report).toEqual({ candidates: 2, cells: 1, downgraded: 2, published: 1, failed: 0 })
+    for (const hostname of [legacy, reserved]) {
+      expect(await claim(hostname)).toMatchObject({
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification_token: expect.any(String),
+      })
+    }
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+    const afterSweep = await store.latestPublication(cell)
+    expect(afterSweep?.revision).toBeGreaterThan(Number(beforeSweep?.revision ?? 0))
+    expect(await publishedHostnames()).not.toContain(legacy)
+    expect(await publishedHostnames()).not.toContain(reserved)
+
+    const unchanged = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+    })
+    expect(unchanged).toEqual({ candidates: 0, cells: 0, downgraded: 0, published: 0, failed: 0 })
+    expect((await store.latestPublication(cell))?.revision).toBe(afterSweep?.revision)
+
+    const legacyToken = (await claim(legacy))?.verification_token
+    dns.set(`_openflare.${legacy}`, [[legacyToken!]])
+    const verified = await verifyDomain(bucket, legacy)
+    expect(verified.status).toBe(200)
+    expect(await claim(legacy)).toMatchObject({ status: 'VERIFIED', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).toContain(legacy)
+
+    const reservedToken = (await claim(reserved))?.verification_token
+    dns.set(`_openflare.${reserved}`, [[reservedToken!]])
+    const rejected = await verifyDomain(bucket, reserved)
+    expect(rejected.status).toBe(400)
+    expect(rejected.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
+    expect(await claim(reserved)).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
+    expect(await publishedHostnames()).not.toContain(reserved)
+  })
+
+  it('marks the public worker version superseded while public access is off', async () => {
+    const bucket = `state-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    const versionStatuses = async () =>
+      (
+        await pool.query(
+          'select status from plane_versions where worker_id=$1 order by created_at, version_id',
+          [workerId]
+        )
+      ).rows.map((row) => row.status)
+    expect(await versionStatuses()).toEqual(['ACTIVE'])
+
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: false })).status
+    ).toBe(200)
+    const {
+      rows: [worker],
+    } = await pool.query('select active_version_id from plane_workers where id=$1', [workerId])
+    expect(worker.active_version_id).toBeNull()
+    expect(await versionStatuses()).toEqual(['SUPERSEDED'])
+
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    expect(await versionStatuses()).toEqual(['ACTIVE'])
+  })
+
+  it('rolls back the public-access toggle when the sync fails, and the retry succeeds', async () => {
+    const bucket = `toggle-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    bundles.failPut = true
+    try {
+      const failed = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+        enabled: true,
+      })
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      bundles.failPut = false
+    }
+    // Recorded state must not claim public access the sync never built:
+    // no toggle, no auto domain row, no claim.
+    const { rows: bucketRows } = await pool.query(
+      'select public_access from plane_r2_buckets where bucket_name=$1',
+      [bucket]
+    )
+    expect(bucketRows[0].public_access).toBe(false)
+    const { rows: domainRows } = await pool.query(
+      'select 1 from plane_r2_bucket_domains where bucket_name=$1',
+      [bucket]
+    )
+    expect(domainRows).toEqual([])
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toBeUndefined()
+
+    const retried = await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, {
+      enabled: true,
+    })
+    expect(retried.status).toBe(200)
+    expect(await claim(`${bucket}.${BASE_DOMAIN}`)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+  })
+
+  it('rolls back a domain deletion when the sync fails, and the retry succeeds', async () => {
+    const bucket = `untoggle-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const hostname = `${bucket}.${BASE_DOMAIN}`
+    expect(await claim(hostname)).toMatchObject({ status: 'VERIFIED' })
+
+    // Force the next sync to need the bundle store (no active version)
+    // and fail there.
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    await pool.query('update plane_workers set active_version_id=null where id=$1', [workerId])
+    bundles.failPut = true
+    try {
+      const failed = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
+      expect(failed.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      bundles.failPut = false
+    }
+    // The domain row survives the failed deletion, so the retry reaches
+    // the sync instead of 404ing on the missing row.
+    const { rows: domainRows } = await pool.query(
+      'select hostname from plane_r2_bucket_domains where bucket_name=$1',
+      [bucket]
+    )
+    expect(domainRows).toEqual([{ hostname }])
+
+    const retried = await call('DELETE', `${base}/r2/buckets/${bucket}/domains/${hostname}`)
+    expect(retried.status).toBe(200)
+    expect(await claim(hostname)).toBeUndefined()
+    expect(await publishedHostnames()).not.toContain(hostname)
+  })
+
+  it("refuses another tenant's live hostname and leaves no domain behind", async () => {
+    const victimName = `victim-${suffix}`
+    const created = await call('POST', `${base}/workers`, { teamId: teamB, name: victimName })
+    expect(created.status).toBe(201)
+    const victimHostname = `${victimName}.${BASE_DOMAIN}`
+    expect(await claim(victimHostname)).toMatchObject({
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+
+    const bucket = `taken-${suffix}`
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    const takeover = await attachDomain(bucket, victimHostname)
+    expect(takeover.status).toBe(409)
+    expect(takeover.body.error.code).toBe('OF_HOSTNAME_TAKEN')
+
+    const domains = await pool.query('select 1 from plane_r2_bucket_domains where bucket_name=$1', [
+      bucket,
+    ])
+    expect(domains.rows).toEqual([])
+    const { rows } = await pool.query('select worker_id from plane_hostnames where hostname=$1', [
+      victimHostname,
+    ])
+    expect(rows).toEqual([{ worker_id: `${teamB}:${victimName}` }])
+  })
+})

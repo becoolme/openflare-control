@@ -1,0 +1,301 @@
+# All-in-one Standalone Containers overlay — OPT-IN, layered ON TOP OF the
+# Containers overlay (never on its own). Adds the long-running container
+# runtime (Dokploy-style services with their own domains) to the local cell.
+#
+# Same platform boundary as the Containers overlay: this is a Linux Docker
+# host capability. Docker Desktop/OrbStack on macOS are not supported; use
+# the Linux installer with `--enable-containers` and
+# `--enable-standalone-containers`, or a dedicated Linux development host.
+#
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.containers.yml \
+#     -f docker-compose.all-in-one.standalone-containers.yml \
+#     --profile containers up -d
+#
+# Supported host: Linux with a rootful Docker daemon, Docker Compose v2.24.4
+# or newer, and the same host-network/NET_ADMIN/Docker-socket contract as the
+# Containers overlay. Docker Desktop/OrbStack on macOS are not supported; use
+# the Linux installer path or a dedicated Linux development host. gVisor must
+# be registered as `runsc --network=host` for the default runtime (add
+# `--allow-suid` when image builds share the host).
+#
+# The installer does this for you with `--enable-standalone-containers`
+# (which requires `--enable-containers`): it writes
+# OPENFLARE_ENABLE_CONTAINERS=1, OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1,
+# OPENFLARE_TRUST_MODE and the generated OF_STANDALONE_* keys to .env, and
+# passes both overlays in this order to every compose call (the updater and
+# reconcile hook do the same while both flags are set).
+#
+# Source builds: the runner ships in the container-agent image, so set
+#   OPENFLARE_CONTAINER_AGENT_IMAGE=openflare-container-agent:local
+# (built by the dev overlay's of-container-agent). The dev overlay itself
+# deliberately has no runner entry: on its own it would start a bare,
+# unconfigured runner whenever the containers profile is active.
+#
+# Required (.env): everything the containers overlay requires. Record both
+# separate feature switches explicitly for installer/updater/reconcile
+# parity. The overlays hard-code them into cell-init; raw Compose does not
+# read these user values. The switches alone do not select an overlay, and
+# setting them to 0 does not disable an overlay that is still passed:
+#   OPENFLARE_ENABLE_CONTAINERS=1
+#   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+# The containers overlay also requires the digest-pinned interceptor; the exact
+# installer default is:
+#   OF_CONTAINER_INTERCEPTOR_IMAGE=cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+# Optional:
+#   OPENFLARE_TRUST_MODE=single-owner
+#                                   or shared. shared rejects runc and
+#                                   requires quota enforcement fail-closed.
+#   OF_STANDALONE_RUNTIME=runsc   (default; gVisor). runc is a single-owner
+#                                   opt-in (installer: --standalone-runtime runc):
+#                                   no sandbox between tenant images and the
+#                                   host kernel — never on a shared host.
+#   OF_STANDALONE_ENFORCE_DISK_QUOTA=0|1
+#                                   Installer-generated proof that the Docker
+#                                   data root is XFS with project quota. 1 adds
+#                                   --enforce-disk-quota; shared requires 1.
+#                                   Do not write 1 by hand unless that host
+#                                   fact is true.
+#   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+#                                 Public TCP for standalone containers
+#                                 (containers-public-tcp-design). The installer
+#                                 defaults it to the detected public IPv4 on a
+#                                 fresh Standalone install; `off` (or unset)
+#                                 keeps it off: no [standalone.public_tcp]
+#                                 table, no capability, and of-tcp-ingress
+#                                 stays idle with no listener. Set it to the
+#                                 address tenants dial (installer:
+#                                 --standalone-public-tcp-address).
+#   OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+#                                 Host port pool (default; >= 1024, at most
+#                                 8192 ports). Open it in the host firewall.
+#
+# Image builds for Apps are independent of this overlay and use the `builds`
+# profile. Setting only PLANE_IMAGE_BUILDS=1 leaves the plane, registry shim
+# or runner failing on the checked-in empty secret placeholder. The complete
+# wire set is:
+#   COMPOSE_PROFILES=containers,builds
+#   PLANE_IMAGE_BUILDS=1
+#   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
+#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com   # when HOST has :port
+#   OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=/absolute/path/to/build_runner_token
+#   PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
+#   OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=/absolute/path/to/build_registry_credential_secret
+#   PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret
+#   OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=/absolute/path/to/build_registry_tls_cert
+#   OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=/absolute/path/to/build_registry_tls_key
+#   OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=/absolute/path/to/build-runner-workspace
+#   OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=/absolute/path/to/build-runner-cache
+# plus a certificate covering the bare registry host and trusted by the
+# plane, build-runner and dockerd. The four secret sources are compose
+# secrets; the runner workspace/cache variables are bind mounts, not secrets.
+# Create those directories mode 0700 owned by uid 1000 at the same absolute
+# host path because the host Docker daemon resolves BuildKit bind sources.
+# The Containers guide has the full manual recipe.
+#
+# ---- Privilege boundary (design §8.9) ------------------------------------
+#   * Only of-container-agent and of-container-runner see the real Docker
+#     socket or hold NET_ADMIN. of-host / workerd only ever connect to the
+#     per-port unix sockets the runner listens on under the runtime dir.
+#   * The runner opens no TCP listener and publishes no host port; tenant
+#     containers publish none either (they live on per-environment bridges).
+#   * Its only input is the verified assignment cell-controller writes into
+#     the delivery dir, plus the cell's render-inputs (read-only) for
+#     container secrets and registry credentials.
+#
+# ---- Shared paths (standalone P1 contract) -------------------------------
+#   /run/openflare/standalone   cell-controller [standalone].dir: it writes
+#                               assignment.json, the runner writes status.json
+#                               (cell-standalone volume, 0700 uid 10001).
+#   /run/openflare/containers   runtime_dir: <tenant>/<container>/<port>.sock,
+#                               owned by the runner. Runner, of-host and
+#                               of-tcp-ingress all run as OF_UID:OF_GID; dirs
+#                               0750 / sockets 0660. Mounted read-only into
+#                               of-host and of-tcp-ingress: connecting to a
+#                               unix socket needs no write access to the mount,
+#                               only write permission on the socket inode.
+#   /run/of/render-inputs      read-only in the runner (cell-run volume).
+#   /run/openflare/gateway      runner writes map.json (0640); read-only in
+#                               of-container-gateway.
+#   /run/openflare/public-tcp   runner writes public-tcp.json (0640);
+#                               read-only in of-tcp-ingress.
+#   /run/openflare/public-tcp-status
+#                               of-tcp-ingress writes public-tcp-status.json;
+#                               read-only in the runner.
+#   /run/openflare/network-ingress
+#                               of-host [render] networkIngressDir: one
+#                               net-<hash>.sock (0660) per tenant network with
+#                               Workers; read-only in of-container-gateway.
+#
+# ---- Project gateway (design §5.3 / §8.9) --------------------------------
+#   of-container-gateway answers `<name>.internal` DNS on each environment
+#   bridge's gateway address (:53) and relays `http://<worker>.internal`
+#   (:80) to of-host's per-network socket. Host netns, uid 10001, only
+#   CAP_NET_BIND_SERVICE (file capability in the image, so no
+#   no-new-privileges here); no Docker socket, no firewall access.
+#
+# ---- Public TCP ingress (containers-public-tcp-design) -------------------
+#   of-tcp-ingress binds one host port per exposed container port (pool
+#   >= 1024, so no capabilities at all), admits only the exposure's source
+#   CIDRs and splices bytes to the runner's per-port unix socket (the runner
+#   round-robins to ready container bridge addresses). No TLS is terminated.
+#   Host netns, uid 10001, cap_drop ALL, no-new-privileges, no Docker socket.
+#   With public TCP off the map is always empty: it binds nothing.
+
+x-of-cell-standalone: &of-cell-standalone
+  user: '${OF_UID:-10001}:${OF_GID:-10001}'
+  restart: unless-stopped
+
+services:
+  cell-init:
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+      - cell-standalone-sockets:/run/openflare/containers
+      - cell-standalone-gateway:/run/openflare/gateway
+      - cell-standalone-network-ingress:/run/openflare/network-ingress
+      - cell-standalone-public-tcp:/run/openflare/public-tcp
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
+    environment:
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
+      OF_STANDALONE_PUBLIC_TCP_ADDRESS: ${OF_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+      OF_STANDALONE_PUBLIC_TCP_PORTS: ${OF_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+
+  # Rendered with a `[standalone]` section by cell-init (only with this
+  # overlay), which is what makes it report capabilities.standaloneContainers.
+  cell-controller:
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+
+  # Route target / containerService binding peer: read-only view of the
+  # runner's socket tree at of-host's default runtime_dir.
+  of-host:
+    volumes:
+      - cell-standalone-sockets:/run/openflare/containers:ro
+      # Container -> Worker: of-host binds the per-network sockets here.
+      - cell-standalone-network-ingress:/run/openflare/network-ingress
+
+  # The standalone container runtime. Same image as of-container-agent.
+  # Host netns: it reconciles the DOCKER-USER firewall for the
+  # per-environment bridges and dials container bridge IPs from the
+  # per-port unix sockets.
+  of-container-runner:
+    <<: *of-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.18.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    cap_add: ['NET_ADMIN']
+    group_add:
+      ['${OF_DOCKER_SOCKET_GID:?set OF_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+      - cell-standalone-sockets:/run/openflare/containers
+      - cell-standalone-gateway:/run/openflare/gateway
+      - cell-standalone-public-tcp:/run/openflare/public-tcp
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status:ro
+      - cell-run:/run/of:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      OPENFLARE_TRUST_MODE: ${OPENFLARE_TRUST_MODE:-single-owner}
+      OF_STANDALONE_RUNTIME: ${OF_STANDALONE_RUNTIME:-runsc}
+      OF_STANDALONE_ENFORCE_DISK_QUOTA: ${OF_STANDALONE_ENFORCE_DISK_QUOTA:-0}
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        case "$$OPENFLARE_TRUST_MODE" in
+          single-owner|shared) ;;
+          *) echo "of-container-runner: unsupported OPENFLARE_TRUST_MODE=$$OPENFLARE_TRUST_MODE" >&2; exit 1 ;;
+        esac
+        case "$$OF_STANDALONE_RUNTIME" in
+          runsc) set -- ;;
+          runc)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: runc is forbidden in shared trust mode" >&2; exit 1
+            fi
+            set -- --allow-runc-single-owner
+            ;;
+          *) echo "of-container-runner: unsupported OF_STANDALONE_RUNTIME=$$OF_STANDALONE_RUNTIME" >&2; exit 1 ;;
+        esac
+        case "$$OF_STANDALONE_ENFORCE_DISK_QUOTA" in
+          1) set -- "$$@" --enforce-disk-quota ;;
+          0)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: shared trust mode requires enforced disk quotas" >&2; exit 1
+            fi
+            ;;
+          *) echo "of-container-runner: OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1" >&2; exit 1 ;;
+        esac
+        exec /usr/local/bin/of-container-runner \
+          --assignment-dir /run/openflare/standalone \
+          --render-inputs-dir /run/of/render-inputs \
+          --runtime-dir /run/openflare/containers \
+          --docker-socket /var/run/docker.sock \
+          --runtime "$$OF_STANDALONE_RUNTIME" \
+          --gateway-map-dir /run/openflare/gateway \
+          --public-tcp-dir /run/openflare/public-tcp \
+          --public-tcp-status-file /run/openflare/public-tcp-status/public-tcp-status.json \
+          "$$@"
+
+  # Project gateway: per-environment `.internal` DNS and container -> Worker
+  # HTTP. Same image as the runner; reads only the runner's map and connects
+  # only to of-host's per-network sockets.
+  of-container-gateway:
+    <<: *of-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.18.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    cap_add: ['NET_BIND_SERVICE']
+    read_only: true
+    volumes:
+      - cell-standalone-gateway:/run/openflare/gateway:ro
+      - cell-standalone-network-ingress:/run/openflare/network-ingress:ro
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /usr/local/bin/of-container-gateway
+      - --map-dir
+      - /run/openflare/gateway
+      - --ingress-dir
+      - /run/openflare/network-ingress
+
+  # Public TCP ingress. Same image; reads only the runner's public-tcp.json
+  # and connects only to the runner's per-port unix sockets. The socket tree
+  # is read-only: connect(2) needs write permission on the socket inode,
+  # not write access to the mount.
+  of-tcp-ingress:
+    <<: *of-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.18.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    volumes:
+      - cell-standalone-sockets:/run/openflare/containers:ro
+      - cell-standalone-public-tcp:/run/openflare/public-tcp:ro
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /usr/local/bin/of-tcp-ingress
+      - --map-dir
+      - /run/openflare/public-tcp
+      - --status-dir
+      - /run/openflare/public-tcp-status
+
+volumes:
+  cell-standalone:
+  cell-standalone-sockets:
+  cell-standalone-gateway:
+  cell-standalone-network-ingress:
+  cell-standalone-public-tcp:
+  cell-standalone-public-tcp-status:

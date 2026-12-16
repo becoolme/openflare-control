@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "id": "tls-verification",
+  "version": 1,
+  "owner": "domains-tls",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": [
+        "hostnames[].certExpiresAt",
+        "hostnames[].tlsActionRequired",
+        "hostnames[].tlsCheckedAt",
+        "hostnames[].tlsError",
+        "hostnames[].tlsErrorKind",
+        "hostnames[].tlsNextRetryAt",
+        "hostnames[].tlsStale",
+        "hostnames[].tlsStatus"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+      "fields": [
+        "cached",
+        "certExpiresAt",
+        "hostname",
+        "tlsActionRequired",
+        "tlsCheckedAt",
+        "tlsError",
+        "tlsErrorKind",
+        "tlsNextRetryAt",
+        "tlsStale",
+        "tlsStatus"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+      "fields": [
+        "cached",
+        "certExpiresAt",
+        "hostname",
+        "tlsActionRequired",
+        "tlsCheckedAt",
+        "tlsError",
+        "tlsErrorKind",
+        "tlsNextRetryAt",
+        "tlsStale",
+        "tlsStatus"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "containers[].hostnames[].certExpiresAt",
+        "containers[].hostnames[].tlsActionRequired",
+        "containers[].hostnames[].tlsCheckedAt",
+        "containers[].hostnames[].tlsError",
+        "containers[].hostnames[].tlsErrorKind",
+        "containers[].hostnames[].tlsNextRetryAt",
+        "containers[].hostnames[].tlsStale",
+        "containers[].hostnames[].tlsStatus"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "deployment.tlsAudit.checkedAt",
+        "deployment.tlsAudit.error",
+        "deployment.tlsAudit.hostnames[].actionRequired",
+        "deployment.tlsAudit.hostnames[].certExpiresAt",
+        "deployment.tlsAudit.hostnames[].error",
+        "deployment.tlsAudit.hostnames[].errorKind",
+        "deployment.tlsAudit.hostnames[].hostname",
+        "deployment.tlsAudit.hostnames[].status",
+        "deployment.tlsAudit.status",
+        "deployment.tlsAudit.version"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "deployment.tlsAudit.checkedAt",
+        "deployment.tlsAudit.error",
+        "deployment.tlsAudit.hostnames[].actionRequired",
+        "deployment.tlsAudit.hostnames[].certExpiresAt",
+        "deployment.tlsAudit.hostnames[].error",
+        "deployment.tlsAudit.hostnames[].errorKind",
+        "deployment.tlsAudit.hostnames[].hostname",
+        "deployment.tlsAudit.hostnames[].status",
+        "deployment.tlsAudit.status",
+        "deployment.tlsAudit.version"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "deployment.tlsAudit.checkedAt",
+        "deployment.tlsAudit.error",
+        "deployment.tlsAudit.hostnames[].actionRequired",
+        "deployment.tlsAudit.hostnames[].certExpiresAt",
+        "deployment.tlsAudit.hostnames[].error",
+        "deployment.tlsAudit.hostnames[].errorKind",
+        "deployment.tlsAudit.hostnames[].hostname",
+        "deployment.tlsAudit.hostnames[].status",
+        "deployment.tlsAudit.status",
+        "deployment.tlsAudit.version"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "deployments[].tlsAudit.checkedAt",
+        "deployments[].tlsAudit.error",
+        "deployments[].tlsAudit.hostnames[].actionRequired",
+        "deployments[].tlsAudit.hostnames[].certExpiresAt",
+        "deployments[].tlsAudit.hostnames[].error",
+        "deployments[].tlsAudit.hostnames[].errorKind",
+        "deployments[].tlsAudit.hostnames[].hostname",
+        "deployments[].tlsAudit.hostnames[].status",
+        "deployments[].tlsAudit.status",
+        "deployments[].tlsAudit.version"
+      ],
+      "evidence": "apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "domains-tls"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "fields": [
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "deployment.tlsAudit.checkedAt",
+        "deployment.tlsAudit.error",
+        "deployment.tlsAudit.hostnames[].actionRequired",
+        "deployment.tlsAudit.hostnames[].certExpiresAt",
+        "deployment.tlsAudit.hostnames[].error",
+        "deployment.tlsAudit.hostnames[].errorKind",
+        "deployment.tlsAudit.hostnames[].hostname",
+        "deployment.tlsAudit.hostnames[].status",
+        "deployment.tlsAudit.status",
+        "deployment.tlsAudit.version"
+      ],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Rollback returns the same Container and ContainerDeployment schemas as a deploy; apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "services[].container.hostnames[].certExpiresAt",
+        "services[].container.hostnames[].tlsActionRequired",
+        "services[].container.hostnames[].tlsCheckedAt",
+        "services[].container.hostnames[].tlsError",
+        "services[].container.hostnames[].tlsErrorKind",
+        "services[].container.hostnames[].tlsNextRetryAt",
+        "services[].container.hostnames[].tlsStale",
+        "services[].container.hostnames[].tlsStatus",
+        "services[].deployment.tlsAudit.checkedAt",
+        "services[].deployment.tlsAudit.error",
+        "services[].deployment.tlsAudit.hostnames[].actionRequired",
+        "services[].deployment.tlsAudit.hostnames[].certExpiresAt",
+        "services[].deployment.tlsAudit.hostnames[].error",
+        "services[].deployment.tlsAudit.hostnames[].errorKind",
+        "services[].deployment.tlsAudit.hostnames[].hostname",
+        "services[].deployment.tlsAudit.hostnames[].status",
+        "services[].deployment.tlsAudit.status",
+        "services[].deployment.tlsAudit.version"
+      ],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Compose deploy returns each service's Container and ContainerDeployment schemas; apps/plane/src/tlsVerification.e2e.test.ts drives real HTTP and Postgres through the worker TLS lifecycle, including unknown probes, action markers, next retry timestamps and the per-host lock; apps/plane/src/standaloneContainers.e2e.test.ts drives the container deploy audit and domain readback; apps/plane/src/tlsVerification.test.ts and containerTlsAudit.test.ts cover the pure state and audit aggregation boundaries"
+    }
+  ]
+}

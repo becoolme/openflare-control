@@ -1,0 +1,1116 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import {
+  computed,
+  defineComponent,
+  h,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+} from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import VolumeBackups from '~/components/VolumeBackups.vue'
+import BackupSystemSettings from '~/components/BackupSystemSettings.vue'
+import BackupsPage from '~/pages/backups.vue'
+import VolumesPage from '~/pages/apps/[name]/volumes.vue'
+import UiBanner from '~/components/ui/Banner.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import UiIconButton from '~/components/ui/IconButton.vue'
+import { useAction } from '~/composables/useAction'
+import {
+  backupFailure,
+  policyFormFrom,
+  policyPayload,
+  policySummary,
+  restoreApplyCommand,
+  restoreCommand,
+  settingsPayload,
+  unavailableReason,
+  type BackupableVolume,
+  type VolumeBackup,
+  type VolumeBackupPolicy,
+} from '~/utils/volumeBackups'
+
+const policy: VolumeBackupPolicy = {
+  enabled: true,
+  intervalHours: 6,
+  dailyAtUtc: null,
+  stopContainer: true,
+  beforeDeploy: false,
+  beforeDeployMode: 'always',
+  retentionCount: 7,
+  retentionDays: 30,
+  destinationId: null,
+  nextRunAt: null,
+  updatedAt: '2026-12-07T10:00:00.000Z',
+  updatedBy: null,
+}
+
+const backup = (over: Partial<VolumeBackup> = {}): VolumeBackup => ({
+  id: 'vbk_1',
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  cellId: 'cell-1',
+  containerId: 'ctr_pg',
+  volumeName: 'data',
+  containerName: 'db',
+  kind: 'manual',
+  status: 'DONE',
+  destinationId: 'dest1',
+  objectKey: 'p/volumes/team-1/vol_pg/2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age',
+  bytes: 2048,
+  sha256: 'a'.repeat(64),
+  stoppedContainer: true,
+  error: null,
+  errorCode: null,
+  createdAt: '2026-12-07T10:00:00.000Z',
+  startedAt: null,
+  finishedAt: '2026-12-07T10:01:00.000Z',
+  deletedAt: null,
+  protected: false,
+  protectedAt: null,
+  protectedBy: null,
+  payloadKind: 'volume-tar',
+  payloadFacts: {
+    description: 'Raw archive of a container volume mount path (tar + zstd + age).',
+    needsLiveContainer: false,
+    restartAfterWrite: true,
+    consistencyMode: 'crash-consistent',
+    restore: { strategy: 'volume-swap', validation: 'volume-shape', stage: 'docker-volume' },
+  },
+  ...over,
+})
+
+const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  cellId: 'cell-1',
+  containerId: 'ctr_pg',
+  containerName: 'db',
+  name: 'data',
+  sizeGb: 10,
+  mountPath: '/var/lib/postgresql/data',
+  templateId: 'postgres',
+  deleted: false,
+  purged: false,
+  capability: true,
+  defaultStopContainer: true,
+  policy: null,
+  lastBackup: null,
+  lastSuccessAt: null,
+  active: false,
+  ...over,
+})
+
+describe('volume backup helpers', () => {
+  it('summarises policies', () => {
+    expect(policySummary(null)).toBe('No policy')
+    expect(policySummary({ ...policy, enabled: false })).toBe('Disabled')
+    expect(policySummary(policy)).toBe('every 6h · keep 7 / 30d · stops container')
+    expect(
+      policySummary({
+        ...policy,
+        intervalHours: null,
+        dailyAtUtc: 3,
+        retentionDays: 0,
+        stopContainer: false,
+      })
+    ).toBe('daily 03:00 UTC · keep 7')
+    expect(policySummary({ ...policy, beforeDeploy: true })).toBe(
+      'every 6h · keep 7 / 30d · stops container · backup before deploys'
+    )
+    expect(policySummary({ ...policy, beforeDeploy: true, beforeDeployMode: 'image-major' })).toBe(
+      'every 6h · keep 7 / 30d · stops container · backup before major upgrades'
+    )
+  })
+
+  it('explains why a volume cannot be backed up', () => {
+    const ok = { encryption: true, destinations: [{ id: 'd', name: 'r2' }] }
+    expect(unavailableReason(volume(), ok)).toBeNull()
+    expect(unavailableReason(volume({ deleted: true }), ok)).toBe('Volume deleted')
+    expect(unavailableReason(volume({ capability: false }), ok)).toMatch(/does not support/)
+    expect(unavailableReason(volume(), { ...ok, encryption: false })).toMatch(/age recipients/)
+    expect(unavailableReason(volume(), { ...ok, destinations: [] })).toMatch(/S3 destination/)
+  })
+
+  it('defaults the dialog from the selection', () => {
+    expect(policyFormFrom([volume()]).stopContainer).toBe(true)
+    expect(policyFormFrom([volume({ defaultStopContainer: false })]).stopContainer).toBe(false)
+    const f = policyFormFrom([
+      volume({ policy: { ...policy, intervalHours: null, dailyAtUtc: 4 } }),
+    ])
+    expect(f).toMatchObject({ cadence: 'daily', dailyAtUtc: 4, retentionDays: 30 })
+  })
+
+  it('validates and builds the policy body with exactly one cadence', () => {
+    const form = policyFormFrom([volume()])
+    const ok = policyPayload(form, ['vol_pg'])
+    expect(ok.body).toEqual({
+      volumeIds: ['vol_pg'],
+      enabled: true,
+      intervalHours: 24,
+      stopContainer: true,
+      beforeDeploy: false,
+      beforeDeployMode: 'always',
+      retentionCount: 7,
+      retentionDays: 0,
+      destinationId: null,
+    })
+    const daily = policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 2, destinationId: 'd1' }, [
+      'vol_pg',
+    ])
+    expect(daily.body).toMatchObject({ dailyAtUtc: 2, destinationId: 'd1' })
+    expect(daily.body).not.toHaveProperty('intervalHours')
+    const bad = policyPayload(
+      { ...form, intervalHours: 0, retentionCount: 0, retentionDays: -1 },
+      []
+    )
+    expect(bad.body).toBeNull()
+    expect(bad.errors).toHaveLength(4)
+    expect(bad.fieldErrors).toEqual({
+      intervalHours: 'Interval must be 1–720 hours.',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
+    const badDaily = policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v'])
+    expect(badDaily.errors).toEqual(['Daily hour must be 0–23 (UTC).'])
+    expect(badDaily.fieldErrors).toEqual({ dailyAtUtc: 'Daily hour must be 0–23 (UTC).' })
+  })
+
+  it('validates system settings, blank meaning the env default', () => {
+    expect(
+      settingsPayload({ scheduleHours: '', retentionCount: null, retentionDays: 0 }).body
+    ).toEqual({
+      scheduleHours: null,
+      retentionCount: null,
+      retentionDays: 0,
+    })
+    expect(
+      settingsPayload({ scheduleHours: 24, retentionCount: 14, retentionDays: 30 }).body
+    ).toEqual({
+      scheduleHours: 24,
+      retentionCount: 14,
+      retentionDays: 30,
+    })
+    const invalid = settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 })
+    expect(invalid.errors).toHaveLength(3)
+    expect(invalid.fieldErrors).toEqual({
+      scheduleHours: 'Interval must be 0–720 hours (0 turns scheduled backups off).',
+      retentionCount: 'Keep count must be 1–1000.',
+      retentionDays: 'Keep days must be 0–3650 (0 = no age limit).',
+    })
+  })
+
+  it('builds staged prepare and apply commands only for intact successful backups', () => {
+    const cmd = restoreCommand(backup({ downloadUrl: "https://s3/x?sig=a'b" }))!
+    expect(cmd).toContain('./scripts/restore-volume.sh')
+    expect(cmd).toContain(`'https://s3/x?sig=a'\\''b'`)
+    expect(cmd).toContain(`--sha256 ${'a'.repeat(64)}`)
+    expect(cmd).toContain('--volume-id vol_pg')
+    expect(cmd).toContain('--prepare')
+    expect(cmd).toContain('--plan-out')
+    expect(cmd).toContain('restore-plan-vbk_1.json')
+    expect(restoreCommand(backup())).toContain("'2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age'")
+    expect(restoreCommand(backup({ status: 'FAILED' }))).toBeNull()
+    expect(restoreCommand(backup({ deletedAt: '2026-12-08T00:00:00Z' }))).toBeNull()
+    expect(restoreCommand(backup({ sha256: null }))).toBeNull()
+    expect(restoreApplyCommand(backup())).toContain('--apply')
+    expect(restoreApplyCommand(backup())).toContain('restore-plan-vbk_1.json')
+    expect(restoreApplyCommand(backup())).toContain('--confirm')
+  })
+
+  it('splits the error code off the failure message', () => {
+    expect(
+      backupFailure({
+        error: 'E_VOLUME_BACKUP_NO_SPACE: 1 GiB free',
+        errorCode: 'E_VOLUME_BACKUP_NO_SPACE',
+      })
+    ).toEqual({ code: 'E_VOLUME_BACKUP_NO_SPACE', message: '1 GiB free' })
+    expect(backupFailure({ error: 'boom', errorCode: null })).toEqual({
+      code: null,
+      message: 'boom',
+    })
+    expect(backupFailure({ error: null, errorCode: null })).toBeNull()
+  })
+})
+
+// ------------------------------------------------------------ components
+
+const api = vi.fn()
+const copy = vi.fn()
+const route = reactive<{ params: Record<string, string>; query: Record<string, string> }>({
+  params: {},
+  query: {},
+})
+const asyncData = new Map<string, Ref<unknown>>()
+
+beforeEach(() => {
+  api.mockReset()
+  copy.mockReset()
+  route.params = {}
+  route.query = {}
+  asyncData.clear()
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    shallowRef,
+    watch,
+    reactive,
+    onMounted,
+    onUnmounted,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useCopy: () => ({ copy }),
+    useRoute: () => route,
+    useStandaloneContainer: () => ({
+      apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
+    }),
+    // Resolves through the api mock like the real composable resolves
+    // through consoleApi; refresh re-runs the fetcher.
+    useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
+      const data = shallowRef<unknown>(null)
+      const pending = ref(false)
+      const error = ref<Error | null>(null)
+      const refresh = async () => {
+        pending.value = true
+        error.value = null
+        try {
+          data.value = await fn()
+        } catch (e) {
+          error.value = e as Error
+        } finally {
+          pending.value = false
+        }
+      }
+      void refresh()
+      asyncData.set(key, data)
+      return { data, pending, error, refresh }
+    },
+    consoleApi: api,
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const mountIt = (c: Parameters<typeof mount>[0]) =>
+  mount(c, {
+    global: { components: { UiBanner, UiButton, UiIcon, UiIconButton }, stubs: { teleport: true } },
+  })
+
+const listing = (
+  volumes: BackupableVolume[],
+  readiness = { encryption: true, destinations: [{ id: 'dest1', name: 'r2' }] }
+) => ({
+  volumes,
+  readiness,
+})
+
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function clickHistory(w: ReturnType<typeof mountIt>, volumeId: string) {
+  await w
+    .get(`[data-volume="${volumeId}"]`)
+    .findAll('button')
+    .find((b) => b.text() === 'History')!
+    .trigger('click')
+  await flushPromises()
+}
+
+async function closeHistory(w: ReturnType<typeof mountIt>) {
+  await w.get('.dlg-backdrop').trigger('click')
+  await flushPromises()
+}
+
+describe('Backups → Apps', () => {
+  it('lists volumes with policy, capability, deleted label and failure code', async () => {
+    api.mockResolvedValue(
+      listing([
+        volume({
+          policy,
+          lastBackup: backup({
+            status: 'FAILED',
+            error: 'E_VOLUME_BACKUP_IO: read failed',
+            errorCode: 'E_VOLUME_BACKUP_IO',
+          }),
+        }),
+        volume({
+          volumeId: 'vol_gone',
+          name: 'old',
+          deleted: true,
+          purged: true,
+          capability: false,
+        }),
+      ])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const pg = w.get('[data-volume="vol_pg"]')
+    expect(pg.get('[data-policy]').text()).toBe('every 6h · keep 7 / 30d · stops container')
+    expect(pg.get('[data-last]').text()).toContain('E_VOLUME_BACKUP_IO')
+    expect(pg.get('[data-last]').text()).toContain('read failed')
+    const gone = w.get('[data-volume="vol_gone"]')
+    expect(gone.text()).toContain('Volume deleted')
+    expect(gone.text()).toContain('unsupported')
+    expect(gone.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-not-ready]').exists()).toBe(false)
+  })
+
+  it('shows readiness banners and disables actions without encryption or a destination', async () => {
+    api.mockResolvedValue(listing([volume()], { encryption: false, destinations: [] }))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    expect(w.find('[data-not-ready="encryption"]').exists()).toBe(true)
+    expect(w.find('[data-not-ready="destination"]').exists()).toBe(true)
+    const run = w.findAll('button').find((b) => b.text() === 'Run now')!
+    expect(run.attributes('disabled')).toBeDefined()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    const set = w.findAll('button').find((b) => b.text().startsWith('Set backup policy'))!
+    expect(set.attributes('disabled')).toBeDefined()
+  })
+
+  it('saves a batch policy for the selected volumes', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) =>
+      opts?.method === 'PUT'
+        ? { policies: {} }
+        : listing([
+            volume(),
+            volume({
+              volumeId: 'vol_web',
+              containerName: 'web',
+              templateId: 'nginx',
+              defaultStopContainer: false,
+            }),
+          ])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select all volumes"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Set backup policy (2)')!
+      .trigger('click')
+    // A postgres volume in the selection turns stop-container on.
+    expect(
+      (w.get('input[aria-label="Stop the container during backup"]').element as HTMLInputElement)
+        .checked
+    ).toBe(true)
+    await w.get('select[aria-label="Schedule kind"]').setValue('daily')
+    await w.get('input[aria-label="Daily hour UTC"]').setValue(2)
+    await w.get('input[aria-label="Keep days"]').setValue(14)
+    await w.get('[data-policy-form]').trigger('submit')
+    await flushPromises()
+    const put = api.mock.calls.find((c) => c[1]?.method === 'PUT')!
+    expect(put[0]).toBe('/api/v1/backups/volumes/policies')
+    expect(JSON.parse(put[1].body)).toEqual({
+      volumeIds: ['vol_pg', 'vol_web'],
+      enabled: true,
+      dailyAtUtc: 2,
+      stopContainer: true,
+      beforeDeploy: false,
+      beforeDeployMode: 'always',
+      retentionCount: 7,
+      retentionDays: 14,
+      destinationId: null,
+    })
+    expect(w.find('[data-policy-form]').exists()).toBe(false)
+  })
+
+  it('attaches policy validation errors to their fields and focuses the first one', async () => {
+    api.mockImplementation(async () => listing([volume()]))
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await flushPromises()
+
+    await w.get('input[aria-label="Interval hours"]').setValue(0)
+    await w.get('input[aria-label="Keep count"]').setValue(0)
+    await w.get('input[aria-label="Keep days"]').setValue(-1)
+    const policyForm = w.get('[data-policy-form]')
+    expect(policyForm.attributes('novalidate')).toBeDefined()
+    await policyForm.trigger('submit')
+    await flushPromises()
+
+    const interval = w.get('input[aria-label="Interval hours"]')
+    const keepCount = w.get('input[aria-label="Keep count"]')
+    const keepDays = w.get('input[aria-label="Keep days"]')
+    expect(interval.attributes('aria-invalid')).toBe('true')
+    expect(interval.attributes('aria-describedby')).toBe('volume-policy-interval-error')
+    expect(w.get('#volume-policy-interval-error').text()).toContain('1–720 hours')
+    expect(keepCount.attributes('aria-invalid')).toBe('true')
+    expect(keepCount.attributes('aria-describedby')).toBe('volume-policy-retention-count-error')
+    expect(w.get('#volume-policy-retention-count-error').text()).toContain('1–1000')
+    expect(keepDays.attributes('aria-invalid')).toBe('true')
+    expect(keepDays.attributes('aria-describedby')).toBe('volume-policy-retention-days-error')
+    expect(w.get('#volume-policy-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(interval.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+
+    await w.get('select[aria-label="Schedule kind"]').setValue('daily')
+    await w.get('input[aria-label="Daily hour UTC"]').setValue(24)
+    await policyForm.trigger('submit')
+    await flushPromises()
+    const daily = w.get('input[aria-label="Daily hour UTC"]')
+    expect(daily.attributes('aria-invalid')).toBe('true')
+    expect(daily.attributes('aria-describedby')).toBe('volume-policy-daily-error')
+    expect(w.get('#volume-policy-daily-error').text()).toContain('0–23')
+    expect(focused[1]).toBe(daily.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
+  })
+
+  it('removes a policy only after confirming the volume count', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) =>
+      opts?.method === 'DELETE' ? {} : listing([volume({ policy })])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text().startsWith('Set backup policy'))!
+      .trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Remove policy')!
+      .trigger('click')
+    await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+      )
+    ).toBe(false)
+    expect(w.text()).toContain('Remove the backup policy from 1 volume?')
+    expect(w.text()).toContain('existing backups are kept')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Confirm remove policy')!
+      .trigger('click')
+    await flushPromises()
+    const del = api.mock.calls.find(
+      ([path, opts]) => path === '/api/v1/backups/volumes/policies' && opts?.method === 'DELETE'
+    )!
+    expect(JSON.parse(del[1].body)).toEqual({ volumeIds: ['vol_pg'] })
+  })
+
+  it('surfaces a refused run with its error', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (opts?.method === 'POST')
+        throw new Error('OF_VOLUME_BACKUP_BUSY: a backup of this volume is already running')
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Run now')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/run',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(w.text()).toContain('OF_VOLUME_BACKUP_BUSY')
+  })
+
+  it('opens the history with key, sha256, error code and staged restore commands', async () => {
+    api.mockImplementation(async (path: string) =>
+      path.endsWith('/history')
+        ? {
+            backups: [
+              backup({ id: 'vbk_2', downloadUrl: 'https://s3.example/obj?X-Amz-Signature=abc' }),
+              backup({
+                id: 'vbk_3',
+                status: 'FAILED',
+                objectKey: null,
+                sha256: null,
+                error: 'E_VOLUME_BACKUP_NO_SPACE: disk full',
+                errorCode: 'E_VOLUME_BACKUP_NO_SPACE',
+              }),
+            ],
+          }
+        : listing([volume()])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+    const done = w.get('[data-backup="vbk_2"]')
+    expect(done.text()).toContain('p/volumes/team-1/vol_pg/')
+    expect(done.text()).toContain('a'.repeat(64))
+    await done
+      .findAll('button')
+      .find((b) => b.text().includes('Copy prepare command'))!
+      .trigger('click')
+    expect(copy.mock.calls[0]![0]).toContain("'https://s3.example/obj?X-Amz-Signature=abc'")
+    expect(copy.mock.calls[0]![0]).toContain('--prepare')
+    await done
+      .findAll('button')
+      .find((b) => b.text().includes('Copy apply command'))!
+      .trigger('click')
+    expect(copy.mock.calls[1]![0]).toContain('--apply')
+    expect(copy.mock.calls[1]![0]).toContain('restore-plan-vbk_2.json')
+    const failed = w.get('[data-backup="vbk_3"]')
+    expect(failed.text()).toContain('E_VOLUME_BACKUP_NO_SPACE')
+    expect(failed.text()).toContain('disk full')
+    expect(failed.text()).not.toContain('Copy prepare command')
+  })
+
+  it('keeps only the latest history response when switching volumes rapidly', async () => {
+    const requests: Array<{
+      volumeId: string
+      response: Deferred<{ backups: VolumeBackup[] }>
+    }> = []
+    api.mockImplementation((path: string) => {
+      if (path.endsWith('/history')) {
+        const response = deferred<{ backups: VolumeBackup[] }>()
+        requests.push({ volumeId: decodeURIComponent(path.split('/').at(-2)!), response })
+        return response.promise
+      }
+      return Promise.resolve(
+        listing([
+          volume({ volumeId: 'vol_a', containerName: 'db', name: 'data' }),
+          volume({ volumeId: 'vol_b', containerName: 'web', name: 'assets' }),
+        ])
+      )
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+
+    await clickHistory(w, 'vol_a')
+    await closeHistory(w)
+    await clickHistory(w, 'vol_b')
+    await closeHistory(w)
+    await clickHistory(w, 'vol_a')
+    expect(requests.map((r) => r.volumeId)).toEqual(['vol_a', 'vol_b', 'vol_a'])
+
+    requests[2]!.response.resolve({
+      backups: [backup({ id: 'vbk_a_latest', volumeId: 'vol_a' })],
+    })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_a_latest"]').exists()).toBe(true)
+
+    requests[0]!.response.resolve({ backups: [backup({ id: 'vbk_a_stale', volumeId: 'vol_a' })] })
+    requests[1]!.response.resolve({ backups: [backup({ id: 'vbk_b_stale', volumeId: 'vol_b' })] })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_a_latest"]').exists()).toBe(true)
+    expect(w.find('[data-backup="vbk_a_stale"]').exists()).toBe(false)
+    expect(w.find('[data-backup="vbk_b_stale"]').exists()).toBe(false)
+  })
+
+  it('invalidates a pending history response when the dialog closes', async () => {
+    const requests: Array<Deferred<{ backups: VolumeBackup[] }>> = []
+    api.mockImplementation((path: string) => {
+      if (path.endsWith('/history')) {
+        const response = deferred<{ backups: VolumeBackup[] }>()
+        requests.push(response)
+        return response.promise
+      }
+      return Promise.resolve(listing([volume()]))
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+
+    await clickHistory(w, 'vol_pg')
+    expect(w.find('[data-history]').exists()).toBe(true)
+    await closeHistory(w)
+    expect(w.find('[data-history]').exists()).toBe(false)
+
+    await clickHistory(w, 'vol_pg')
+    expect(requests).toHaveLength(2)
+    requests[0]!.reject(new Error('stale history failure'))
+    await flushPromises()
+    expect(w.get('[data-history]').text()).not.toContain('stale history failure')
+    expect(w.get('[data-history]').text()).toContain('Loading…')
+
+    requests[1]!.resolve({ backups: [backup({ id: 'vbk_fresh' })] })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_fresh"]').exists()).toBe(true)
+  })
+
+  it('shows a history network error for the current request', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) throw new Error('history service unavailable')
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    expect(w.get('[data-history]').text()).toContain('history service unavailable')
+    expect(w.get('[data-history]').text()).not.toContain('Loading…')
+  })
+
+  it('protects and unprotects a backup, refreshing the volume list each time', async () => {
+    let protectedFlag = false
+    let listRequests = 0
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path.endsWith('/history'))
+        return { backups: [backup({ id: 'vbk_2', protected: protectedFlag })] }
+      if (path.endsWith('/protection')) {
+        protectedFlag = JSON.parse(opts!.body!).protected
+        return { backup: backup({ id: 'vbk_2', protected: protectedFlag }) }
+      }
+      if (path === '/api/v1/backups/volumes') listRequests += 1
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    expect(listRequests).toBe(1)
+    await clickHistory(w, 'vol_pg')
+    let entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(false)
+    await entry
+      .findAll('button')
+      .find((b) => b.text() === 'Protect from retention')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_2/protection',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ protected: true }) })
+    )
+    expect(listRequests).toBe(2)
+    entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(true)
+    expect(entry.text()).toContain('Unprotect')
+
+    await entry
+      .findAll('button')
+      .find((b) => b.text() === 'Unprotect')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_2/protection',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ protected: false }) })
+    )
+    expect(listRequests).toBe(3)
+    entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(false)
+    expect(entry.text()).toContain('Protect from retention')
+  })
+})
+
+describe('Backups → System settings', () => {
+  it('loads and saves the schedule and retention', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) =>
+      opts?.method === 'PUT'
+        ? { settings: JSON.parse(opts.body!) }
+        : {
+            settings: {
+              scheduleHours: 24,
+              retentionCount: 14,
+              retentionDays: null,
+              updatedAt: null,
+            },
+          }
+    )
+    const w = mountIt(BackupSystemSettings)
+    await flushPromises()
+    expect(w.text()).toContain('Not included')
+    expect(
+      (w.get('input[aria-label="Schedule interval hours"]').element as HTMLInputElement).value
+    ).toBe('24')
+    await w.get('input[aria-label="Retention days"]').setValue(30)
+    await w.get('[data-backup-settings] form').trigger('submit')
+    await flushPromises()
+    const put = api.mock.calls.find((c) => c[1]?.method === 'PUT')!
+    expect(put[0]).toBe('/api/v1/backups/settings')
+    expect(JSON.parse(put[1].body)).toEqual({
+      scheduleHours: 24,
+      retentionCount: 14,
+      retentionDays: 30,
+    })
+  })
+
+  it('attaches out-of-range values to their fields without calling the API', async () => {
+    api.mockResolvedValue({
+      settings: { scheduleHours: null, retentionCount: null, retentionDays: null, updatedAt: null },
+    })
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLInputElement
+    ) {
+      focused.push(this)
+    })
+    const w = mountIt(BackupSystemSettings)
+    await flushPromises()
+    await w.get('input[aria-label="Schedule interval hours"]').setValue(721)
+    await w.get('input[aria-label="Retention count"]').setValue(0)
+    await w.get('input[aria-label="Retention days"]').setValue(3651)
+    const settingsForm = w.get('[data-backup-settings] form')
+    expect(settingsForm.attributes('novalidate')).toBeDefined()
+    await settingsForm.trigger('submit')
+    await flushPromises()
+
+    const schedule = w.get('input[aria-label="Schedule interval hours"]')
+    const count = w.get('input[aria-label="Retention count"]')
+    const days = w.get('input[aria-label="Retention days"]')
+    expect(schedule.attributes('aria-invalid')).toBe('true')
+    expect(schedule.attributes('aria-describedby')).toBe('backup-schedule-hours-error')
+    expect(w.get('#backup-schedule-hours-error').text()).toContain('0–720 hours')
+    expect(count.attributes('aria-invalid')).toBe('true')
+    expect(count.attributes('aria-describedby')).toBe('backup-retention-count-error')
+    expect(w.get('#backup-retention-count-error').text()).toContain('1–1000')
+    expect(days.attributes('aria-invalid')).toBe('true')
+    expect(days.attributes('aria-describedby')).toBe('backup-retention-days-error')
+    expect(w.get('#backup-retention-days-error').text()).toContain('0–3650')
+    expect(focused[0]).toBe(schedule.element)
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+    focusSpy.mockRestore()
+  })
+})
+
+describe('backups page tabs', () => {
+  const page = () =>
+    mount(BackupsPage, {
+      global: {
+        components: { UiBanner, UiButton, UiIcon, UiIconButton },
+        stubs: {
+          teleport: true,
+          VolumeBackups: defineComponent({ setup: () => () => h('div', { 'data-apps-tab': '' }) }),
+          BackupSystemSettings: defineComponent({
+            setup: () => () => h('div', { 'data-system-tab': '' }),
+          }),
+        },
+      },
+    })
+
+  it('defaults to the system tab and keeps the system backup list there', async () => {
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.find('[data-system-tab]').exists()).toBe(true)
+    expect(w.find('[data-apps-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Offsite destinations')
+    expect(w.text()).toContain('System snapshots, app volumes and off-site destinations')
+    expect(w.text()).toContain('Back up now')
+  })
+
+  it('shows and copies the independent artifact sha256 needed by restore', async () => {
+    const sha256 = 'ab'.repeat(32)
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') {
+        return {
+          backups: [
+            {
+              id: 'backup-1',
+              kind: 'manual',
+              status: 'done',
+              requestedAt: null,
+              finishedAt: null,
+              artifactFile: 'backup.tar.gz.age',
+              artifactBytes: 1024,
+              artifactSha256: sha256,
+              encrypted: true,
+              uploads: [],
+              error: null,
+            },
+          ],
+        }
+      }
+      return { destinations: [] }
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const w = page()
+    await flushPromises()
+    expect(w.text()).toContain(`sha256 ${sha256.slice(0, 12)}`)
+    await w.get('[aria-label="Copy artifact sha256"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(sha256)
+  })
+
+  it('polls backups only while a job is active', async () => {
+    vi.useFakeTimers()
+    let backupFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') {
+        backupFetches += 1
+        return {
+          backups:
+            backupFetches === 1
+              ? [
+                  {
+                    id: 'backup-1',
+                    kind: 'manual',
+                    status: 'running',
+                    requestedAt: null,
+                    finishedAt: null,
+                    artifactFile: null,
+                    artifactBytes: null,
+                    artifactSha256: null,
+                    uploads: [],
+                    error: null,
+                  },
+                ]
+              : [],
+        }
+      }
+      return { destinations: [] }
+    })
+    page()
+    await flushPromises()
+    expect(backupFetches).toBe(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    await vi.advanceTimersByTimeAsync(9000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    vi.useRealTimers()
+  })
+
+  it('shows offsite destinations on their own tab from ?tab=destinations', async () => {
+    route.query = { tab: 'destinations' }
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).toContain('No offsite destinations')
+    expect(w.find('[data-system-tab]').exists()).toBe(false)
+    expect(w.find('[data-apps-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Back up now')
+  })
+
+  it('keeps the empty destination message hidden while the first request loads', async () => {
+    route.query = { tab: 'destinations' }
+    const response = deferred<{ destinations: unknown[] }>()
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      return response.promise
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('No offsite destinations')
+    response.resolve({ destinations: [] })
+    await flushPromises()
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('distinguishes a destination load failure from an empty list and retries it', async () => {
+    route.query = { tab: 'destinations' }
+    let destinationFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') return { backups: [] }
+      destinationFetches += 1
+      if (destinationFetches === 1) throw new Error('destination service unavailable')
+      return { destinations: [] }
+    })
+    const w = page()
+    await flushPromises()
+
+    expect(w.text()).toContain('Offsite destinations could not be loaded')
+    expect(w.text()).toContain('destination service unavailable')
+    expect(w.text()).not.toContain('No offsite destinations')
+
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(destinationFetches).toBe(2)
+    expect(w.text()).toContain('No offsite destinations')
+  })
+
+  it('edits a destination in place, sending only changed fields and omitting a blank secret key', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest1',
+      name: 'offsite',
+      endpoint: 'https://acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    let current = { ...dest }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path === '/api/v1/backup-destinations' && opts?.method === 'PATCH') return {}
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        current = { ...current, ...JSON.parse(opts.body!) }
+        return { destination: current }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [current] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    const row = () => w.get('[data-destination-row]')
+    expect(row().text()).toContain('offsite')
+
+    const field = (label: string) =>
+      w
+        .findAll('label.control-field')
+        .find((l) => l.text().startsWith(label))!
+        .get('input')
+    const openEdit = async () => {
+      await row()
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')!
+        .trigger('click')
+      await flushPromises()
+    }
+    const patches = () =>
+      api.mock.calls.filter((c) => c[1]?.method === 'PATCH') as Array<[string, { body: string }]>
+    const submitDestForm = async (ww: ReturnType<typeof page>) => {
+      await ww.get('form').trigger('submit')
+    }
+
+    // Endpoint-only edit: the blank secret key and every unchanged field are
+    // omitted, so the stored secret and endpoint survive the round-trip.
+    await openEdit()
+    expect((field('Endpoint').element as HTMLInputElement).value).toBe(dest.endpoint)
+    expect((field('Name').element as HTMLInputElement).value).toBe('offsite')
+    expect((field('Access key').element as HTMLInputElement).value).toBe('AKIAFAKE')
+    expect((field('Secret key').element as HTMLInputElement).value).toBe('')
+    expect(w.get('input[aria-label="Secret key"]').attributes('required')).toBeUndefined()
+    expect(w.text()).toContain('Leave blank to keep the current secret key.')
+    await field('Endpoint').setValue('https://other.r2.cloudflarestorage.com')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(1)
+    expect(patches()[0]![0]).toBe('/api/v1/backup-destinations/dest1')
+    expect(JSON.parse(patches()[0]![1].body)).toEqual({
+      endpoint: 'https://other.r2.cloudflarestorage.com',
+    })
+    expect(current.endpoint).toBe('https://other.r2.cloudflarestorage.com')
+    expect(w.find('form').exists()).toBe(false)
+    expect(row().text()).toContain('https://other.r2.cloudflarestorage.com')
+
+    // Secret-only edit: a typed secret is sent, everything else omitted.
+    await openEdit()
+    await field('Secret key').setValue('rotated-secret')
+    await submitDestForm(w)
+    await flushPromises()
+    expect(patches()).toHaveLength(2)
+    expect(JSON.parse(patches()[1]![1].body)).toEqual({ secretKey: 'rotated-secret' })
+
+    // Saving with no changes makes no PATCH call.
+    await openEdit()
+    await submitDestForm(w)
+    await flushPromises()
+    expect(w.text()).toContain('No changes to save.')
+    expect(patches()).toHaveLength(2)
+  })
+
+  it('does not re-submit a masked legacy endpoint when editing other fields', async () => {
+    route.query = { tab: 'destinations' }
+    const dest = {
+      id: 'dest-legacy',
+      name: 'legacy',
+      // The API masks userinfo in legacy endpoints; sending this value back
+      // as-is would be rejected for embedding credentials.
+      endpoint: 'https://***@acct.r2.cloudflarestorage.com',
+      bucket: 'bk-backups',
+      accessKey: 'AKIAFAKE',
+      region: 'auto',
+      prefix: 'nightly',
+      enabled: true,
+    }
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) => {
+      if (path.startsWith('/api/v1/backup-destinations/') && opts?.method === 'PATCH') {
+        return { destination: { ...dest, ...JSON.parse(opts.body!) } }
+      }
+      if (path === '/api/v1/backup-destinations') return { destinations: [dest] }
+      return { backups: [] }
+    })
+    const w = page()
+    await flushPromises()
+    await w
+      .get('[data-destination-row]')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await flushPromises()
+    const bucket = w
+      .findAll('label.control-field')
+      .find((l) => l.text().startsWith('Bucket'))!
+      .get('input')
+    await bucket.setValue('bk-renamed')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH') as
+      [string, { body: string }] | undefined
+    expect(patch).toBeDefined()
+    expect(JSON.parse(patch![1].body)).toEqual({ bucket: 'bk-renamed' })
+  })
+
+  it('switches to the apps tab from ?tab=apps', async () => {
+    route.query = { tab: 'apps' }
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.find('[data-apps-tab]').exists()).toBe(true)
+    expect(w.find('[data-system-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Back up now')
+  })
+})
+
+describe('container volumes page', () => {
+  it('shows each volume’s backup policy and last backup with a link to Backups', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    api.mockImplementation(async (path: string) =>
+      path === '/api/v1/backups/volumes'
+        ? listing([volume({ policy, lastBackup: backup() })])
+        : {
+            volumes: [
+              {
+                volumeId: 'vol_pg',
+                name: 'data',
+                mountPath: '/var/lib/postgresql/data',
+                sizeGb: 10,
+                readOnly: false,
+              },
+              { volumeId: 'vol_x', name: 'cache', mountPath: '/cache', sizeGb: 1, readOnly: false },
+            ],
+          }
+    )
+    const w = mountIt(VolumesPage)
+    await flushPromises()
+    const rows = w.findAll('tr[data-volume]')
+    expect(rows[0]!.get('[data-backup-policy]').text()).toBe(
+      'every 6h · keep 7 / 30d · stops container'
+    )
+    expect(rows[0]!.get('[data-backup-last]').text()).toContain('done')
+    expect(rows[1]!.get('[data-backup-policy]').text()).toBe('—')
+    expect(rows[1]!.get('[data-backup-last]').text()).toBe('never')
+    expect(w.get('[data-backups-link]').attributes('href')).toBe('/backups?tab=apps')
+  })
+})

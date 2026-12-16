@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "id": "backup-destinations-typed",
+  "version": 1,
+  "owner": "backups",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/backup-destinations",
+      "method": "POST",
+      "path": "/api/v1/backup-destinations",
+      "io": "body",
+      "fields": [
+        "accessKey",
+        "bucket",
+        "enabled",
+        "endpoint",
+        "name",
+        "prefix",
+        "region",
+        "secretKey"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema backupDestinationInput in apps/plane/src/admin/backups.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/backup.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "PATCH /api/v1/backup-destinations/{id}",
+      "method": "PATCH",
+      "path": "/api/v1/backup-destinations/{id}",
+      "io": "body",
+      "fields": [
+        "accessKey",
+        "bucket",
+        "enabled",
+        "endpoint",
+        "name",
+        "prefix",
+        "region",
+        "secretKey"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema backupDestinationPatchInput in apps/plane/src/admin/backups.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/backup.e2e.test.ts exercises the route via real HTTP."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/backup-destinations",
+      "method": "GET",
+      "path": "/api/v1/backup-destinations",
+      "fields": [
+        "destinations[].accessKey",
+        "destinations[].bucket",
+        "destinations[].createdAt",
+        "destinations[].enabled",
+        "destinations[].endpoint",
+        "destinations[].id",
+        "destinations[].name",
+        "destinations[].prefix",
+        "destinations[].region",
+        "destinations[].type",
+        "destinations[].updatedAt"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/backups.ts; apps/plane/src/backup.e2e.test.ts lists destinations through the real route and proves no secret material appears; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/backup-destinations",
+      "method": "POST",
+      "path": "/api/v1/backup-destinations",
+      "fields": [
+        "destination.accessKey",
+        "destination.bucket",
+        "destination.createdAt",
+        "destination.enabled",
+        "destination.endpoint",
+        "destination.id",
+        "destination.name",
+        "destination.prefix",
+        "destination.region",
+        "destination.type",
+        "destination.updatedAt"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/backups.ts; apps/plane/src/backup.e2e.test.ts creates a destination through the real route, proves the secret is sealed at rest and absent from the response, and reads it back; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PATCH /api/v1/backup-destinations/{id}",
+      "method": "PATCH",
+      "path": "/api/v1/backup-destinations/{id}",
+      "fields": [
+        "destination.accessKey",
+        "destination.bucket",
+        "destination.createdAt",
+        "destination.enabled",
+        "destination.endpoint",
+        "destination.id",
+        "destination.name",
+        "destination.prefix",
+        "destination.region",
+        "destination.type",
+        "destination.updatedAt"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/backups.ts; apps/plane/src/backup.e2e.test.ts disables, renames and rotates the secret through the real route, proving via the runner channel that an omitted secret is kept; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "DELETE /api/v1/backup-destinations/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/backup-destinations/{id}",
+      "fields": ["deleted"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/backups.ts; apps/plane/src/backup.e2e.test.ts deletes the destination through the real route and proves the list is empty afterwards; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

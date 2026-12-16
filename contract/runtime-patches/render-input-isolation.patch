@@ -1,0 +1,141 @@
+diff --git a/cell-controller/src/bin/cell-controller.rs b/cell-controller/src/bin/cell-controller.rs
+index fdf6d102..38ec096e 100644
+--- a/cell-controller/src/bin/cell-controller.rs
++++ b/cell-controller/src/bin/cell-controller.rs
+@@ -874,6 +874,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
+     loop {
+         interval.tick().await;
+         let now = Utc::now();
++        if let Some((source, dir)) = &render_inputs {
++            match source.fetch().await {
++                Ok(Some(fetched)) => {
++                    // B1: commit ONLY after the write lands — a failed
++                    // write must re-fetch next tick, never skip forever.
++                    match cell_controller::render_inputs::write_render_inputs(dir, &fetched.payload)
++                    {
++                        Ok(()) => source.commit(&fetched),
++                        Err(e) => tracing::warn!(
++                            error = %e,
++                            "render-inputs write failed — previous file kept, will retry"
++                        ),
++                    }
++                }
++                Ok(None) => {}
++                Err(e) => {
++                    cell_controller::metrics::poll_error("render_inputs");
++                    tracing::warn!(error = %e, "render-inputs pull failed — previous file kept")
++                }
++            }
++        }
+         match controller.reconcile_once(now).await {
+             ReconcileOutcome::Applied { revision, .. } => {
+                 tracing::info!(revision, "desired applied")
+@@ -898,27 +919,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
+             }
+             ReconcileOutcome::AlreadyApplied { .. } => {}
+         }
+-        if let Some((source, dir)) = &render_inputs {
+-            match source.fetch().await {
+-                Ok(Some(fetched)) => {
+-                    // B1: commit ONLY after the write lands — a failed
+-                    // write must re-fetch next tick, never skip forever.
+-                    match cell_controller::render_inputs::write_render_inputs(dir, &fetched.payload)
+-                    {
+-                        Ok(()) => source.commit(&fetched),
+-                        Err(e) => tracing::warn!(
+-                            error = %e,
+-                            "render-inputs write failed — previous file kept, will retry"
+-                        ),
+-                    }
+-                }
+-                Ok(None) => {}
+-                Err(e) => {
+-                    cell_controller::metrics::poll_error("render_inputs");
+-                    tracing::warn!(error = %e, "render-inputs pull failed — previous file kept")
+-                }
+-            }
+-        }
+         controller.probe_tick(now).await;
+         let cron_outcome = controller.cron_tick(&mut cron, now).await;
+         if cron_outcome.not_leader {
+diff --git a/of-host/src/assemble.rs b/of-host/src/assemble.rs
+index e65c4487..991a8145 100644
+--- a/of-host/src/assemble.rs
++++ b/of-host/src/assemble.rs
+@@ -397,10 +397,14 @@ impl Assembler {
+     /// inputs (T17/F1). The inputs are loaded here — a provider
+     /// failure makes the fingerprint uncomputable and converge fails
+     /// closed (`render-inputs-unavailable`), never a stale digest.
+-    fn fingerprint(&self) -> Result<String, AssembleError> {
+-        let inputs = self.inputs.load().inspect_err(|_| {
++    fn fingerprint(&self, tenant_id: Option<&str>) -> Result<String, AssembleError> {
++        let mut inputs = self.inputs.load().inspect_err(|_| {
+             crate::metrics::registry().inc("of_host_render_inputs_unavailable", &[], 1.0);
+         })?;
++        if let Some(tenant_id) = tenant_id {
++            inputs.vars.retain(|id, _| id == tenant_id);
++            inputs.secrets.retain(|id, _| id == tenant_id);
++        }
+         Ok(match &self.mode {
+             #[cfg(feature = "dev-stub")]
+             EmitMode::StubJson => {
+@@ -501,7 +505,11 @@ impl TenantAssembler for Assembler {
+     }
+ 
+     fn params_fingerprint(&self) -> Result<String, AssembleError> {
+-        self.fingerprint()
++        self.fingerprint(None)
++    }
++
++    fn tenant_params_fingerprint(&self, tenant_id: &str) -> Result<String, AssembleError> {
++        self.fingerprint(Some(tenant_id))
+     }
+ 
+     fn sweep_assets(
+@@ -589,7 +597,7 @@ impl Assembler {
+         };
+         // Spec digest: semantic fingerprint of the tenant fragment +
+         // params + FRESH inputs, generation-path independent.
+-        spec.config_digest = spec_fingerprint(tenant, &self.fingerprint()?);
++        spec.config_digest = spec_fingerprint(tenant, &self.fingerprint(Some(&tenant.tenant_id))?);
+         Ok(spec)
+     }
+ 
+diff --git a/of-host/src/supervisor.rs b/of-host/src/supervisor.rs
+index 07db2860..e94db838 100644
+--- a/of-host/src/supervisor.rs
++++ b/of-host/src/supervisor.rs
+@@ -8552,6 +8552,15 @@ pub trait TenantAssembler: Send + Sync {
+     /// treats that as `render-inputs-unavailable` for every tenant.
+     fn params_fingerprint(&self) -> Result<String, crate::assemble::AssembleError>;
+ 
++    /// Render parameters affecting this tenant's generation.
++    /// Assemblers without tenant-specific inputs may share one fingerprint.
++    fn tenant_params_fingerprint(
++        &self,
++        _tenant_id: &str,
++    ) -> Result<String, crate::assemble::AssembleError> {
++        self.params_fingerprint()
++    }
++
+     /// RV-R53.5: bounded asset-store mark-and-sweep. `keep` maps
+     /// tenant → manifest digests still referenced by desired state.
+     /// Default no-op (None) for assemblers without an asset store.
+@@ -8650,12 +8659,12 @@ impl SupervisorHost {
+                 .map(|t| t.tenant_id.clone())
+                 .collect::<Vec<_>>(),
+         );
+-        let inputs_ok = assembler.params_fingerprint();
+-        let params_fp = match &inputs_ok {
+-            Ok(fp) => fp.clone(),
+-            Err(_) => "render-inputs-unavailable".to_string(),
+-        };
+         for tenant in &desired.tenants {
++            let inputs_ok = assembler.tenant_params_fingerprint(&tenant.tenant_id);
++            let params_fp = match &inputs_ok {
++                Ok(fp) => fp.clone(),
++                Err(_) => "render-inputs-unavailable".to_string(),
++            };
+             seen.insert(tenant.tenant_id.clone());
+             // T15/R2: the expected fingerprint derives from the adopted
+             // desired itself — computable WITHOUT a successful
