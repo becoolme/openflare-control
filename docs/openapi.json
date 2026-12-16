@@ -40063,7 +40063,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_usage_series",
         "summary": "Read the metered usage time series of a Worker",
-        "description": "Per-minute meter rollups folded into window steps. With `metric=latency` the response is the request-latency series instead of the traffic counters. Both shapes carry sampling freshness: `sampledAt` is when the newest contributing sample was taken (the newest per-minute meter bucket for traffic, the newest runtime report for latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is when the next sample is due; `null` means not yet observed. Traffic points also carry per-worker `cpuMs` and `coldStarts`; `null` means no meter sample in that bucket reported the measurement, distinct from a reported zero.",
+        "description": "Per-minute meter rollups folded into window steps. With `metric=latency` the response is the request-latency series instead of the traffic counters. Both shapes carry sampling freshness: `sampledAt` is when the newest contributing sample was taken (the newest per-minute meter bucket for traffic, the newest runtime report for latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is when the next sample is due; `null` means not yet observed. Traffic points also carry per-worker `cpuMs` and `coldStarts`; `null` means no contributing meter sample reported the measurement, distinct from a reported zero.",
         "tags": [
           "cells",
           "teams",

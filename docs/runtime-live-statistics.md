@@ -123,7 +123,7 @@ usage series（`GET .../workers/{name}/usage/series`）会把 meter batch 中可
 `coldStarts` 统计没有热代可复用的 generation 启动次数。Plane schema 将两个字段
 定义为可选的非负整数；桶内没有任何 entry 上报该字段时，`plane_meter_usage_rollups`
 保持 `NULL`，序列点也返回 `null`，已上报的零仍为 `0`。同一桶累加后续 batch 时
-只累加已上报值，不会把缺失测量变成零。
+只累加已上报值，不会把缺失测量变成零；按更大的 step 合并多个分钟桶时同样只累加已上报值，全部缺失仍返回 `null`。
 
 契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，并从
 usage series 读回这两个字段。当前固定的 Runtime 契约版本尚未上报这些按 Worker

@@ -6866,8 +6866,8 @@ export const contracts: Record<string, OperationContract> = {
       '(the newest per-minute meter bucket for traffic, the newest runtime report for ' +
       'latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is ' +
       'when the next sample is due; `null` means not yet observed. Traffic points also ' +
-      'carry per-worker `cpuMs` and `coldStarts`; `null` means no meter sample in that ' +
-      'bucket reported the measurement, distinct from a reported zero.',
+      'carry per-worker `cpuMs` and `coldStarts`; `null` means no contributing meter ' +
+      'sample reported the measurement, distinct from a reported zero.',
     response: z.union([
       z.looseObject({
         windowMs: z.number(),

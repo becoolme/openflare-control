@@ -123,6 +123,46 @@ test('someGte is a metric-only assertion bounded to a finite measure', () => {
     )
 })
 
+test('metric someGte assertions run end to end through a live recipe metric step', async () => {
+  const scenario = () => ({
+    id: 'metrics.worker.cpu-and-cold-starts',
+    recipe: [
+      {
+        id: 'series',
+        op: 'metric',
+        endpoint: 'usageSeries',
+        path: '/series',
+        assertions: [
+          {
+            path: 'points[].cpuMs',
+            op: 'someGte',
+            value: 1,
+            proof: 'observation',
+          },
+        ],
+      },
+    ],
+  })
+  const run = (points) =>
+    runLiveRecipe({
+      scenario: scenario(),
+      api: async () => ({ status: 200, body: { data: { points } } }),
+      waitFor: async (fn) => fn(),
+      ingress: async () => {
+        throw new Error('ingress unused')
+      },
+      cell: 'local',
+      team: 'team-a',
+      name: 'app',
+      ingressUrl: 'http://127.0.0.1:8080',
+    })
+  const ok = await run([{ cpuMs: null }, { cpuMs: 0 }, { cpuMs: 2 }])
+  assert.equal(ok.metricChecks[0].status, 'passed')
+  assert.deepEqual(ok.metricChecks[0].observedValues, [null, 0, 2])
+  await assert.rejects(() => run([{ cpuMs: null }, { cpuMs: 0 }]))
+  await assert.rejects(() => run([]))
+})
+
 test('metric sum assertions run end to end through a live recipe metric step', async () => {
   const scenario = () => ({
     id: 'metrics.binding.subrequest-accounting',
