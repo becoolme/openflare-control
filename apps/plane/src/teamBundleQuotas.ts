@@ -6,13 +6,14 @@ import { OfControlError } from 'openflare-control'
  *
  * A claim row (`plane_team_bundles`) records one distinct digest per team
  * from the moment the plane stores the bytes for that team until bundle
- * retention actually deletes the registry row and bytes. Counting claims
- * rather than live versions is what makes the quota stick through version
- * pruning: pruned versions free the version rows at once, but their bytes
- * stay in the shared store until the bundle grace window expires, so a
+ * retention atomically removes the registry row and its claims. Counting
+ * claims rather than live versions is what makes the quota stick through
+ * version pruning: pruned versions free the version rows at once, but their
+ * bytes stay in the shared store until the bundle grace window expires, so a
  * caller churning distinct bundles cannot refill the quota faster than the
- * store actually shrinks. Retention deletes a team's claims together with
- * the bundle row, and team deletion deletes its claims outright.
+ * store actually shrinks. Once retention commits the registry removal the
+ * bytes are unreachable; retrying the physical object delete does not keep
+ * the team charged. Team deletion deletes its claims outright.
  */
 export const PLANE_TEAM_BUNDLE_QUOTA = 4 * 1024 * 1024 * 1024
 
