@@ -27,10 +27,12 @@ const pending = ref(false)
 const error = ref('')
 const confirmDelete = ref(false)
 const copied = ref(false)
+let createSeq = 0
 
 async function create() {
   const version = props.versionId
   if (!version) return
+  const seq = ++createSeq
   preview.value = null
   error.value = ''
   copied.value = false
@@ -41,11 +43,13 @@ async function create() {
       base.value + '/versions/' + encodeURIComponent(version) + '/preview',
       { method: 'POST', body: {} }
     )
+    if (seq !== createSeq || props.versionId !== version) return
     preview.value = res.preview
   } catch (e) {
+    if (seq !== createSeq || props.versionId !== version) return
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    pending.value = false
+    if (seq === createSeq) pending.value = false
   }
 }
 
@@ -99,6 +103,7 @@ watch(
   (version) => {
     if (version) void create()
     else {
+      createSeq++
       preview.value = null
       error.value = ''
       pending.value = false

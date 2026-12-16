@@ -15,7 +15,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { sweepVersionPreviews } from './versionPreviews.js'
+import { createVersionPreview, sweepVersionPreviews } from './versionPreviews.js'
 import { secretContexts } from './secretContexts.js'
 
 const url = process.env.DATABASE_URL
@@ -313,6 +313,31 @@ maybe('saved Worker version previews', () => {
       workerId: preview.previewWorkerId,
       access: { mode: 'token', tokenSha256: sha256(token as string) },
     })
+  })
+
+  it('rejects an invalid TTL before touching the database', async () => {
+    await expect(
+      createVersionPreview(
+        {
+          pool,
+          signing,
+          secrets: CIPHER,
+          metrics: testMetricsStore(),
+          store: createPlaneStore(pool),
+          bundleStore: new MemoryBundles(),
+        } as any,
+        {
+          cellId: 'cell',
+          teamId: 'team',
+          workerName: 'edge',
+          versionIdentifier: 'v1',
+          ttlSeconds: 10,
+          accessMode: 'TOKEN',
+          previewDomain: PREVIEW_DOMAIN,
+          actorId: 'test',
+        }
+      )
+    ).rejects.toMatchObject({ status: 400, errorCode: 'OF_VERSION_PREVIEW_TTL_INVALID' })
   })
 
   it('supports PUBLIC previews, validates TTL bounds and rejects missing versions', async () => {

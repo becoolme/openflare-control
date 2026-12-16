@@ -168,6 +168,17 @@ export async function createVersionPreview(
       'OF_PREVIEW_DOMAIN_MISSING'
     )
   }
+  if (
+    !Number.isInteger(input.ttlSeconds) ||
+    input.ttlSeconds < MIN_VERSION_PREVIEW_TTL_SECONDS ||
+    input.ttlSeconds > MAX_VERSION_PREVIEW_TTL_SECONDS
+  ) {
+    throw new OfControlError(
+      400,
+      `ttlSeconds must be an integer between ${MIN_VERSION_PREVIEW_TTL_SECONDS} and ${MAX_VERSION_PREVIEW_TTL_SECONDS}`,
+      'OF_VERSION_PREVIEW_TTL_INVALID'
+    )
+  }
   if (isAnyPreviewWorkerName(input.workerName)) {
     throw new OfControlError(
       403,
