@@ -222,6 +222,62 @@ describe('analytics engine page', () => {
     expect(page.text()).not.toContain('Run a query to see results.')
   })
 
+  it('reports the size-limit outcome when the first row truncates the result to zero rows', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-truncated-empty' }).mockResolvedValueOnce({
+      op: { status: 'DONE', result: { rows: 0, rows_json: '[]', truncated: true } },
+    })
+    const page = mountPage()
+    await runQuery(page)
+    const truncated = page.find('[data-testid="ae-truncated-empty-result"]')
+    expect(truncated.exists()).toBe(true)
+    expect(truncated.text()).toContain("exceeded the cell's size limit")
+    expect(truncated.text()).toContain('my_dataset')
+    expect(truncated.text()).toContain('cell-1')
+    expect(truncated.text()).toContain('team-1')
+    expect(truncated.text()).not.toContain('0 rows')
+    expect(page.find('[data-testid="ae-empty-result"]').exists()).toBe(false)
+    expect(page.text()).not.toContain('has no matching data points')
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+
+    activeTeam.value = 'team-2'
+    await nextTick()
+    await flushPromises()
+    const stale = page.find('[data-testid="ae-results-stale"]')
+    expect(stale.exists()).toBe(true)
+    expect(stale.text()).toContain('team-1')
+    expect(page.find('[data-testid="ae-truncated-empty-result"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-truncated-empty-result"]').text()).toContain('cell-1')
+
+    activeTeam.value = 'team-1'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(false)
+
+    activeCell.value = 'cell-2'
+    await nextTick()
+    await flushPromises()
+    expect(page.find('[data-testid="ae-results-stale"]').exists()).toBe(true)
+    expect(page.find('[data-testid="ae-results-stale"]').text()).toContain('cell-1')
+    expect(page.find('[data-testid="ae-truncated-empty-result"]').exists()).toBe(true)
+  })
+
+  it('keeps the truncation warning for a nonempty partial result', async () => {
+    api.mockResolvedValueOnce({ opId: 'op-truncated-partial' }).mockResolvedValueOnce({
+      op: {
+        status: 'DONE',
+        result: { rows: 1, rows_json: '[{"blob1":"/a"}]', truncated: true },
+      },
+    })
+    const page = mountPage()
+    await runQuery(page)
+    expect(page.find('table').text()).toContain('/a')
+    const warning = page.find('[data-testid="ae-result-truncated"]')
+    expect(warning.exists()).toBe(true)
+    expect(warning.text()).toContain("Result truncated by the cell's row/size limit")
+    expect(page.find('[data-testid="ae-truncated-empty-result"]').exists()).toBe(false)
+    expect(page.find('[data-testid="ae-empty-result"]').exists()).toBe(false)
+  })
+
   it('stops polling when the running query is cancelled', async () => {
     api.mockResolvedValueOnce({ opId: 'op-1' }).mockResolvedValue({ op: { status: 'PENDING' } })
     const page = mountPage()
