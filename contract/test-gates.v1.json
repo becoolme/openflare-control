@@ -231,6 +231,12 @@
       "reason": "requires a real isolated Postgres database to charge and enforce the per-team distinct-byte bundle quota across deploy-source, /versions and direct PUT staging; the unit-only lane must not pretend this ran"
     },
     {
+      "file": "apps/plane/src/bundleRetention.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/buildRegistry.integration.test.ts",
       "owner": "control-plane",
       "environment": "docker-registry",

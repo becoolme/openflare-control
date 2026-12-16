@@ -1220,10 +1220,22 @@ create table if not exists plane_bundle_objects (
 create index if not exists plane_bundle_objects_last_referenced
   on plane_bundle_objects (last_referenced_at);
 
+-- Physical byte deletions that remain after the registry row and all quota
+-- claims were removed atomically. There is deliberately no foreign key to
+-- plane_bundle_objects: the registry row must already be gone. Retention
+-- retries the object-store delete while this row survives, then removes it;
+-- a crash after a successful byte delete is therefore safe because backends
+-- treat deleting an absent content-addressed object as idempotent.
+create table if not exists plane_bundle_object_deletions (
+  digest text primary key,
+  created_at timestamptz not null default now()
+);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
--- bundle retention deletes the registry row, so the sum tracks the bytes
--- the team still keeps in the shared store, grace window included.
+-- bundle retention atomically removes the registry row and its claims. The
+-- physical byte delete can finish asynchronously after that commit, but those
+-- bytes are already unreachable and are no longer charged.
 create table if not exists plane_team_bundles (
   team_id text not null,
   digest text not null,
