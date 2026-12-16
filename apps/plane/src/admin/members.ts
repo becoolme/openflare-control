@@ -32,6 +32,12 @@ const loginSchema = z
   .regex(/^[a-z][a-z0-9_-]{0,62}$/)
   .refine((value) => value !== 'admin')
 const roleSchema = z.enum(['viewer', 'deployer'])
+
+/** Body of `POST /api/v1/members`. The issued credential is returned once. */
+export const createMemberInput = z.object({ login: loginSchema, teamId, role: roleSchema }).strict()
+
+/** Body of `PUT /api/v1/teams/{teamId}/members/{login}`. */
+export const grantMemberRoleInput = z.object({ role: roleSchema }).strict()
 const newCredential = () => 'ofm_' + randomBytes(32).toString('hex')
 
 export async function authorizeMember(c: Context, deps: AdminDeps, header: string) {
@@ -369,10 +375,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     return c.json({ data: { members } })
   })
   app.post(base, async (c) => {
-    const body = parse(
-      z.object({ login: loginSchema, teamId, role: roleSchema }).strict(),
-      await readJson(c)
-    )
+    const body = parse(createMemberInput, await readJson(c))
     auditHint(c, {
       teamId: body.teamId,
       resourceKind: 'member',
@@ -474,7 +477,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     })
   })
   app.put(grantPath, async (c) => {
-    const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))
+    const body = parse(grantMemberRoleInput, await readJson(c))
     auditHint(c, {
       resourceKind: 'member',
       resourceId: c.req.param('login'),

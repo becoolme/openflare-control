@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-git-deploy-typed",
+  "version": 1,
+  "owner": "git-deploy",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "io": "body",
+      "fields": [
+        "branch",
+        "buildCommand",
+        "connectionId",
+        "installationId",
+        "installCommand",
+        "provider",
+        "repository",
+        "repositoryName",
+        "repositoryOwner",
+        "rootDirectory",
+        "status",
+        "watchPaths[]"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema workerGitBindingInput in apps/plane/src/admin/gitDeployments.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/gitDeployments.e2e.test.ts, apps/plane/src/gitConnections.e2e.test.ts and apps/plane/src/gitDeployRunner.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "io": "body",
+      "fields": ["[].name", "[].secret", "[].value"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema buildEnvironmentDraft in apps/plane/src/gitBuildEnvironment.ts in apps/plane/src/admin/gitBuildEnvironment.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/gitDeployments.e2e.test.ts (shared draft and revision rules also pinned by apps/plane/src/containerBuildEnvironment.e2e.test.ts over the container route) exercises the route via real HTTP."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/git-deploy/bindings",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/git-deploy/bindings",
+      "fields": [
+        "bindings[].bindingId",
+        "bindings[].branch",
+        "bindings[].buildArgs.*",
+        "bindings[].buildCommand",
+        "bindings[].buildTarget",
+        "bindings[].cellId",
+        "bindings[].connectionId",
+        "bindings[].containerId",
+        "bindings[].containerName",
+        "bindings[].createdAt",
+        "bindings[].dockerfilePath",
+        "bindings[].hasBuildEnvironment",
+        "bindings[].installationId",
+        "bindings[].installCommand",
+        "bindings[].latestCommitSha",
+        "bindings[].latestDeploymentId",
+        "bindings[].provider",
+        "bindings[].repository",
+        "bindings[].repositoryName",
+        "bindings[].repositoryOwner",
+        "bindings[].rootDirectory",
+        "bindings[].status",
+        "bindings[].strategy",
+        "bindings[].target.id",
+        "bindings[].target.name",
+        "bindings[].target.type",
+        "bindings[].targetType",
+        "bindings[].teamId",
+        "bindings[].updatedAt",
+        "bindings[].watchPaths[]",
+        "bindings[].workerId",
+        "bindings[].workerName"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/gitDeployments.ts; apps/plane/src/gitDeployments.e2e.test.ts lists the cell bindings through the real route; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "fields": [
+        "binding.bindingId",
+        "binding.branch",
+        "binding.buildArgs.*",
+        "binding.buildCommand",
+        "binding.buildTarget",
+        "binding.cellId",
+        "binding.connectionId",
+        "binding.containerId",
+        "binding.containerName",
+        "binding.createdAt",
+        "binding.dockerfilePath",
+        "binding.hasBuildEnvironment",
+        "binding.installationId",
+        "binding.installCommand",
+        "binding.latestCommitSha",
+        "binding.latestDeploymentId",
+        "binding.provider",
+        "binding.repository",
+        "binding.repositoryName",
+        "binding.repositoryOwner",
+        "binding.rootDirectory",
+        "binding.status",
+        "binding.strategy",
+        "binding.target.id",
+        "binding.target.name",
+        "binding.target.type",
+        "binding.targetType",
+        "binding.teamId",
+        "binding.updatedAt",
+        "binding.watchPaths[]",
+        "binding.workerId",
+        "binding.workerName"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/gitDeployments.ts; apps/plane/src/gitDeployments.e2e.test.ts, apps/plane/src/gitConnections.e2e.test.ts and apps/plane/src/gitDeployRunner.e2e.test.ts read and write the binding through the real route; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "fields": [
+        "binding.bindingId",
+        "binding.branch",
+        "binding.buildArgs.*",
+        "binding.buildCommand",
+        "binding.buildTarget",
+        "binding.cellId",
+        "binding.connectionId",
+        "binding.containerId",
+        "binding.containerName",
+        "binding.createdAt",
+        "binding.dockerfilePath",
+        "binding.hasBuildEnvironment",
+        "binding.installationId",
+        "binding.installCommand",
+        "binding.latestCommitSha",
+        "binding.latestDeploymentId",
+        "binding.provider",
+        "binding.repository",
+        "binding.repositoryName",
+        "binding.repositoryOwner",
+        "binding.rootDirectory",
+        "binding.status",
+        "binding.strategy",
+        "binding.target.id",
+        "binding.target.name",
+        "binding.target.type",
+        "binding.targetType",
+        "binding.teamId",
+        "binding.updatedAt",
+        "binding.watchPaths[]",
+        "binding.workerId",
+        "binding.workerName"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/gitDeployments.ts; apps/plane/src/gitDeployments.e2e.test.ts and apps/plane/src/gitConnections.e2e.test.ts bind and read back Worker repositories through the real route; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "fields": ["revision", "variables[].name", "variables[].secret", "variables[].value"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/gitBuildEnvironment.ts; apps/plane/src/gitDeployments.e2e.test.ts reads the Worker build environment through the real route and apps/plane/src/containerBuildEnvironment.e2e.test.ts proves secret values never appear in reads while names and non-secret values do; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "fields": ["revision", "variables[].name", "variables[].secret", "variables[].value"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/gitBuildEnvironment.ts; apps/plane/src/gitDeployments.e2e.test.ts writes the environment through the real route; the response proves secret values are omitted while names and non-secret values are returned; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

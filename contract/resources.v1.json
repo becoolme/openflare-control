@@ -1166,7 +1166,14 @@
       ],
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
-      "cli-auth-typed": ["cli-auth"]
+      "cli-auth-typed": ["cli-auth"],
+      "container-env-typed": ["containers"],
+      "worker-git-deploy-typed": ["git-deploy"],
+      "service-credentials-typed": ["hyperdrive", "pg"],
+      "identity-members-typed": ["members"],
+      "backup-destinations-typed": ["backups"],
+      "registry-credentials-typed": ["registry-credentials"],
+      "d1-data-operations-typed": ["d1"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

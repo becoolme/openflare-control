@@ -93,6 +93,16 @@ function parseJsonVariableMap(
 
 export const templateDeploymentBody = z.object({ attemptId: z.string().uuid() }).strict()
 
+/** Body of `POST .../workers/{name}/json-vars`: snapshot the active version's
+ * configuration under a new version carrying these JSON variables. */
+export const workerJsonVarsInput = z
+  .object({
+    baseVersionId: z.string().min(1).max(128),
+    jsonVars: jsonVariableMap,
+    activate: z.boolean().default(true),
+  })
+  .strict()
+
 export {
   activateVersionInTransaction,
   createVersion,
@@ -235,22 +245,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     assertNotSystemWorker(name)
     const id = workerId(team, name)
     const raw = await readJson(c)
-    let request: {
-      baseVersionId: string
-      jsonVars: ReturnType<typeof jsonVariableMap.parse>
-      activate: boolean
-    }
+    let request: z.infer<typeof workerJsonVarsInput>
     try {
-      request = parse(
-        z
-          .object({
-            baseVersionId: z.string().min(1).max(128),
-            jsonVars: jsonVariableMap,
-            activate: z.boolean().default(true),
-          })
-          .strict(),
-        raw
-      )
+      request = parse(workerJsonVarsInput, raw)
     } catch (error) {
       if (raw !== null && typeof raw === 'object' && 'jsonVars' in raw) {
         const failure = jsonVariableMapFailure((raw as { jsonVars: unknown }).jsonVars, 'jsonVars')

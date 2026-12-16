@@ -5,7 +5,16 @@ import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/membe
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import { analyticsQueryInput } from '../admin/services/analytics.js'
-import { createBackupJobInput } from '../admin/backups.js'
+import {
+  backupDestinationInput,
+  backupDestinationPatchInput,
+  createBackupJobInput,
+} from '../admin/backups.js'
+import { createMemberInput, grantMemberRoleInput } from '../admin/members.js'
+import {
+  createRegistryCredentialInput,
+  patchRegistryCredentialInput,
+} from '../admin/registryCredentials.js'
 import { cellEndpointsInput, cellStatusInput, createCellInput } from '../admin/cells.js'
 import { cliAuthApproveInput, cliAuthExchangeInput } from '../admin/cliAuth.js'
 import {
@@ -44,7 +53,13 @@ import {
   workerEnvValueInput,
 } from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
-import { createContainerInput, domainEntry, patchContainerInput } from '../containerSpec.js'
+import {
+  containerSecretValueInput,
+  containerVarValueInput,
+  createContainerInput,
+  domainEntry,
+  patchContainerInput,
+} from '../containerSpec.js'
 import {
   containerDeploymentInput,
   containerEnvBatchInput,
@@ -55,7 +70,8 @@ import {
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
-import { listJobsQuery } from '../admin/gitDeployments.js'
+import { listJobsQuery, workerGitBindingInput } from '../admin/gitDeployments.js'
+import { buildEnvironmentDraft } from '../gitBuildEnvironment.js'
 import { installCallbackQuery, manifestCallbackQuery } from '../admin/githubApps.js'
 import { alertsQuery, hostQuery } from '../admin/metrics.js'
 import { metricsQuery } from '../admin/standaloneContainers.js'
@@ -113,12 +129,21 @@ import {
 import {
   createD1DatabaseInput,
   d1CsvImportQuery,
+  d1ExportInput,
+  d1ImportInput,
   d1InsightsQuery,
   d1InsightsSettingsInput,
+  d1MigrationsInput,
+  d1PromoteInput,
   d1QueryInput,
+  d1TimeTravelInput,
   updateD1DatabaseInput,
 } from '../admin/services/d1.js'
-import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
+import {
+  createHyperdriveInput,
+  hyperdriveConnectionInput,
+  hyperdriveCredentialInput,
+} from '../admin/services/hyperdrive.js'
 import { createK2StreamInput, updateK2StreamInput } from '../admin/services/k2.js'
 import { createKvNamespaceInput, kvOpsInput } from '../admin/services/kv.js'
 import {
@@ -139,7 +164,7 @@ import { cellOpsInput, d1OpsInput } from '../admin/ops.js'
 import { publishCellInput } from '../admin/publications.js'
 import { assetDigest, assetManifestDocument } from '../admin/assets.js'
 import { createWorkflowInput, workflowOpsInput } from '../admin/services/workflows.js'
-import { createPgTenantInput, patchPgTenantInput } from '../admin/services/pg.js'
+import { createPgTenantInput, patchPgTenantInput, pgCredentialInput } from '../admin/services/pg.js'
 import { createVectorizeIndexInput } from '../admin/services/vectorize.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../admin/r2Public.js'
 import { cronRunInput } from '../admin/cronRun.js'
@@ -164,7 +189,12 @@ import {
   volumeRestoreApplyInput,
   volumeRestorePrepareInput,
 } from '../admin/volumeBackups.js'
-import { deployBody, templateDeploymentBody, versionBody } from '../admin/workers.js'
+import {
+  deployBody,
+  templateDeploymentBody,
+  versionBody,
+  workerJsonVarsInput,
+} from '../admin/workers.js'
 import { putFlagshipAppInput } from '../admin/flagship.js'
 import { putSecretsStoreSecretInput } from '../admin/secretsStore.js'
 import { createWorkerApiTokenInput } from '../admin/workerTokens.js'
@@ -464,6 +494,49 @@ export const BackupSettings = named(
   }),
   'System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; ' +
     '`scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off.'
+)
+
+export const BackupDestination = named(
+  'BackupDestination',
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    type: z.string(),
+    endpoint: z.string(),
+    bucket: z.string(),
+    accessKey: z.string(),
+    region: z.string().nullable(),
+    prefix: z.string().nullable(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'One S3-compatible offsite backup destination. The secret key is write-only and never returned; ' +
+    'legacy endpoint userinfo is masked.'
+)
+
+export const RegistryCredential = named(
+  'RegistryCredential',
+  z.looseObject({
+    credentialRef: z.string().regex(/^rc_[0-9a-f]{24}$/),
+    name: z.string(),
+    registry: z.string(),
+    username: z.string(),
+    repositoryPrefix: z.string(),
+    revision: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    usedBy: z
+      .array(
+        z.looseObject({
+          kind: z.enum(['container', 'worker']),
+          cellId: z.string(),
+          name: z.string(),
+        })
+      )
+      .optional(),
+  }),
+  'One team registry credential for private container images. The password is write-only and never returned.'
 )
 
 export const VolumeBackup = named(
@@ -2126,6 +2199,49 @@ export const AppGitBinding = named(
   'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
 )
 
+export const WorkerGitBinding = named(
+  'WorkerGitBinding',
+  z.looseObject({
+    hasBuildEnvironment: z.boolean().optional(),
+    bindingId: z.string(),
+    provider: z.enum(GIT_PROVIDER_IDS),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('worker'),
+    target: z.looseObject({
+      type: z.literal('worker'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.string(),
+    workerName: z.string(),
+    containerId: z.null(),
+    containerName: z.null(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    rootDirectory: z.string(),
+    watchPaths: z.array(z.string()),
+    strategy: z.string().nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({}),
+    installCommand: z.string().nullable(),
+    buildCommand: z.string().nullable(),
+    status: z.enum(['ACTIVE', 'DISABLED']),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    latestDeploymentId: z.string().nullable().optional(),
+    latestCommitSha: z.string().nullable().optional(),
+  }),
+  'Git source settings of one Worker. The sealed build environment is served separately; ' +
+    'only its presence (`hasBuildEnvironment`) is flagged here, never its values.'
+)
+
 export const AppGitSourceJob = named(
   'AppGitSourceJob',
   z.looseObject({
@@ -2646,6 +2762,33 @@ export const contracts: Record<string, OperationContract> = {
       'Backups matching either retention rule are deleted (local and S3), but the newest successful one is always kept.',
     body: backupSettingsInput,
     response: z.looseObject({ settings: BackupSettings }),
+  },
+  'GET /api/v1/backup-destinations': {
+    summary: 'List backup destinations',
+    description:
+      'Offsite S3-compatible targets for backup uploads. The secret key is write-only and never returned; legacy endpoint userinfo is masked.',
+    response: z.looseObject({ destinations: z.array(BackupDestination) }),
+  },
+  'POST /api/v1/backup-destinations': {
+    summary: 'Create a backup destination',
+    description:
+      'The secret key is sealed with the plane secrets cipher and write-only over this API; only the backup-runner internal channel reads it back. The endpoint must be a bare http(s) URL without credentials, query or fragment.',
+    body: backupDestinationInput,
+    status: 201,
+    response: z.looseObject({ destination: BackupDestination }),
+  },
+  'PATCH /api/v1/backup-destinations/:id': {
+    summary: 'Update a backup destination',
+    description:
+      'Only the supplied fields change. Omitting `secretKey` keeps the stored secret; supplying it rotates the sealed value. An empty body is a no-op.',
+    body: backupDestinationPatchInput,
+    response: z.looseObject({ destination: BackupDestination }),
+  },
+  'DELETE /api/v1/backup-destinations/:id': {
+    summary: 'Delete a backup destination',
+    description:
+      'Future backup uploads stop targeting this destination. Existing backup jobs and their recorded upload outcomes are not rewritten.',
+    response: deleted,
   },
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
@@ -3222,6 +3365,19 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Delete a secret',
     response: deletedWithRevision,
   },
+  [`POST ${W}/json-vars`]: {
+    summary: 'Create a Worker version with new JSON variables',
+    description:
+      'Copies the active version configuration and bundle reference, snapshots the live text vars into the new version, and stores `jsonVars` (non-string JSON values only) alongside them. `baseVersionId` must still be the active version (409 when it changed, when a JSON variable collides with a text variable, or when the Worker is not active and activation is requested). Returns 201 when a version was created, 200 when the resulting version already existed.',
+    body: workerJsonVarsInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      versionId: z.string(),
+      activated: z.boolean(),
+      revision,
+    }),
+  },
   // ------------------------------------------------------------ hostnames
   [`POST ${W}/hostnames`]: {
     summary: 'Attach a hostname',
@@ -3289,6 +3445,13 @@ export const contracts: Record<string, OperationContract> = {
     body: createCellInput,
     status: 201,
     response: z.looseObject({ cellId: z.string() }),
+  },
+  'POST /api/v1/cells/:cellId/token': {
+    summary: 'Issue or rotate a cell pull token',
+    description:
+      'Master-token only. The plaintext token is returned exactly once by this call; only its SHA-256 hash is stored and there is no read route for it. Rotation replaces the stored hash, so the previous token stops authenticating on the next cell poll.',
+    status: 201,
+    response: z.looseObject({ cellId: z.string(), token: z.string() }),
   },
   'DELETE /api/v1/cells/:cellId': {
     summary: 'Delete a cell and its cell-local resource catalog',
@@ -3526,6 +3689,80 @@ export const contracts: Record<string, OperationContract> = {
     query: d1CsvImportQuery,
     status: 201,
     response: z.unknown(),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/migrations': {
+    summary: 'Apply ordered SQL migrations to a D1 database',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Migrations are applied in submission order; names already recorded in the ledger are skipped and reported in `alreadyApplied`. When every requested migration is already applied nothing is enqueued and the response is 200 with `status: "NOOP"`; otherwise one `MIGRATIONS_APPLY` operation is enqueued (202, `status: "PENDING"`), reusing the in-flight operation when the identical pending set (after filtering already-applied names) is submitted again. Duplicate names inside one request are refused.',
+    body: d1MigrationsInput,
+    status: 202,
+    alsoStatus: [200],
+    response: z.looseObject({
+      status: z.enum(['NOOP', 'PENDING']),
+      applied: z.array(z.string()).optional(),
+      alreadyApplied: z.array(z.string()),
+      opId: z.string().optional(),
+      seq: z.number().int().optional(),
+      channel: z.literal('d1').optional(),
+      statusUrl: statusUrl.optional(),
+      reused: z.boolean().optional(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/promote': {
+    summary: 'Promote a D1 database writer',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `expectedEpoch` and `expectedLsn` must be supplied together when given. All fields are optional; an empty body still enqueues the promotion.',
+    body: d1PromoteInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/time-travel': {
+    summary: 'Restore a D1 database to a past commit',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Exactly one of `atMs` (epoch milliseconds, not meaningfully in the future) or `bookmark` selects the target commit; `dryRun` previews without restoring. A restore discards every commit after the target and never races other pending work on the database.',
+    body: d1TimeTravelInput,
+    status: 202,
+    response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': {
+    summary: 'Export a D1 database to a downloadable artifact',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `mode` selects full, schema-only or data-only output; `tables` restricts the export to the named tables (duplicates refused). When the export operation is DONE, mint a download URL through the sibling `exports/{opId}/download-url` route. Requires a cell with D1 transfer capability.',
+    body: d1ExportInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets': {
+    summary: 'Upload a D1 SQL import asset',
+    description:
+      'Accepts the raw SQL script bytes as the request body (streamed, capped by the transfer byte limit), not a JSON body. The upload is sealed into the transfer artifact store bound to this database and the response attests its digest and size; bind the asset to an operation through `POST .../import`. An asset can be bound to only one operation.',
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Raw SQL script bytes (max 256 MiB), streamed into the artifact store',
+    },
+    status: 201,
+    response: z.looseObject({
+      assetId: z.string(),
+      sha256: z.string(),
+      bytes: z.number().int().nonnegative(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import': {
+    summary: 'Import a previously uploaded D1 asset',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. The operation payload carries the digest attestation recorded at upload, never client-supplied metadata. The asset must belong to this database and not yet be bound to an operation.',
+    body: d1ImportInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url': {
+    summary: 'Mint a signed download URL for a finished D1 export',
+    description:
+      'For a DONE export operation of this database only. The returned path is valid for one hour (`expiresAt`, epoch seconds); its expiring HMAC signature is the whole credential, so it can be handed to a browser or curl directly. The handler reads no request body.',
+    response: z.looseObject({
+      path: z.string(),
+      expiresAt: z.number().int(),
+    }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
     summary: 'List D1 query insights',
@@ -3858,6 +4095,20 @@ export const contracts: Record<string, OperationContract> = {
   'DELETE /api/v1/cells/:cellId/hyperdrive/:hyperdriveId': {
     summary: 'Delete a Hyperdrive configuration',
     response: deleted,
+  },
+  'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential': {
+    summary: 'Set the Hyperdrive origin credentials',
+    description:
+      'Write-only: the password is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old credential. Refused (409) when the stored origin is not a valid postgres TCP URL.',
+    body: hyperdriveCredentialInput,
+    response: z.looseObject({ credentialConfigured: z.literal(true) }),
+  },
+  'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection': {
+    summary: 'Replace the Hyperdrive connection target and credentials',
+    description:
+      'Replaces the whole connection target in one write: `origin` plus the credentials that were embedded in the connection URL, supplied here as separate write-only fields. The response is the masked public configuration; credentials are never returned.',
+    body: hyperdriveConnectionInput,
+    response: z.looseObject({ hyperdrive: Hyperdrive }),
   },
   // ----------------------------------------------------------- operations
   'GET /api/v1/cells/:cellId/ops/:id': {
@@ -5156,6 +5407,63 @@ export const contracts: Record<string, OperationContract> = {
     status: 202,
     response: ContainerBuildCancellation,
   },
+  [`GET ${C}/:name/vars`]: {
+    summary: 'List plain-text container variables',
+    response: z.looseObject({
+      vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
+    }),
+  },
+  [`PUT ${C}/:name/vars/:key`]: {
+    summary: 'Set a plain-text container variable',
+    description:
+      'Redeploys the container spec with the variable set. The response echoes the stored plain-text value.',
+    body: containerVarValueInput,
+    response: z.looseObject({ key: z.string(), value: z.string(), revision }),
+  },
+  [`DELETE ${C}/:name/vars/:key`]: {
+    summary: 'Delete a container variable',
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/secrets`]: {
+    summary: 'List container secret names',
+    description: 'Secret values are write-only, sealed at rest, and never returned.',
+    response: z.looseObject({ keys: z.array(z.string()) }),
+  },
+  [`PUT ${C}/:name/secrets/:key`]: {
+    summary: 'Set a container secret',
+    description:
+      'The value is sealed with the plane secrets cipher and write-only: the response carries only the key name and the new revision, never the value. Platform-managed template secrets cannot be overwritten here.',
+    body: containerSecretValueInput,
+    response: z.looseObject({ key: z.string(), revision }),
+  },
+  [`DELETE ${C}/:name/secrets/:key`]: {
+    summary: 'Delete a container secret',
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/volumes`]: {
+    summary: 'List the persistent volumes of a container',
+    description:
+      '`usedBytes`/`usedBytesAt` are the last cell-reported usage; both are `null` before the first report. `mountPath`/`readOnly` come from the current spec mount of the volume name.',
+    response: z.looseObject({
+      volumes: z.array(
+        z.looseObject({
+          volumeId: z.string(),
+          name: z.string(),
+          sizeGb: z.number(),
+          mountPath: z.string().nullable(),
+          readOnly: z.boolean(),
+          createdAt: z.string(),
+          usedBytes: z
+            .number()
+            .nullable()
+            .describe(
+              'Bytes in use on disk as last reported by the cell; null before the first report.'
+            ),
+          usedBytesAt: timestamp,
+        })
+      ),
+    }),
+  },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',
     description:
@@ -5867,6 +6175,13 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/cells/:cellId/pg/:pgId': {
     summary: 'Get one PostgreSQL tenant',
     response: z.looseObject({ pgTenant: PgTenant }),
+  },
+  'PUT /api/v1/cells/:cellId/pg/:pgId/credential': {
+    summary: 'Set the PostgreSQL tenant credential token',
+    description:
+      'Write-only: the token is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old token.',
+    body: pgCredentialInput,
+    response: z.looseObject({ credentialConfigured: z.literal(true) }),
   },
   'GET /api/v1/cells/:cellId/pg/:pgId/binding': {
     summary: 'Read the binding template and credential presence of one PostgreSQL tenant',
@@ -6722,6 +7037,40 @@ export const contracts: Record<string, OperationContract> = {
     },
   },
   // ------------------------------------------------------------ git reads
+  'GET /api/v1/cells/:cellId/git-deploy/bindings': {
+    summary: 'List Worker git bindings of a cell',
+    description:
+      'Worker-target bindings only (standalone-app bindings are served by the container surface), newest first, capped at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
+    response: z.looseObject({ bindings: z.array(WorkerGitBinding) }),
+  },
+  [`GET ${W}/git-deploy/binding`]: {
+    summary: 'Get the git source settings of a Worker',
+    description:
+      '404 `OF_GIT_BINDING_NOT_FOUND` when the Worker has no binding. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
+    response: z.looseObject({ binding: WorkerGitBinding }),
+  },
+  [`PUT ${W}/git-deploy/binding`]: {
+    summary: 'Connect a Worker to a git repository',
+    description:
+      'Creates or replaces the Worker target binding for exactly one provider scope: a GitHub App `installationId`, or a forge `connectionId` for GitLab/Gitea (the schema rejects the other scope and a missing one). The repository is named either as `repository` (`owner/name`) or as the `repositoryOwner`/`repositoryName` pair, never both shapes. `status: "DISABLED"` is the disconnect path and stays available after the scope is suspended or removed; every other write requires an ACTIVE scope, an installation or connection owned by the team, and — for GitHub — a repository and branch the installation can reach, checked before anything is stored. Returns 201 on create and 200 on replace.',
+    body: workerGitBindingInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({ binding: WorkerGitBinding }),
+  },
+  [`GET ${W}/git-deploy/build-environment`]: {
+    summary: 'Get the sealed git build environment of a Worker',
+    description:
+      'Lists the per-Worker build variables of its git binding. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.',
+    response: ContainerBuildEnvironment,
+  },
+  [`PUT ${W}/git-deploy/build-environment`]: {
+    summary: 'Set the sealed git build environment of a Worker',
+    description:
+      'Replaces the whole variable set — the request body is the bare variable array, not an object — and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and never returned.',
+    body: buildEnvironmentDraft,
+    response: ContainerBuildEnvironment,
+  },
   'GET /api/v1/git-deploy/installations': {
     summary: 'List registered git installations',
     response: z.looseObject({ installations: z.array(GitHubInstallation) }),
@@ -6936,6 +7285,59 @@ export const contracts: Record<string, OperationContract> = {
         })
       ),
     }),
+  },
+  'POST /api/v1/members': {
+    summary: 'Create a member and grant one team role',
+    description:
+      'Creates the member account with an initial team grant. The plaintext `ofm_` credential is returned once by this call only; the plane stores only its hash. The login is shared with console users, so an existing or retired login is refused.',
+    body: createMemberInput,
+    status: 201,
+    response: z.looseObject({ login: z.string(), credential: z.string() }),
+  },
+  'PUT /api/v1/teams/:teamId/members/:login': {
+    summary: 'Grant or change a team member role',
+    description:
+      'Upserts the grant of an active member: an existing grant changes role, a missing grant is created. The response is the stored role.',
+    body: grantMemberRoleInput,
+    response: z.looseObject({ role: z.enum(['viewer', 'deployer']) }),
+  },
+  'DELETE /api/v1/teams/:teamId/members/:login': {
+    summary: 'Remove a team member grant',
+    description:
+      'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
+    response: z.looseObject({ removed: z.literal(true) }),
+  },
+  'GET /api/v1/teams/:teamId/registry-credentials': {
+    summary: 'List team registry credentials',
+    description:
+      'User-managed credentials only: the hidden system pull credential is never listed. Passwords are write-only and never returned; `usedBy` names the active containers and Workers referencing each credential.',
+    response: z.looseObject({ credentials: z.array(RegistryCredential) }),
+  },
+  'GET /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Get one team registry credential',
+    response: RegistryCredential,
+  },
+  'POST /api/v1/teams/:teamId/registry-credentials': {
+    summary: 'Create a team registry credential',
+    description:
+      'The password is sealed with the plane secrets cipher and write-only over this API: no response returns it, in plaintext or sealed form. The `credentialRef` in the response is the server-minted reference containers name in `imageCredentialRef`.',
+    body: createRegistryCredentialInput,
+    status: 201,
+    response: RegistryCredential,
+  },
+  'PATCH /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Update a team registry credential',
+    description:
+      'Only `username`, `password` and `repositoryPrefix` can change; omitting `password` keeps the stored secret. An empty body (or no body) is a no-op that returns the current credential. In-use credentials can still be narrowed here; deletion is the operation that refuses while in use.',
+    body: patchRegistryCredentialInput,
+    bodyOptional: true,
+    response: RegistryCredential,
+  },
+  'DELETE /api/v1/teams/:teamId/registry-credentials/:ref': {
+    summary: 'Delete a team registry credential',
+    description:
+      'Refused with 409 `OF_REGISTRY_CREDENTIAL_IN_USE` while an active container or Worker version still references the credential.',
+    response: deleted,
   },
   'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph': {
     summary: 'Read the dependency graph of one environment',

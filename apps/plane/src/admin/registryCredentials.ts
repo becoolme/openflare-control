@@ -65,7 +65,8 @@ const repositoryPrefix = z
     'repositoryPrefix must be a lowercase repository path ending in "/"'
   )
 
-const createInput = z
+/** Body of `POST /api/v1/teams/{teamId}/registry-credentials`. The password is write-only. */
+export const createRegistryCredentialInput = z
   .object({
     name,
     registry,
@@ -74,7 +75,8 @@ const createInput = z
     repositoryPrefix,
   })
   .strict()
-const patchInput = z
+/** Body of `PATCH /api/v1/teams/{teamId}/registry-credentials/{ref}`. The password is write-only. */
+export const patchRegistryCredentialInput = z
   .object({
     username: noControl(256).optional(),
     password: noControl(1024).optional(),
@@ -250,7 +252,7 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
   app.post(base, async (c: Context) => {
     const team = parse(teamId, c.req.param('teamId'))
     await requireTeam(deps, team)
-    const body = parse(createInput, await readJson(c))
+    const body = parse(createRegistryCredentialInput, await readJson(c))
     const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
       const [dup] = await rows(
         client,
@@ -297,7 +299,7 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
   app.patch(`${base}/:ref`, async (c: Context) => {
     const team = parse(teamId, c.req.param('teamId'))
     const ref = c.req.param('ref')!
-    const body = parse(patchInput, await readJsonOrEmpty(c))
+    const body = parse(patchRegistryCredentialInput, await readJsonOrEmpty(c))
     const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
       await load(client, team, ref)
       if (Object.keys(body).length === 0) return load(client, team, ref)
