@@ -94,6 +94,16 @@ export type { AdminDeps } from './context.js'
 
 const SIGN_IN_PATH = '/api/v1/auth/sign-in'
 
+/** True when a raw (still percent-encoded) path carries an escape for an
+ * RFC 3986 unreserved character. Escapes for reserved or non-ASCII bytes
+ * (`%2F`, `%20`, UTF-8) stay legitimate: object keys and names use them. */
+export function encodesUnreservedCharacter(rawPath: string): boolean {
+  for (const [, hex] of rawPath.matchAll(/%([0-9A-Fa-f]{2})/g)) {
+    if (/^[A-Za-z0-9._~-]$/.test(String.fromCharCode(parseInt(hex!, 16)))) return true
+  }
+  return false
+}
+
 /**
  * Management API router. Each resource module registers its own routes on the
  * shared `/api/v1` app; auth/parsing/mappers live in `context.ts`.
@@ -165,6 +175,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
   )
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
+    // Clients never percent-encode unreserved characters; a path that does
+    // would be decoded by the router, so it is refused instead of routed.
+    if (encodesUnreservedCharacter(new URL(c.req.url).pathname))
+      throw new OfControlError(400, 'Request path percent-encodes an unreserved character')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
     // The CLI has no credential before login; registration only records the
