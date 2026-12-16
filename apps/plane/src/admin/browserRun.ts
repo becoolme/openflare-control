@@ -162,8 +162,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
           }
         : null
     const nextBindings = browserBinding ? [...withoutBrowser, browserBinding] : withoutBrowser
-    const vars: Record<string, unknown> = { ...activeVersion.varValues }
-    for (const [name, value] of Object.entries(activeVersion.jsonVars ?? {})) vars[name] = value
+    const jsonVars = activeVersion.jsonVars ?? {}
 
     const clone = parse(versionBody, {
       versionId: `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
@@ -175,7 +174,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
       compatibilityFlags: activeVersion.compatibilityFlags,
       crons: activeVersion.crons,
       quotas: activeVersion.quotas,
-      vars,
+      vars: jsonVars,
       bindings: nextBindings,
       observability: activeVersion.observability ?? null,
       cache: activeVersion.cache ?? null,
@@ -226,6 +225,17 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
         if (body.activate && current.rows[0].status !== 'ACTIVE') {
           throw new OfControlError(409, 'Worker must be active to publish a browser binding')
         }
+        const text = await client.query(
+          'select key,value from plane_vars where worker_id=$1 order by key',
+          [id]
+        )
+        if (text.rows.some((row) => Object.hasOwn(jsonVars, row.key))) {
+          throw new OfControlError(409, 'JSON variable conflicts with a text variable')
+        }
+        clone.vars = {
+          ...jsonVars,
+          ...Object.fromEntries(text.rows.map((row) => [row.key, row.value])),
+        } as VersionBody['vars']
         const result = await createVersion(deps, id, clone, { client })
         let activated = false
         if (body.activate) {

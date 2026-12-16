@@ -21,19 +21,31 @@ function retryCapabilities() {
 // semantics); the platform itself writes none, so the default is an
 // obvious placeholder rather than a name that looks built-in.
 const EXAMPLE_DATASET = 'my_dataset'
+const exampleSql = (name: string) => `SELECT blob1, double1\nFROM ${name}\nLIMIT 100`
 const dataset = ref(EXAMPLE_DATASET)
-const sql = ref(`SELECT blob1, double1\nFROM ${EXAMPLE_DATASET}\nLIMIT 100`)
+const sql = ref(exampleSql(EXAMPLE_DATASET))
 const rows = ref<Record<string, unknown>[]>([])
 const columns = ref<string[]>([])
 const running = ref(false)
 const error = ref('')
 // Set once a query reaches DONE, so an empty result reads as "0 rows"
-// instead of the never-run placeholder.
-const completed = ref<{ dataset: string; sql: string; truncated: boolean } | null>(null)
+// instead of the never-run placeholder. The cell and team are part of the
+// context: results from another cell or team are stale even when the SQL
+// and dataset still match the editor.
+const completed = ref<{
+  cell: string
+  team: string
+  dataset: string
+  sql: string
+  truncated: boolean
+} | null>(null)
 const resultsStale = computed(
   () =>
     completed.value !== null &&
-    (completed.value.dataset !== dataset.value || completed.value.sql !== sql.value)
+    (completed.value.cell !== activeCell.value ||
+      completed.value.team !== activeTeam.value ||
+      completed.value.dataset !== dataset.value ||
+      completed.value.sql !== sql.value)
 )
 const writeExample = `# wrangler.toml
 [[analytics_engine_datasets]]
@@ -62,19 +74,20 @@ const { data: declaredData, pending: declaredPending, error: declaredError, refr
   { watch: [activeCell, activeTeam, enabled] }
 )
 const declared = computed(() => declaredData.value ?? [])
-function escapeRegExp(v: string) {
-  return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 function pickDataset(name: string) {
   const previous = dataset.value
   dataset.value = name
-  if (previous && previous !== name)
-    sql.value = sql.value.replace(new RegExp(`\\b${escapeRegExp(previous)}\\b`, 'g'), name)
+  if (previous === name) return
+  // Only the untouched example template follows the dataset picker.
+  // User-edited SQL is never rewritten: a blanket word replacement would
+  // also rewrite string literals, comments and unrelated identifiers that
+  // happen to match the previous dataset name.
+  if (sql.value === exampleSql(previous) || sql.value === exampleSql(EXAMPLE_DATASET))
+    sql.value = exampleSql(name)
 }
 // Swap the placeholder for the first declared dataset until the user edits.
 watch(declared, (list) => {
-  const untouched =
-    dataset.value === EXAMPLE_DATASET && sql.value === `SELECT blob1, double1\nFROM ${EXAMPLE_DATASET}\nLIMIT 100`
+  const untouched = dataset.value === EXAMPLE_DATASET && sql.value === exampleSql(EXAMPLE_DATASET)
   if (untouched && list[0]) pickDataset(list[0].dataset)
 })
 interface Op {
@@ -114,6 +127,11 @@ function wait(ms: number) {
 }
 watch([activeCell, activeTeam], () => {
   if (running.value) cancelRun()
+  // Unlike completed results (kept visible but marked stale through their
+  // stored cell/team context), an error has no stale treatment, so drop it
+  // instead of showing one cell/team's failure as if it happened under the
+  // newly selected cell/team.
+  error.value = ''
 })
 onBeforeUnmount(() => stopRun())
 
@@ -148,6 +166,8 @@ async function run() {
         rows.value = parsed
         columns.value = [...new Set(parsed.flatMap((row) => Object.keys(row)))]
         completed.value = {
+          cell,
+          team,
           dataset: queried,
           sql: querySql,
           truncated: Boolean(data.op.result?.truncated),
@@ -189,17 +209,17 @@ async function run() {
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">
-        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The dataset or SQL was edited after this run; the results below belong to the query label shown here, not the current editor.</div>
+        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The cell, team, dataset or SQL changed after this run; the results below belong to cell <span class="mono">{{ completed.cell }}</span> · team <span class="mono">{{ completed.team }}</span> · dataset <span class="mono">{{ completed.dataset }}</span>, not the current editor.</div>
         <table v-if="rows.length" class="tbl" style="width:100%">
           <caption data-testid="ae-result-context" style="padding:10px 18px;text-align:left;font-size:12.5px;color:var(--t2)">
-            Results for dataset <span class="mono">{{ completed?.dataset }}</span> · query
+            Results for cell <span class="mono">{{ completed?.cell }}</span> · team <span class="mono">{{ completed?.team }}</span> · dataset <span class="mono">{{ completed?.dataset }}</span> · query
             <span class="mono" style="white-space:pre-wrap">{{ completed?.sql }}</span>
           </caption>
           <thead><tr><th v-for="c in columns" :key="c" style="text-align:left">{{ c }}</th></tr></thead><tbody><tr v-for="(row,i) in rows" :key="i"><td v-for="c in columns" :key="c" class="mono">{{ row[c] == null ? 'null' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td></tr></tbody></table>
         <div v-else-if="running" class="muted" style="padding:18px">Waiting for the cell to finish the query…</div>
         <div v-else-if="completed" data-testid="ae-empty-result" style="padding:18px;display:flex;flex-direction:column;gap:6px">
           <strong>Query completed — 0 rows.</strong>
-          <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> has no matching data points for <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
+          <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> on cell <span class="mono">{{ completed.cell }}</span> for team <span class="mono">{{ completed.team }}</span> has no matching data points for <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
         </div>
         <div v-else class="muted" style="padding:18px">Run a query to see results.</div>
         <div v-if="completed?.truncated && rows.length" class="muted" style="padding:8px 18px;font-size:12px">Result truncated by the cell's row/size limit.</div>

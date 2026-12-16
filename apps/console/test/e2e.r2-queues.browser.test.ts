@@ -612,6 +612,169 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.context().close()
   }, 120_000)
 
+  it('/r2/:bucket/objects: replacement and shrink update only automatic upload keys', async () => {
+    const bucket = `keys-${sfx}`
+    await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })
+    const page = await openPage(`/r2/${bucket}/objects`)
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('Empty here')
+
+    await page.getByRole('button', { name: 'Upload object' }).click()
+    let dlg = page.getByRole('dialog').filter({ hasText: 'Upload object' })
+    const input = dlg.locator('input[type=file]')
+    const original = `auto-original-${sfx}.txt`
+    const replacement = `auto-replacement-${sfx}.txt`
+    await input.setInputFiles({
+      name: original,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('original bytes'),
+    })
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(original)
+    await input.setInputFiles({
+      name: replacement,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('replacement bytes'),
+    })
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(replacement)
+    const clearedReplacement = `auto-cleared-${sfx}.txt`
+    await dlg.getByPlaceholder('notes/hello.txt').fill('')
+    await input.setInputFiles({
+      name: clearedReplacement,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('replacement bytes'),
+    })
+    await expect
+      .poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue())
+      .toBe(clearedReplacement)
+    await input.setInputFiles({
+      name: replacement,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('replacement bytes'),
+    })
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(replacement)
+    await dlg.getByRole('button', { name: 'Upload', exact: true }).click()
+    const replacementPut = await cell.waitFor(
+      (o) => o.kind === 'R2_PUT' && o.payload.key === replacement
+    )
+    expect(Buffer.from(String(replacementPut.payload.bodyBase64), 'base64').toString()).toBe(
+      'replacement bytes'
+    )
+    expect(cell.seen.filter((o) => o.kind === 'R2_PUT' && o.payload.key === original)).toHaveLength(
+      0
+    )
+    await expect.poll(() => dlg.count(), T).toBe(0)
+
+    await page.getByRole('button', { name: 'Upload object' }).click()
+    dlg = page.getByRole('dialog').filter({ hasText: 'Upload object' })
+    const customKey = `custom-${sfx}.txt`
+    await dlg.locator('input[type=file]').setInputFiles({
+      name: `custom-original-${sfx}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('original bytes'),
+    })
+    await dlg.getByPlaceholder('notes/hello.txt').fill(customKey)
+    await dlg.locator('input[type=file]').setInputFiles({
+      name: `custom-replacement-${sfx}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('custom replacement bytes'),
+    })
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(customKey)
+    await dlg.getByRole('button', { name: 'Upload', exact: true }).click()
+    const customPut = await cell.waitFor((o) => o.kind === 'R2_PUT' && o.payload.key === customKey)
+    expect(Buffer.from(String(customPut.payload.bodyBase64), 'base64').toString()).toBe(
+      'custom replacement bytes'
+    )
+    await expect.poll(() => dlg.count(), T).toBe(0)
+
+    await page.getByRole('button', { name: 'Upload object' }).click()
+    dlg = page.getByRole('dialog').filter({ hasText: 'Upload object' })
+    const shrinkOne = `shrink-one-${sfx}.txt`
+    const shrinkTwo = `shrink-two-${sfx}.txt`
+    await dlg.locator('input[type=file]').setInputFiles([
+      { name: shrinkOne, mimeType: 'text/plain', buffer: Buffer.from('one') },
+      { name: shrinkTwo, mimeType: 'text/plain', buffer: Buffer.from('two') },
+    ])
+    await dlg.getByRole('button', { name: `Remove ${shrinkTwo}` }).click()
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(shrinkOne)
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await page.context().close()
+  }, 60_000)
+
+  it('/r2/:bucket/objects: retrying a failed batch item never reposts a pending write', async () => {
+    const bucket = `retry-${sfx}`
+    await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })
+    const bucketId = String((await bucketRow(bucket))?.bucket_id)
+    const page = await openPage(`/r2/${bucket}/objects`)
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('Empty here')
+
+    const one = `one-${sfx}.txt`
+    const two = `two-${sfx}.txt`
+    let releaseFirst = false
+    cell.on('R2_PUT', (op) => {
+      if (op.payload.key === one && !releaseFirst) return undefined
+      return r2Handlers.R2_PUT(op)
+    })
+    const postCounts = new Map<string, number>()
+    const postSequence: string[] = []
+    await page.route(`**${base}/r2/buckets/${bucket}/ops`, async (route) => {
+      const request = route.request()
+      if (request.method() !== 'POST') return route.continue()
+      const body = request.postDataJSON() as {
+        kind?: string
+        payload?: { key?: unknown }
+      }
+      const key = body.kind === 'R2_PUT' ? String(body.payload?.key ?? '') : ''
+      if (!key) return route.continue()
+      postCounts.set(key, (postCounts.get(key) ?? 0) + 1)
+      postSequence.push(key)
+      if (key === two && postCounts.get(key) === 1) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'test reject' } }),
+        })
+      }
+      return route.continue()
+    })
+
+    try {
+      await page.getByRole('button', { name: 'Upload object' }).click()
+      const dlg = page.getByRole('dialog').filter({ hasText: 'Upload object' })
+      await dlg.locator('input[type=file]').setInputFiles([
+        { name: one, mimeType: 'text/plain', buffer: Buffer.from('first body') },
+        { name: two, mimeType: 'text/plain', buffer: Buffer.from('second body') },
+      ])
+      const upload = dlg.getByRole('button', { name: 'Upload', exact: true })
+      await upload.click()
+      await expect.poll(() => dlg.textContent(), { timeout: 25_000 }).toContain('Waiting for cell')
+      await expect.poll(() => dlg.textContent(), { timeout: 5_000 }).toContain('test reject')
+      expect(postSequence).toEqual([one, two])
+
+      await upload.click()
+      await expect.poll(() => postCounts.get(two) ?? 0, { timeout: 10_000 }).toBe(2)
+      await expect
+        .poll(() => store.get(bucketId)?.get(two)?.body.toString(), { timeout: 10_000 })
+        .toBe('second body')
+      expect(postCounts.get(one)).toBe(1)
+      expect(postSequence).toEqual([one, two, two])
+
+      releaseFirst = true
+      await expect
+        .poll(() => store.get(bucketId)?.get(one)?.body.toString(), { timeout: 10_000 })
+        .toBe('first body')
+      await expect
+        .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+        .toContain(one)
+      expect(postCounts.get(one)).toBe(1)
+    } finally {
+      cell.on('R2_PUT', r2Handlers.R2_PUT)
+    }
+    await page.context().close()
+  }, 60_000)
+
   it('/r2/:bucket/objects: Refresh reloads the listing after an out-of-band change', async () => {
     const bucket = `refresh-${sfx}`
     await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })

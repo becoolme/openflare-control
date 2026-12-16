@@ -1308,6 +1308,13 @@ create index if not exists plane_cell_ops_pending_redelivery
 create index if not exists plane_cell_ops_pending_redelivery_seq
   on plane_cell_ops (cell_id, seq)
   where status='PENDING' and delivered_at is not null;
+-- Per-resource ordering checks look up the latest eligible pending
+-- predecessor inside one worker/resource ordering group. NULL and empty
+-- worker ids are the same ordering scope in the selector, so the index uses
+-- the same normalized key.
+create index if not exists plane_cell_ops_pending_group_seq
+  on plane_cell_ops (cell_id, coalesce(worker_id, ''), resource_key, seq)
+  where status='PENDING';
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
