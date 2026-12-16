@@ -7,7 +7,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
@@ -79,6 +79,19 @@ maybe('saved Worker version previews', () => {
   })
 
   beforeEach(async () => {
+    await pool.query(
+      'delete from plane_workers where id in (select preview_worker_id from plane_version_previews)'
+    )
+    await pool.query('delete from plane_version_previews')
+  })
+
+  afterEach(async () => {
+    // Tests intentionally leave some previews live (and one source Worker is
+    // deleted); remove the owned preview Workers so a shared test database
+    // does not accumulate catalog entries or claims.
+    await pool.query(
+      'delete from plane_workers where id in (select preview_worker_id from plane_version_previews)'
+    )
     await pool.query('delete from plane_version_previews')
   })
 
@@ -123,6 +136,12 @@ maybe('saved Worker version previews', () => {
     await pool.query(
       `insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)`,
       [workerId, team, cell, worker]
+    )
+    const productionHostname = `edge-${suffix}.workers.test`
+    await pool.query(
+      `insert into plane_hostnames (id, hostname, worker_id, status, kind)
+       values ($1,$2,$3,'VERIFIED','MANAGED')`,
+      [`host-${suffix}`, productionHostname, workerId]
     )
     const bundleOne = new TextEncoder().encode('export default { fetch: () => new Response("v1") }')
     const bundleTwo = new TextEncoder().encode('export default { fetch: () => new Response("v2") }')
@@ -173,6 +192,7 @@ maybe('saved Worker version previews', () => {
       base,
       digestOne,
       digestTwo,
+      productionHostname,
       v1Id: `v1-${suffix}`,
       v2Id: `v2-${suffix}`,
     }
@@ -207,6 +227,9 @@ maybe('saved Worker version previews', () => {
     expect(baseWorker.activeVersion.artifactDigest).toBe(fixture.digestOne)
     expect(previewWorker.activeVersion.versionId).toBe(preview.previewVersionId)
     expect(previewWorker.activeVersion.artifactDigest).toBe(fixture.digestTwo)
+    // Production keeps its own hostname and never receives the preview host;
+    // the preview Worker owns only its preview hostname.
+    expect(baseWorker.routes.map((r: any) => r.hostname)).toEqual([fixture.productionHostname])
     expect(baseWorker.routes.map((r: any) => r.hostname)).not.toContain(preview.hostname)
     expect(previewWorker.routes.map((r: any) => r.hostname)).toEqual([preview.hostname])
     // Side-effect schedules are not duplicated into the preview Worker.
@@ -384,6 +407,9 @@ maybe('saved Worker version previews', () => {
     const tenant = envelope.payload.tenants.find((t: any) => t.tenantId === fixture.team)
     expect(tenant.workers.map((w: any) => w.workerId)).toEqual([fixture.workerId])
     expect(tenant.workers[0].activeVersion.versionId).toBe(fixture.v1Id)
+    expect(tenant.workers[0].routes.map((r: any) => r.hostname)).toEqual([
+      fixture.productionHostname,
+    ])
     const deletedAudit = await pool.query(
       `select action from plane_audit_events where resource_id=$1 order by occurred_at desc limit 1`,
       [preview.previewId]
