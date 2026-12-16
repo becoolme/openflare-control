@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 interface TailRow {
   id: string
   workerId: string
@@ -13,6 +15,7 @@ definePageMeta({
   nav: 'Tail',
   crumbs: () => [{ label: 'observability' }, { label: 'live tail' }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -27,10 +30,10 @@ type ConnectionState = 'connecting' | 'connected' | 'disconnected'
 const connection = ref<ConnectionState>('connecting')
 const connectionLabel = computed(() =>
   connection.value === 'connected'
-    ? 'connected'
+    ? t('tail.connection.connected')
     : connection.value === 'connecting'
-      ? 'connecting'
-      : 'disconnected'
+      ? t('tail.connection.connecting')
+      : t('tail.connection.disconnected')
 )
 const connectionTone = computed(() =>
   connection.value === 'connected' ? 'ok' : connection.value === 'connecting' ? 'warn' : 'err'
@@ -103,7 +106,7 @@ function start() {
   es.onerror = () => {
     if (source !== es) return
     connection.value = 'disconnected'
-    if (!error.value) error.value = 'Connection interrupted; the browser will retry automatically.'
+    if (!error.value) error.value = t('tail.connectionInterrupted')
   }
 }
 async function apply() {
@@ -123,25 +126,25 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
 <template>
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
     <div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <div><div class="gl" style="margin-bottom:6px">Observability</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">Live tail</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">Server-filtered stream, limited to 200 records per second.</p></div>
-      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">Reconnect</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">Clear</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? 'Resume display' : 'Pause display' }}</UiButton></div>
+      <div><div class="gl" style="margin-bottom:6px">{{ t('nav.group.observability') }}</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">{{ t('nav.Tail') }}</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">{{ t('tail.subtitle') }}</p></div>
+      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">{{ t('tail.reconnect') }}</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">{{ t('common.clear') }}</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? t('tail.resumeDisplay') : t('tail.pauseDisplay') }}</UiButton></div>
     </div>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
-      <input v-model="form.workers" aria-label="Worker ids" placeholder="Worker ids, comma separated" style="min-width:280px;flex:1">
-      <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
-      <input v-model="form.q" aria-label="Message contains" placeholder="Message contains">
-      <UiButton type="submit" size="sm">Apply</UiButton>
+      <input v-model="form.workers" :aria-label="t('tail.workerIdsAria')" :placeholder="t('tail.workerIdsPlaceholder')" style="min-width:280px;flex:1">
+      <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
+      <input v-model="form.q" :aria-label="t('tail.messageContainsAria')" :placeholder="t('tail.messageContainsAria')">
+      <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
     </form>
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">
         <UiBadge :tone="connectionTone">{{ connectionLabel }}</UiBadge>
-        <span v-if="dropped" class="muted" style="font-size:12px">{{ dropped }} records dropped by the server rate limiter</span>
-        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ pausedSkipped }} record{{ pausedSkipped === 1 ? '' : 's' }} skipped while paused</span>
+        <span v-if="dropped" class="muted" style="font-size:12px">{{ t('tail.recordsDropped', { count: dropped }) }}</span>
+        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ t(pausedSkipped === 1 ? 'tail.recordsSkippedOne' : 'tail.recordsSkippedMany', { count: pausedSkipped }) }}</span>
         <span v-if="error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>
         <tr v-for="row in rows" :key="row.id"><td class="mono" style="white-space:nowrap">{{ fmt(row.tsMs) }}</td><td><UiBadge :tone="row.level === 'error' ? 'err' : 'neu'">{{ row.level }}</UiBadge></td><td class="mono" style="font-size:12px">{{ row.workerId }}</td><td :title="row.message">{{ row.message }}</td></tr>
-        <tr v-if="!rows.length"><td colspan="4" class="muted" style="padding:18px">Waiting for matching log records…</td></tr>
+        <tr v-if="!rows.length"><td colspan="4" class="muted" style="padding:18px">{{ t('tail.waiting') }}</td></tr>
       </tbody></table></div>
     </section>
   </div>

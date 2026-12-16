@@ -27,8 +27,11 @@ import WorkerDetailPage from '~/pages/workers/[name].vue'
 import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 enableAutoUnmount(afterEach)
+afterEach(() => useI18n().setLocale('en'))
 
 /* Shared stubs ------------------------------------------------------------ */
 
@@ -76,9 +79,10 @@ const ChipStub = defineComponent({
     return () => h('span', {}, [props.label, slots.default?.()])
   },
 })
-const DialogStub = defineComponent({
-  setup(_, { slots }) {
-    return () => h('div', {}, [slots.title?.(), slots.default?.()])
+const ConditionalDialogStub = defineComponent({
+  props: { open: { type: [Boolean, Object], default: false } },
+  setup(props, { slots }) {
+    return () => (props.open ? h('div', {}, [slots.title?.(), slots.default?.()]) : null)
   },
 })
 const DivSlot = { template: '<div><slot /></div>' }
@@ -298,6 +302,24 @@ describe('live tail stale error', () => {
 
     await buttonWith(wrapper, 'Clear')!.trigger('click')
     expect(wrapper.text()).not.toContain('records skipped while paused')
+  })
+
+  it('renders zh-CN controls while preserving an in-progress filter', async () => {
+    const { setLocale } = useI18n()
+    const wrapper = mount(TailPage, {
+      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
+    })
+    const input = wrapper.get('input[aria-label="Worker ids"]')
+    await input.setValue('api,web')
+
+    setLocale('zh-CN')
+    await nextTick()
+
+    expect((input.element as HTMLInputElement).value).toBe('api,web')
+    expect(wrapper.text()).toContain(zhCN['tail.reconnect'])
+    expect(wrapper.text()).toContain(zhCN['tail.pauseDisplay'])
+    expect(wrapper.text()).toContain(zhCN['common.apply'])
+    expect(input.attributes('aria-label')).toBe(zhCN['tail.workerIdsAria'])
   })
 })
 
@@ -924,7 +946,7 @@ describe('kv detail clipboard failures', () => {
     UiBadge: BadgeStub,
     ResourceBindingChip: true,
     UiSkeletonRows: true,
-    UiDialog: DialogStub,
+    UiDialog: ConditionalDialogStub,
     UiSelect: SelectStub,
     UiCodeEditor: true,
     UiNum: NumStub,
@@ -959,6 +981,31 @@ describe('kv detail clipboard failures', () => {
     await flushPromises()
     expect(toastErr).not.toHaveBeenCalled()
     expect(toastOk).toHaveBeenCalledWith('namespace id copied')
+  })
+
+  it('renders zh-CN detail actions and preserves the prefix input across locale switches', async () => {
+    const { setLocale } = useI18n()
+    const wrapper = mount(KvDetailPage, { global: { stubs } })
+    await flushPromises()
+    const filter = wrapper.get('input[aria-label="Filter keys by prefix"]')
+    await filter.setValue('alpha')
+
+    setLocale('zh-CN')
+    await nextTick()
+
+    expect((filter.element as HTMLInputElement).value).toBe('alpha')
+    expect(filter.attributes('aria-label')).toBe(zhCN['kvDetail.filterAria'])
+    expect(wrapper.text()).toContain(zhCN['kv.delete'])
+    expect(wrapper.text()).toContain(zhCN['kvDetail.bulkWrite'])
+    expect(wrapper.text()).toContain(zhCN['kvDetail.bulkDelete'])
+    expect(wrapper.text()).toContain(zhCN['kvDetail.addKey'])
+    expect(wrapper.find(`button[aria-label="${zhCN['kvDetail.copyId']}"]`).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(zhCN['kvDetail.deleteNamespace.body'])
+
+    await buttonWith(wrapper, zhCN['kv.delete'])!.trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain(zhCN['kvDetail.deleteNamespace.body'])
+    expect(buttonWith(wrapper, zhCN['common.cancel'])).toBeTruthy()
   })
 })
 
@@ -1194,10 +1241,12 @@ describe('feedback wiring in larger pages (source assertions)', () => {
   it('surfaces bucket-info failure and an apply affordance in the R2 object browser', () => {
     const src = read('r2/[bucket]/objects/[[...path]].vue')
     expect(src).toContain('bucketInfoError')
-    expect(src).toContain('Could not load bucket information')
-    expect(src).toContain('@click="loadBucketInfo()">Retry')
-    expect(src).toContain('@click="applySearch">Search')
-    expect(src).toContain('press Enter in the filter')
+    expect(src).toContain("t('r2Objects.bucketInfoLoadFailed'")
+    expect(src).toContain('@click="loadBucketInfo()"')
+    expect(src).toContain("t('common.retry')")
+    expect(src).toContain('@click="applySearch"')
+    expect(src).toContain("t('common.search')")
+    expect(src).toContain("t('r2Objects.searchHint')")
   })
 
   it('distinguishes loading and failed binding lookups from no size', () => {
@@ -1213,7 +1262,7 @@ describe('feedback wiring in larger pages (source assertions)', () => {
 
   it('handles both KV clipboard writes with an error toast', () => {
     const src = read('kv/[namespace].vue')
-    expect(src.match(/copy failed — clipboard unavailable/g)).toHaveLength(2)
+    expect(src.match(/common\.copyFailed/g)).toHaveLength(2)
   })
 
   it('does not render stale KV rows underneath a list load error', () => {

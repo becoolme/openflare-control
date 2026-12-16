@@ -53,6 +53,10 @@ const read = {
   containerClass: src('app/components/WorkerContainerClass.vue'),
   logsExplorer: src('app/components/observability/LogsExplorer.vue'),
   browserRunPage: src('app/pages/browser-run.vue'),
+  kvDetailPage: src('app/pages/kv/[namespace].vue'),
+  queueDetailPage: src('app/pages/queues/[name].vue'),
+  r2ObjectsPage: src('app/pages/r2/[bucket]/objects/[[...path]].vue'),
+  tailPage: src('app/pages/observability/tail.vue'),
 }
 
 async function setDetailsOpen(wrapper: ReturnType<typeof mount>, open: boolean) {
@@ -99,6 +103,22 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.logsExplorer).toMatch(
       /@media \(max-width: 900px\) \{\s*\.logs-layout \{\s*grid-template-columns: minmax\(0, 1fr\);/
     )
+  })
+
+  it('keeps the localized resource detail actions wrapped or scrollable on narrow screens', () => {
+    expect(read.kvDetailPage).toContain('flex-wrap: wrap')
+    expect(read.kvDetailPage).toMatch(
+      /\.kv-key-cell \{\s*max-width: 420px;\s*overflow-wrap: anywhere;/
+    )
+    expect(read.r2ObjectsPage).toContain('class="r2o-scroll"')
+    expect(read.r2ObjectsPage).toMatch(/\.r2o-scroll \{\s*overflow-x: auto;/)
+    expect(read.r2ObjectsPage).toMatch(/\.r2o-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    expect(read.queueDetailPage).toMatch(
+      /\.q-metrics \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\);/
+    )
+    expect(read.queueDetailPage).toMatch(/\.q-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    expect(read.tailPage).toContain('flex-wrap:wrap')
+    expect(read.tailPage).toContain('max-height:680px;overflow:auto')
   })
 
   it('stacks the browser-run page grids and widens the search field on narrow screens', () => {

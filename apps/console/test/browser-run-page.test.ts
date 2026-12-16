@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { en } from '~/locales/en'
 
 const page = readFileSync(join(process.cwd(), 'app/pages/browser-run.vue'), 'utf8')
 const quickActions = readFileSync(
@@ -29,9 +30,14 @@ describe('browser run console surface', () => {
     expect(page).toContain('[browser]')
     expect(page).toContain('binding = "BROWSER"')
     expect(page).toContain('puppeteer.launch(env.BROWSER)')
-    expect(page).toContain('singleton per worker')
-    expect(quickActions).toContain('Quick Actions')
-    expect(page).toContain('User-initiated CDP sessions are not included yet')
+    expect(page).toContain("t('browserRun.metric.bindingsFoot')")
+    expect(en['browserRun.metric.bindingsFoot']).toBe('singleton per worker')
+    expect(quickActions).toContain("t('browserRun.quick.title')")
+    expect(en['browserRun.quick.title']).toBe('Quick Actions')
+    expect(page).toContain("t('browserRun.runs.subtitle')")
+    expect(en['browserRun.runs.subtitle']).toContain(
+      'User-initiated CDP sessions are not included yet'
+    )
   })
 
   it('does not deploy an unauthenticated browser-control probe', () => {
@@ -52,15 +58,17 @@ describe('browser run console surface', () => {
     expect(quickActions).toContain("if (!props.supported) return 'unsupported'")
     expect(quickActions).toContain("props.runnerReady ? 'ready' : 'setup'")
     expect(quickActions).toContain('v-else-if="sectionState === \'setup\'"')
-    expect(quickActions).toContain('Enable runner')
-    expect(quickActions.replace(/\s+/g, ' ')).toContain('must be enabled once per team')
+    expect(quickActions).toContain("t('browserRun.quick.enableRunner')")
+    expect(en['browserRun.quick.enableRunner']).toBe('Enable runner')
+    expect(en['browserRun.quick.setupBody']).toContain('must be enabled once per team')
   })
 
   it('maps runner-state 409s to actionable guidance instead of raw server strings', () => {
     expect(quickActions).toContain('quickActionErrorGuidance')
     const util = readFileSync(join(process.cwd(), 'app/utils/browserRun.ts'), 'utf8')
     expect(util).toContain('not provisioned')
-    expect(util).toContain('Enable the runner first')
+    expect(quickActions).toContain("t('browserRun.quick.notProvisionedGuidance')")
+    expect(en['browserRun.quick.notProvisionedGuidance']).toContain('Enable the runner first')
   })
 
   it('highlights textual quick action results instead of dumping a plain pre', () => {

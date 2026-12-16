@@ -1,10 +1,23 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, computed, watch } from 'vue'
+import {
+  computed,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import QueueDetailPage from '~/pages/queues/[name].vue'
 import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 enableAutoUnmount(afterEach)
+afterEach(() => useI18n().setLocale('en'))
 
 const ButtonStub = defineComponent({
   props: { disabled: { type: Boolean, default: false } },
@@ -46,6 +59,7 @@ describe('queue send op-id handling', () => {
   const ok = vi.fn()
 
   beforeEach(() => {
+    queueRow.http_pull = false
     api.mockReset()
     wait.mockReset()
     ok.mockReset()
@@ -175,5 +189,73 @@ describe('queue send op-id handling', () => {
     expect(body.idempotencyKey).toBeTruthy()
     expect(wrapper.find('textarea').exists()).toBe(false)
     expect(ok).toHaveBeenCalledWith('message sent')
+  })
+
+  it('renders zh-CN send and delete confirmations while preserving the draft body', async () => {
+    const { setLocale } = useI18n()
+    const wrapper = mountPage()
+    await flushPromises()
+    await openSend(wrapper)
+
+    setLocale('zh-CN')
+    await nextTick()
+
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('hello')
+    expect(buttonWith(wrapper, zhCN['queueDetail.send.publish'])).toBeTruthy()
+    await buttonWith(wrapper, zhCN['common.cancel'])!.trigger('click')
+    await nextTick()
+    await buttonWith(wrapper, zhCN['queueDetail.deleteQueue'])!.trigger('click')
+    await nextTick()
+
+    expect(
+      wrapper.find(`input[aria-label="${zhCN['queueDetail.confirmQueueName']}"]`).exists()
+    ).toBe(true)
+    expect(wrapper.text()).toContain(zhCN['queueDetail.deleteBody'])
+  })
+
+  it('re-renders pulled body labels in zh-CN instead of keeping the English cache', async () => {
+    queueRow.http_pull = true
+    api.mockImplementation(async (url: string) => {
+      if (url.endsWith('/queues')) return { queues: [queueRow] }
+      if (url.includes('/stats')) return { backlog: 0, consumers: 0, producers: 0 }
+      if (url.includes('/messages/pull')) return { opId: 'pull-op' }
+      return {}
+    })
+    wait.mockResolvedValueOnce({
+      id: 'pull-op',
+      status: 'DONE',
+      result: {
+        messages: [
+          {
+            id: 'm1',
+            body: btoa('AB\u0000'),
+            lease_id: 'lease-1',
+            attempts: 1,
+            metadata: { 'CF-Content-Type': 'bytes' },
+          },
+        ],
+      },
+    })
+    const { setLocale } = useI18n()
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const pullForm = wrapper
+      .findAll('form')
+      .find((form) =>
+        form.findAll('button').some((button) => button.text().trim() === 'Pull messages')
+      )
+    await pullForm!.trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('bytes · 3 B · hex')
+
+    setLocale('zh-CN')
+    await nextTick()
+
+    const zhLabel = zhCN['queueDetail.body.binaryHex']
+      .replace('{type}', 'bytes')
+      .replace('{count}', '3')
+    expect(wrapper.text()).toContain(zhLabel)
+    expect(wrapper.text()).not.toContain('bytes · 3 B · hex')
   })
 })
