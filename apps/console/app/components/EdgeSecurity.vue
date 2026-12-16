@@ -259,14 +259,14 @@ function saveList() {
     <p v-if="!allowed">{{ tr('admin') }}</p>
     <template v-else>
       <div class="row">
-        <button
+        <UiButton
           v-for="key in tabs"
           :key="key"
-          class="lnk"
+          size="sm"
           :aria-pressed="key === tab"
           :disabled="action.pending.value"
           @click="changeTab(key)"
-          >{{ tr(key) }}</button
+          >{{ tr(key) }}</UiButton
         >
         <span class="grow" />
         <select
@@ -277,12 +277,12 @@ function saveList() {
           <option value="">{{ tr('host') }} / {{ tr('any') }}</option>
           <option v-for="h in current.hosts" :key="h">{{ h }}</option>
         </select>
-        <button
+        <UiButton
           v-if="!edit && !list"
-          class="lnk"
+          size="sm"
           :disabled="loading || action.pending.value"
           @click="refresh"
-          >{{ tr('refresh') }}</button
+          >{{ tr('refresh') }}</UiButton
         >
         <UiButton
           v-if="
@@ -304,12 +304,12 @@ function saveList() {
       <template v-else-if="data">
         <div v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')" class="row">
           <span class="muted">{{ tr('templates') }}</span>
-          <button
+          <UiButton
             v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
             :key="key"
-            class="lnk"
+            size="sm"
             @click="template(key)"
-            >{{ tr(key) }}</button
+            >{{ tr(key) }}</UiButton
           >
         </div>
         <form v-if="edit" @submit.prevent="publish(edit)">
@@ -376,30 +376,30 @@ function saveList() {
                   m.field === 'country' ? 'US' : m.field === 'asn' ? '13335' : tr('value')
                 "
               />
-              <button
+              <UiButton
                 type="button"
-                class="lnk"
+                size="sm"
                 :aria-label="tr('remove')"
                 @click="removeMatch(edit, i, j)"
-                >&#215;</button
+                >&#215;</UiButton
               >
             </div>
-            <button
+            <UiButton
               v-if="group.length < 8"
-              class="lnk"
+              size="sm"
               type="button"
               @click="group.push(condition())"
-              >+ {{ tr('and') }}</button
+              >+ {{ tr('and') }}</UiButton
             >
           </div>
           <div class="row"
             ><strong v-if="!edit.groups.length">{{ tr('every') }}</strong>
-            <button
+            <UiButton
               v-if="edit.groups.length < 8"
-              class="lnk"
+              size="sm"
               type="button"
               @click="edit.groups.push([condition()])"
-              >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</button
+              >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
           >
           <div class="row">
@@ -433,7 +433,7 @@ function saveList() {
             ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
               tr('save')
             }}</UiButton
-            ><button class="lnk" type="button" @click="close">{{ tr('cancel') }}</button></div
+            ><UiButton size="sm" type="button" @click="close">{{ tr('cancel') }}</UiButton></div
           >
         </form>
         <form v-else-if="list" @submit.prevent="saveList">
@@ -446,7 +446,7 @@ function saveList() {
             ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
               tr('save')
             }}</UiButton
-            ><button class="lnk" type="button" @click="close">{{ tr('cancel') }}</button></div
+            ><UiButton size="sm" type="button" @click="close">{{ tr('cancel') }}</UiButton></div
           >
         </form>
         <template v-else-if="tab === 'events'">
@@ -486,19 +486,19 @@ function saveList() {
             <span v-else>{{ item.entries.length }} IP / CIDR</span>
             <template v-if="!resource || ('resource' in item && item.resource === resource)">
               <template v-if="removing === item.id">
-                <button
-                  class="lnk"
+                <UiButton
+                  size="sm"
                   :disabled="action.pending.value"
                   @click="publish(undefined, undefined, item.id)"
-                  >{{ tr('confirm') }}</button><button class="lnk" @click="removing = ''">{{
+                  >{{ tr('confirm') }}</UiButton><UiButton size="sm" @click="removing = ''">{{
                   tr('cancel')
-                }}</button>
+                }}</UiButton>
               </template>
               <template v-else>
-                <button class="lnk" @click="'action' in item ? start(item) : editList(item)">{{
+                <UiButton size="sm" @click="'action' in item ? start(item) : editList(item)">{{
                   tr('edit')
-                }}</button>
-                <button class="lnk" @click="removing = item.id">{{ tr('remove') }}</button>
+                }}</UiButton>
+                <UiButton size="sm" @click="removing = item.id">{{ tr('remove') }}</UiButton>
               </template>
             </template>
           </div>

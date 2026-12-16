@@ -268,7 +268,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
       const row = page.getByRole('row').filter({ hasText: host })
       await row.getByRole('button', { name: 'Disable', exact: true }).click()
       await row.getByText('DISABLED', { exact: true }).waitFor()
-      expect(await row.getByRole('link').count()).toBe(0)
+      expect(await row.getByRole('link', { name: host, exact: true }).count()).toBe(0)
+      expect(await row.locator('a[href^="https://"]').count()).toBe(0)
+      const security = await row
+        .getByRole('link', { name: 'Security', exact: true })
+        .getAttribute('href')
+      expect(new URL(security!, page.url()).searchParams.get('host')).toBe(host)
       await page.reload()
       await row.getByRole('button', { name: 'Enable', exact: true }).click()
       await row.getByRole('link', { name: host }).waitFor()
