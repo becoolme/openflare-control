@@ -183,7 +183,7 @@ Traefik only reads configuration files (no Docker provider) and does not have th
 | Image | `openflare-updater` with entrypoint `node /init/storage-init.mjs` |
 | Purpose | One-shot, networkless root helper that normalizes ownership and modes of the host config root, release checkout, git workspace and updater/backup volumes for the unprivileged runtime services. It never reads or writes file contents. |
 | Networks | none (`network_mode: none`) |
-| Volumes | config root, release checkout, git workspace, `updater-state`, `backup-data` |
+| Volumes | config root, release checkout, git workspace, `updater-state`, `backup-data`, `plane-bundles`, `plane-assets`, `edge-secrets` |
 | Depends on | none |
 | Restart | never (it exits when finished) |
 

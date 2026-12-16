@@ -972,7 +972,7 @@ doctor_check_builds_profile() {
     path=$(doctor_env "$source")
     if [[ -z $path || ! -s $path ]]; then
       doctor_report FAIL builds "$source does not point at a non-empty secret file" \
-        'write the secret file under the config-root secrets directory (mode 0600) and point the source variable at it'
+        'write the secret file under the config-root secrets directory (mode 0640, state group 10002) and point the source variable at it'
       problems=$((problems + 1))
     fi
   done

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -70,6 +70,19 @@ describe('DirAssetStore', () => {
       ])
     )
     for (const file of files) expect(file.modifiedAt.getTime()).toBeGreaterThan(0)
+  })
+
+  it('writes asset directories and files group-readable for the backup runner', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'plane-assets-'))
+    tempDirs.push(root)
+    const store = new DirAssetStore(root)
+    const object = new TextEncoder().encode('hello')
+    const objectDigest = sha(object)
+    await store.putObject('team/one', objectDigest, object)
+    const dirInfo = await stat(join(root, encodeURIComponent('team/one'), 'objects'))
+    const fileInfo = await stat(join(root, encodeURIComponent('team/one'), 'objects', objectDigest))
+    expect(dirInfo.mode & 0o050).toBe(0o050)
+    expect(fileInfo.mode & 0o040).toBe(0o040)
   })
 
   it('rejects digest mismatches', async () => {

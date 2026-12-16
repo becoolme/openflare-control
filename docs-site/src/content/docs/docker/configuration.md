@@ -213,7 +213,7 @@ Also written by the installer: `OPENFLARE_INSTALL_DIR`, `OPENFLARE_ENV_FILE`, `O
 | `OPENFLARE_UPDATER_TOKEN` | required with the `update` profile | Shared token between console and updater. Delivered to the updater as a file. |
 | `UPDATER_PORT` | `8790` | Listen port inside the network. Not published. |
 | `OPENFLARE_REGISTRY` | see global table | Registry the updater pulls from. |
-| `OPENFLARE_REPO_DIR` | `/openflare` | Mount point of the compose directory in the container. |
+| `OPENFLARE_REPO_DIR` | install directory (`/opt/openflare`; `/openflare` when unset) | Mount point of the compose directory in the container; the installer sets it to the absolute checkout path so compose bind sources resolve identically on the client and daemon. |
 | `OPENFLARE_STATE_DIR` | `/state` | State directory (volume `updater-state`). |
 | `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` | Env file the updater edits. |
 | `OPENFLARE_CONFIG_ROOT` | from `.env` | Config root, bind-mounted at the same absolute path. |

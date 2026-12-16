@@ -246,12 +246,12 @@ fi
 # 10002 is the fixed state group used by the unprivileged updater and
 # backup-runner containers.
 chmod 770 "$CONFIG_ROOT" 2>/dev/null || true
-chgrp 10002 "$CONFIG_ROOT" 2>/dev/null || true
+chgrp 10002 "$CONFIG_ROOT" || die "unable to assign the config root to the fixed state group"
 [ ! -f "$CONFIG_ROOT/.env" ] || chmod 640 "$CONFIG_ROOT/.env"
-[ ! -f "$CONFIG_ROOT/.env" ] || chgrp 10002 "$CONFIG_ROOT/.env" || true
+[ ! -f "$CONFIG_ROOT/.env" ] || chgrp 10002 "$CONFIG_ROOT/.env" || die "unable to assign .env to the fixed state group"
 if [ -d "$CONFIG_ROOT/secrets" ]; then
   chmod 750 "$CONFIG_ROOT/secrets" 2>/dev/null || true
-  chgrp 10002 "$CONFIG_ROOT/secrets" 2>/dev/null || true
+  chgrp 10002 "$CONFIG_ROOT/secrets" || die "unable to assign secrets/ to the fixed state group"
   find "$CONFIG_ROOT/secrets" -type d -exec chmod 750 {} +
   find "$CONFIG_ROOT/secrets" -type d -exec chgrp 10002 {} +
   find "$CONFIG_ROOT/secrets" -type f -exec chmod 640 {} +
@@ -274,7 +274,7 @@ if [ -d "$CONFIG_ROOT/config" ]; then
 fi
 if [ -d "$CONFIG_ROOT/acme-ca" ]; then
   chmod 750 "$CONFIG_ROOT/acme-ca" 2>/dev/null || true
-  chgrp 10002 "$CONFIG_ROOT/acme-ca" 2>/dev/null || true
+  chgrp 10002 "$CONFIG_ROOT/acme-ca" || die "unable to assign acme-ca/ to the fixed state group"
   find "$CONFIG_ROOT/acme-ca" -type f -exec chmod 640 {} +
   find "$CONFIG_ROOT/acme-ca" -type f -exec chgrp 10002 {} +
 fi
