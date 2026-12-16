@@ -4597,6 +4597,9 @@ create index if not exists plane_volume_backups_protected
   on plane_volume_backups (volume_id) where protected;
 create index if not exists plane_volume_backups_volume
   on plane_volume_backups (volume_id, created_at desc);
+-- History keyset pagination orders by the full (created_at, id) tuple.
+create index if not exists plane_volume_backups_history
+  on plane_volume_backups (volume_id, created_at desc, id desc);
 create unique index if not exists plane_volume_backups_op
   on plane_volume_backups (op_id) where op_id is not null;
 create unique index if not exists plane_volume_backups_one_active

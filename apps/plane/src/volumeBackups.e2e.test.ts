@@ -2141,6 +2141,145 @@ maybe('container volume backups e2e', () => {
     expect(rows[0].details).toMatchObject({ volumeId: 'vol_pg', protected: true })
   })
 
+  it('paginates history stably across equal timestamps, new arrivals and deleted rows', async () => {
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, object_key, sha256, bytes, created_at, finished_at, deleted_at)
+       values
+         ('vbk_m1','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/m1',$2,1,'2026-03-01T12:00:00.123457Z','2026-03-01T12:00:01Z',null),
+         ('vbk_eq_b','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/eqb',$2,1,'2026-03-01T12:00:00.123456Z','2026-03-01T12:00:01Z',null),
+         ('vbk_eq_a','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/eqa',$2,1,'2026-03-01T12:00:00.123456Z','2026-03-01T12:00:01Z',null),
+         ('vbk_m0','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/m0',$2,1,'2026-03-01T12:00:00.123455Z','2026-03-01T12:00:01Z',null),
+         ('vbk_del','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/del',$2,1,'2026-03-01T12:00:00.123454Z','2026-03-01T12:00:01Z',now()),
+         ('vbk_old','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/old',$2,1,'2026-02-01T00:00:00.000000Z','2026-02-01T00:00:01Z',null)`,
+      [CELL, SHA]
+    )
+    const pageIds = async (path: string) => {
+      const res = await call('GET', path)
+      expect(res.status).toBe(200)
+      return res.body.data as { backups: any[]; nextCursor: string | null }
+    }
+    const page1 = await pageIds('/api/v1/backups/volumes/vol_pg/history?limit=2')
+    expect(page1.backups.map((b) => b.id)).toEqual(['vbk_m1', 'vbk_eq_b'])
+    expect(page1.nextCursor).toBeTruthy()
+    expect(page1.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    // A newer attempt inserted between page reads lands ahead of the cursor
+    // and must not shift, duplicate or drop rows from the older pages.
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status, created_at)
+       values ('vbk_new','vol_pg','vbteam',$1,'ctr_pg','manual','FAILED','2026-03-01T13:00:00Z')`,
+      [CELL]
+    )
+    const page2 = await pageIds(
+      `/api/v1/backups/volumes/vol_pg/history?limit=2&cursor=${encodeURIComponent(page1.nextCursor!)}`
+    )
+    expect(page2.backups.map((b) => b.id)).toEqual(['vbk_eq_a', 'vbk_m0'])
+    expect(page2.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+    expect(page2.nextCursor).toBeTruthy()
+    const page3 = await pageIds(
+      `/api/v1/backups/volumes/vol_pg/history?limit=2&cursor=${encodeURIComponent(page2.nextCursor!)}`
+    )
+    expect(page3.backups.map((b) => b.id)).toEqual(['vbk_del', 'vbk_old'])
+    expect(page3.nextCursor).toBeNull()
+    expect(page3.backups[0].deletedAt).toBeTruthy()
+    expect(page3.backups[0].downloadUrl).toBeNull()
+    expect(page3.backups[1].downloadUrl).toContain('X-Amz-Signature=')
+
+    const fresh = await pageIds('/api/v1/backups/volumes/vol_pg/history?limit=2')
+    expect(fresh.backups.map((b) => b.id)).toEqual(['vbk_new', 'vbk_m1'])
+
+    expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/history?cursor=not-valid!')).status
+    ).toBe(400)
+    expect((await call('GET', '/api/v1/backups/volumes/vol_pg/history?limit=1001')).status).toBe(
+      400
+    )
+    expect(
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/history?filter=unknown')).status
+    ).toBe(400)
+    const badDate = Buffer.from(
+      JSON.stringify({ createdAt: '2026-02-30T00:00:00.000000Z', id: 'vbk_m1' }),
+      'utf8'
+    ).toString('base64url')
+    expect(
+      (await call('GET', `/api/v1/backups/volumes/vol_pg/history?cursor=${badDate}`)).status
+    ).toBe(400)
+  })
+
+  it('keeps a protected backup reachable beyond 100 newer failures and filters history', async () => {
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, object_key, sha256, bytes, created_at, finished_at, deleted_at)
+       values
+         ('vbk_oldprotected','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/protected',$2,1,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z',null),
+         ('vbk_newerdeleted','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/pruned',$2,1,'2026-01-02T00:00:00Z','2026-01-02T00:00:01Z',now())`,
+      [CELL, SHA]
+    )
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status, error, created_at)
+       select 'vbk_fail_' || lpad(n::text, 3, '0'), 'vol_pg', 'vbteam', $1, 'ctr_pg',
+              'manual', 'FAILED', 'E_VOLUME_BACKUP_IO: failed',
+              '2026-02-01T00:00:00Z'::timestamptz + (n * interval '1 second')
+         from generate_series(1, 120) n`,
+      [CELL]
+    )
+    const protect = await call(
+      'PUT',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_oldprotected/protection',
+      { protected: true }
+    )
+    expect(protect.status).toBe(200)
+
+    // Walking the unfiltered pages reaches the old protected row after 100+ newer failures.
+    const seen: string[] = []
+    let cursor: string | null = null
+    for (let pages = 0; pages < 10; pages++) {
+      const query = new URLSearchParams({ limit: '50' })
+      if (cursor) query.set('cursor', cursor)
+      const res = await call('GET', `/api/v1/backups/volumes/vol_pg/history?${query}`)
+      expect(res.status).toBe(200)
+      seen.push(...res.body.data.backups.map((b: any) => b.id))
+      cursor = res.body.data.nextCursor
+      if (!cursor) break
+    }
+    expect(cursor).toBeNull()
+    expect(seen).toHaveLength(122)
+    expect(new Set(seen).size).toBe(122)
+    expect(seen).toContain('vbk_oldprotected')
+
+    const filtered = await call('GET', '/api/v1/backups/volumes/vol_pg/history?filter=protected')
+    expect(filtered.status).toBe(200)
+    expect(filtered.body.data.backups.map((b: any) => b.id)).toEqual(['vbk_oldprotected'])
+    expect(filtered.body.data.nextCursor).toBeNull()
+    expect(filtered.body.data.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    const recoverable = await call(
+      'GET',
+      '/api/v1/backups/volumes/vol_pg/history?filter=recoverable'
+    )
+    expect(recoverable.body.data.backups.map((b: any) => b.id)).toEqual(['vbk_oldprotected'])
+    expect(recoverable.body.data.backups[0].downloadUrl).toContain('X-Amz-Signature=')
+
+    // The row found through history can still be acted on directly.
+    const unprotect = await call(
+      'PUT',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_oldprotected/protection',
+      { protected: false }
+    )
+    expect(unprotect.status).toBe(200)
+    const emptyProtected = await call(
+      'GET',
+      '/api/v1/backups/volumes/vol_pg/history?filter=protected'
+    )
+    expect(emptyProtected.body.data.backups).toEqual([])
+    expect(emptyProtected.body.data.nextCursor).toBeNull()
+  })
+
   it('waits for a pre-deploy backup and records it on the deployment', async () => {
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],

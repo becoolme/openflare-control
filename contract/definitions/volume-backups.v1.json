@@ -280,6 +280,18 @@
         "kind": "status-quo"
       },
       "evidence": "Production strict zod body schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts covers protect, unprotect, a non-protectable FAILED backup and a 404 for the wrong volume."
+    },
+    {
+      "operation": "backups.volumes.history",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/history",
+      "io": "query",
+      "fields": ["cursor", "filter", "limit"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers cursor pagination across equal timestamps and new arrivals, deleted rows, protected/recoverable filters and invalid query values; src/volumeBackups.test.ts covers cursor encoding and rejection."
     }
   ],
   "responseCoverage": [
@@ -473,13 +485,14 @@
         "backups[].stoppedContainer",
         "backups[].teamId",
         "backups[].volumeId",
-        "backups[].volumeName"
+        "backups[].volumeName",
+        "nextCursor"
       ],
       "owner": "backups",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts pagination nextCursor, history filters, deleted rows and presigned download URLs on every loaded page."
     },
     {
       "operation": "backups.volumes.backups.restore.prepare",

@@ -195,6 +195,7 @@ import { deploySourceInput } from '../admin/workerVersionSchemas.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
 import {
   backupSettingsInput,
+  volumeBackupHistoryQuery,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
   volumeBackupProtectionInput,
@@ -2925,9 +2926,13 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes/:volumeId/history': {
     summary: 'List the backups of a container volume',
     description:
-      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.',
+      'Pages by `(createdAt desc, id desc)` with an opaque `cursor`; the response is stable across equal timestamps and new arrivals. ' +
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read) on every page. ' +
+      '`filter=recoverable` returns only intact successful backups; `filter=protected` returns protected backups.',
+    query: volumeBackupHistoryQuery,
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
+      nextCursor: z.string().nullable(),
     }),
   },
   'POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore': {

@@ -5328,7 +5328,7 @@
       "get": {
         "operationId": "get_backups_volumes_by_volumeId_history",
         "summary": "List the backups of a container volume",
-        "description": "Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.",
+        "description": "Pages by `(createdAt desc, id desc)` with an opaque `cursor`; the response is stable across equal timestamps and new arrivals. Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read) on every page. `filter=recoverable` returns only intact successful backups; `filter=protected` returns protected backups.",
         "tags": [
           "backups"
         ],
@@ -5339,6 +5339,37 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,512}$"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recoverable",
+                "protected"
+              ]
             }
           }
         ],
@@ -5534,10 +5565,17 @@
                               "downloadUrl"
                             ]
                           }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
-                        "backups"
+                        "backups",
+                        "nextCursor"
                       ]
                     }
                   },
