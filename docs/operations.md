@@ -993,7 +993,7 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    identity, checks the exact commit and compose-archive hash bindings, extracts
    the archive only after those checks, compares the stamped compose files with
    a fresh stamping of the tagged checkout, and verifies that the compose
-   release tag exists anonymously on every first-party GHCR image.
+   release tag resolves anonymously to the signed digest on every first-party GHCR image.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.

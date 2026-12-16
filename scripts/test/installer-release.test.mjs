@@ -1277,7 +1277,7 @@ test('release publication is blocked by release-quality checks and green main CI
   )
   assert.match(
     cutRelease,
-    /RELEASE_TRAIN_IMAGE_NAMES/,
+    /COMPOSE_RELEASE_TRAIN_IMAGE_NAMES/,
     'cut-release verification must cover the complete compose release train, not only the updater runtime inventory'
   )
 })

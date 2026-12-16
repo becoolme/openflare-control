@@ -7,7 +7,8 @@
 // sigstore bundle with cosign, check the commit and archive-hash bindings,
 // only then extract the archive, prove that its stamped compose files exactly
 // match a fresh stamping of the tagged checkout, and finally prove that the
-// compose file's release tag exists on every first-party image in GHCR.
+// compose file's release tag resolves to the signed digest on every
+// first-party image in GHCR.
 //
 //   node scripts/release/smoke-published-release.mjs \
 //     --tag vX.Y.Z --commit <40 hex> --checkout . --cosign /tmp/cosign
@@ -18,7 +19,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ghcrRepository, listGhcrTags } from '../../apps/updater/lib/registry.mjs'
+import { ghcrRepository } from '../../apps/updater/lib/registry.mjs'
+import { resolveManifestDigest } from '../templates/check-manifests.mjs'
 import {
   RELEASE_ASSET_DOWNLOAD_TIMEOUT_MS,
   RELEASE_ASSET_MAX_BYTES,
@@ -168,16 +170,23 @@ function compareComposeTrees({ actualRoot, expectedRoot }) {
   return expectedFiles.length
 }
 
-async function verifyGhcrReleaseTags({ tag, registry, fetchImpl, listTagsImpl }) {
+async function verifyGhcrReleaseTags({ tag, registry, fetchImpl, resolveDigestImpl, digests }) {
   const missing = []
+  const mismatched = []
   const errors = []
   for (const image of RELEASE_TRAIN_IMAGE_NAMES) {
     const repository = ghcrRepository(registry, image)
+    const reference = `ghcr.io/${repository}:${tag}`
     try {
-      const tags = await listTagsImpl(repository, { fetchImpl })
-      if (!tags.includes(tag)) missing.push(image)
+      const resolved = await resolveDigestImpl(reference, { fetchImpl })
+      if (resolved !== digests.get(image)) {
+        mismatched.push(
+          `${image} resolves to ${resolved ?? '<none>'}, not signed digest ${digests.get(image)}`
+        )
+      }
     } catch (error) {
-      errors.push(`${image}: ${error instanceof Error ? error.message : String(error)}`)
+      if (error?.status === 404) missing.push(image)
+      else errors.push(`${image}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   if (errors.length) {
@@ -185,6 +194,9 @@ async function verifyGhcrReleaseTags({ tag, registry, fetchImpl, listTagsImpl })
   }
   if (missing.length) {
     fail(`GHCR is missing ${tag} on release image(s) used by compose: ${missing.join(', ')}`)
+  }
+  if (mismatched.length) {
+    fail(`GHCR ${tag} does not resolve to the signed release digest(s): ${mismatched.join('; ')}`)
   }
 }
 
@@ -198,7 +210,7 @@ export async function smokePublishedRelease({
   cosign = 'cosign',
   fetchImpl = fetch,
   execFileImpl = execFileSync,
-  listTagsImpl = listGhcrTags,
+  resolveDigestImpl = resolveManifestDigest,
   tempRoot = tmpdir(),
 }) {
   assertInputs({ tag, expectedCommit, checkout })
@@ -254,7 +266,13 @@ export async function smokePublishedRelease({
     })
     const composeFileCount = compareComposeTrees({ actualRoot, expectedRoot })
 
-    await verifyGhcrReleaseTags({ tag, registry, fetchImpl, listTagsImpl })
+    await verifyGhcrReleaseTags({
+      tag,
+      registry,
+      fetchImpl,
+      resolveDigestImpl,
+      digests: evidence.entries,
+    })
     return {
       tag,
       commit: expectedCommit,
@@ -305,7 +323,7 @@ if (invokedAsScript) {
   try {
     const result = await smokePublishedRelease(parseArgs(process.argv.slice(2)))
     console.log(
-      `release smoke: ok — ${result.tag} quickstart assets authenticated, ${result.composeFileCount} compose file(s) match the tagged checkout (${result.referenceCount} stamped image references), and ${result.imageCount} image tags exist anonymously in GHCR`
+      `release smoke: ok — ${result.tag} quickstart assets authenticated, ${result.composeFileCount} compose file(s) match the tagged checkout (${result.referenceCount} stamped image references), and ${result.imageCount} image tags resolve anonymously to their signed digests in GHCR`
     )
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))

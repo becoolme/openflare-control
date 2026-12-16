@@ -31,6 +31,7 @@ test('the CLI reference separates released behavior from unreleased main behavio
   assert.match(cli, /absent from numbered release `of-v0\.1\.21`/)
   assert.match(cli, /rejects `wrangler\.config\.ts`\/`\.js`/)
   assert.match(cli, /requires every KV\/R2\/D1 binding to name an existing resource/)
+  assert.match(cli, /does not create missing queues/)
   assert.match(cli, /only `of k2 list\|create\|get\|delete`/)
 })
 

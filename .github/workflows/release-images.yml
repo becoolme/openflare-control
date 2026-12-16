@@ -993,7 +993,7 @@ jobs:
           # Verify the public contract a quickstart user consumes: the signed
           # digest record, the exact compose archive it pins, the stamped
           # compose content against this release checkout, and the anonymous
-          # GHCR tag on every first-party image. Authentication and hash
+          # GHCR tag/digest on every first-party image. Authentication and hash
           # checks happen inside the script before the archive is extracted.
           node scripts/release/smoke-published-release.mjs \
             --tag "$TAG" \

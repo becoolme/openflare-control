@@ -30,7 +30,7 @@ import {
   verifyReleaseInstallerAssets,
 } from './release/lib/installer-release.mjs'
 import { readOpenflareCliPin } from './release/resolve-openflare-cli-pin.mjs'
-import { RELEASE_TRAIN_IMAGE_NAMES } from './release/stamp-compose-digests.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES as COMPOSE_RELEASE_TRAIN_IMAGE_NAMES } from './release/stamp-compose-digests.mjs'
 
 const REGISTRY = 'ghcr.io/becoolme'
 
@@ -57,7 +57,7 @@ if (VERIFY) {
   let missing = 0
   // The updater discovery inventory deliberately omits build-only images,
   // but release verification covers the complete compose/direct-release train.
-  for (const image of RELEASE_TRAIN_IMAGE_NAMES) {
+  for (const image of COMPOSE_RELEASE_TRAIN_IMAGE_NAMES) {
     const repo = ghcrRepository(REGISTRY, image)
     try {
       const tags = await listGhcrTags(repo)

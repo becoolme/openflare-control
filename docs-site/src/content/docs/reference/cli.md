@@ -12,7 +12,7 @@ The command set below is taken from the `of` usage text and its implementation. 
 :::
 
 :::caution[Features not yet in a numbered CLI release]
-This page tracks the CLI implementation on OpenFlare main. Items marked **unreleased CLI** are merged there but are absent from numbered release `of-v0.1.21`. In particular, `of-v0.1.21` rejects `wrangler.config.ts`/`.js`, requires every KV/R2/D1 binding to name an existing resource, and offers only `of k2 list|create|get|delete`. Run `of --version` and `of <command> --help`; with `of-v0.1.21`, use `wrangler.toml`/JSON/JSONC or `cloudflare.config.*`, create resources explicitly before deploying, and use the management API for K2 consumption.
+This page tracks the CLI implementation on OpenFlare main. Items marked **unreleased CLI** are merged there but are absent from numbered release `of-v0.1.21`. In particular, `of-v0.1.21` rejects `wrangler.config.ts`/`.js`, requires every KV/R2/D1 binding to name an existing resource, does not create missing queues, and offers only `of k2 list|create|get|delete`. Run `of --version` and `of <command> --help`; with `of-v0.1.21`, use `wrangler.toml`/JSON/JSONC or `cloudflare.config.*`, create resources explicitly before deploying, and use the management API for K2 consumption.
 :::
 
 ## Install
@@ -192,7 +192,7 @@ With no `--root` and no `--url`, `of deploy` deploys through the control plane s
 The deploy runs these steps:
 
 1. Reads and normalizes the configuration, then bundles `main` and its import graph into one ES module with the bundled `of-bundler` (rolldown). `cloudflare:*` and `node:*` imports stay external.
-2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A binding that explicitly points to a resource that does not exist yet fails the deploy before anything is changed. Create resources first (see below). (**Unreleased CLI:** builds from OpenFlare main can omit KV/R2/D1 ids and have them auto-provisioned; `of-v0.1.21` cannot.)
+2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A binding that explicitly points to a resource that does not exist yet fails the deploy before anything is changed. Create resources first (see below). (**Unreleased CLI:** builds from OpenFlare main can omit KV/R2/D1 ids and have them auto-provisioned, and can create missing queues; `of-v0.1.21` cannot.)
 3. Creates the worker if it does not exist, upserts workflow declarations, uploads static-asset objects and the manifest, and uploads secret values from `--secrets-file`.
 4. Submits the version with `activate: true` and `publish: true` to `POST .../workers/{name}/deploy-source`.
 5. Attaches hostnames declared in config (see [Hostnames](#hostnames)).

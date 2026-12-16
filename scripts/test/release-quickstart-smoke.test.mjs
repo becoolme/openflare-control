@@ -86,26 +86,38 @@ async function runSmoke(fixture, overrides = {}) {
     }
     return execFileSync(file, args, options)
   }
+  const queriedRepositories = []
   const promise = smokePublishedRelease({
     tag: TAG,
     expectedCommit: COMMIT,
     checkout: fixture.checkout,
     fetchImpl: fixtureFetch(fixture.assets),
     execFileImpl,
-    listTagsImpl: async () => [TAG],
+    resolveDigestImpl: async (reference) => {
+      const withoutHost = reference.slice(reference.indexOf('/') + 1)
+      const repository = withoutHost.slice(0, withoutHost.lastIndexOf(':'))
+      const image = reference.slice(reference.lastIndexOf('/') + 1, reference.lastIndexOf(':'))
+      queriedRepositories.push(repository)
+      return digest(image)
+    },
     ...overrides,
   })
-  return { promise, calls }
+  return { promise, calls, queriedRepositories }
 }
 
 test('published quickstart smoke passes a complete signed compose release', async (t) => {
   const fixture = makeFixture(t)
-  const { promise, calls } = await runSmoke(fixture)
+  const { promise, calls, queriedRepositories } = await runSmoke(fixture)
   const result = await promise
   assert.equal(result.tag, TAG)
   assert.equal(result.imageCount, RELEASE_TRAIN_IMAGE_NAMES.length)
   assert.equal(result.composeFileCount, 1)
   assert.equal(result.referenceCount, RELEASE_TRAIN_IMAGE_NAMES.length)
+  assert.deepEqual(
+    queriedRepositories.sort(),
+    RELEASE_TRAIN_IMAGE_NAMES.map((name) => `becoolme/${name}`).sort(),
+    'the smoke must query every first-party release image, including build-only images'
+  )
 
   const cosignIndex = calls.findIndex(([file]) => file === 'cosign')
   const tarIndex = calls.findIndex(([file]) => file === 'tar')
@@ -120,6 +132,27 @@ test('published quickstart smoke passes a complete signed compose release', asyn
     )
   )
   assert.ok(cosignArgs.includes('https://token.actions.githubusercontent.com'))
+})
+
+test('missing quickstart assets fail before extraction', async (t) => {
+  for (const asset of [
+    'image-digests.txt',
+    'image-digests.txt.sigstore.json',
+    'openflare-compose.tar.gz',
+  ]) {
+    const fixture = makeFixture(t)
+    delete fixture.assets[asset]
+    const { promise, calls } = await runSmoke(fixture)
+    await assert.rejects(
+      promise,
+      new RegExp(`missing quickstart asset\\(s\\): .*${asset.replaceAll('.', '\\.')}`)
+    )
+    assert.equal(
+      calls.some(([file]) => file === 'tar'),
+      false,
+      `tar extraction ran despite missing ${asset}`
+    )
+  }
 })
 
 test('the compose archive hash pinned in signed evidence is enforced', async (t) => {
@@ -165,8 +198,21 @@ test('the signed commit binding must be the authorized release commit', async (t
 
 test('the compose release tag must exist anonymously on every release image', async (t) => {
   const fixture = makeFixture(t)
-  const { promise } = await runSmoke(fixture, { listTagsImpl: async () => ['v9.9.8'] })
+  const missing = Object.assign(new Error('HTTP 404'), { status: 404 })
+  const { promise } = await runSmoke(fixture, {
+    resolveDigestImpl: async () => {
+      throw missing
+    },
+  })
   await assert.rejects(promise, /GHCR is missing v9\.9\.9/)
+})
+
+test('every compose release tag must resolve to its signed digest', async (t) => {
+  const fixture = makeFixture(t)
+  const { promise } = await runSmoke(fixture, {
+    resolveDigestImpl: async () => digest('wrong-image'),
+  })
+  await assert.rejects(promise, /does not resolve to the signed release digest/)
 })
 
 test('an archive is never extracted when cosign verification fails', async (t) => {
