@@ -152,7 +152,12 @@ describe.skipIf(!run)('resource list filter browser e2e', () => {
       await page.waitForURL((url) => url.pathname === item.list, T)
       await expect.poll(() => input.inputValue(), T).toBe('target')
 
-      await input.fill('')
+      const historyBeforeClear = await page.evaluate(() => history.length)
+      await input.click()
+      await input.press('End')
+      for (let i = 0; i < 'target'.length; i++) await input.press('Backspace')
+      expect(await input.inputValue()).toBe('')
+      expect(await page.evaluate(() => history.length)).toBe(historyBeforeClear)
       await expect.poll(() => rows.count(), T).toBe(2)
       expect(await targetRows.count()).toBe(1)
       expect(await otherRows.count()).toBe(1)
