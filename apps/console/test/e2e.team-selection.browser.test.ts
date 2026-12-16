@@ -62,6 +62,9 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
 
     await page.locator('[data-test="create-first-team"]').click()
     const teamDialog = page.getByRole('dialog', { name: 'Create team' })
+    await teamDialog.getByRole('button', { name: 'Create team', exact: true }).click()
+    await teamDialog.getByText('Enter a team name.').waitFor()
+    await teamDialog.getByText('Invalid team ID.').waitFor()
     await teamDialog.getByLabel('Team name').fill('First Team')
     await teamDialog.getByLabel('Team ID').fill(teamA)
     await teamDialog.getByRole('button', { name: 'Create team', exact: true }).click()
@@ -94,6 +97,12 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     await emptyPage.context().close()
 
     await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamA, name: workerA })
+    for (let i = 0; i < 20; i++) {
+      await ok('POST', `/api/v1/cells/${metricsCell}/workers`, {
+        teamId: teamA,
+        name: `fill-${suffix}-${i}`,
+      })
+    }
     await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamB, name: workerB })
     const tsMs = Date.now()
     await h.pool.query(
@@ -106,9 +115,11 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     )
 
     const page = await openPage('/workers', teamA, metricsCell)
-    await page.getByRole('link', { name: workerA, exact: true }).waitFor()
+    await page.getByRole('link', { name: `fill-${suffix}-0`, exact: true }).waitFor()
     expect(await page.getByRole('link', { name: workerB, exact: true }).count()).toBe(0)
     await expect.poll(() => metricValue(page, 'Requests').textContent()).toBe('1')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('link', { name: workerA, exact: true }).waitFor()
 
     await page.getByLabel('Team').selectOption(teamB)
     await page.getByRole('link', { name: workerB, exact: true }).waitFor()

@@ -232,6 +232,50 @@ maybe('management API stats edges', () => {
     expect(recycledMetrics.body.data).toMatchObject({ requests: 0, cpuMs: 0, source: 'runtime' })
     expect((await call('DELETE', `/api/v1/teams/${recycledTeam}`)).status).toBe(200)
 
+    ingestCellReport(
+      metricsStore,
+      runtimeReport(
+        Date.now(),
+        [workerPoint(`${team}:${worker}`, 5), workerPoint(`${otherTeam}:${worker}`, 7)],
+        [
+          {
+            tenantId: team,
+            cpuSeconds: 1,
+            memoryRssBytes: 1000,
+            hibernatedSeconds: 0,
+            doStorage: [],
+          },
+          {
+            tenantId: otherTeam,
+            cpuSeconds: 2.5,
+            memoryRssBytes: 1000,
+            hibernatedSeconds: 0,
+            doStorage: [],
+          },
+        ]
+      )
+    )
+    const runtimeTeamMetrics = await call(
+      'GET',
+      `${base}/metrics?teamId=${encodeURIComponent(team)}`
+    )
+    expect(runtimeTeamMetrics.body.data).toMatchObject({
+      requests: 5,
+      cpuMs: 1000,
+      coldStarts: null,
+      launches: null,
+      source: 'runtime',
+    })
+    const runtimeOtherMetrics = await call(
+      'GET',
+      `${base}/metrics?teamId=${encodeURIComponent(otherTeam)}`
+    )
+    expect(runtimeOtherMetrics.body.data).toMatchObject({
+      requests: 7,
+      cpuMs: 2500,
+      source: 'runtime',
+    })
+
     // Stats 404 branches.
     expect((await call('GET', `${base}/d1/databases/nope/stats`)).status).toBe(404)
     expect((await call('GET', `${base}/r2/buckets/nope/stats`)).status).toBe(404)
