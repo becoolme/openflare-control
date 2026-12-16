@@ -12,7 +12,7 @@ Terms used below: a **cell** is a runtime host that runs worker processes and ap
 | Level | Features |
 | --- | --- |
 | Drop-in | KV, Cron Triggers, Version metadata |
-| Partial | R2, D1, Durable Objects, Queues, Workflows, Cache API, Service bindings, Hyperdrive, Postgres (`pg`), Rate limiting, Static assets, WebSockets, Vars and secrets, Secrets Store, Vectorize, Tail Workers, Analytics Engine, Worker loaders, Unsafe eval, Flagship, Images, `send_email` (outbound only), K2 (produce only), Browser (not Chromium), Workers AI (chat/embeddings relayed to an operator-configured OpenAI-compatible upstream; vision/audio surfaces fail closed) |
+| Partial | R2, D1, Durable Objects, Queues, Workflows, Cache API, Service bindings, Hyperdrive, Postgres (`pg`), Rate limiting, Static assets, WebSockets, Vars and secrets, Secrets Store, Vectorize, Tail Workers, Analytics Engine, Worker loaders, Unsafe eval, Flagship, Images, `send_email` (outbound only), K2 (produce via worker binding as in Cloudflare; subscriptions/consume via the management API), Browser (not Chromium), Workers AI (chat/embeddings relayed to an operator-configured OpenAI-compatible upstream; vision/audio surfaces fail closed) |
 | Experimental | [Containers](/guides/containers/) (digest-pinned images only; the cell must report the `containers` capability — not enabled by default, opt in with the installer's `--enable-containers` / the containers Compose overlay) |
 | Unsupported | AI Search, Pipelines, mTLS certificates, dispatch namespaces, and legacy `wasm_modules`, `text_blobs`, `data_blobs` |
 
@@ -45,6 +45,8 @@ curl -s -H "Authorization: Bearer $PLANE_ADMIN_TOKEN" http://127.0.0.1:8787/api/
 ```
 
 ## Wrangler configuration
+
+`of` reads `wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `cloudflare.config.ts`/`.js` (evaluated by Cloudflare's official loader), and `wrangler.config.ts`/`.js` (evaluated in the same restricted Node child process; default-export object or async function, erasable TypeScript syntax only). Bindings that omit their resource id (`id`, `database_id`, `bucket_name`) are auto-provisioned at deploy time under deterministic `<worker>-<binding>` names for KV, R2, and D1; missing queues are created under their configured name. An explicitly declared id that does not exist is still an error.
 
 Supported keys include `name`, `main`, `compatibility_date`, `compatibility_flags`, `vars`, `kv_namespaces`, `d1_databases`, `hyperdrive`, `ratelimits`, `r2_buckets`, `services`, `worker_loaders`, `analytics_engine_datasets`, `pg`, `ai`, `k2`, `queues`, `observability`, `flagship`, `images`, `send_email`, `secrets_store_secrets`, `version_metadata`, `browser`, `durable_objects`, `migrations`, `triggers.crons`, `route`/`routes`, `assets`, `workflows`, `tail_consumers`, `streaming_tail_consumers`, `limits` (`cpu_ms` and `subrequests` only), `env`, `rules`, `base_dir`, `find_additional_modules`, `keep_names`, `jsx_factory`/`jsx_fragment`, `dev`, `no_bundle`, `minify`, `define`, and `unsafe` (`unsafe_eval` only).
 

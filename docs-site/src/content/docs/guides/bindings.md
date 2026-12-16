@@ -6,7 +6,7 @@ description: How to configure and create KV, D1, R2, Durable Objects, Hyperdrive
 A **binding** gives a worker access to a platform resource (KV, D1, R2, …) through its `env` object — the second argument to `fetch(request, env)`. (A **cell** is one self-hosted runtime node that runs workers.) In OpenFlare you declare a binding in your wrangler-style config, create the underlying resource through the console, the `of` CLI or the [management API](/guides/management-api/), and `of deploy` resolves each binding name to the platform resource. The `of`/`of deploy` commands below assume you are signed in with a saved profile — see [Deploy a worker](/guides/deploy-a-worker/#prerequisites).
 
 :::note
-Resource ids are minted by the platform. The `id`, `database_id` or `bucket_name` in your config is used to look up the resource that you created, and a missing resource fails the deploy before anything changes. Create resources first.
+Resource ids are minted by the platform. The `id`, `database_id` or `bucket_name` in your config is used to look up the resource that you created, and a missing resource fails the deploy before anything changes. Create resources first — or omit the id entirely: KV, R2, and D1 bindings without an id are auto-provisioned at deploy time under deterministic `<worker>-<binding>` names (missing queues are created under their configured name), and later deploys reuse them. An explicitly declared id that does not exist is still an error.
 :::
 
 A worker may have at most 64 bindings. Binding names must be unique across vars, secrets, bindings, version metadata and workflows.
@@ -134,7 +134,20 @@ Status: **Partial**. Secrets Store is implemented (a `SECRETS_STORE` binding typ
 
 Vectorize, Secrets Store and Flagship resources are managed from the console's **Binding resources** page as well as the CLI and API.
 
-Service bindings (with `entrypoint` and `props`), worker loaders, version metadata, rate limiting (per-process fixed window), Vectorize, Flagship, Images, outbound `send_email`, K2 (produce only), Browser, PG (Postgres), AI and Tail Workers exist in partial form. See [Compatibility](/reference/compatibility/) for the matrix, including features that are not supported.
+Service bindings (with `entrypoint` and `props`), worker loaders, version metadata, rate limiting (per-process fixed window), Vectorize, Flagship, Images, outbound `send_email`, Browser, PG (Postgres), AI and Tail Workers exist in partial form. See [Compatibility](/reference/compatibility/) for the matrix, including features that are not supported.
+
+## K2
+
+Streams are created with `of k2 create <stream>`. Workers produce through the `k2` binding (`env.STREAM.send(records)`), exactly as on Cloudflare. Consumption is subscription-based through the management API and CLI:
+
+```sh
+of k2 subscribe orders ingest --start-at earliest
+of k2 subscriptions orders
+of k2 consume orders <subscription-id> --worker consumer-1 --max-records 100
+of k2 ack orders <subscription-id> <batch-id>
+```
+
+`consume` leases a batch to `--worker` for five minutes (at-least-once: `nack` or lease expiry redelivers with a new batch id). Use `of k2 nack …` to release a batch early and `of k2 extend … --worker <id>` to renew a lease. `of k2 config <stream>` reads retention; `of k2 configure <stream> --retention-seconds <n>` sets it (1 hour to 30 days). Record content in consume responses is base64, matching Cloudflare. The same operations exist as `POST|GET|DELETE .../k2/streams/{id}/subscriptions…` and `.../batches/{batchId}/ack|nack|extend` in the [Management API](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
 
 ## Next steps
 

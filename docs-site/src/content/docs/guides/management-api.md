@@ -227,6 +227,26 @@ curl -sS -X POST -H "$AUTH" \
 
 Use a scoped API key (`workers:write` / `containers:write`), a Worker token with `code:deploy` (bound to its own Worker), or a session. Token management stays master-token-only even for scoped keys. Responses echo the normalized `hook: {env, build, cache}` plus the `action` taken (`git-redeploy`, `rebuild`, `image-redeploy`, `redeploy-current`, `reactivate`) and whether a build was enqueued (`built`); image-build enqueues return `202`, immediate deployments/jobs `201`. Other errors you may see: `409 OF_DEPLOY_HOOK_NO_ACTIVE_VERSION` (nothing deployed yet), `409 OF_DEPLOY_HOOK_CONTEXT_EXPIRED` (an app's last build context is gone — upload again or deploy via the deployments API), and the usual git-binding errors (`OF_GIT_BINDING_DISABLED`, `OF_GIT_REDEPLOY_COMMIT_UNKNOWN`) on git-bound targets. Both settings pages also offer the card directly: open the Worker or app **Settings** tab, choose env/build/cache, copy the URL or curl, or press **Trigger deploy**.
 
+### Consume K2 records
+
+K2 streams produce through the worker binding; consumption is subscription-based over this API (reads need `k2:read`, lease operations need `k2:write`). Create a subscription, lease a batch, then ack/nack/extend it:
+
+```sh
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  $PLANE/api/v1/cells/$CELL/k2/streams/<stream-id>/subscriptions \
+  -d '{"name":"ingest","startAt":"earliest"}'
+
+curl -sS -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  $PLANE/api/v1/cells/$CELL/k2/streams/<stream-id>/subscriptions/<subscription-id>/consume \
+  -d '{"workerId":"consumer-1","maxRecords":100}'
+# {"data":{"batchId":"...","leasedUntilMs":...,"records":[{"seq":1,"timestampMs":...,"content":"<base64>","headers":{}}]}}
+
+curl -sS -X POST -H "$AUTH" \
+  $PLANE/api/v1/cells/$CELL/k2/streams/<stream-id>/subscriptions/<subscription-id>/batches/<batch-id>/ack
+```
+
+A lease lasts five minutes per `workerId`; re-consuming as the holder replays the same batch. `nack` releases it for redelivery, `extend` (holder only) renews it, and ack is idempotent. Handlers wait briefly server-side (`?waitMs=0..10000`) and otherwise return `202 {opId, statusUrl}` like other cell ops. Retention is read with `GET .../k2/streams/{id}/config` and set with `PUT .../config {"retentionSeconds":3600..2592000}`. The `of k2` CLI wraps the same calls.
+
 ### 9. Purge cache for a worker
 
 ```sh

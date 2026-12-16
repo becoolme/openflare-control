@@ -1091,7 +1091,7 @@ reads (recent ops for that resource); there is no per-resource GET-by-id alias
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
 | Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
-| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                                                                                                                                               |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                       |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                     |
@@ -1136,7 +1136,20 @@ before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游�
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,
-delete/purge) need `k2:write`. The wrangler-facing
+delete/purge) need `k2:write`. Consumption runs through subscriptions,
+executed on the cell as `K2_OP` cell ops (`POST .../k2/streams/{id}/subscriptions`
+with `{name, startAt: earliest|latest}`, `GET .../subscriptions[/{subscriptionId}]`,
+`DELETE .../subscriptions/{subscriptionId}`, `POST .../subscriptions/{id}/consume`
+with `{workerId, maxRecords?}` leasing a batch for five minutes,
+`POST .../subscriptions/{id}/batches/{batchId}/ack|nack|extend`, and
+`GET/PUT .../k2/streams/{id}/config` for retention). Handlers wait briefly
+server-side (`?waitMs=` 0–10000, default 5000) and otherwise return the
+standard `202 {opId, channel, statusUrl}`; consume responses carry
+worker-facing base64 record content. Subscription/config reads need
+`k2:read`; subscribe/unsubscribe/configure and the lease operations need
+`k2:write` (consume leases, like queue pull). Typed backend failures keep
+their codes (`OF_K2_CONFLICT` 422, `OF_K2_SLOTS_FULL` 429,
+`OF_K2_LEASE_LOST` 409, `OF_K2_SUBSCRIPTION_NOT_FOUND` 404). The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
 32-hex `stream_id`, and missing or cross-team/cell references fail version
 creation. Creating an already-existing stream name is idempotent and returns
