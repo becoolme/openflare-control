@@ -471,7 +471,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await expect.poll(() => clicksChip.getAttribute('aria-pressed')).toBe('true')
       // User-edited SQL is preserved verbatim when switching datasets:
       // the literal and filter keep their original meaning.
-      const sqlBox = page.getByLabel('SQL query', { exact: true })
+      const sqlBox = page.locator('textarea[aria-label="SQL query"]')
       const edited = "SELECT 'clicks' as category FROM clicks WHERE blob1 = 'clicks'"
       await sqlBox.fill(edited)
       await ordersChip.click()
