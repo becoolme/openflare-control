@@ -159,7 +159,7 @@ curl -H "Host: demo.workers.local" http://127.0.0.1:8080/
 
 You should see your worker's response body (not a 404).
 
-The repository also includes helper scripts. `scripts/all-in-one-local-dns.mjs` prepares local name resolution (see [Local hostnames](/docker/local-hostnames/)) and `scripts/hello-all-in-one.mjs` deploys a sample worker and checks its response. Chrome and Firefox resolve `<name>.localhost` natively.
+The repository also includes helper scripts. `scripts/all-in-one-local-dns.mjs` prepares local name resolution (see [Local hostnames](/docker/local-hostnames/)) and `scripts/hello-all-in-one.mjs` deploys a sample worker and checks its response with an explicit `Host` header, so the proof needs no DNS setup.
 
 ## Public TLS by hand
 

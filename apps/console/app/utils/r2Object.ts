@@ -1,7 +1,7 @@
 export const maxR2ObjectBytes = 4 * 1024 * 1024
 
-export async function encodeObject(file: Blob): Promise<string> {
-  if (file.size > maxR2ObjectBytes) throw new Error('Maximum object size is 4 MiB')
+export async function encodeObject(file: Blob, tooLargeMessage: string): Promise<string> {
+  if (file.size > maxR2ObjectBytes) throw new Error(tooLargeMessage)
   const bytes = new Uint8Array(await file.arrayBuffer())
   const parts: string[] = []
   for (let i = 0; i < bytes.length; i += 32768) {
@@ -50,21 +50,27 @@ export function previewText(
  * Validate the upload dialog's custom-metadata JSON: R2 custom metadata is a
  * flat string→string map. Empty input means "no metadata".
  */
+export interface R2CustomMetadataMessages {
+  invalidJson: string
+  notObject: string
+  valueNotString: (key: string) => string
+}
+
 export function parseCustomMetadata(
-  input: string
+  input: string,
+  messages: R2CustomMetadataMessages
 ): { ok: true; value: Record<string, string> | undefined } | { ok: false; error: string } {
   if (!input.trim()) return { ok: true, value: undefined }
   let parsed: unknown
   try {
     parsed = JSON.parse(input)
   } catch {
-    return { ok: false, error: 'Custom metadata must be valid JSON.' }
+    return { ok: false, error: messages.invalidJson }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    return { ok: false, error: 'Custom metadata must be a JSON object, e.g. {"owner": "team-a"}.' }
+    return { ok: false, error: messages.notObject }
   for (const [k, v] of Object.entries(parsed)) {
-    if (typeof v !== 'string')
-      return { ok: false, error: `Custom metadata value for "${k}" must be a string.` }
+    if (typeof v !== 'string') return { ok: false, error: messages.valueNotString(k) }
   }
   return { ok: true, value: parsed as Record<string, string> }
 }

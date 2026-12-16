@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
@@ -9,6 +10,7 @@ definePageMeta({
   nav: 'KV',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace), dynamic: true }],
 })
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))
@@ -66,14 +68,23 @@ async function submitOp(kind: string, payload: Record<string, unknown>): Promise
   const submitted = await consoleApi<{ opId: string }>(opsPath(), { method: 'POST', body: { kind, payload } })
   return waitForOp(cell, submitted.opId, 12_000)
 }
-const STILL_RUNNING = 'submitted — still running on the cell; check back shortly'
+function stillRunning(label: string) {
+  return t('kvDetail.opStillRunning', { label })
+}
 /** Toast the non-DONE outcomes. `undefined` means the op was never
  *  submitted (or the submit threw and useAction already toasted it), so
  *  there is nothing more to say. */
 function reportOp(op: OpResult | undefined, label: string, opts: { inlineErrors?: boolean } = {}) {
   if (!op) return op
-  if (op.status === 'PENDING') toasts.ok(`${label} ${STILL_RUNNING}`)
-  else if (op.status !== 'DONE' && !opts.inlineErrors) toasts.err(`${label} ${op.status.toLowerCase()}: ${op.error ?? 'the cell reported no detail'}`)
+  if (op.status === 'PENDING') toasts.ok(stillRunning(label))
+  else if (op.status !== 'DONE' && !opts.inlineErrors)
+    toasts.err(
+      t('kvDetail.opFailed', {
+        label,
+        status: op.status.toLowerCase(),
+        error: op.error ?? t('kvDetail.noCellDetail'),
+      })
+    )
   if (opsOpen.value) void loadOps()
   return op
 }
@@ -119,18 +130,18 @@ async function loadKeys(more = false) {
   } catch (error) {
     if (seq !== listSeq) return
     listState.value = 'error'
-    listNote.value = error instanceof Error ? error.message : 'Listing keys failed'
+    listNote.value = error instanceof Error ? error.message : t('kvDetail.listingFailed')
     return
   }
   if (seq !== listSeq) return
   if (op.status === 'PENDING') {
     listState.value = 'stalled'
-    listNote.value = 'Listing was submitted but is still running on the cell. Retry to check again.'
+    listNote.value = t('kvDetail.listingStalled')
     return
   }
   if (op.status !== 'DONE') {
     listState.value = 'error'
-    listNote.value = op.error ?? `Listing keys ${op.status.toLowerCase()}`
+    listNote.value = op.error ?? t('kvDetail.listingStatus', { status: op.status.toLowerCase() })
     return
   }
   const result = op.result as { keys?: KvKey[]; complete?: boolean; cursor?: string | null }
@@ -188,8 +199,9 @@ function toggleAll(on: boolean) {
   selected.value = on ? keys.value.map((k) => k.name) : []
 }
 const confirmSelected = ref(false)
-function keyCount(n: number, verb: string) {
-  return `${n} ${n === 1 ? 'key' : 'keys'} ${verb}`
+function keyCount(n: number, verb: 'written' | 'deleted') {
+  const key = `kvDetail.count.${verb}.${n === 1 ? 'one' : 'many'}`
+  return t(key, { count: n })
 }
 const BULK_LIMIT = 1000
 async function submitDeleteSelected() {
@@ -212,7 +224,7 @@ async function submitDeleteSelected() {
       },
       { silent: true }
     ),
-    'Delete'
+    t('kvDetail.op.delete')
   )
   removeLocally(removed)
   if (!op) return
@@ -266,13 +278,13 @@ async function viewKey(key: string) {
     return
   }
   if (op.status !== 'DONE') {
-    viewing.value = { key, state: 'error', error: op.error ?? `read ${op.status.toLowerCase()}` }
+    viewing.value = { key, state: 'error', error: op.error ?? t('kvDetail.readStatus', { status: op.status.toLowerCase() }) }
     return
   }
   const result = op.result as { found?: boolean; value?: string; valueBase64?: string; metadata?: unknown; expiresAtMs?: number }
   if (result?.found === false) {
     viewing.value = null
-    toasts.err(`Key ${key} no longer exists`)
+    toasts.err(t('kvDetail.keyNoLongerExists', { key }))
     removeLocally([key])
     return
   }
@@ -304,11 +316,11 @@ async function viewKey(key: string) {
 /** The editor textarea normalizes CRLF to LF, so only values whose text
  *  re-encodes to the exact same bytes (and has no CR) are editable. */
 function editBlockReason(text: string | null, bytes: Uint8Array) {
-  if (text === null) return 'Binary values cannot be edited here.'
-  if (text.includes('\r')) return 'This value contains carriage returns (CRLF); editing it here would change its bytes.'
+  if (text === null) return t('kvDetail.editBlocked.binary')
+  if (text.includes('\r')) return t('kvDetail.editBlocked.crlf')
   const encoded = new TextEncoder().encode(text)
   if (encoded.length !== bytes.length || encoded.some((b, i) => b !== bytes[i]))
-    return 'This value would not round-trip byte-for-byte through the text editor.'
+    return t('kvDetail.editBlocked.roundTrip')
   return null
 }
 function closeViewer() {
@@ -328,9 +340,9 @@ const prettyJson = computed(() => {
 async function copyText(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text)
-    toasts.ok(`${what} copied`)
+    toasts.ok(t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'))
   } catch {
-    toasts.err('copy failed — clipboard unavailable')
+    toasts.err(t('common.copyFailed'))
   }
 }
 function downloadValue() {
@@ -399,18 +411,18 @@ async function submitEditor() {
   try {
     if (metadata.value.trim()) meta = JSON.parse(metadata.value)
   } catch {
-    editorError.value = 'Metadata must be valid JSON.'
+    editorError.value = t('kvDetail.error.metadataJson')
     return
   }
   const payload: Record<string, unknown> = { key, value: addValue.value, metadata: meta }
   if (ttl.value && expiresAt.value) {
-    editorError.value = 'Choose a TTL or an absolute expiration, not both.'
+    editorError.value = t('kvDetail.error.ttlOrExpiration')
     return
   }
   if (ttl.value) {
     const seconds = Number(ttl.value)
     if (!Number.isInteger(seconds) || seconds < 60) {
-      editorError.value = 'TTL must be a whole number of seconds, at least 60.'
+      editorError.value = t('kvDetail.error.ttlRange')
       return
     }
     payload.expirationTtl = seconds
@@ -420,22 +432,22 @@ async function submitEditor() {
   } else if (expiresAt.value) {
     const at = Math.floor(new Date(expiresAt.value).getTime() / 1000)
     if (!Number.isFinite(at) || at < Date.now() / 1000 + 60) {
-      editorError.value = 'Expiration must be at least 60 seconds in the future.'
+      editorError.value = t('kvDetail.error.expirationFuture')
       return
     }
     payload.expiration = at
   }
-  const op = await runOp(writeAction, 'Write', 'KV_PUT', payload, { inlineErrors: true })
+  const op = await runOp(writeAction, t('kvDetail.op.write'), 'KV_PUT', payload, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
-    toasts.ok(`key ${key} written`)
+    toasts.ok(t('kvDetail.keyWritten', { key }))
     editorOpen.value = false
     const expiration =
       (payload.expiration as number | undefined) ??
       (payload.expirationTtl ? Math.floor(Date.now() / 1000) + (payload.expirationTtl as number) : null)
     upsertLocally({ name: key, metadata: meta, expiration })
   } else if (op.status === 'PENDING') editorOpen.value = false
-  else editorError.value = op.error ?? `Write ${op.status.toLowerCase()}`
+  else editorError.value = op.error ?? t('kvDetail.writeStatus', { status: op.status.toLowerCase() })
 }
 
 /* bulk write / delete from JSON */
@@ -479,20 +491,20 @@ async function submitBulk() {
   try {
     items = JSON.parse(bulkText.value)
   } catch {
-    bulkError.value = 'Enter a valid JSON array.'
+    bulkError.value = t('kvDetail.error.bulkJson')
     return
   }
   if (!Array.isArray(items) || !items.length) {
-    bulkError.value = 'Enter a nonempty JSON array.'
+    bulkError.value = t('kvDetail.error.bulkNonempty')
     return
   }
   if (items.length > BULK_LIMIT) {
-    bulkError.value = `At most ${BULK_LIMIT} entries per batch.`
+    bulkError.value = t('kvDetail.error.bulkLimit', { count: BULK_LIMIT })
     return
   }
   const write = bulkMode.value === 'write'
   if (write && items.some((item) => (item as { base64?: unknown })?.base64 === true)) {
-    bulkError.value = 'Base64-encoded entries are not supported here; use UTF-8 text values.'
+    bulkError.value = t('kvDetail.error.bulkBase64')
     return
   }
   // Mirror the plane's KV key rules so the preview never promises deletions
@@ -510,8 +522,7 @@ async function submitBulk() {
         encoder.encode(item).byteLength > 512
     )
   ) {
-    bulkError.value =
-      'Keys to delete must be valid KV key names: non-empty strings up to 512 bytes, not "." or "..".'
+    bulkError.value = t('kvDetail.error.bulkKeyNames')
     return
   }
   if (!write && !confirmBulkDelete.value) {
@@ -521,7 +532,7 @@ async function submitBulk() {
     return
   }
   const deleteKeys = write ? null : [...bulkDeleteKeys.value]
-  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: deleteKeys }, { inlineErrors: true })
+  const op = await runOp(bulkAction, write ? t('kvDetail.op.write') : t('kvDetail.op.delete'), write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: deleteKeys }, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }
@@ -537,7 +548,7 @@ async function submitBulk() {
     confirmBulkDelete.value = false
     bulkDeleteKeys.value = []
   }
-  else bulkError.value = op.error ?? `Batch ${op.status.toLowerCase()}`
+  else bulkError.value = op.error ?? t('kvDetail.batchStatus', { status: op.status.toLowerCase() })
 }
 
 /* delete one key (confirmed) — removed locally so loaded pages stay put */
@@ -545,11 +556,11 @@ const confirmKey = ref<string | null>(null)
 async function submitDeleteKey() {
   const key = confirmKey.value
   if (!key) return
-  const op = await runOp(deleteAction, 'Delete', 'KV_DELETE', { key })
+  const op = await runOp(deleteAction, t('kvDetail.op.delete'), 'KV_DELETE', { key })
   if (!op) return
   confirmKey.value = null
   if (op.status === 'DONE') {
-    toasts.ok(`key ${key} deleted`)
+    toasts.ok(t('kvDetail.keyDeleted', { key }))
     removeLocally([key])
   }
 }
@@ -559,14 +570,16 @@ async function copyId() {
   if (!ns.value) return
   try {
     await navigator.clipboard.writeText(ns.value.namespaceId)
-    toasts.ok('namespace id copied')
+    toasts.ok(t('kvDetail.namespaceIdCopied'))
   } catch {
-    toasts.err('copy failed — clipboard unavailable')
+    toasts.err(t('common.copyFailed'))
   }
 }
 const confirmNsDelete = ref(false)
 async function submitNsDelete() {
-  const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), { success: 'namespace deleted' })
+  const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), {
+    success: () => t('kv.deleted'),
+  })
   if (done !== undefined) {
     confirmNsDelete.value = false
     await router.push('/kv')
@@ -621,95 +634,95 @@ watch([activeCell, nsId], () => {
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="nsState === 'notfound'" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Namespace not found</h1>
-      <p class="muted" style="font-size: 13.5px">No KV namespace <span class="mono">{{ nsId }}</span> on this cell.</p>
-      <NuxtLink class="lnk" to="/kv" style="font-size: 13.5px">← Back to KV</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('kvDetail.notFoundTitle') }}</h1>
+      <p class="muted" style="font-size: 13.5px">{{ t('kvDetail.notFoundBody', { name: nsId }) }}</p>
+      <NuxtLink class="lnk" to="/kv" style="font-size: 13.5px">{{ t('kvDetail.back') }}</NuxtLink>
     </div>
     <template v-else>
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
       <div style="min-width: 0">
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="kv" />KV namespace</div>
+        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="kv" />{{ t('kvDetail.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ ns?.title ?? nsId }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
           <span class="mono">{{ nsId }}</span>
-          <UiIconButton icon="copy" label="Copy ID" @click="copyId" />
-          <span v-if="ns">team <span class="mono" style="color: var(--t2)">{{ ns.teamId }}</span></span>
-          <span v-if="createdAt">created {{ createdAt }}</span>
+          <UiIconButton icon="copy" :label="t('kvDetail.copyId')" @click="copyId" />
+          <span v-if="ns">{{ t('kvDetail.team') }} <span class="mono" style="color: var(--t2)">{{ ns.teamId }}</span></span>
+          <span v-if="createdAt">{{ t('kvDetail.created', { at: createdAt }) }}</span>
         </p>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
-        <UiButton :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />Delete namespace</UiButton>
-        <UiButton :disabled="!ns" @click="openBulk('write')">Bulk write</UiButton>
-        <UiButton :disabled="!ns" @click="openBulk('delete')">Bulk delete</UiButton>
-        <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />Add key</UiButton>
+        <UiButton :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
+        <UiButton :disabled="!ns" @click="openBulk('write')">{{ t('kvDetail.bulkWrite') }}</UiButton>
+        <UiButton :disabled="!ns" @click="openBulk('delete')">{{ t('kvDetail.bulkDelete') }}</UiButton>
+        <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />{{ t('kvDetail.addKey') }}</UiButton>
       </div>
     </div>
 
-    <p v-if="ns?.sharedStorage === false" role="status">Legacy namespace. Worker bindings using the logical ID and this key browser use separate storage.</p>
+    <p v-if="ns?.sharedStorage === false" role="status">{{ t('kvDetail.legacy') }}</p>
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1); flex-wrap: wrap">
         <div class="inp" style="flex: 1; max-width: 360px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
-          <input v-model="prefix" type="search" placeholder="prefix filter…" aria-label="Filter keys by prefix" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" @keydown.enter="loadKeys()" />
+          <input v-model="prefix" type="search" :placeholder="t('kvDetail.filterPlaceholder')" :aria-label="t('kvDetail.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" @keydown.enter="loadKeys()" />
         </div>
         <div style="flex: 1"></div>
-        <UiButton v-if="selected.length" size="sm" :disabled="bulkAction.pending.value" @click="confirmSelected = true"><UiIcon name="trash" :size="12" />Delete selected ({{ selected.length }})</UiButton>
-        <UiButton variant="secondary" size="sm" :disabled="!ns" @click="loadKeys()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+        <UiButton v-if="selected.length" size="sm" :disabled="bulkAction.pending.value" @click="confirmSelected = true"><UiIcon name="trash" :size="12" />{{ t('kvDetail.deleteSelected', { count: selected.length }) }}</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="!ns" @click="loadKeys()"><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton>
       </div>
       <table class="tbl">
         <thead>
           <tr>
-            <th style="width: 32px"><input type="checkbox" aria-label="Select all loaded keys" :checked="allSelected" :disabled="!keys.length" @change="toggleAll(($event.target as HTMLInputElement).checked)" /></th>
-            <th>Key</th><th>Metadata</th><th>Expiration</th><th style="width: 110px"></th>
+            <th style="width: 32px"><input type="checkbox" :aria-label="t('kvDetail.selectAllLoaded')" :checked="allSelected" :disabled="!keys.length" @change="toggleAll(($event.target as HTMLInputElement).checked)" /></th>
+            <th>{{ t('kvDetail.table.key') }}</th><th>{{ t('kvDetail.table.metadata') }}</th><th>{{ t('kvDetail.table.expiration') }}</th><th style="width: 110px"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="nsState === 'error'">
             <td colspan="5" style="padding: 16px; color: var(--err)">
-              Could not load the namespace: {{ nsError }}
-              <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="resolveNs()">Retry</UiButton>
+              {{ t('kvDetail.namespaceLoadFailed', { error: nsError }) }}
+              <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="resolveNs()">{{ t('common.retry') }}</UiButton>
             </td>
           </tr>
           <template v-else-if="!keys.length">
-            <UiSkeletonRows v-if="listState === 'pending'" :cols="5" :rows="3" label="Listing keys…" />
+            <UiSkeletonRows v-if="listState === 'pending'" :cols="5" :rows="3" :label="t('kvDetail.listingKeys')" />
             <tr v-else-if="listState === 'error' || listState === 'stalled'">
               <td colspan="5" style="padding: 16px" :style="{ color: listState === 'error' ? 'var(--err)' : 'var(--t2)' }">
                 {{ listNote }}
-                <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryList">Retry</UiButton>
+                <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryList">{{ t('common.retry') }}</UiButton>
               </td>
             </tr>
-            <tr v-else-if="!nextCursor"><td colspan="5" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
+            <tr v-else-if="!nextCursor"><td colspan="5" class="muted" style="padding: 16px">{{ appliedPrefix ? t('kvDetail.noKeysPrefix', { prefix: appliedPrefix }) : t('kvDetail.noKeys') }}</td></tr>
           </template>
           <tr v-for="k in keys" :key="k.name">
-            <td><input type="checkbox" :aria-label="`Select ${k.name}`" :checked="selected.includes(k.name)" @change="toggleKey(k.name, ($event.target as HTMLInputElement).checked)" /></td>
+            <td><input type="checkbox" :aria-label="t('kvDetail.selectKey', { key: k.name })" :checked="selected.includes(k.name)" @change="toggleKey(k.name, ($event.target as HTMLInputElement).checked)" /></td>
             <td class="kv-key-cell"><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
             <td><span v-if="formatMetadata(k.metadata)" class="mt" :title="formatMetadata(k.metadata)!">{{ formatMetadata(k.metadata) }}</span><span v-else class="dim">—</span></td>
             <td class="sm">{{ formatExpiration(k.expiration) }}</td>
             <td style="text-align: right">
-              <UiButton variant="secondary" size="sm" :aria-label="`Delete ${k.name}`" :disabled="deleteAction.pending.value" @click="confirmKey = k.name">Delete</UiButton>
+              <UiButton variant="secondary" size="sm" :aria-label="t('kvDetail.deleteKeyAria', { key: k.name })" :disabled="deleteAction.pending.value" @click="confirmKey = k.name">{{ t('common.delete') }}</UiButton>
             </td>
           </tr>
         </tbody>
       </table>
       <div v-if="keys.length && (nextCursor || listState !== 'idle')" class="kv-list-foot">
         <span v-if="listState === 'error' || listState === 'stalled'" :style="{ color: listState === 'error' ? 'var(--err)' : 'var(--t2)' }">{{ listNote }}</span>
-        <UiButton v-if="listState === 'error' || listState === 'stalled'" variant="secondary" size="sm" @click="retryList">Retry</UiButton>
-        <UiButton v-else-if="nextCursor" :disabled="listState === 'pending'" :aria-busy="listState === 'pending'" @click="loadKeys(true)">Load more keys</UiButton>
-        <span v-if="listState === 'pending'" class="muted">Loading…</span>
+        <UiButton v-if="listState === 'error' || listState === 'stalled'" variant="secondary" size="sm" @click="retryList">{{ t('common.retry') }}</UiButton>
+        <UiButton v-else-if="nextCursor" :disabled="listState === 'pending'" :aria-busy="listState === 'pending'" @click="loadKeys(true)">{{ t('kvDetail.loadMoreKeys') }}</UiButton>
+        <span v-if="listState === 'pending'" class="muted">{{ t('common.loading') }}</span>
       </div>
     </section>
 
     <details class="card kv-ops" @toggle="toggleOps">
-      <summary>Recent operations</summary>
+      <summary>{{ t('kvDetail.recentOperations') }}</summary>
       <div class="kv-ops-body">
         <div style="display: flex; justify-content: flex-end; margin-bottom: 8px">
-          <UiButton variant="secondary" size="sm" :disabled="opsState === 'pending'" @click="loadOps()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="opsState === 'pending'" @click="loadOps()"><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton>
         </div>
         <p v-if="opsState === 'error'" style="color: var(--err); margin: 0">{{ opsError }}</p>
-        <p v-else-if="opsState === 'pending' && !recentOps.length" class="muted" style="margin: 0">Loading…</p>
-        <p v-else-if="!recentOps.length" class="muted" style="margin: 0">No operations yet.</p>
+        <p v-else-if="opsState === 'pending' && !recentOps.length" class="muted" style="margin: 0">{{ t('common.loading') }}</p>
+        <p v-else-if="!recentOps.length" class="muted" style="margin: 0">{{ t('kvDetail.noOperations') }}</p>
         <table v-else class="tbl">
-          <thead><tr><th>Operation</th><th>Status</th><th>Submitted</th><th>Error</th></tr></thead>
+          <thead><tr><th>{{ t('kvDetail.table.operation') }}</th><th>{{ t('common.status') }}</th><th>{{ t('kvDetail.table.submitted') }}</th><th>{{ t('kvDetail.table.error') }}</th></tr></thead>
           <tbody>
             <tr v-for="o in recentOps" :key="o.id">
               <td class="mono sm">{{ o.kind }}</td>
@@ -723,127 +736,126 @@ watch([activeCell, nsId], () => {
     </details>
 
     <!-- key viewer -->
-    <UiDialog :open="viewing" :label="viewing ? `Key ${viewing.key}` : undefined" width="560px" @close="closeViewer">
+    <UiDialog :open="viewing" :label="viewing ? t('kvDetail.viewerLabel', { key: viewing.key }) : undefined" width="560px" @close="closeViewer">
       <template #title><span class="mono kv-key-title">{{ viewing?.key }}</span></template>
       <div v-if="viewing" class="dlg-body">
-        <p v-if="viewing.state === 'loading'" class="muted" role="status" style="margin: 0">Reading value…</p>
-        <p v-else-if="viewing.state === 'stalled'" role="status" style="margin: 0; color: var(--t2)">The read was submitted but is still running on the cell. Try again shortly.</p>
+        <p v-if="viewing.state === 'loading'" class="muted" role="status" style="margin: 0">{{ t('kvDetail.viewer.reading') }}</p>
+        <p v-else-if="viewing.state === 'stalled'" role="status" style="margin: 0; color: var(--t2)">{{ t('kvDetail.viewer.stalled') }}</p>
         <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
         <template v-else>
           <p v-if="viewing.text !== null && viewing.editBlocked" class="dlg-hint" role="note" style="margin: 0; color: var(--warn)">{{ viewing.editBlocked }}</p>
-          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">Binary, <UiNum :value="viewing.bytes?.length" kind="bytes" /> — not valid UTF-8 text.</p>
+          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.binaryBefore') }} <UiNum :value="viewing.bytes?.length" kind="bytes" /> {{ t('kvDetail.viewer.binaryAfter') }}</p>
           <template v-else>
-            <p v-if="prettyJson" class="dlg-hint" style="margin: 0">JSON, formatted for display</p>
-            <pre class="dlg-pre mono" aria-label="Value">{{ prettyJson ?? viewing.text }}</pre>
+            <p v-if="prettyJson" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.jsonFormatted') }}</p>
+            <pre class="dlg-pre mono" :aria-label="t('kvDetail.viewer.valueAria')">{{ prettyJson ?? viewing.text }}</pre>
           </template>
           <dl class="dlg-meta">
-            <dt>Size</dt><dd><UiNum :value="viewing.bytes?.length" kind="bytes" /></dd>
-            <dt>Expires</dt><dd>{{ viewing.expiresAtMs ? new Date(viewing.expiresAtMs).toLocaleString() : 'Never' }}</dd>
-            <template v-if="viewing.hasMetadata"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
+            <dt>{{ t('kvDetail.viewer.size') }}</dt><dd><UiNum :value="viewing.bytes?.length" kind="bytes" /></dd>
+            <dt>{{ t('kvDetail.viewer.expires') }}</dt><dd>{{ viewing.expiresAtMs ? new Date(viewing.expiresAtMs).toLocaleString() : t('kvDetail.viewer.never') }}</dd>
+            <template v-if="viewing.hasMetadata"><dt>{{ t('kvDetail.viewer.metadata') }}</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
           </dl>
         </template>
         <div class="dlg-acts" style="flex-wrap: wrap">
-          <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">Retry</UiButton>
+          <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">{{ t('common.retry') }}</UiButton>
           <template v-if="viewing.state === 'ready'">
-            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />Copy value</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
             <template v-else>
-              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />Copy base64</UiButton>
-              <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />Download</UiButton>
+              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
+              <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton>
             </template>
-            <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">Edit</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">{{ t('common.edit') }}</UiButton>
           </template>
-          <UiButton variant="secondary" @click="closeViewer">Close</UiButton>
+          <UiButton variant="secondary" @click="closeViewer">{{ t('common.close') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
-    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" :static="bulkAction.pending.value" @close="closeBulk">
-      <template #title>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</template>
+    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle')" width="520px" :static="bulkAction.pending.value" @close="closeBulk">
+      <template #title>{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
-        <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
+        <label>{{ bulkMode === 'write' ? t('kvDetail.bulk.entriesJson') : t('kvDetail.bulk.keysToDeleteJson') }}
           <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" @input="confirmBulkDelete = false" />
         </label>
         <div style="display: flex; gap: 8px; align-items: center">
           <input ref="bulkFile" type="file" accept=".json,application/json" hidden @change="chooseBulkFile" />
-          <UiButton variant="secondary" type="button" size="sm" @click="bulkFile?.click()">Load from .json file</UiButton>
-          <span class="dlg-hint">Up to {{ BULK_LIMIT }} entries.</span>
+          <UiButton variant="secondary" type="button" size="sm" @click="bulkFile?.click()">{{ t('kvDetail.bulk.loadFile') }}</UiButton>
+          <span class="dlg-hint">{{ t('kvDetail.bulk.limit', { count: BULK_LIMIT }) }}</span>
         </div>
         <p v-if="bulkError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ bulkError }}</p>
         <div
           v-if="confirmBulkDelete && bulkMode === 'delete'"
           role="alertdialog"
-          aria-label="Confirm bulk delete"
+          :aria-label="t('kvDetail.bulk.confirmLabel')"
           style="font-size: 12.5px"
         >
-          Delete {{ bulkDeleteCount }} {{ bulkDeleteCount === 1 ? 'key' : 'keys' }}? This cannot
-          be undone.
+          {{ t(bulkDeleteCount === 1 ? 'kvDetail.bulk.confirmOne' : 'kvDetail.bulk.confirmMany', { count: bulkDeleteCount }) }}
         </div>
         <div class="dlg-acts">
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
-            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">Back</UiButton>
-            <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">Confirm delete</UiButton>
+            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">{{ t('common.back') }}</UiButton>
+            <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
           </template>
           <template v-else>
-            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">Cancel</UiButton>
-            <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
+            <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">{{ t('common.cancel') }}</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</UiButton>
           </template>
         </div>
       </form>
     </UiDialog>
 
     <!-- add / edit key dialog -->
-    <UiDialog :open="editorOpen" :label="editMode === 'edit' ? 'Edit key' : 'Add key'" width="480px" :static="writeAction.pending.value" @close="closeEditor">
-      <template #title>{{ editMode === 'edit' ? 'Edit key' : 'Add key' }}</template>
+    <UiDialog :open="editorOpen" :label="editMode === 'edit' ? t('kvDetail.editor.editTitle') : t('kvDetail.editor.addTitle')" width="480px" :static="writeAction.pending.value" @close="closeEditor">
+      <template #title>{{ editMode === 'edit' ? t('kvDetail.editor.editTitle') : t('kvDetail.editor.addTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitEditor">
-        <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" :readonly="editMode === 'edit'" /></label>
-        <p v-if="keyExists" class="dlg-hint" role="status" style="margin: 0; color: var(--warn, var(--t2))">A key with this name already exists — writing replaces its value, metadata and expiration.</p>
-        <p v-else-if="editMode === 'edit'" class="dlg-hint" style="margin: 0">Writing replaces the value, metadata and expiration.</p>
-        <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
-        <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry" @input="ttl && (expiresAt = '')"></label>
-        <label>Expires at <input v-model="expiresAt" type="datetime-local" class="inp" aria-label="Expires at" @input="expiresAt && (ttl = '')"></label>
-        <p class="dlg-hint" style="margin: -4px 0 0">Set either a TTL or an absolute expiration; filling one clears the other.</p>
-        <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
+        <label>{{ t('kvDetail.editor.key') }} <input v-model="addKey" required :placeholder="t('kvDetail.editor.keyPlaceholder')" autofocus class="inp mono" :readonly="editMode === 'edit'" /></label>
+        <p v-if="keyExists" class="dlg-hint" role="status" style="margin: 0; color: var(--warn, var(--t2))">{{ t('kvDetail.editor.existsWarning') }}</p>
+        <p v-else-if="editMode === 'edit'" class="dlg-hint" style="margin: 0">{{ t('kvDetail.editor.replaceWarning') }}</p>
+        <label>{{ t('kvDetail.editor.value') }} <textarea v-model="addValue" :placeholder="t('kvDetail.editor.valuePlaceholder')" rows="6" class="inp mono" /></label>
+        <label>{{ t('kvDetail.editor.ttl') }} <input v-model="ttl" type="number" min="60" step="1" class="inp" :placeholder="t('kvDetail.editor.noExpiry')" @input="ttl && (expiresAt = '')"></label>
+        <label>{{ t('kvDetail.editor.expiresAt') }} <input v-model="expiresAt" type="datetime-local" class="inp" :aria-label="t('kvDetail.editor.expiresAt')" @input="expiresAt && (ttl = '')"></label>
+        <p class="dlg-hint" style="margin: -4px 0 0">{{ t('kvDetail.editor.expirationHint') }}</p>
+        <label>{{ t('kvDetail.editor.metadataJson') }} <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
         <p v-if="editorError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ editorError }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" :disabled="writeAction.pending.value" @click="closeEditor">Cancel</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">Write key</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="writeAction.pending.value" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">{{ t('kvDetail.editor.writeKey') }}</UiButton>
         </div>
       </form>
     </UiDialog>
 
     <!-- delete key confirm -->
-    <UiDialog :open="confirmKey" label="Delete key?" width="400px" alert :static="deleteAction.pending.value" @close="!deleteAction.pending.value && (confirmKey = null)">
-      <template #title>Delete key?</template>
+    <UiDialog :open="confirmKey" :label="t('kvDetail.deleteKey.title')" width="400px" alert :static="deleteAction.pending.value" @close="!deleteAction.pending.value && (confirmKey = null)">
+      <template #title>{{ t('kvDetail.deleteKey.title') }}</template>
       <div class="dlg-body">
         <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">Delete</UiButton>
+          <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete selected confirm -->
     <UiDialog :open="confirmSelected" width="400px" alert :static="bulkAction.pending.value" @close="!bulkAction.pending.value && (confirmSelected = false)">
-      <template #title>Delete {{ selected.length }} keys?</template>
+      <template #title>{{ t(selected.length === 1 ? 'kvDetail.deleteSelected.titleOne' : 'kvDetail.deleteSelected.titleMany', { count: selected.length }) }}</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">The selected keys are removed from this namespace. This cannot be undone.</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteSelected.body') }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">Delete keys</UiButton>
+          <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete namespace confirm -->
     <UiDialog :open="confirmNsDelete" width="400px" alert :static="nsDeleteAction.pending.value" @close="!nsDeleteAction.pending.value && (confirmNsDelete = false)">
-      <template #title>Delete {{ ns?.title ?? nsId }}?</template>
+      <template #title>{{ t('kv.deleteTitle', { name: ns?.title ?? nsId }) }}</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">All keys in the namespace are lost. This cannot be undone.</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteNamespace.body') }}</p>
         <p v-if="nsDeleteAction.error.value" style="color: var(--err); font-size: 12.5px; margin: 0">{{ nsDeleteAction.error.value }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="nsDeleteAction.pending.value" @click="!nsDeleteAction.pending.value && (confirmNsDelete = false)">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">Delete namespace</UiButton>
+          <UiButton variant="secondary" :disabled="nsDeleteAction.pending.value" @click="!nsDeleteAction.pending.value && (confirmNsDelete = false)">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">{{ t('kv.delete') }}</UiButton>
         </div>
       </div>
     </UiDialog>

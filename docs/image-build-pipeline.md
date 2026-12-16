@@ -1015,12 +1015,17 @@ per-app cache only as an explicit experiment, never as the default.
     deployments (default 10, bounded);
   - every digest referenced by a queued, building or pushing job.
 - Older tags are deleted from the registry by tag, in bounded batches. The
-  registry's own blob GC then removes unreferenced layers. The plane records
-  each deleted digest in `plane_collected_build_images`
-  (`apps/plane/src/imageBuildGc.ts`); the rollback planner reads that ledger
-  so a collected digest plans as `image-gone` and the rollback route answers
+  registry's own blob GC then removes unreferenced layers. Progress is
+  recorded per deleted tag in `plane_collected_build_image_tags`, and only
+  once no uncollected succeeded tag references a digest does the plane record
+  it in `plane_collected_build_images` and forget its image blob ledger rows
+  (`apps/plane/src/imageBuildGc.ts`). This keeps identical content under
+  several build tags cleanable across separate pages and keeps a failing or
+  protected sibling tag retryable while the digest still counts as
+  referenced. The rollback planner reads the digest ledger so a collected
+  digest plans as `image-gone` and the rollback route answers
   `OF_DEPLOYMENT_IMAGE_GONE`. A later successful build of the same digest
-  clears the ledger row at activation.
+  clears the digest ledger row at activation.
 - The plane never deletes a repository or tag outside its configured namespace,
   and never deletes the active deployment's digest even if it is older than the
   keep window.

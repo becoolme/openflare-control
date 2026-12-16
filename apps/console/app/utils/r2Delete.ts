@@ -23,6 +23,7 @@
  *  run (see the objects page) and reconciles against a fresh listing before
  *  another delete is allowed when the outcome is `pending`/`unknown`. */
 import { ConsoleApiError, OpOutcomeUnknownError } from '../composables/useConsoleApi'
+import { translate } from '../composables/useI18n'
 
 /** Keys per `R2_DELETE` op — the plane cell-op (and S3-style bulk delete) cap
  *  the object browser has always used. */
@@ -143,29 +144,49 @@ export function r2DeleteNeedsRecovery(accounting: R2DeleteAccounting): boolean {
 
 /** One-line accounting shared by the result toast and the persistent
  *  recovery banner, so both state the same truth: confirmed means DONE,
- *  unknown means "may have been accepted" (never "not deleted"). */
-export function r2DeleteAccountingSummary(accounting: R2DeleteAccounting): string {
+ *  unknown means "may have been accepted" (never "not deleted"). `t` is the
+ *  page's translator; it defaults to English for callers without one. */
+export function r2DeleteAccountingSummary(
+  accounting: R2DeleteAccounting,
+  t: (key: string, params?: Record<string, string | number>) => string = (key, params) =>
+    translate('en', key, params)
+): string {
   const parts: string[] = [
-    `${accounting.confirmed.length} of ${accounting.total} confirmed deleted`,
+    t('r2Objects.deleteSummary.confirmed', {
+      confirmed: accounting.confirmed.length,
+      total: accounting.total,
+    }),
   ]
   if (accounting.unknown.length)
     parts.push(
-      `${accounting.unknown.length} outcome unknown${accounting.unknownOpId ? ` (op ${accounting.unknownOpId})` : ''}`
+      accounting.unknownOpId
+        ? t('r2Objects.deleteSummary.unknownOp', {
+            count: accounting.unknown.length,
+            opId: accounting.unknownOpId,
+          })
+        : t('r2Objects.deleteSummary.unknown', { count: accounting.unknown.length })
     )
   if (accounting.pending.length) {
     const opId = accounting.pendingOp?.id
     parts.push(
-      `${accounting.pending.length} submitted, still pending${opId ? ` (op ${opId})` : ''}`
+      opId
+        ? t('r2Objects.deleteSummary.pendingOp', { count: accounting.pending.length, opId })
+        : t('r2Objects.deleteSummary.pending', { count: accounting.pending.length })
     )
   }
   if (accounting.failed.length) {
     const detail = accounting.failedOp?.error ?? accounting.failedOp?.status
-    parts.push(`${accounting.failed.length} failed${detail ? `: ${detail}` : ''}`)
+    parts.push(
+      detail
+        ? t('r2Objects.deleteSummary.failedDetail', { count: accounting.failed.length, detail })
+        : t('r2Objects.deleteSummary.failed', { count: accounting.failed.length })
+    )
   }
   if (accounting.rejected.length)
-    parts.push(`${accounting.rejected.length} refused before acceptance`)
-  if (accounting.notSubmitted.length) parts.push(`${accounting.notSubmitted.length} not submitted`)
-  return parts.join('; ')
+    parts.push(t('r2Objects.deleteSummary.rejected', { count: accounting.rejected.length }))
+  if (accounting.notSubmitted.length)
+    parts.push(t('r2Objects.deleteSummary.notSubmitted', { count: accounting.notSubmitted.length }))
+  return parts.join(t('r2Objects.deleteSummary.separator'))
 }
 
 /** Typed confirmation for a folder delete: the operator must type the exact

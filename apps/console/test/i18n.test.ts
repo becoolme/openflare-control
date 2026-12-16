@@ -222,6 +222,16 @@ const LOCALIZED_SOURCES = [
   'app/utils/passkeys.ts',
   'app/utils/hostnames.ts',
   'app/utils/bindingSize.ts',
+  'app/utils/browserRun.ts',
+  'app/utils/queueMessage.ts',
+  'app/utils/r2Object.ts',
+  'app/utils/r2Delete.ts',
+  'app/pages/kv/[namespace].vue',
+  'app/pages/r2/[bucket]/objects/[[...path]].vue',
+  'app/pages/queues/[name].vue',
+  'app/pages/browser-run.vue',
+  'app/components/BrowserRunQuickActions.vue',
+  'app/pages/observability/tail.vue',
 ]
 
 describe('localized page sources', () => {
@@ -300,6 +310,8 @@ describe('localized page sources', () => {
         ],
       ],
       ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['kvDetail.count.written', ['one', 'many']],
+      ['kvDetail.count.deleted', ['one', 'many']],
       ['users.roles', ['owner', 'admin', 'member']],
       ['users.teamRoles', ['viewer', 'deployer']],
       [

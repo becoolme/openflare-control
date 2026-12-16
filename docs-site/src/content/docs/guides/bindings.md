@@ -6,7 +6,9 @@ description: How to configure and create KV, D1, R2, Durable Objects, Hyperdrive
 A **binding** gives a worker access to a platform resource (KV, D1, R2, …) through its `env` object — the second argument to `fetch(request, env)`. (A **cell** is one self-hosted runtime node that runs workers.) In OpenFlare you declare a binding in your wrangler-style config, create the underlying resource through the console, the `of` CLI or the [management API](/guides/management-api/), and `of deploy` resolves each binding name to the platform resource. The `of`/`of deploy` commands below assume you are signed in with a saved profile — see [Deploy a worker](/guides/deploy-a-worker/#prerequisites).
 
 :::note
-Resource ids are minted by the platform. The `id`, `database_id` or `bucket_name` in your config is used to look up the resource that you created, and a missing resource fails the deploy before anything changes. Create resources first — or omit the id entirely: KV, R2, and D1 bindings without an id are auto-provisioned at deploy time under deterministic `<worker>-<binding>` names (missing queues are created under their configured name), and later deploys reuse them. An explicitly declared id that does not exist is still an error.
+Resource ids are minted by the platform. An explicit `id`, `database_id` or `bucket_name` in your config is used to look up the resource that you created. A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error.
+
+`of-v0.1.21` and earlier predate deploy-time resource provisioning: those releases require pre-created explicit resources. On those releases create the resources first and reference them explicitly.
 :::
 
 A worker may have at most 64 bindings. Binding names must be unique across vars, secrets, bindings, version metadata and workflows.

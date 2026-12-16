@@ -12,7 +12,9 @@
  *   build.
  *
  * Every other succeeded build's tag is deleted from the first-party build
- * registry by tag, in bounded batches, and the digest is recorded in
+ * registry by tag, in bounded batches. Progress is recorded per tag in
+ * `plane_collected_build_image_tags`; only after no uncollected succeeded tag
+ * still references a digest is that digest recorded in
  * `plane_collected_build_images` so a later rollback to it fails with
  * `OF_DEPLOYMENT_IMAGE_GONE` instead of re-pulling a missing image. The
  * registry's own blob GC reclaims layers afterwards; this module never
@@ -217,12 +219,14 @@ interface TeamCredentials {
 /**
  * Delete registry tags for succeeded builds whose digest is outside every
  * keep set. Deletions are bounded by `opts.batchSize` (per pass) and by the
- * batched-delete time budget; a digest is recorded as collected only after
- * the registry confirms the tag is gone, so a registry outage leaves the
- * image rollback-able and retries on the next pass. Protected candidates are
- * filtered before the batch limit so a stable set of protected rows cannot
- * starve later eligible builds, and protection is re-checked immediately
- * before each delete to close the race with a new activation or build.
+ * batched-delete time budget; a tag is recorded as collected only after the
+ * registry confirms the tag is gone, so a registry outage leaves the image
+ * rollback-able and retries on the next pass. The digest-level ledger row and
+ * blob-ledger cleanup wait until every succeeded build tag for that digest in
+ * the repository has been collected. Protected candidates are filtered before
+ * the batch limit so a stable set of protected rows cannot starve later
+ * eligible builds, and protection is re-checked immediately before each
+ * delete to close the race with a new activation or build.
  */
 export async function pruneBuildImageTags(
   pool: Pool,
@@ -256,10 +260,10 @@ export async function pruneBuildImageTags(
         and b.image_ref = $1::text || '/' || b.team_id || '/' || c.name || ':build-' || b.build_id
         and not ${digestProtectedSql('b.container_id', 'b.digest', '$3')}
         and not exists (
-          select 1 from plane_collected_build_images g
-           where g.registry = $1::text
-             and g.repository = b.team_id || '/' || c.name
-             and g.digest = b.digest
+          select 1 from plane_collected_build_image_tags t
+           where t.registry = $1::text
+             and t.repository = b.team_id || '/' || c.name
+             and t.tag = 'build-' || b.build_id
         )
       order by b.finished_at asc nulls first, b.build_id asc
       limit $2`,
@@ -365,10 +369,10 @@ export async function pruneBuildImageTags(
             and c.cluster_id = $8
             and c.name = $9
             and not exists (
-              select 1 from plane_collected_build_images g
-               where g.registry = $5::text
-                 and g.repository = $6::text
-                 and g.digest = $3
+              select 1 from plane_collected_build_image_tags t
+               where t.registry = $5::text
+                 and t.repository = $6::text
+                 and t.tag = 'build-' || b.build_id
             )
           for update of b, c`,
         [
@@ -411,31 +415,86 @@ export async function pruneBuildImageTags(
         report.buildImageDeleteFailures += 1
         continue
       }
+      // Serialize per repository+digest so concurrent sweeps cannot both see
+      // a sibling tag as still uncollected and leave the digest unrecorded.
+      // Taken after the container lock above; nothing else takes this key,
+      // so the container -> digest order cannot invert.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `plane-collected-build-image:${validated.registry}/${validated.repository}@${validated.digest}`,
+      ])
       await client.query(
-        `insert into plane_collected_build_images
-           (registry, repository, digest, tag, team_id, container_id, build_id)
+        `insert into plane_collected_build_image_tags
+           (registry, repository, tag, digest, team_id, container_id, build_id)
          values ($1,$2,$3,$4,$5,$6,$7)
-         on conflict (registry, repository, digest) do update
-           set tag = excluded.tag, team_id = excluded.team_id,
+         on conflict (registry, repository, tag) do update
+           set digest = excluded.digest, team_id = excluded.team_id,
                container_id = excluded.container_id, build_id = excluded.build_id,
                collected_at = now()`,
         [
           validated.registry,
           validated.repository,
-          validated.digest,
           validated.tag,
+          validated.digest,
           candidate.teamId,
           candidate.containerId,
           candidate.buildId,
         ]
       )
-      // The collected image no longer holds storage the image quota counts;
-      // drop its ledger rows so the ledger stays bounded.
-      await forgetTeamImageBlobs(client, {
-        registry: validated.registry,
-        repository: validated.repository,
-        digest: validated.digest,
-      })
+      const remaining = await client.query(
+        `select exists (
+           select 1
+             from plane_image_builds b
+             join plane_containers c on c.container_id = b.container_id
+            where b.status = 'SUCCEEDED'
+              and b.digest = $3
+              and c.deleted_at is null
+              and b.team_id || '/' || c.name = $2
+              and b.image_ref = $1 || '/' || b.team_id || '/' || c.name || ':build-' || b.build_id
+              and not exists (
+                select 1 from plane_collected_build_image_tags t
+                 where t.registry = $1
+                   and t.repository = b.team_id || '/' || c.name
+                   and t.tag = 'build-' || b.build_id
+              )
+         ) as referenced`,
+        [validated.registry, validated.repository, validated.digest]
+      )
+      if (remaining.rows[0]?.referenced === true) {
+        // Sibling tags still serve this content, so the digest is not
+        // collected yet: keep blob accounting and drop any stale digest-level
+        // collection recorded before per-tag progress existed.
+        await client.query(
+          `delete from plane_collected_build_images
+            where registry=$1 and repository=$2 and digest=$3`,
+          [validated.registry, validated.repository, validated.digest]
+        )
+      } else {
+        await client.query(
+          `insert into plane_collected_build_images
+             (registry, repository, digest, tag, team_id, container_id, build_id)
+           values ($1,$2,$3,$4,$5,$6,$7)
+           on conflict (registry, repository, digest) do update
+             set tag = excluded.tag, team_id = excluded.team_id,
+                 container_id = excluded.container_id, build_id = excluded.build_id,
+                 collected_at = now()`,
+          [
+            validated.registry,
+            validated.repository,
+            validated.digest,
+            validated.tag,
+            candidate.teamId,
+            candidate.containerId,
+            candidate.buildId,
+          ]
+        )
+        // The collected image no longer holds storage the image quota counts;
+        // drop its ledger rows so the ledger stays bounded.
+        await forgetTeamImageBlobs(client, {
+          registry: validated.registry,
+          repository: validated.repository,
+          digest: validated.digest,
+        })
+      }
       await client.query('commit')
       inTransaction = false
       if (outcome === 'deleted') report.buildImagesDeleted += 1
