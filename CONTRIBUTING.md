@@ -78,9 +78,12 @@ The Cloudflare credential boundary is external repository configuration:
    already limited in the workflow to `admin`/`maintain` actors.
 4. Store `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as environment
    secrets, not repository secrets. Use an account API token scoped to the one
-   Cloudflare account, with Account Workers Scripts Edit permission (the
-   permission Cloudflare lists both for script deployment and for attaching a
-   Worker custom domain). Do not use the global API key.
+   Cloudflare account, with Workers Scripts Edit permission (shown as Write in
+   Cloudflare's API permission lists and required both for script deployment
+   and for attaching a Worker custom domain). Where Cloudflare offers
+   resource-scoped Workers permissions, restrict that access to the existing
+   `openflare-docs` Worker rather than every Worker in the account. Do not use
+   the global API key.
 
 Until those settings exist the deployment job fails closed without publishing.
 This file describes the required external state; it is not evidence that the
