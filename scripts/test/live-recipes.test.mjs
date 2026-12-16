@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assertMetricSomeGte,
   assertMetricSum,
   assertRecipe,
   resolveRecipe,
@@ -87,6 +88,39 @@ test('metric sum assertions require the exact total over observed bucket values'
     assert.throws(() => assertMetricSum(values, a))
   assert.throws(() => assertMetricSum([3], { ...a, value: '3' }))
   assert.throws(() => assertMetricSum([3], { ...a, op: 'gte' }))
+})
+
+test('metric someGte assertions need a real finite value and skip missing buckets', () => {
+  const a = { path: 'points[].cpuMs', op: 'someGte', value: 1 }
+  assertMetricSomeGte([null, 0, 2], a)
+  for (const values of [[], [null, undefined], [0, 0], ['2'], [2, NaN], [2, Infinity]])
+    assert.throws(() => assertMetricSomeGte(values, a))
+  assert.throws(() => assertMetricSomeGte([2], { ...a, value: '1' }))
+  assert.throws(() => assertMetricSomeGte([2], { ...a, op: 'gte' }))
+})
+
+test('someGte is a metric-only assertion bounded to a finite measure', () => {
+  const metric = (assertions) => ({ recipe: [{ id: 'm', op: 'metric', assertions }] })
+  validateLiveRecipe(
+    metric([{ path: 'points[].cpuMs', op: 'someGte', value: 1, proof: 'observation' }])
+  )
+  assert.throws(() =>
+    validateLiveRecipe({
+      recipe: [
+        {
+          id: 'r',
+          op: 'request',
+          assertions: [{ path: 'n', op: 'someGte', value: 1 }],
+        },
+      ],
+    })
+  )
+  for (const value of [undefined, '1', NaN, Infinity])
+    assert.throws(() =>
+      validateLiveRecipe(
+        metric([{ path: 'points[].cpuMs', op: 'someGte', value, proof: 'observation' }])
+      )
+    )
 })
 
 test('metric sum assertions run end to end through a live recipe metric step', async () => {

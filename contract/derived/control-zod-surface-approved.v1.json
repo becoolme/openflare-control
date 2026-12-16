@@ -24344,6 +24344,20 @@
                 "optional": false,
                 "nullable": false,
                 "defaulted": false
+              },
+              {
+                "path": "points[].cpuMs",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "points[].coldStarts",
+                "type": "number",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
               }
             ],
             [

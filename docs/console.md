@@ -442,8 +442,11 @@ see [statistic semantics and rollout](runtime-live-statistics.md).
 
 ## Remaining intentional gaps (visible in `/kit/api`)
 
-- Per-worker CPU/cold starts: the runtime reports CPU per tenant process and
-  launches per pod, so a worker view is `null` rather than fake precision.
+- Per-worker CPU/cold starts: the usage series accepts optional meter
+  `cpuMs`/`coldStarts` fields and renders unreported buckets as `—`, but the
+  pinned runtime reports CPU per tenant process and launches per pod rather
+  than per worker, so those fields remain `null` until Runtime instrumentation
+  lands.
 - User identity/profile (`/me`) — the shell team/user chrome is still static.
 
 Adding an endpoint should be paired with replacing the corresponding static
