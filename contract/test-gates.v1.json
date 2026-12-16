@@ -39,6 +39,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.edge-security.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.do-workflows-bindings.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",

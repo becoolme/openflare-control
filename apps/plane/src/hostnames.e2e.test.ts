@@ -764,4 +764,85 @@ maybe('hostname API correctness', () => {
       await pool.query('delete from plane_cloudflare_tokens where team_id=$1', [teamA])
     }
   })
+  it('publishes edge security only to capable cells and scopes changes by team and revision', async () => {
+    const name = 'sec' + suffix
+    await createWorker(teamA, name)
+    const path = '/api/v1/teams/' + teamA + '/edge-security'
+    expect(
+      (
+        await call('POST', base + '/teams/' + teamA + '/workers/' + name + '/deploy-source', {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("ok")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    const rule = {
+      id: 'a',
+      name: 'Office',
+      resource: teamA + ':' + name,
+      host: name + '.example.com',
+      port: '',
+      action: 'block',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups: [[{ field: 'list', op: 'not', name: '', value: 'office' }]],
+    }
+    const body = {
+      revision: 0,
+      rules: [rule],
+      lists: [{ id: 'office', name: 'Office', entries: ['192.0.2.0/24'] }],
+    }
+    expect((await call('PUT', path, { ...body, lists: [] })).status).toBe(400)
+    expect(
+      (await call('PUT', path, { ...body, rules: [{ ...rule, resource: teamB + ':' + name }] }))
+        .status
+    ).toBe(400)
+    expect((await call('PUT', path, body)).status).toBe(409)
+    expect((await call('GET', path)).body.data.revision).toBe(0)
+    await pool.query('update plane_cells set capabilities=$1 where cluster_id=$2', [
+      { cron: true, assets: true, edgeSecurity: true },
+      cell,
+    ])
+    const result = await call('PUT', path, body)
+    expect(result.body).toEqual({ data: { revision: 1 } })
+    expect((await call('PUT', path, body)).status).toBe(409)
+    const signed = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    const tenant = signed.rows[0].envelope.payload.tenants.find((t: any) => t.tenantId === teamA)
+    expect(tenant.edgeSecurity).toMatchObject({
+      lists: { office: ['192.0.2.0/24'] },
+      rules: [{ id: 'a', resource: rule.resource }],
+    })
+    const concurrent = await Promise.all(
+      [1, 2].map((n) =>
+        call('PUT', path, {
+          ...body,
+          revision: 1,
+          lists: [{ ...body.lists[0], entries: ['192.0.2.' + n] }],
+        })
+      )
+    )
+    expect(concurrent.map((r) => r.status).sort()).toEqual([200, 409])
+    const final = (await call('GET', path)).body.data
+    expect(final.revision).toBe(2)
+    const latest = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    expect(
+      latest.rows[0].envelope.payload.tenants.find((t: any) => t.tenantId === teamA).edgeSecurity
+        .lists.office
+    ).toEqual(final.lists[0].entries)
+    expect((await call('PUT', path, { revision: 2, rules: [], lists: [] })).status).toBe(200)
+  })
 })

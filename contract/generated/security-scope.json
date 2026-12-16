@@ -951,6 +951,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/edge-security",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels",
       "scopes": [
         "teamId"
@@ -1826,6 +1833,13 @@
     {
       "method": "PUT",
       "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/edge-security",
       "scopes": [
         "teamId"
       ]

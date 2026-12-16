@@ -5,9 +5,12 @@ security reports and operational experience. The issue tracker is authoritative
 for individual items; this document explains the themes and, importantly, what
 the project does not intend to build.
 
-Last reviewed: 2026-12-11.
+Last reviewed: 2026-12-16.
 
 ## Now
+
+- [HTTP edge security](docs/edge-security.md) for Workers, Apps and public
+  R2 domains, including custom firewall rules and node-local rate limits.
 
 - **Reliability and security first.** Fix reported correctness, data-loss and
   security issues before adding surface area. Security reports follow
@@ -35,9 +38,7 @@ Last reviewed: 2026-12-11.
 
 ## Later
 
-- **Edge protection, narrowly scoped**: per-hostname rate limits with a dry-run,
-  security-header presets, and access protection for preview deployments. Not
-  a general WAF.
+- Security-header presets and additional preview access controls.
 - **OIDC single sign-on** for the console, after the session and step-up model
   has settled.
 - **Migration diagnostics**: a report for unsupported wrangler fields and a

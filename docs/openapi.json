@@ -54589,6 +54589,592 @@
         "x-mcp": false
       }
     },
+    "/api/v1/teams/{teamId}/edge-security": {
+      "get": {
+        "operationId": "get_teams_by_teamId_edge_security",
+        "summary": "Read edge policies and security events",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "number"
+                        },
+                        "rules": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              },
+                              "resource": {
+                                "type": "string",
+                                "maxLength": 256
+                              },
+                              "host": {
+                                "type": "string",
+                                "maxLength": 253
+                              },
+                              "port": {
+                                "type": "string",
+                                "maxLength": 128
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "block",
+                                  "log",
+                                  "limit"
+                                ]
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "simulate": {
+                                "type": "boolean"
+                              },
+                              "rate": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000000
+                              },
+                              "burst": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000000
+                              },
+                              "period": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 86400
+                              },
+                              "groups": {
+                                "maxItems": 8,
+                                "type": "array",
+                                "items": {
+                                  "minItems": 1,
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "field": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ip",
+                                          "list",
+                                          "country",
+                                          "asn",
+                                          "host",
+                                          "path",
+                                          "method",
+                                          "header",
+                                          "agent",
+                                          "query"
+                                        ]
+                                      },
+                                      "op": {
+                                        "type": "string",
+                                        "enum": [
+                                          "is",
+                                          "not",
+                                          "prefix",
+                                          "contains",
+                                          "missing"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 64
+                                      },
+                                      "value": {
+                                        "type": "string",
+                                        "maxLength": 256
+                                      }
+                                    },
+                                    "required": [
+                                      "field",
+                                      "op",
+                                      "name",
+                                      "value"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "resource",
+                              "host",
+                              "port",
+                              "action",
+                              "enabled",
+                              "simulate",
+                              "rate",
+                              "burst",
+                              "period",
+                              "groups"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "lists": {
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              },
+                              "entries": {
+                                "minItems": 1,
+                                "maxItems": 512,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 49
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "entries"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "resources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "cell": {
+                                "type": "string"
+                              },
+                              "ports": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "hosts": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "kind",
+                              "cell",
+                              "ports",
+                              "hosts"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "events": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "team": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                              },
+                              "resource": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "host": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 253
+                              },
+                              "rule": {
+                                "type": "string",
+                                "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                              },
+                              "time": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "block",
+                                  "log",
+                                  "limit"
+                                ]
+                              },
+                              "simulate": {
+                                "type": "boolean"
+                              },
+                              "country": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 3
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "asn": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "team",
+                              "resource",
+                              "host",
+                              "rule",
+                              "time",
+                              "action",
+                              "simulate",
+                              "country",
+                              "asn"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "rules",
+                        "lists",
+                        "resources",
+                        "events"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "put": {
+        "operationId": "put_teams_by_teamId_edge_security",
+        "summary": "Replace and publish team edge policies",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "rules": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "resource": {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        "host": {
+                          "type": "string",
+                          "maxLength": 253
+                        },
+                        "port": {
+                          "type": "string",
+                          "maxLength": 128
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "block",
+                            "log",
+                            "limit"
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "simulate": {
+                          "type": "boolean"
+                        },
+                        "rate": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "burst": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "period": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 86400
+                        },
+                        "groups": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "minItems": 1,
+                            "maxItems": 8,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ip",
+                                    "list",
+                                    "country",
+                                    "asn",
+                                    "host",
+                                    "path",
+                                    "method",
+                                    "header",
+                                    "agent",
+                                    "query"
+                                  ]
+                                },
+                                "op": {
+                                  "type": "string",
+                                  "enum": [
+                                    "is",
+                                    "not",
+                                    "prefix",
+                                    "contains",
+                                    "missing"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "maxLength": 256
+                                }
+                              },
+                              "required": [
+                                "field",
+                                "op",
+                                "name",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "resource",
+                        "host",
+                        "port",
+                        "action",
+                        "enabled",
+                        "simulate",
+                        "rate",
+                        "burst",
+                        "period",
+                        "groups"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "lists": {
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "entries": {
+                          "minItems": 1,
+                          "maxItems": 512,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 49
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "entries"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "revision",
+                  "rules",
+                  "lists"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "revision"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams/{teamId}/members/{login}": {
       "delete": {
         "operationId": "delete_teams_by_teamId_members_by_login",

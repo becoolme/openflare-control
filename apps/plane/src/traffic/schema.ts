@@ -103,11 +103,13 @@ export const trafficWindowSchema = z
   })
   .strict()
 
+import { edgeEvent } from '../admin/edgeSecurity.js'
 export const trafficReportSchema = z
   .object({
     schemaVersion: z.literal(1),
     cellId: z.string().min(1).max(128),
     generatedAtMs: count,
+    securityEvents: z.array(edgeEvent).max(512).optional(),
     windows: z.array(trafficWindowSchema).max(MAX_WINDOWS_PER_REPORT),
   })
   .strict()
