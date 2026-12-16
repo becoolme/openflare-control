@@ -9,10 +9,9 @@
  * byte-equivalent to the protocol crate's `StrictValue::canonical`), and the
  * same payload-digest rule (sha256 of the canonical payload). The `V2` suffix
  * names the canonicalization rule set, not the envelope's `canonicalVersion`
- * wire value. What differs is
- * only the envelope member set: the protocol crate binds `kind`/`scope`
- * (`compute.desired` / `cell:<cellId>`) rather than the gateway's
- * `channel`/`clusterId` — a different addressing form on the same
+ * wire field value. What differs is only the envelope member set: the protocol
+ * crate binds `kind`/`scope` (`compute.desired` / `cell:<cellId>`) rather than
+ * the gateway's `channel`/`clusterId` — a different addressing form on the same
  * crypto+canonical base, which is exactly what the snapshot-protocol doc
  * prescribes.
  *
