@@ -2,6 +2,7 @@
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { D1DatabaseInfo, D1StatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useResourceListFilter } from '~/composables/useResourceListFilter'
 definePageMeta({
   nav: 'D1',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
@@ -118,7 +119,7 @@ const partialStatsFoot = computed(() =>
 )
 
 /* real search */
-const query = ref('')
+const query = useResourceListFilter('d1', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return databases.value

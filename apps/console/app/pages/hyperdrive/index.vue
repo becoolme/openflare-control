@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useResourceListFilter } from '~/composables/useResourceListFilter'
 interface HyperdriveRow {
   hyperdrive_id: string
   team_id: string
@@ -32,7 +33,7 @@ const items = computed(() => data.value?.hyperdrives ?? [])
 
 const hyperdrivePath = (h: HyperdriveRow) => `/hyperdrive/${encodeURIComponent(h.name)}?id=${encodeURIComponent(h.hyperdrive_id)}`
 
-const query = ref('')
+const query = useResourceListFilter('hyperdrive', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return items.value
