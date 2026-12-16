@@ -958,7 +958,7 @@ console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
     `publications=${retention.keepPerCell}/cell versions=${retention.versionKeep}/worker ` +
     `bundles=${retention.bundleRetentionDays}d ` +
-    `git=${retention.gitDeploymentKeep}/worker+${retention.gitDeploymentRetentionDays}d ` +
+    `git=${retention.gitDeploymentKeep}/target+${retention.gitDeploymentRetentionDays}d ` +
     `webhooks=${retention.gitWebhookIgnoredRetentionDays}d/${retention.gitWebhookRetentionDays}d ` +
     `buildImages=${retention.buildImageKeep} buildRows=${retention.buildRetentionDays}d ` +
     `audit=${retention.auditRetentionDays}d ` +

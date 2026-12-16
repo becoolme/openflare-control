@@ -446,8 +446,9 @@ maybe('retention e2e', () => {
     ])
   })
 
-  it('keeps the newest Git deployments and drops old webhook receipts', async () => {
+  it('keeps the newest Git deployments per target and drops old webhook receipts', async () => {
     const teamId = `git-${suffix}`
+    const otherTeamId = `git-other-${suffix}`
     const cluster = `git-cell-${suffix}`
     const worker = `${teamId}:w`
     const workerName = 'w'
@@ -461,20 +462,87 @@ maybe('retention e2e', () => {
       { id: deployId('second'), status: 'SUCCEEDED', ageDays: 80 },
       { id: deployId('third'), status: 'FAILED', ageDays: 90 },
       { id: deployId('oldest'), status: 'CANCELED', ageDays: 100 },
-      { id: deployId('running'), status: 'BUILDING', ageDays: 200 },
+      { id: deployId('running'), status: 'BUILDING', ageDays: 10 },
     ]
+    const appTargets = [
+      {
+        teamId,
+        projectId: `prj-quiet-${suffix}`,
+        environmentId: `env-quiet-${suffix}`,
+        containerId: `ctr-quiet-${suffix}`,
+        containerName: 'quiet',
+      },
+      {
+        teamId: otherTeamId,
+        projectId: `prj-busy-${suffix}`,
+        environmentId: `env-busy-${suffix}`,
+        containerId: `ctr-busy-${suffix}`,
+        containerName: 'busy',
+      },
+    ] as const
+    const appJobs = {
+      quietKept: {
+        id: deployId('quiet-handed-off'),
+        status: 'HANDED_OFF',
+        ageDays: 45,
+        target: appTargets[0],
+      },
+      quietRunning: {
+        id: deployId('quiet-running'),
+        status: 'PACKING',
+        ageDays: 5,
+        target: appTargets[0],
+      },
+      busyKept: {
+        id: deployId('busy-handed-off'),
+        status: 'HANDED_OFF',
+        ageDays: 35,
+        target: appTargets[1],
+      },
+      busyExcess: {
+        id: deployId('busy-excess'),
+        status: 'HANDED_OFF',
+        ageDays: 80,
+        target: appTargets[1],
+      },
+      busyRunning: {
+        id: deployId('busy-running'),
+        status: 'UPLOADING',
+        ageDays: 8,
+        target: appTargets[1],
+      },
+    } as const
     const webhookIds = {
       ignored: `wh-ignored-${suffix}`,
       deduplicated: `wh-dedup-${suffix}`,
       kept: `wh-kept-${suffix}`,
       fresh: `wh-fresh-${suffix}`,
     }
-    await pool.query(`insert into plane_teams (team_id,name) values ($1,'git')`, [teamId])
+    await pool.query(`insert into plane_teams (team_id,name) values ($1,'git'),($2,'git other')`, [
+      teamId,
+      otherTeamId,
+    ])
     await pool.query(`insert into plane_cells (cell_id,cluster_id) values ($1,$1)`, [cluster])
     await pool.query(
       `insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)`,
       [worker, teamId, cluster, workerName]
     )
+    for (const target of appTargets) {
+      await pool.query('insert into plane_projects (project_id,team_id,name) values ($1,$2,$3)', [
+        target.projectId,
+        target.teamId,
+        target.containerName,
+      ])
+      await pool.query(
+        'insert into plane_project_environments (environment_id,project_id,name) values ($1,$2,$3)',
+        [target.environmentId, target.projectId, 'production']
+      )
+      await pool.query(
+        `insert into plane_containers (container_id,team_id,cluster_id,environment_id,name)
+         values ($1,$2,$3,$4,$5)`,
+        [target.containerId, target.teamId, cluster, target.environmentId, target.containerName]
+      )
+    }
     await pool.query(
       `insert into plane_github_installations
          (installation_id,app_id,account_login,account_type,private_key_secret_ref,webhook_secret_ref)
@@ -512,6 +580,29 @@ maybe('retention e2e', () => {
         [job.id]
       )
     }
+    for (const job of Object.values(appJobs)) {
+      await pool.query(
+        `insert into plane_git_deployments
+           (deployment_id,delivery_id,installation_id,team_id,cell_id,target_type,
+            container_id,container_name,repo_owner,repo_name,branch,ref,commit_sha,
+            status,created_at,finished_at)
+         values ($1,$2,$3,$4,$5,'app',$6,$7,'owner','repo','main','refs/heads/main',$8,$9,
+                 now()-($10::int * interval '1 day'),
+                 case when $9 in ('HANDED_OFF','SUCCEEDED','FAILED','CANCELED') then now()-($10::int * interval '1 day') end)`,
+        [
+          job.id,
+          `delivery-${job.id}`,
+          installation,
+          job.target.teamId,
+          cluster,
+          job.target.containerId,
+          job.target.containerName,
+          commit(job.id),
+          job.status,
+          job.ageDays,
+        ]
+      )
+    }
     await pool.query(
       `insert into plane_git_webhook_deliveries (delivery_id,event_type,outcome,received_at)
        values ($1,'push','IGNORED_BRANCH',now()-interval '10 days'),
@@ -527,7 +618,7 @@ maybe('retention e2e', () => {
       {
         ...retentionFromEnv({}),
         bundleRetentionDays: 0,
-        gitDeploymentKeep: 2,
+        gitDeploymentKeep: 1,
         gitDeploymentRetentionDays: 30,
         gitWebhookRetentionDays: 30,
         gitWebhookIgnoredRetentionDays: 7,
@@ -538,7 +629,7 @@ maybe('retention e2e', () => {
       undefined,
       { bundleStore }
     )
-    expect(report.gitDeploymentsDeleted).toBe(2)
+    expect(report.gitDeploymentsDeleted).toBe(4)
     expect(report.gitWebhookDeliveriesDeleted).toBe(2)
 
     const remainingJobs = (
@@ -546,7 +637,25 @@ maybe('retention e2e', () => {
         worker,
       ])
     ).rows.map((row) => row.deployment_id)
-    expect(remainingJobs.sort()).toEqual([jobs[0]!.id, jobs[1]!.id, jobs[4]!.id].sort())
+    expect(remainingJobs.sort()).toEqual([jobs[0]!.id, jobs[4]!.id].sort())
+    const remainingAppJobs = (
+      await pool.query(
+        `select container_id,deployment_id from plane_git_deployments
+          where container_id = any($1::text[])`,
+        [[appTargets[0].containerId, appTargets[1].containerId]]
+      )
+    ).rows
+    const remainingFor = (containerId: string) =>
+      remainingAppJobs
+        .filter((row) => row.container_id === containerId)
+        .map((row) => row.deployment_id)
+        .sort()
+    expect(remainingFor(appTargets[0].containerId)).toEqual(
+      [appJobs.quietKept.id, appJobs.quietRunning.id].sort()
+    )
+    expect(remainingFor(appTargets[1].containerId)).toEqual(
+      [appJobs.busyKept.id, appJobs.busyRunning.id].sort()
+    )
     // Events and stage logs cascade with the deleted deployment.
     expect(
       (
@@ -572,15 +681,30 @@ maybe('retention e2e', () => {
     ).rows.map((row) => row.delivery_id)
     expect(remainingWebhooks.sort()).toEqual([webhookIds.kept, webhookIds.fresh].sort())
 
-    await pool.query('delete from plane_git_deployments where worker_id=$1', [worker])
+    await pool.query(
+      'delete from plane_git_deployments where worker_id=$1 or container_id = any($2::text[])',
+      [worker, [appTargets[0].containerId, appTargets[1].containerId]]
+    )
     await pool.query('delete from plane_git_webhook_deliveries where delivery_id like $1', [
       `wh-%-${suffix}`,
     ])
     await pool.query('delete from plane_workers where id=$1', [worker])
+    await pool.query('delete from plane_containers where container_id = any($1::text[])', [
+      [appTargets[0].containerId, appTargets[1].containerId],
+    ])
+    await pool.query(
+      'delete from plane_project_environments where environment_id = any($1::text[])',
+      [[appTargets[0].environmentId, appTargets[1].environmentId]]
+    )
+    await pool.query('delete from plane_projects where project_id = any($1::text[])', [
+      [appTargets[0].projectId, appTargets[1].projectId],
+    ])
     await pool.query('delete from plane_github_installations where installation_id=$1', [
       installation,
     ])
-    await pool.query('delete from plane_teams where team_id=$1', [teamId])
+    await pool.query('delete from plane_teams where team_id = any($1::text[])', [
+      [teamId, otherTeamId],
+    ])
     await pool.query('delete from plane_cells where cell_id=$1', [cluster])
   })
 
