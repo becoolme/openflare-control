@@ -1285,6 +1285,12 @@ test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () =
     [],
     'classify each compose service as stateless or document why its rootfs is writable'
   )
+  for (const [name, reason] of Object.entries(writableRootfs)) {
+    const service = source.services[name]
+    assert.ok(service, `${name} writable-rootfs entry references a missing service`)
+    assert.ok(reason.trim().length > 0, `${name} writable-rootfs entry needs a reason`)
+    assert.notEqual(service.read_only, true, `${name} is listed writable but sets read_only`)
+  }
   for (const name of stateless) {
     const service = source.services[name]
     assert.ok(service, `${name} service missing`)
