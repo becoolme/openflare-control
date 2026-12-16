@@ -3,12 +3,16 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `wrangler.config.ts`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). KV/R2/D1 bindings that omit their resource id, and queues that do not exist yet, are created automatically at deploy time under deterministic names.
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others).
 
 This page covers the commands you use against a **control plane** (the Docker-based OpenFlare you install in this documentation). The same binary also has a *standalone* mode (`--root <dir>`, `of init`, `of serve`, `of dev`) that runs a single-machine stack without a control plane; those commands are listed briefly [at the end](#standalone-mode-commands).
 
 :::note
 The command set below is taken from the `of` usage text and its implementation. The CLI is under active development, and the project states that the wire formats and CLI may still change. Run `of` with no arguments to print the usage text of your installed version.
+:::
+
+:::caution[Features not yet in a numbered CLI release]
+This page tracks the CLI implementation on OpenFlare main. Items marked **unreleased CLI** are merged there but are absent from numbered release `of-v0.1.21`. In particular, `of-v0.1.21` rejects `wrangler.config.ts`/`.js`, requires every KV/R2/D1 binding to name an existing resource, and offers only `of k2 list|create|get|delete`. Run `of --version` and `of <command> --help`; with `of-v0.1.21`, use `wrangler.toml`/JSON/JSONC or `cloudflare.config.*`, create resources explicitly before deploying, and use the management API for K2 consumption.
 :::
 
 ## Install
@@ -188,7 +192,7 @@ With no `--root` and no `--url`, `of deploy` deploys through the control plane s
 The deploy runs these steps:
 
 1. Reads and normalizes the configuration, then bundles `main` and its import graph into one ES module with the bundled `of-bundler` (rolldown). `cloudflare:*` and `node:*` imports stay external.
-2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A binding that points to a resource that does not exist yet fails the deploy before anything is changed. Create resources first (see below).
+2. Resolves every binding against the plane (KV namespaces, R2 buckets, D1 databases, queues, service targets, Hyperdrive, Secrets Store, Vectorize, Durable Object classes, and so on). A binding that explicitly points to a resource that does not exist yet fails the deploy before anything is changed. Create resources first (see below). (**Unreleased CLI:** builds from OpenFlare main can omit KV/R2/D1 ids and have them auto-provisioned; `of-v0.1.21` cannot.)
 3. Creates the worker if it does not exist, upserts workflow declarations, uploads static-asset objects and the manifest, and uploads secret values from `--secrets-file`.
 4. Submits the version with `activate: true` and `publish: true` to `POST .../workers/{name}/deploy-source`.
 5. Attaches hostnames declared in config (see [Hostnames](#hostnames)).
@@ -349,10 +353,10 @@ These commands exist in the usage text and manage control-plane rows. They follo
 | `of hyperdrive list\|create\|get\|delete\|credential` | Hyperdrive configurations. `--origin` must be a credential-less `postgres://host[:port]/db` URL; the password is read from stdin. Delete is refused while a version references the resource. |
 | `of pg list\|create\|get\|update\|delete\|credential` | Postgres tenants. |
 | `of k2 list\|create\|get\|delete` | K2 event-log streams (`--wait-ms` supported). |
-| `of k2 subscribe\|subscriptions\|unsubscribe` | Manage consumption subscriptions (`--start-at earliest\|latest` on subscribe). |
-| `of k2 consume` | Lease a batch: `consume <stream> <subscription-id> --worker <id> [--max-records <n>]`. |
-| `of k2 ack\|nack\|extend` | Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
-| `of k2 config\|configure` | Read retention, or set it with `--retention-seconds <n>`. |
+| `of k2 subscribe\|subscriptions\|unsubscribe` | **Unreleased CLI.** Manage consumption subscriptions (`--start-at earliest\|latest` on subscribe). |
+| `of k2 consume` | **Unreleased CLI.** Lease a batch: `consume <stream> <subscription-id> --worker <id> [--max-records <n>]`. |
+| `of k2 ack\|nack\|extend` | **Unreleased CLI.** Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
+| `of k2 config\|configure` | **Unreleased CLI.** Read retention, or set it with `--retention-seconds <n>`. |
 | `of vectorize list\|create\|delete` | Vectorize indexes. |
 | `of flagship list\|get\|put\|delete\|publish` | Feature-flag apps. Successful writes are published; `publish` is the manual recovery step. |
 | `of secrets-store list\|put\|delete\|publish` | Secrets Store secrets (values on stdin). |

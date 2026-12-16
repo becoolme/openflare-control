@@ -32,7 +32,7 @@ export default {
 };
 ```
 
-Describe it with a wrangler-style configuration file in the project root. `of` looks for `cloudflare.config.ts`/`.js` first, then `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist (`wrangler.config.ts`/`.js` is rejected rather than evaluated).
+Describe it with a wrangler-style configuration file in the project root. The released `of-v0.1.21` CLI looks for `cloudflare.config.ts`/`.js` first, then `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist, and `wrangler.config.ts`/`.js` is rejected rather than evaluated. (**Unreleased CLI:** builds from OpenFlare main can evaluate `wrangler.config.*`; see [Compatibility](/reference/compatibility/#wrangler-configuration).)
 
 ```toml title="wrangler.toml"
 name = "hello"
