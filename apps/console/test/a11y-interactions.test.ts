@@ -220,6 +220,51 @@ describe('RowMenu keyboard interaction', () => {
     expect(document.activeElement).toBe(opener.element)
     w.unmount()
   })
+
+  it('closes on Tab and continues focus from the opener', async () => {
+    const TabHost = defineComponent({
+      setup() {
+        const open = ref(false)
+        return () =>
+          h('div', [
+            h('button', { class: 'before', type: 'button' }, 'Before'),
+            h(
+              'button',
+              { class: 'opener', type: 'button', onClick: () => (open.value = true) },
+              'More'
+            ),
+            h('button', { class: 'after', type: 'button' }, 'After'),
+            open.value
+              ? h(RowMenu, {
+                  actions,
+                  x: 10,
+                  y: 10,
+                  onClose: () => (open.value = false),
+                })
+              : null,
+          ])
+      },
+    })
+    const w = mount(TabHost, { attachTo: document.body })
+    const opener = w.get<HTMLButtonElement>('.opener')
+
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+    keydown(document.activeElement!, 'Tab')
+    await flushPromises()
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(w.get<HTMLButtonElement>('.after').element)
+
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+    keydown(document.activeElement!, 'Tab', { shiftKey: true })
+    await flushPromises()
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(w.get<HTMLButtonElement>('.before').element)
+    w.unmount()
+  })
 })
 
 describe('MetricChart keyboard inspection', () => {

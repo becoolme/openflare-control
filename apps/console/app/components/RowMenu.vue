@@ -13,7 +13,7 @@ export interface RowMenuAction {
   icon?: string
   danger?: boolean
 }
-defineProps<{ actions: RowMenuAction[]; x: number; y: number }>()
+defineProps<{ actions: RowMenuAction[]; x: number; y: number; id?: string }>()
 const emit = defineEmits<{ pick: [key: string]; close: [] }>()
 
 const menu = ref<HTMLElement | null>(null)
@@ -44,12 +44,48 @@ function closeAndRestore() {
   restoreFocus()
   emit('close')
 }
+const focusableSelector = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[contenteditable="true"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+function visible(el: HTMLElement) {
+  if (el.closest('[hidden], [aria-hidden="true"]')) return false
+  const style = window.getComputedStyle(el)
+  return style.display !== 'none' && style.visibility !== 'hidden'
+}
+function nextFocusable(backwards: boolean) {
+  if (!returnFocus?.isConnected) return null
+  const all = Array.from(document.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+    (el) => menu.value?.contains(el) !== true && visible(el)
+  )
+  const current = all.indexOf(returnFocus)
+  if (current < 0) return null
+  return all[current + (backwards ? -1 : 1)] ?? null
+}
+function closeOnTab(event: KeyboardEvent) {
+  const next = nextFocusable(event.shiftKey)
+  if (next) {
+    event.preventDefault()
+    next.focus()
+  }
+  emit('close')
+}
 function onKeydown(event: KeyboardEvent) {
   const all = items()
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
     closeAndRestore()
+    return
+  }
+  if (event.key === 'Tab') {
+    closeOnTab(event)
     return
   }
   if (!all.length) return
@@ -85,6 +121,7 @@ onBeforeUnmount(restoreFocus)
     <div class="rm-backdrop" @click="emit('close')" @contextmenu.prevent="emit('close')" />
     <div
       ref="menu"
+      :id="id"
       class="rmenu menu"
       :style="{ left: `${x}px`, top: `${y}px` }"
       role="menu"
