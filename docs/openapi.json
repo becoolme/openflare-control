@@ -40026,8 +40026,9 @@
     "/api/v1/cli-auth/approve": {
       "post": {
         "operationId": "post_cli_auth_approve",
-        "summary": "Approve a CLI browser-login challenge",
-        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "summary": "Approve a CLI browser-login challenge (deprecated)",
+        "description": "Deprecated: approve a challenge supplied by the approval URL, for CLI releases that predate request registration. New clients register a pending request and approve it by id instead. Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "deprecated": true,
         "tags": [
           "management"
         ],
@@ -40181,6 +40182,232 @@
         "security": [],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests": {
+      "post": {
+        "operationId": "post_cli_auth_requests",
+        "summary": "Register a pending CLI browser-login request",
+        "description": "Unauthenticated: records the PKCE S256 challenge, loopback port and key label of one `of login` run and returns a short-lived id (300 seconds) that the approval page names. A challenge can be registered once; a second registration answers 409 `OF_CLI_AUTH_REQUEST_EXISTS`. Registration grants nothing. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the body is parsed.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "port",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "expiresInSeconds": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "expiresInSeconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests/{id}": {
+      "get": {
+        "operationId": "get_cli_auth_requests_by_id",
+        "summary": "Read a pending CLI browser-login request",
+        "description": "Master administrator access only. Returns the loopback port and key label the CLI registered, so the approval page shows server state instead of URL parameters. An unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "port": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "port",
+                        "label",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests/{id}/approve": {
+      "post": {
+        "operationId": "post_cli_auth_requests_by_id_approve",
+        "summary": "Approve a registered CLI browser-login request",
+        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes for exactly the challenge and label stored in that registration; only its hash is stored. The registration can be approved once: an unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "expiresInSeconds": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "expiresInSeconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": false
       }

@@ -4,14 +4,15 @@
  * Unlike feature tests, these assertions start from the registered route
  * inventory instead of a hand-picked handful of paths. A newly added
  * management route is automatically required to reject an anonymous caller;
- * the only intentional bearer-less management operation is the CLI PKCE
- * exchange, which must still fail closed without a valid one-time code.
+ * the intentional bearer-less management operations are the CLI PKCE exchange
+ * and the pending-request registration that precedes it, and both must still
+ * fail closed without valid input.
  */
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
-import { CLI_AUTH_EXCHANGE_PATH } from './admin/cliAuth.js'
+import { CLI_AUTH_EXCHANGE_PATH, CLI_AUTH_REGISTER_PATH } from './admin/cliAuth.js'
 import { createApp, type AppDeps } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -63,6 +64,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /oauth/token',
   'POST /oauth/revoke',
   `POST ${CLI_AUTH_EXCHANGE_PATH}`,
+  // The CLI has no credential before login; registering the pending request
+  // grants nothing and is rate limited per client address and process-wide.
+  `POST ${CLI_AUTH_REGISTER_PATH}`,
   // Console sign-in: the login and password in the body are the credential;
   // it is rate limited per login and per client address.
   'POST /api/v1/auth/sign-in',
@@ -129,7 +133,7 @@ maybe('release security route inventory e2e', () => {
     expect(failures).toEqual([])
   })
 
-  it('the sole bearer-less management operation is the fail-closed PKCE exchange', async () => {
+  it('the bearer-less CLI login routes fail closed without valid input', async () => {
     const response = await app.request(CLI_AUTH_EXCHANGE_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -138,6 +142,14 @@ maybe('release security route inventory e2e', () => {
     expect(response.status).toBe(400)
     const body = (await response.json()) as { data?: unknown }
     expect(body.data ?? null).toBeNull()
+    // Registration grants nothing either: a malformed request is refused
+    // before a row exists.
+    const registration = await app.request(CLI_AUTH_REGISTER_PATH, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ challenge: 'short', port: 80, label: '' }),
+    })
+    expect(registration.status).toBe(400)
   })
 
   it('only protocol-required OAuth discovery and handshake endpoints are public', async () => {

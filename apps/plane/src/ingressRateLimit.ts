@@ -100,6 +100,11 @@ export const WEBHOOK_GLOBAL_RATE_LIMIT = { limit: 1_200, windowMs: 60_000 } as c
 export const CLI_EXCHANGE_RATE_LIMIT = { limit: 30, windowMs: 60_000 } as const
 export const CLI_EXCHANGE_GLOBAL_RATE_LIMIT = { limit: 300, windowMs: 60_000 } as const
 
+/** A CLI registers one pending login request per `of login` run, before it
+ * opens the browser. Registration grants nothing, but it writes a row. */
+export const CLI_REGISTER_RATE_LIMIT = { limit: 30, windowMs: 60_000 } as const
+export const CLI_REGISTER_GLOBAL_RATE_LIMIT = { limit: 300, windowMs: 60_000 } as const
+
 export interface IngressLimit {
   /** Charge one request from `ip` (null when the address is unknown).
    * Returns 0 when admitted, else the seconds to wait. */

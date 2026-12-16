@@ -172,8 +172,11 @@
       "owner": "cli-auth",
       "api": [
         "DELETE /api/v1/cli-auth/pending",
+        "GET /api/v1/cli-auth/requests/{id}",
         "POST /api/v1/cli-auth/approve",
-        "POST /api/v1/cli-auth/exchange"
+        "POST /api/v1/cli-auth/exchange",
+        "POST /api/v1/cli-auth/requests",
+        "POST /api/v1/cli-auth/requests/{id}/approve"
       ],
       "bindings": [],
       "runtime": [],

@@ -1276,12 +1276,27 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cli-auth/requests/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cli-auth/approve",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
         {
           "key": "POST /api/v1/cli-auth/exchange",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cli-auth/requests",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cli-auth/requests/{id}/approve",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         }
@@ -1324,7 +1339,25 @@
         "derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.null",
         "derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.omit",
         "derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.pattern-negative",
-        "derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.wrong-type"
+        "derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.wrong-type",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.null",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.omit",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.pattern-negative",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.wrong-type",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.above-max-length",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.below-min-length",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.max-length",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.min-length",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.null",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.omit",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.label.wrong-type",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.above-max",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.below-min",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.max",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.min",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.null",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.omit",
+        "derived.operation.POST_api_v1_cli_auth_requests.body.port.wrong-type"
       ]
     },
     {

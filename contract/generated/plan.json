@@ -2001,7 +2001,7 @@
           "evidence": [
             "apps/plane/src/cliAuth.e2e.test.ts"
           ],
-          "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+          "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code, together with every registered request that has not been approved yet, instead of waiting for the 120-second code and 300-second registration windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count, that a revoked code can no longer be exchanged and that a revoked registration can no longer be read or approved."
         }
       ],
       "responseCoverage": [
@@ -2028,6 +2028,22 @@
       "owner": "cli-auth",
       "inputCoverage": [
         {
+          "operation": "POST /api/v1/cli-auth/requests",
+          "method": "POST",
+          "path": "/api/v1/cli-auth/requests",
+          "io": "body",
+          "fields": [
+            "challenge",
+            "label",
+            "port"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts registers a pending request, reads it, approves it by id, and asserts that unknown, malformed, expired, duplicated and already-approved registrations are refused."
+        },
+        {
           "operation": "POST /api/v1/cli-auth/approve",
           "method": "POST",
           "path": "/api/v1/cli-auth/approve",
@@ -2040,7 +2056,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+          "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
         },
         {
           "operation": "POST /api/v1/cli-auth/exchange",
@@ -2055,10 +2071,54 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+          "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
         }
       ],
       "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cli-auth/requests",
+          "method": "POST",
+          "path": "/api/v1/cli-auth/requests",
+          "fields": [
+            "expiresInSeconds",
+            "id"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts the registration id shape and the 300-second window returned by the register call."
+        },
+        {
+          "operation": "GET /api/v1/cli-auth/requests/{id}",
+          "method": "GET",
+          "path": "/api/v1/cli-auth/requests/{id}",
+          "fields": [
+            "expiresAt",
+            "id",
+            "label",
+            "port"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts that the pending read returns the registered id, port, label and a future expiry, and that unknown, expired and approved ids are refused."
+        },
+        {
+          "operation": "POST /api/v1/cli-auth/requests/{id}/approve",
+          "method": "POST",
+          "path": "/api/v1/cli-auth/requests/{id}/approve",
+          "fields": [
+            "code",
+            "expiresInSeconds"
+          ],
+          "owner": "cli-auth",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/cliAuth.e2e.test.ts approves a registration by id, exchanges the returned code for a key with the registered label, and asserts the registration cannot be approved twice."
+        },
         {
           "operation": "POST /api/v1/cli-auth/approve",
           "method": "POST",
@@ -2071,7 +2131,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+          "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
         },
         {
           "operation": "POST /api/v1/cli-auth/exchange",
@@ -2086,7 +2146,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+          "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
         }
       ],
       "file": "cli-auth-typed.v1.json"
@@ -17154,7 +17214,7 @@
       "evidence": [
         "apps/plane/src/cliAuth.e2e.test.ts"
       ],
-      "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code at once instead of waiting for the 120-second windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count and that a revoked code can no longer be exchanged."
+      "description": "Incident-response endpoint for a tricked CLI login approval: deletes every still-redeemable one-time login code, together with every registered request that has not been approved yet, instead of waiting for the 120-second code and 300-second registration windows to close. Master-token only, like approval; the e2e suite drives real HTTP requests through createApp against Postgres and asserts anonymous refusal, the revoked count, that a revoked code can no longer be exchanged and that a revoked registration can no longer be read or approved."
     },
     {
       "id": "d1.import-assets.csv",
@@ -425901,6 +425961,786 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "challenge",
+      "derivedField": {
+        "path": "challenge",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "challenge",
+      "derivedField": {
+        "path": "challenge",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "challenge",
+      "derivedField": {
+        "path": "challenge",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.challenge.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "challenge",
+      "derivedField": {
+        "path": "challenge",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.label.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 65536,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 1023,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 65535
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 65535
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1024
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1024
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cli_auth_requests.body.port.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cli-auth/requests",
+      "operationPart": "body",
+      "path": "port",
+      "derivedField": {
+        "path": "port",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1024,
+          "minimumInclusive": true,
+          "maximum": 65535,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "valid",
+        "port": 1024
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },

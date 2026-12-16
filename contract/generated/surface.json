@@ -796,6 +796,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cli-auth/requests/{id}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cron/preview"
     },
     {
@@ -1529,6 +1533,14 @@
     {
       "method": "POST",
       "path": "/api/v1/cli-auth/exchange"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cli-auth/requests"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cli-auth/requests/{id}/approve"
     },
     {
       "method": "POST",
@@ -25610,6 +25622,46 @@
         },
         {
           "path": "renewalTakeoverDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cli-auth/requests/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "port",
           "type": "number",
           "optional": false,
           "nullable": false,
@@ -59692,6 +59744,96 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cli-auth/requests",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "challenge",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "port",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresInSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cli-auth/requests/{id}/approve",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "expiresInSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         }
       ]
     },

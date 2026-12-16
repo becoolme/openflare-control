@@ -7,7 +7,11 @@ import { signInInput } from '../admin/authSessions.js'
 import { analyticsQueryInput } from '../admin/services/analytics.js'
 import { createBackupJobInput } from '../admin/backups.js'
 import { cellEndpointsInput, cellStatusInput, createCellInput } from '../admin/cells.js'
-import { cliAuthApproveInput, cliAuthExchangeInput } from '../admin/cliAuth.js'
+import {
+  cliAuthApproveInput,
+  cliAuthExchangeInput,
+  cliAuthRegisterInput,
+} from '../admin/cliAuth.js'
 import {
   acceptInviteAsUserInput,
   acceptInviteInput,
@@ -2501,6 +2505,9 @@ export interface OperationContract {
   alsoStatus?: number[]
   /** Unauthenticated: the request body itself is the credential. */
   public?: boolean
+  /** Kept for older clients; new clients should use the replacement named in
+   *  the description. Emitted as OpenAPI `deprecated`. */
+  deprecated?: boolean
 }
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
@@ -4047,10 +4054,36 @@ export const contracts: Record<string, OperationContract> = {
     ]),
   },
   // ------------------------------------------------------------- CLI auth
-  'POST /api/v1/cli-auth/approve': {
-    summary: 'Approve a CLI browser-login challenge',
+  'POST /api/v1/cli-auth/requests': {
+    summary: 'Register a pending CLI browser-login request',
     description:
-      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+      'Unauthenticated: records the PKCE S256 challenge, loopback port and key label of one `of login` run and returns a short-lived id (300 seconds) that the approval page names. A challenge can be registered once; a second registration answers 409 `OF_CLI_AUTH_REQUEST_EXISTS`. Registration grants nothing. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the body is parsed.',
+    body: cliAuthRegisterInput,
+    response: z.looseObject({ id: z.string(), expiresInSeconds: z.number().int() }),
+    public: true,
+  },
+  'GET /api/v1/cli-auth/requests/:id': {
+    summary: 'Read a pending CLI browser-login request',
+    description:
+      'Master administrator access only. Returns the loopback port and key label the CLI registered, so the approval page shows server state instead of URL parameters. An unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.',
+    response: z.looseObject({
+      id: z.string(),
+      port: z.number().int(),
+      label: z.string(),
+      expiresAt: z.string(),
+    }),
+  },
+  'POST /api/v1/cli-auth/requests/:id/approve': {
+    summary: 'Approve a registered CLI browser-login request',
+    description:
+      'Master administrator access only. Returns a one-time PKCE login code valid for two minutes for exactly the challenge and label stored in that registration; only its hash is stored. The registration can be approved once: an unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.',
+    response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
+  },
+  'POST /api/v1/cli-auth/approve': {
+    summary: 'Approve a CLI browser-login challenge (deprecated)',
+    description:
+      'Deprecated: approve a challenge supplied by the approval URL, for CLI releases that predate request registration. New clients register a pending request and approve it by id instead. Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.',
+    deprecated: true,
     body: cliAuthApproveInput,
     response: z.looseObject({ code: z.string(), expiresInSeconds: z.number().int() }),
   },
