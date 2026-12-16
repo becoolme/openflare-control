@@ -260,13 +260,13 @@ async function runAdhoc() {
         />
         <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>
-      <div v-if="runs['adhoc']" class="sm inline-row" style="margin-top: 8px">
+      <div v-if="runs['adhoc']" class="sm inline-row cron-status-text" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>
         <span class="muted">{{ runs['adhoc']!.message }}</span>
         <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
       </div>
     </div>
-    <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
+    <div v-if="loadError" role="status" class="sm cron-status-text" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
   </section>
 </template>
 
@@ -283,9 +283,11 @@ async function runAdhoc() {
 .cron-table-wrap th {
   position: relative;
 }
-/* Multi-line help text: override the shared .sm no-wrap style so the hint
-   wraps instead of stretching the whole document past the viewport. */
-.cron-adhoc-hint {
+/* Multi-line text: override the shared .sm no-wrap style so the hint and
+   the run-status / load-error messages (which can carry long server text)
+   wrap instead of stretching the whole document past the viewport. */
+.cron-adhoc-hint,
+.cron-status-text {
   white-space: normal;
   overflow-wrap: anywhere;
 }

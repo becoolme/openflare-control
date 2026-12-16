@@ -155,8 +155,12 @@ describe('responsive layouts stack on narrow viewports', () => {
 
   it('wraps the Cron ad hoc hint and scrolls the schedule table locally', () => {
     expect(read.cronPage).toContain('class="sm dim cron-adhoc-hint"')
+    /* The adhoc run-status and load-error lines carry the same .sm no-wrap
+     * trap; long server messages there must wrap too. */
+    expect(read.cronPage).toContain('class="sm inline-row cron-status-text"')
+    expect(read.cronPage).toContain('class="sm cron-status-text"')
     expect(read.cronPage).toMatch(
-      /\.cron-adhoc-hint \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
+      /\.cron-adhoc-hint,\s*\.cron-status-text \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
     )
     expect(read.cronPage).toContain('class="cron-table-wrap"')
     expect(read.cronPage).toMatch(/\.cron-table-wrap \{\s*overflow-x: auto;/)
