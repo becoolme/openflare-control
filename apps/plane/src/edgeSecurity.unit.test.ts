@@ -20,17 +20,32 @@ const rule = {
 const list = { id: 'office', name: 'Office', entries: ['192.0.2.1', '2001:db8::/32'] }
 const body = { revision: 0, rules: [rule], lists: [list] }
 describe('edge policy validation', () => {
-  it.each(['::', '::/0', '::1/128', '192.0.2.0/32', '0.0.0.0/0'])('accepts %s', (ip) => {
-    expect(edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] }).success).toBe(true)
-  })
-  it.each(['::1/129', '10.0.0.1/33', 'fe80::1%en0', '10.0.0.0//2', 'invalid', '192.0.2.1/-1'])(
-    'rejects %s',
+  it.each(['::', '::/0', '::1/128', '192.0.2.0/32', '0.0.0.0/0', '192.0.2.0/24', '2001:db8::/32'])(
+    'accepts %s',
     (ip) => {
       expect(edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] }).success).toBe(
-        false
+        true
       )
     }
   )
+  it.each([
+    '::1/129',
+    '10.0.0.1/33',
+    'fe80::1%en0',
+    '10.0.0.0//2',
+    'invalid',
+    '192.0.2.1/-1',
+    '192.0.2.5/24',
+    '2001:db8::1/64',
+    '::ffff:192.0.2.1',
+    '::ffff:192.0.2.0/120',
+    '::ffff:c000:201',
+    '010.0.0.1',
+  ])('rejects %s', (ip) => {
+    expect(edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] }).success).toBe(
+      false
+    )
+  })
   it.each([
     { rules: [rule, rule] },
     { lists: [list, list] },

@@ -1,11 +1,10 @@
 import { projectEdgePolicy } from '../edgeProjection.js'
 import { CONTAINER_MIGRATION_SOURCE_SHADOW_STATES } from '../containerMigrationShadow.js'
 import { isDeepStrictEqual } from 'node:util'
-import { isIP } from 'node:net'
 import type { Hono } from 'hono'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, parseCidr, parseIpv4 } from 'openflare-control'
 import { auditHint, recordAudit } from '../audit.js'
 import { createPlaneCellTx } from '../planeCellTx.js'
 import { publishCellInTransaction } from '../publish.js'
@@ -21,15 +20,13 @@ import {
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const label = z.string().trim().min(1).max(80)
 function validNetwork(value: string) {
-  const [address = '', prefix, ...rest] = value.split('/')
-  const family = isIP(address)
-  return (
-    !!family &&
-    !address.includes('%') &&
-    !rest.length &&
-    (prefix === undefined ||
-      (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128)))
-  )
+  // Same grammar as the runtime policy check, which rejects the whole cell
+  // snapshot when any tenant policy fails it: a canonical network (no bits
+  // set beyond the prefix) and no IPv4-mapped IPv6 address, which would
+  // never match the canonical IPv4 client address the runtime compares.
+  const bare = !value.includes('/')
+  const parsed = parseCidr(bare ? `${value}/${parseIpv4(value) === null ? 128 : 32}` : value)
+  return !!parsed && (parsed.family === 4 || parsed.network >> 32n !== 0xffffn)
 }
 const condition = z
   .object({
