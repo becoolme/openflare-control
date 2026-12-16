@@ -693,15 +693,55 @@ export async function expireStuckVolumeBackups(deps: VolumeBackupDeps): Promise<
   return rows.length
 }
 
-/** Retry S3 cleanup for terminal, unsuccessful backups still holding an upload. */
+/** Retry S3 cleanup for terminal, unsuccessful backups still holding an upload.
+ *
+ * Each pass claims a bounded batch of the least-recently-attempted rows
+ * (never-attempted first, with finished_at/id as stable tie-breakers), so a
+ * persistent error on the oldest 50 cannot pin the head of the queue and
+ * later healthy objects wait only a bounded number of sweeps. The claim
+ * marker keeps concurrent sweeps off the same in-flight batch; failed rows
+ * keep `upload_id` and rotate back into the next pass. */
 export async function releaseFailedUploads(deps: VolumeBackupDeps): Promise<number> {
   const { rows } = await deps.pool.query(
-    `select * from plane_volume_backups
-      where status in ('FAILED','EXPIRED') and upload_id is not null
-      order by finished_at nulls first limit 50`
+    `update plane_volume_backups b
+        set upload_release_attempted_at = now(),
+            upload_release_claimed_at = now()
+      where b.id in (
+        select id from plane_volume_backups
+         where status in ('FAILED','EXPIRED') and upload_id is not null
+           and (upload_release_claimed_at is null
+                or upload_release_claimed_at <= now() - interval '1 hour')
+         order by upload_release_attempted_at asc nulls first,
+                  finished_at asc nulls first,
+                  id asc
+         limit 50
+         for update skip locked
+      )
+     returning b.*, b.upload_release_claimed_at::text as upload_release_claim_token`
   )
+  const claimed = rows as Row[]
+  const clearClaim = (row: Row) =>
+    deps.pool.query(
+      `update plane_volume_backups set upload_release_claimed_at=null
+        where id=$1 and upload_release_claimed_at=$2::timestamptz`,
+      [row.id, row.upload_release_claim_token]
+    )
   let released = 0
-  for (const row of rows as Row[]) if (await releaseUpload(deps, row)) released++
+  let index = 0
+  try {
+    for (; index < claimed.length; index++) {
+      const row = claimed[index]!
+      try {
+        if (await releaseUpload(deps, row)) released++
+      } finally {
+        await clearClaim(row).catch(() => undefined)
+      }
+    }
+  } finally {
+    // If one row throws, release the rest of the claimed batch from their
+    // crash lease immediately instead of parking them for an hour.
+    for (const row of claimed.slice(index + 1)) await clearClaim(row).catch(() => undefined)
+  }
   return released
 }
 

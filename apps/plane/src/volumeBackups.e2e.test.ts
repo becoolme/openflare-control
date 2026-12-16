@@ -77,6 +77,7 @@ maybe('container volume backups e2e', () => {
   let s3Url: string
   const s3Calls: S3Call[] = []
   let s3Fail = false
+  const s3DeleteFailPaths = new Set<string>()
   // SSE-KMS-style bucket: part and object ETags are opaque, not md5s.
   let s3OpaqueEtags = false
   // Fail this many HEAD requests with a 503 before answering normally.
@@ -385,6 +386,11 @@ maybe('container volume backups e2e', () => {
             res.end(object.bytes)
             return
           }
+          if (req.method === 'DELETE' && s3DeleteFailPaths.has(u.pathname)) {
+            res.writeHead(500)
+            res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
+            return
+          }
           if (req.method === 'DELETE' && s3DeleteHook) await s3DeleteHook(u.pathname)
           if (req.method === 'DELETE' && u.searchParams.has('uploadId')) {
             s3Uploads.delete(u.searchParams.get('uploadId') ?? '')
@@ -433,6 +439,7 @@ maybe('container volume backups e2e', () => {
   beforeEach(async () => {
     s3Calls.length = 0
     s3Fail = false
+    s3DeleteFailPaths.clear()
     s3OpaqueEtags = false
     s3HeadFailures = 0
     s3WrongEtag = false
@@ -1543,6 +1550,114 @@ maybe('container volume backups e2e', () => {
       `select upload_id from plane_volume_backups where id='vbk_release_old'`
     )
     expect(rows[0].upload_id).toBeNull()
+  })
+
+  const seedFailedUploads = (prefix: string, count: number, opts: { tied?: boolean } = {}) =>
+    pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status,
+          destination_id, destination_endpoint, destination_bucket, destination_region,
+          object_key, upload_id, upload_completed_at, sha256, bytes, finished_at)
+       select $1 || '_' || lpad(n::text, 3, '0'),
+              'vol_pg', 'vbteam', $2, 'ctr_pg', 'manual', 'FAILED',
+              'dest1', $3, 'bk', 'auto',
+              'ofb/volumes/' || $1 || '_' || lpad(n::text, 3, '0'),
+              'up-' || $1 || '_' || lpad(n::text, 3, '0'),
+              now(), $4, 1,
+              case when $5 then '2026-01-01T00:00:00Z'::timestamptz
+                   else now() + make_interval(secs => n) end
+         from generate_series(1, $6) n`,
+      [prefix, CELL, s3Url, SHA, opts.tied === true, count]
+    )
+
+  const failUploadDeletes = (prefix: string, count: number, skip = 0) => {
+    for (let n = 1; n <= count; n++) {
+      if (n === skip) continue
+      s3DeleteFailPaths.add(`/bk/ofb/volumes/${prefix}_${String(n).padStart(3, '0')}`)
+    }
+  }
+
+  it('releases a healthy failed upload within bounded passes past 50 persistent errors', async () => {
+    await seedFailedUploads('vbk_rot', 51)
+    failUploadDeletes('vbk_rot', 50)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toContain(
+      '/bk/ofb/volumes/vbk_rot_051'
+    )
+    const { rows } = await pool.query(
+      `select id, upload_id from plane_volume_backups where id like 'vbk_rot_%' order by id`
+    )
+    expect(rows.find((r) => r.id === 'vbk_rot_051').upload_id).toBeNull()
+    expect(rows.filter((r) => r.id !== 'vbk_rot_051').every((r) => r.upload_id !== null)).toBe(true)
+  })
+
+  it('keeps failed uploads tracked and releases them after S3 recovers', async () => {
+    await seedFailedUploads('vbk_rec', 50)
+    failUploadDeletes('vbk_rec', 50)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    const before = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_rec_%' and upload_id is not null`
+    )
+    expect(before.rows[0].remaining).toBe(50)
+    s3DeleteFailPaths.clear()
+    expect(await releaseFailedUploads(deps())).toBe(50)
+    const after = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_rec_%' and upload_id is not null`
+    )
+    expect(after.rows[0].remaining).toBe(0)
+  })
+
+  it('rotates through tied finished_at rows using the id tie-breaker', async () => {
+    await seedFailedUploads('vbk_tied', 60, { tied: true })
+    failUploadDeletes('vbk_tied', 60, 60)
+    expect(await releaseFailedUploads(deps())).toBe(0)
+    expect(await releaseFailedUploads(deps())).toBe(1)
+    const { rows } = await pool.query(
+      `select id, upload_id from plane_volume_backups where id like 'vbk_tied_%' order by id`
+    )
+    expect(rows.find((r) => r.id === 'vbk_tied_060').upload_id).toBeNull()
+    expect(rows.filter((r) => r.id !== 'vbk_tied_060').every((r) => r.upload_id !== null)).toBe(
+      true
+    )
+  })
+
+  it('keeps concurrent sweeps from duplicating an in-flight release batch', async () => {
+    await seedFailedUploads('vbk_conc', 60)
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let signalFirst!: () => void
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve
+    })
+    let held = false
+    s3DeleteHook = async () => {
+      if (held) return
+      held = true
+      signalFirst()
+      await gate
+    }
+    const first = releaseFailedUploads(deps())
+    try {
+      await firstStarted
+      // The in-flight batch is fenced off; the second sweep claims the rest.
+      expect(await releaseFailedUploads(deps())).toBe(10)
+    } finally {
+      releaseFirst()
+    }
+    expect(await first).toBe(50)
+    const deletes = s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)
+    expect(deletes).toHaveLength(60)
+    expect(new Set(deletes).size).toBe(60)
+    const { rows } = await pool.query(
+      `select count(*)::int as remaining from plane_volume_backups
+        where id like 'vbk_conc_%' and upload_id is not null`
+    )
+    expect(rows[0].remaining).toBe(0)
   })
 
   it('prunes through a single-connection pool', async () => {
