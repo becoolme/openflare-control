@@ -323,6 +323,11 @@ export interface OfCellTx {
    * cell has not ACKed the `standaloneContainers` capability (never a silent
    * drop). */
   standaloneState?(now: Date): Promise<OfStandaloneState>
+  /** Enabled, capability-checked HTTP policies keyed by tenant ID. */
+  edgePolicies?(
+    workers: readonly OfCellWorkerView[],
+    standalone?: OfStandaloneState
+  ): Promise<ReadonlyMap<string, unknown>>
   /** Mark the container-deletion rows carried by `revision` as delivered.
    * The store emits at most `OF_MAX_CONTAINER_DELETIONS` rows per snapshot
    * (`standaloneState`) and re-emits the same batch while that publication is

@@ -20,6 +20,7 @@ import {
 import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
+  securityPath?: string
   defaultHostname?: string | null
   hostnames: WorkerHostname[]
   dnsStates?: ReadonlyMap<string, DnsProgress>
@@ -116,6 +117,12 @@ function domainConnectProvider(h: WorkerHostname) {
                 style="width: 22px; height: 22px"
                 @click="emit('copy', h.hostname)"
               />
+              <NuxtLink
+                v-if="securityPath"
+                class="lnk sm"
+                :to="securityPath + '&amp;host=' + encodeURIComponent(h.hostname)"
+                >{{ t('nav.Security') }}</NuxtLink
+              >
             </div>
             <div v-if="h.kind === 'CUSTOM' && !h.verificationToken" class="sm tls-cell">
               <template v-if="h.verifiedAt">

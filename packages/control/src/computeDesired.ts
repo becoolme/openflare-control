@@ -152,6 +152,7 @@ export interface ComputeDesiredBuild {
 }
 
 export interface TenantDesired {
+  readonly edgeSecurity?: unknown
   readonly tenantId: string
   readonly workers: readonly WorkerDesired[]
   /** CF Flagship — serialized `{appId, config}` per app, sorted by appId.
@@ -1084,6 +1085,8 @@ export function buildComputeDesiredPayload(input: {
    * container tombstones. Absent ⇒ none (legacy snapshots unchanged). The
    * caller has already checked the cell's `standaloneContainers` capability. */
   standalone?: OfStandaloneState
+  /** Enabled, capability-checked HTTP policies keyed by tenant ID. */
+  edgePolicies?: ReadonlyMap<string, unknown> | undefined
 }): ComputeDesiredBuild {
   const { cellId, revision } = input
   const memoryBudgetMb = resolveCellMemoryBudgetMb(input.capacity)
@@ -2009,6 +2012,9 @@ export function buildComputeDesiredPayload(input: {
         ? { flagshipApps: tenantFlagshipApps }
         : {}),
       ...(tenantNetworks.length > 0 ? { networks: tenantNetworks } : {}),
+      ...(input.edgePolicies?.has(tenantId)
+        ? { edgeSecurity: input.edgePolicies.get(tenantId) }
+        : {}),
       ...(standaloneContainers.length > 0 ? { standaloneContainers } : {}),
     }
   })

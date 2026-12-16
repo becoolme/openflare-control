@@ -1028,6 +1028,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/edge-security"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels"
     },
     {
@@ -1949,6 +1953,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/teams/{teamId}/analytics/settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/edge-security"
     },
     {
       "method": "PUT",
@@ -30674,6 +30682,393 @@
         {
           "path": "tokens[].name",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/edge-security",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "events[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "events[].asn",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "events[].country",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 3
+          }
+        },
+        {
+          "path": "events[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "events[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "events[].rule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "events[].simulate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].team",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "events[].time",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "lists[].entries[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 49,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "lists[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "lists[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "resources[].cell",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].hosts[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].ports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "rules[].burst",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].groups[]",
+          "type": "array",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "rules[].groups[][].field",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "list",
+              "country",
+              "asn",
+              "host",
+              "path",
+              "method",
+              "header",
+              "agent",
+              "query"
+            ]
+          },
+          "values": [
+            "ip",
+            "list",
+            "country",
+            "asn",
+            "host",
+            "path",
+            "method",
+            "header",
+            "agent",
+            "query"
+          ]
+        },
+        {
+          "path": "rules[].groups[][].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "rules[].groups[][].op",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["is", "not", "prefix", "contains", "missing"]
+          },
+          "values": ["is", "not", "prefix", "contains", "missing"]
+        },
+        {
+          "path": "rules[].groups[][].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "rules[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rules[].period",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].port",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "rules[].rate",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].simulate",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -73745,6 +74140,267 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/teams/{teamId}/edge-security",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "lists[].entries[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 49,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "lists[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "lists[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "rules[].burst",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].groups[]",
+          "type": "array",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "rules[].groups[][].field",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "list",
+              "country",
+              "asn",
+              "host",
+              "path",
+              "method",
+              "header",
+              "agent",
+              "query"
+            ]
+          },
+          "values": [
+            "ip",
+            "list",
+            "country",
+            "asn",
+            "host",
+            "path",
+            "method",
+            "header",
+            "agent",
+            "query"
+          ]
+        },
+        {
+          "path": "rules[].groups[][].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "rules[].groups[][].op",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["is", "not", "prefix", "contains", "missing"]
+          },
+          "values": ["is", "not", "prefix", "contains", "missing"]
+        },
+        {
+          "path": "rules[].groups[][].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "rules[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rules[].period",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].port",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "rules[].rate",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].simulate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]

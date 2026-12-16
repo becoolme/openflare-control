@@ -1,3 +1,4 @@
+import { edgeInput, edgeView } from '../admin/edgeSecurity.js'
 import { cloudflareTokenInput, cloudflareDnsStatus } from '../admin/cloudflareDns.js'
 import { settingsInput, settingsResponse } from '../runtimeSettings.js'
 import { z } from 'zod'
@@ -7739,6 +7740,15 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
     response: z.looseObject({ removed: z.literal(true) }),
+  },
+  'GET /api/v1/teams/:teamId/edge-security': {
+    summary: 'Read edge policies and security events',
+    response: edgeView,
+  },
+  'PUT /api/v1/teams/:teamId/edge-security': {
+    summary: 'Replace and publish team edge policies',
+    body: edgeInput,
+    response: z.object({ revision: z.number() }),
   },
   'GET /api/v1/teams/:teamId/cloudflare-tokens': {
     summary: 'List team Cloudflare DNS tokens',

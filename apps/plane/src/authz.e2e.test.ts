@@ -291,6 +291,15 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('keeps edge security policies and samples off scoped keys', async () => {
+      for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
+        const auth = await key(scopes)
+        const path = '/api/v1/teams/authz-a/edge-security'
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('PUT', path, auth, {})).status).toBe(403)
+      }
+    })
+
     it('does not grant Cloudflare token administration to team or wildcard keys', async () => {
       const path = '/api/v1/teams/authz-a/cloudflare-tokens'
       for (const scopes of [['*'], ['teams:read', 'teams:write']]) {

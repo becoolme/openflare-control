@@ -5478,3 +5478,16 @@ create table if not exists plane_cloudflare_tokens (
   created_at timestamptz not null default now(),
   unique(team_id, name)
 );
+
+create table if not exists plane_edge_security (
+  team_id text primary key references plane_teams(team_id) on delete cascade,
+  revision integer not null,
+  policy jsonb not null
+);
+create table if not exists plane_security_events (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  observed_at timestamptz not null default now(),
+  sample jsonb not null
+);
+create index if not exists plane_security_events_expiry on plane_security_events(observed_at);
+create index if not exists plane_security_events_recent on plane_security_events(team_id, observed_at desc);

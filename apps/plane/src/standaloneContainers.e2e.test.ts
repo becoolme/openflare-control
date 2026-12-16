@@ -299,6 +299,48 @@ maybe('standalone containers e2e', () => {
     expect((await call('POST', base, createBody('shop'))).status).toBe(409)
   })
 
+  it('publishes a named HTTP port limit and rejects unowned ports', async () => {
+    const path = '/api/v1/teams/' + team + '/edge-security'
+    const created = await call(
+      'POST',
+      base,
+      createBody('secure', { project: 'shop', autoDomain: true })
+    )
+    expect(created.status).toBe(201)
+    const resource = created.body.data.container.containerId
+    const rule = {
+      id: 'port',
+      name: 'Port limit',
+      resource,
+      host: '',
+      port: 'http',
+      action: 'limit',
+      enabled: true,
+      simulate: true,
+      rate: 5,
+      burst: 2,
+      period: 60,
+      groups: [],
+    }
+    const update = (port: string) =>
+      call('PUT', path, { revision: 0, rules: [{ ...rule, port }], lists: [] })
+    expect((await update('other')).status).toBe(400)
+    await pool.query(
+      `update plane_cells set capabilities=capabilities||'{"edgeSecurity":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    expect((await update('http')).body).toEqual({ data: { revision: 1 } })
+    const signed = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    expect(
+      signed.rows[0].envelope.payload.tenants.find((t: any) => t.tenantId === team).edgeSecurity
+        .rules[0]
+    ).toMatchObject({ resource, port: 'http', action: 'limit' })
+    expect((await call('PUT', path, { revision: 1, rules: [], lists: [] })).status).toBe(200)
+  })
+
   it('flags an http create that claims no hostname and stays unreachable until a domain is attached', async () => {
     const name = 'unrouted'
     // Same project/environment as `shop`: this test must not add a network.

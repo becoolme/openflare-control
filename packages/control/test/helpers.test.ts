@@ -45,6 +45,7 @@ describe('capability bits', () => {
     ).toEqual({
       cron: true,
       assets: false,
+      edgeSecurity: false,
       d1: false,
       queue: false,
       workflows: false,

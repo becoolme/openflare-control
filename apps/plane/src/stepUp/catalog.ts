@@ -436,6 +436,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
     [
+      'security.policy.update',
+      'high',
+      'Change edge security rules',
+      ['PUT /api/v1/teams/:teamId/edge-security'],
+    ],
+    [
       'cloudflare.create',
       'high',
       'Add a Cloudflare DNS token',
