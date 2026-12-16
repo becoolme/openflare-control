@@ -37,6 +37,9 @@ const CERTIFICATE_IDENTITY =
 const CERTIFICATE_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 const RELEASE_TAG_PATTERN =
   /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.(?:0|[1-9]\d*))?$/
+// Cosign verification reaches sigstore over the network. Bound that external
+// process so a stalled verifier cannot wedge the release job for hours.
+const VERIFICATION_PROCESS_TIMEOUT_MS = 120_000
 
 function fail(message) {
   throw new Error(`release smoke: ${message}`)
@@ -52,7 +55,10 @@ function assertInputs({ tag, expectedCommit, checkout }) {
 
 function runChecked(execFileImpl, file, args, what) {
   try {
-    return execFileImpl(file, args, { encoding: 'utf8' })
+    return execFileImpl(file, args, {
+      encoding: 'utf8',
+      timeout: VERIFICATION_PROCESS_TIMEOUT_MS,
+    })
   } catch (error) {
     const stderr = error?.stderr ? `\n${error.stderr}` : ''
     fail(`${what} failed: ${error instanceof Error ? error.message : String(error)}${stderr}`)

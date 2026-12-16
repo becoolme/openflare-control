@@ -3,7 +3,7 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, or `cloudflare.config.ts`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others).
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, or `cloudflare.config.ts`/`.js`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others).
 
 This page covers the commands you use against a **control plane** (the Docker-based OpenFlare you install in this documentation). The same binary also has a *standalone* mode (`--root <dir>`, `of init`, `of serve`, `of dev`) that runs a single-machine stack without a control plane; those commands are listed briefly [at the end](#standalone-mode-commands).
 

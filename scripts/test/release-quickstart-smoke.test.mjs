@@ -1,7 +1,7 @@
 // Post-publish quickstart smoke verification: signed evidence must be
 // authenticated before extraction, the archive must be the exact stamped
 // compose tree for the tagged checkout, and the compose release tag must be
-// anonymously present on every first-party GHCR image.
+// anonymously resolve to its signed digest on every first-party GHCR image.
 //
 //   node --test scripts/test/release-quickstart-smoke.test.mjs
 
@@ -79,7 +79,7 @@ function makeFixture(t, { mutateStampedTree = null } = {}) {
 async function runSmoke(fixture, overrides = {}) {
   const calls = []
   const execFileImpl = (file, args, options) => {
-    calls.push([file, args])
+    calls.push([file, args, options])
     if (file === 'cosign') {
       if (overrides.cosignError) throw overrides.cosignError
       return ''
@@ -132,6 +132,8 @@ test('published quickstart smoke passes a complete signed compose release', asyn
     )
   )
   assert.ok(cosignArgs.includes('https://token.actions.githubusercontent.com'))
+  assert.equal(typeof calls[cosignIndex][2].timeout, 'number', 'cosign has no process timeout')
+  assert.equal(typeof calls[tarIndex][2].timeout, 'number', 'tar has no process timeout')
 })
 
 test('missing quickstart assets fail before extraction', async (t) => {

@@ -74,7 +74,9 @@ if (VERIFY) {
     }
   }
   if (missing)
-    fail(`${missing} image(s) not anonymously pullable — the update check would fail for users`)
+    fail(
+      `${missing} image(s) not anonymously pullable — the release train is incomplete for compose, installer and update users`
+    )
 
   // Installer asset contract: the release must carry a self-contained
   // install.sh plus install.sh.sha256, the sha256 must match the asset, and
