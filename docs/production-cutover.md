@@ -6,9 +6,10 @@ are now enabled in `deploy/k8s`. It does not apply anything to a cluster.
 ## 1. Build from the pinned runtime
 
 `OPENFLARE_CONTRACT_REV` is the source of truth for the runtime the manifests
-were tested against (currently `4a18cd1`). Rebuild and digest-pin all four
-images from that exact OpenFlare revision; the base config uses
-`scaleToZero.alarmWakeGraceMs`, which older runtimes reject as an unknown key.
+were tested against. Read the pinned revision from that file, then rebuild and
+digest-pin all four images from that exact OpenFlare revision; the base config
+uses `scaleToZero.alarmWakeGraceMs`, which older runtimes reject as an unknown
+key.
 
 - `of-host`, `of-provider`, `of-cell-controller`, `of-sql`
 - replace the `images:` digests in the production overlay
