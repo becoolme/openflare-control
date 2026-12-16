@@ -2,7 +2,7 @@
 
 ## 2026-12-16 — 0.18.0: console users, first-run setup and a hardening sweep
 
-0.18.0 carries 147 reviewed fixes and features since 0.17.0. The headline additions are multi-user console sign-in, a first-run setup flow, and a broad stability and security sweep across the plane, console, runners and installer. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first.
+0.18.0 carries 148 reviewed fixes and features since 0.17.0. The headline additions are multi-user console sign-in, a first-run setup flow, and a broad stability and security sweep across the plane, console, runners and installer. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first.
 
 ### Upgrade notes
 
@@ -18,6 +18,7 @@
 - Console users with passwords, a users API and a users admin page (#1659, #1749). Users can be renamed and moved between member and admin (#1662). Admins can invite users and reset passwords by link (#1734), with setup, invitation and password-reset pages (#1739).
 - New installations can set `OF_SETUP_TOKEN` instead of `CONSOLE_AUTH_PASSWORD` and finish a one-time first-run setup in the console (#1737, #1854).
 - Common and predictable console passwords are refused (#1751). Changing your own email requires the current password (#1743). A password change revokes minted keys and locks second factors during a move (#1731).
+- `of login --browser` approval is bound to a pending request the CLI registered with the plane, and the page shows the stored port and label. The URL-only approval endpoint is deprecated and kept for older CLI releases (#1870).
 - Legacy Basic, Git webhook and CLI login exchange ingress are throttled per client and process-wide (#1815). Dynamic MCP OAuth client registration is bounded globally (#1715).
 
 ### Console and observability
