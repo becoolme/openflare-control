@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool, type PoolClient } from 'pg'
-import { buildRuntimeBundle, type BundleStore } from 'openflare-control'
+import { buildRuntimeBundle, bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -202,6 +202,7 @@ maybe('team bundle quota backfill', () => {
     const queries: string[] = []
     const app = appWith(quota, queries)
     await provision(team, app)
+    queries.length = 0
     const path = `${base}/teams/${team}/workers/${worker}/deploy-source`
 
     const first = await call(app, 'POST', path, sourceBody('once-' + tag))
@@ -223,6 +224,27 @@ maybe('team bundle quota backfill', () => {
     expect(sqlBackfills(queries)).toHaveLength(0)
     expect(sqlClaimChecks(queries)).toHaveLength(1)
     expect(sqlUsageSums(queries)).toHaveLength(0)
+
+    // Direct version admission still runs its own claim, using the durable
+    // marker to skip the legacy scan but still charging the new digest.
+    const raw = new TextEncoder().encode(`/* direct-${tag} */`)
+    const digest = sha256(raw)
+    await pool.query('insert into plane_bundle_objects (digest, bytes) values ($1,$2)', [
+      digest,
+      raw.byteLength,
+    ])
+    await bundles.put(bundleKeyFor(digest), raw)
+    queries.length = 0
+    const direct = await call(app, 'POST', `${base}/teams/${team}/workers/${worker}/versions`, {
+      versionId: `direct-${tag}`,
+      bundleSha256: digest,
+      bundleBytes: raw.byteLength,
+    })
+    expect(direct.status, JSON.stringify(direct.body)).toBe(201)
+    expect(sqlBackfills(queries)).toHaveLength(0)
+    expect(sqlClaimChecks(queries)).toHaveLength(1)
+    expect(sqlUsageSums(queries)).toHaveLength(1)
+    expect(await claimRows(team)).toHaveLength(2)
   })
 
   it('charges legacy versions once on upgrade and keeps the quota enforced', async () => {
