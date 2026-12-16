@@ -3437,6 +3437,9 @@ test_acme_ca_pem_copy_pipeline() {
 test_acme_ca_pem_managed_reference_reconfigure() {
   test_begin 'reconfigure reloads installer-managed CA container references without operator input'
   set_valid_inputs
+  # Real (non-dry-run) env writes: keep them off the shared default config
+  # root, which earlier cases in the same shard may leave in any state.
+  use_isolated_install_paths acme-ca-reconfigure
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem="$TEST_TMP/reconfigure-ca.pem"
