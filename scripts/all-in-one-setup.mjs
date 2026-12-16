@@ -205,7 +205,5 @@ console.log('optional, only for testing workers in a browser by hostname:')
 console.log(
   '  node scripts/all-in-one-local-dns.mjs   # one-time, sudo: wildcard *.workers.local in browsers'
 )
-console.log('or register the worker hostname as `<name>.localhost` instead — Chrome and')
-console.log('Firefox resolve any *.localhost to loopback natively, zero host config.')
-console.log('Safari and hostname-based curl need the resolver file (curl can also use a')
-console.log('Host header against 127.0.0.1:8080, as the hello script does).')
+console.log('browser hostname URLs need that resolver or equivalent local DNS. Without either:')
+console.log('  curl -H "Host: <worker-hostname>" http://127.0.0.1:8080/')
