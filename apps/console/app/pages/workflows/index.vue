@@ -124,12 +124,20 @@ function statsState(w: WorkflowRow): 'failed' | 'unloaded' | 'loaded' | 'pending
   if (statsById.value[w.workflowId]) return 'loaded'
   return 'pending'
 }
+watch(activeCell, () => {
+  statsById.value = {}
+  failedStats.value = {}
+})
 watch(
   [activeCell, workflows],
   () => {
     statsLimit.value = STATS_BATCH_SIZE
-    statsById.value = {}
-    failedStats.value = {}
+    for (const id of Object.keys(statsById.value)) {
+      if (!coveredStatsIds.value.has(id)) delete statsById.value[id]
+    }
+    for (const id of Object.keys(failedStats.value)) {
+      if (!coveredStatsIds.value.has(id)) delete failedStats.value[id]
+    }
     void loadStats()
   },
   { immediate: true }

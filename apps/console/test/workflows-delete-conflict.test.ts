@@ -73,6 +73,7 @@ const RowMenuStub = defineComponent({
   },
 })
 
+let refreshPage: (() => Promise<void>) | undefined
 function asyncDataStub(_key: unknown, fetcher: () => Promise<unknown>, opts?: { watch?: unknown }) {
   const data = ref<unknown>(null)
   const pending = ref(true)
@@ -90,6 +91,7 @@ function asyncDataStub(_key: unknown, fetcher: () => Promise<unknown>, opts?: { 
   })
   if (opts?.watch) watch(opts.watch as never, () => void refresh())
   void refresh()
+  refreshPage = refresh
   return { data, pending, error, refresh }
 }
 
@@ -157,6 +159,7 @@ function mountPage() {
 beforeEach(() => {
   api.mockReset()
   activeCell.value = 'cell-1'
+  refreshPage = undefined
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -351,6 +354,39 @@ describe('workflows list stats coverage', () => {
     expect(statsCallCount()).toBe(200)
     expect(wrapper.text()).toContain('totals cover the first 200 of 201 workflows')
     expect(wrapper.findAll('tbody tr')[200]!.findAll('td')[3]!.text().trim()).toBe('not loaded')
+  })
+
+  it('keeps same-cell stats visible while refreshed coverage reloads', async () => {
+    const list = rows(1)
+    let statsRequests = 0
+    let resolveReload: ((stats: ReturnType<typeof zeroStats>) => void) | undefined
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/services')) return { workflows: [...list] }
+      if (path.endsWith('/stats')) {
+        statsRequests++
+        if (statsRequests === 1) return { ...zeroStats(), instances: 5 }
+        return new Promise<ReturnType<typeof zeroStats>>((resolve) => {
+          resolveReload = resolve
+        })
+      }
+      return {}
+    })
+    const wrapper = mountPage()
+    await settle()
+    const cell = () => wrapper.findAll('tbody tr')[0]!.findAll('td')[3]!.text().trim()
+    expect(cell()).toBe('5')
+
+    void refreshPage!()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    expect(statsRequests).toBe(2)
+    expect(resolveReload).toBeDefined()
+    expect(cell()).toBe('5')
+    resolveReload!({ ...zeroStats(), instances: 6 })
+    await settle()
+    expect(cell()).toBe('6')
   })
 
   it('distinguishes failed requests, unloaded rows and actual zero values', async () => {
