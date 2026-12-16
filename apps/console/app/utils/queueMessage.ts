@@ -120,13 +120,23 @@ export function intInRange(value: unknown, min: number, max: number): value is n
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
+export interface SecondsHintUnits {
+  second: string
+  minute: string
+  hour: string
+}
+
 /** "90 s (1 min 30 s)" style hint for second-valued settings. */
-export function secondsHint(seconds: number | null | undefined): string {
+export function secondsHint(seconds: number | null | undefined, units: SecondsHintUnits): string {
   if (seconds == null || !Number.isFinite(seconds)) return ''
-  if (seconds < 60) return `${seconds} s`
+  if (seconds < 60) return `${seconds} ${units.second}`
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
   const s = seconds % 60
-  const parts = [h ? `${h} h` : '', m ? `${m} min` : '', s ? `${s} s` : ''].filter(Boolean)
-  return `${seconds} s (${parts.join(' ')})`
+  const parts = [
+    h ? `${h} ${units.hour}` : '',
+    m ? `${m} ${units.minute}` : '',
+    s ? `${s} ${units.second}` : '',
+  ].filter(Boolean)
+  return `${seconds} ${units.second} (${parts.join(' ')})`
 }

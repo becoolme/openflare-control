@@ -60,6 +60,7 @@ describe('queue send op-id handling', () => {
 
   beforeEach(() => {
     queueRow.http_pull = false
+    queueRow.delivery_delay_seconds = 0
     api.mockReset()
     wait.mockReset()
     ok.mockReset()
@@ -193,6 +194,7 @@ describe('queue send op-id handling', () => {
 
   it('renders zh-CN send and delete confirmations while preserving the draft body', async () => {
     const { setLocale } = useI18n()
+    queueRow.delivery_delay_seconds = 90
     const wrapper = mountPage()
     await flushPromises()
     await openSend(wrapper)
@@ -201,6 +203,9 @@ describe('queue send op-id handling', () => {
     await nextTick()
 
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('hello')
+    const zhTime = `90 ${zhCN['queueDetail.time.second']} (1 ${zhCN['queueDetail.time.minute']} 30 ${zhCN['queueDetail.time.second']})`
+    expect(wrapper.text()).toContain(zhTime)
+    expect(wrapper.text()).not.toContain('90 s (1 min 30 s)')
     expect(buttonWith(wrapper, zhCN['queueDetail.send.publish'])).toBeTruthy()
     await buttonWith(wrapper, zhCN['common.cancel'])!.trigger('click')
     await nextTick()

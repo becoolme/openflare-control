@@ -100,8 +100,9 @@ describe('BrowserRunQuickActions state machine', () => {
 
   it('unsupported state takes precedence over setup: enabling cannot help', () => {
     const w = mountSection({ supported: false, runnerReady: false })
-    expect(w.text()).toContain('has not reported')
-    expect(w.text()).toContain('browserRun')
+    expect(w.text().replace(/\s+/g, ' ')).toContain(
+      `${en['browserRun.quick.unsupportedBefore']} browserRun ${en['browserRun.quick.unsupportedAfter']}`
+    )
     expect(w.find('form').exists()).toBe(false)
     expect(w.findAll('button').some((b) => b.text().includes('Enable runner'))).toBe(false)
     expect(w.text()).not.toContain('The runner is not enabled for this team')

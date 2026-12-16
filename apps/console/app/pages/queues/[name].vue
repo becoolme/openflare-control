@@ -502,6 +502,14 @@ const retryDelayError = computed(() =>
   intInRange(retryDelay.value, 0, 86400) ? '' : t('queueDetail.error.retryDelay')
 )
 const retryValid = computed(() => !retryDelayError.value)
+const secondsHintUnits = computed(() => ({
+  second: t('queueDetail.time.second'),
+  minute: t('queueDetail.time.minute'),
+  hour: t('queueDetail.time.hour'),
+}))
+function localizedSecondsHint(seconds: number | null | undefined) {
+  return secondsHint(seconds, secondsHintUnits.value)
+}
 async function pullMessages() {
   if (pulled.value.length || !pullValid.value || !queue.value) return
   const cell = activeCell.value
@@ -742,7 +750,7 @@ watch(
             <span class="muted"
               >{{ t('queueDetail.seconds') }}{{
                 delayValid && (delayInput as number) >= 60
-                  ? ' · ' + secondsHint(delayInput as number)
+                  ? ' · ' + localizedSecondsHint(delayInput as number)
                   : ''
               }}</span
             >
@@ -757,7 +765,7 @@ watch(
             <span v-if="!delayValid" class="q-err">{{ t('queueDetail.error.delayRange') }}</span>
           </template>
           <template v-else>
-            <span class="num">{{ secondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
+            <span class="num">{{ localizedSecondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
             <UiButton variant="secondary" size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
           </template>
         </form>
@@ -803,11 +811,11 @@ watch(
               <dl class="q-dl">
                 <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{ c.maxBatchSize ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt
                 ><dd>{{
-                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' s' : t('queueDetail.default')
+                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' ' + t('queueDetail.time.second') : t('queueDetail.default')
                 }}</dd>
                 <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{ c.maxRetries ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt
                 ><dd>{{
-                  c.retryDelaySeconds != null ? secondsHint(c.retryDelaySeconds) : t('queueDetail.default')
+                  c.retryDelaySeconds != null ? localizedSecondsHint(c.retryDelaySeconds) : t('queueDetail.default')
                 }}</dd>
                 <dt>{{ t('queueDetail.consumer.concurrency') }}</dt><dd>{{ c.maxConcurrency ?? t('queueDetail.default') }}</dd>
                 <dt>{{ t('queueDetail.consumer.dlq') }}</dt
@@ -983,7 +991,7 @@ watch(
           <p class="muted" style="margin: 6px 0 0; font-size: 12px"
             >{{ t('queueDetail.pull.leasedBefore') }}{{
               intInRange(visibilitySeconds, 1, 43200) && visibilitySeconds >= 60
-                ? ' (' + secondsHint(visibilitySeconds) + ')'
+                ? ' (' + localizedSecondsHint(visibilitySeconds) + ')'
                 : ''
             }}{{ t('queueDetail.pull.leasedAfter') }}</p
           >

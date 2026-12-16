@@ -8,6 +8,7 @@ import {
   utf8Length,
 } from '../app/utils/queueMessage'
 import { en } from '~/locales/en'
+import { zhCN } from '~/locales/zh-CN'
 const enSendMessages = {
   tooLarge: en['queueDetail.send.errorTooLarge'],
   base64Only: en['queueDetail.send.errorBase64Only'],
@@ -122,10 +123,24 @@ describe('send dialog base64 input', () => {
 })
 
 describe('secondsHint', () => {
+  const units = (catalog: typeof en | typeof zhCN) => ({
+    second: catalog['queueDetail.time.second'],
+    minute: catalog['queueDetail.time.minute'],
+    hour: catalog['queueDetail.time.hour'],
+  })
+
   it('adds a human-readable breakdown past one minute', () => {
-    expect(secondsHint(30)).toBe('30 s')
-    expect(secondsHint(90)).toBe('90 s (1 min 30 s)')
-    expect(secondsHint(3600)).toBe('3600 s (1 h)')
-    expect(secondsHint(null)).toBe('')
+    const enUnits = units(en)
+    expect(secondsHint(30, enUnits)).toBe('30 s')
+    expect(secondsHint(90, enUnits)).toBe('90 s (1 min 30 s)')
+    expect(secondsHint(3600, enUnits)).toBe('3600 s (1 h)')
+    expect(secondsHint(null, enUnits)).toBe('')
+  })
+
+  it('uses locale catalog time units', () => {
+    const zhUnits = units(zhCN)
+    expect(secondsHint(90, zhUnits)).toBe(
+      `90 ${zhUnits.second} (1 ${zhUnits.minute} 30 ${zhUnits.second})`
+    )
   })
 })
