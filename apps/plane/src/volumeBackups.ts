@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
+import { logPlaneEvent } from './observability.js'
 import { volumeBackupPayload } from './backupPayloads.js'
 import { expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
@@ -877,6 +878,9 @@ export async function scheduleDueVolumeBackups(
       }
     } catch (error) {
       await client.query('rollback').catch(() => undefined)
+      logPlaneEvent('error', 'scheduled volume backup enqueue failed', {
+        details: { volumeId, error: error instanceof Error ? error.message : String(error) },
+      })
       firstError ??= error
     } finally {
       client.release()
