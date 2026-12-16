@@ -111,8 +111,8 @@ maybe('browser-run management API', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
-  async function deploySource(name: string, extra: Record<string, unknown> = {}) {
-    return call('POST', `${base}/teams/${team}/workers/${name}/deploy-source`, {
+  async function deploySource(name: string, extra: Record<string, unknown> = {}, cellBase = base) {
+    return call('POST', `${cellBase}/teams/${team}/workers/${name}/deploy-source`, {
       modules: [
         {
           name: 'main.js',
@@ -184,6 +184,94 @@ maybe('browser-run management API', () => {
     expect(
       removed.body.data.version.bindings.some((binding: any) => binding.type === 'BROWSER')
     ).toBe(false)
+  })
+
+  it('snapshots current text vars for attach, rename and removal while rollback keeps its own snapshot', async () => {
+    const isolatedCell = `br-vars-${suffix}`
+    const isolatedBase = `/api/v1/cells/${isolatedCell}`
+    expect((await call('POST', '/api/v1/cells', { cellId: isolatedCell })).status).toBe(201)
+    await store.recordCellCapabilities(isolatedCell, {
+      assets: true,
+      cron: true,
+      browser: true,
+      jsonBindings: true,
+    })
+    const name = `browser-vars-${suffix}`
+    expect((await call('POST', `${isolatedBase}/workers`, { teamId: team, name })).status).toBe(201)
+    const deployed = await deploySource(
+      name,
+      {
+        vars: {
+          KEEP_ME: 'yes',
+          ATTACH_DELETE: 'attach',
+          RENAME_DELETE: 'rename',
+          REMOVE_DELETE: 'remove',
+          JSON_CFG: { enabled: true },
+        },
+      },
+      isolatedBase
+    )
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+    const originalVersion = deployed.body.data.version.versionId
+    const path = `${isolatedBase}/teams/${team}/workers/${name}`
+    const varRows = (values: Record<string, string>) =>
+      Object.entries(values)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => ({ key, value }))
+    const expectLiveVars = async (values: Record<string, string>) => {
+      const live = await call('GET', `${path}/vars`)
+      expect(live.status, JSON.stringify(live.body)).toBe(200)
+      expect(live.body.data.vars).toEqual(varRows(values))
+    }
+
+    expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'edited' })).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/ATTACH_DELETE`)).status).toBe(200)
+    const beforeAttach = { KEEP_ME: 'edited', RENAME_DELETE: 'rename', REMOVE_DELETE: 'remove' }
+    await expectLiveVars(beforeAttach)
+
+    const attached = await call('POST', `${path}/browser-binding`, {
+      action: 'upsert',
+      name: 'BROWSER',
+    })
+    expect(attached.status, JSON.stringify(attached.body)).toBe(201)
+    expect(attached.body.data.version.varValues).toEqual(beforeAttach)
+    expect(attached.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
+    await expectLiveVars(beforeAttach)
+
+    expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'renamed' })).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/RENAME_DELETE`)).status).toBe(200)
+    const beforeRename = { KEEP_ME: 'renamed', REMOVE_DELETE: 'remove' }
+    await expectLiveVars(beforeRename)
+    const renamed = await call('POST', `${path}/browser-binding`, {
+      action: 'upsert',
+      name: 'BROWSER_ALT',
+    })
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(201)
+    expect(renamed.body.data.version.varValues).toEqual(beforeRename)
+    expect(renamed.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
+    await expectLiveVars(beforeRename)
+
+    expect((await call('PUT', `${path}/vars/KEEP_ME`, { value: 'removed' })).status).toBe(200)
+    expect((await call('DELETE', `${path}/vars/REMOVE_DELETE`)).status).toBe(200)
+    const beforeRemove = { KEEP_ME: 'removed' }
+    await expectLiveVars(beforeRemove)
+    const removed = await call('POST', `${path}/browser-binding`, { action: 'remove' })
+    expect(removed.status, JSON.stringify(removed.body)).toBe(201)
+    expect(removed.body.data.version.varValues).toEqual(beforeRemove)
+    expect(removed.body.data.version.jsonVars).toEqual({ JSON_CFG: { enabled: true } })
+    expect(
+      removed.body.data.version.bindings.some((binding: any) => binding.type === 'BROWSER')
+    ).toBe(false)
+    await expectLiveVars(beforeRemove)
+
+    const rollback = await call('POST', `${path}/versions/${originalVersion}/activate`, {})
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    await expectLiveVars({
+      KEEP_ME: 'yes',
+      ATTACH_DELETE: 'attach',
+      RENAME_DELETE: 'rename',
+      REMOVE_DELETE: 'remove',
+    })
   })
 
   it('provisions the system runner, enforces browser-run op scope and redacts tokens after ack', async () => {

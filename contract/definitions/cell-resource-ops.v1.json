@@ -102,12 +102,56 @@
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
       "io": "body",
-      "fields": ["action", "eventType", "expiresAt", "instanceId", "kind", "params", "payload"],
+      "fields": ["<root>"],
       "owner": "workflows",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema workflowOpsInput in apps/plane/src/admin/services/workflows.ts. apps/plane/src/services.e2e.test.ts submits WF_CREATE and follow-up instance operations and polls their results."
+      "evidence": "Production schema workflowOpsInput in apps/plane/src/admin/services/workflows.ts is a discriminated union shared with the OpenAPI registry. The approved derived parser matrix exercises the per-kind branches; apps/plane/src/adminRoutes.test.ts rejects malformed kind-specific payloads before insertion and accepts optional instanceId/params/payload/expiresAt on valid operations. apps/plane/src/services.e2e.test.ts submits a valid WF_CREATE operation and polls its result."
+    }
+  ],
+  "rootUnionFixtures": [
+    {
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "part": "body",
+      "deriveBranchFields": true,
+      "cases": [
+        {
+          "label": "create-with-object-params",
+          "value": { "kind": "WF_CREATE", "params": { "order": 42 } },
+          "outcome": "accept"
+        },
+        {
+          "label": "event-with-optional-payload",
+          "value": {
+            "kind": "WF_EVENT",
+            "instanceId": "i-1",
+            "eventType": "approval",
+            "payload": { "approved": true }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "invalid-kind",
+          "value": { "kind": "WF_NOPE", "instanceId": "i-1" },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-kind",
+          "value": { "instanceId": "i-1" },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-required-instance",
+          "value": { "kind": "WF_GET" },
+          "outcome": "reject"
+        },
+        {
+          "label": "cross-kind-field",
+          "value": { "kind": "WF_GET", "instanceId": "i-1", "params": {} },
+          "outcome": "reject"
+        }
+      ]
     }
   ],
   "responseCoverage": [

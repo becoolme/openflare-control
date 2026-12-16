@@ -101,7 +101,11 @@ defineExpose({
 const newVarKey = ref('')
 const newVarValue = ref('')
 async function addVar() {
-  const key = newVarKey.value.trim()
+  // Snapshot the submitted draft: a slow response must not clear a newer
+  // draft the user started typing while the request was in flight.
+  const submittedKey = newVarKey.value
+  const submittedValue = newVarValue.value
+  const key = submittedKey.trim()
   fieldErrors.newVarKey = ''
   if (!validKey(key)) {
     fieldErrors.newVarKey = t('envVars.error.varKey')
@@ -111,13 +115,15 @@ async function addVar() {
   const done = await action.run(
     () =>
       writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
-        value: newVarValue.value,
+        value: submittedValue,
       }),
     { success: t('envVars.varSaved', { key }) }
   )
   if (done !== undefined) {
-    newVarKey.value = ''
-    newVarValue.value = ''
+    if (newVarKey.value === submittedKey && newVarValue.value === submittedValue) {
+      newVarKey.value = ''
+      newVarValue.value = ''
+    }
     emit('changed')
   } else await keyServerError('var', 'add')
 }
@@ -144,16 +150,19 @@ function startEditVar(v: { key: string; value: string }) {
   fieldErrors.editVarValue = ''
 }
 async function saveVar(key: string) {
+  const submittedValue = editVarValue.value
   fieldErrors.editVarValue = ''
   const done = await action.run(
     () =>
       writeEnv(`${props.path}/vars/${encodeURIComponent(key)}`, 'PUT', {
-        value: editVarValue.value,
+        value: submittedValue,
       }),
     { success: t('envVars.varUpdated', { key }) }
   )
   if (done !== undefined) {
-    editingVar.value = null
+    // Keep editing when the user changed the value (or moved to another
+    // row) while this save was in flight; only close the submitted draft.
+    if (editingVar.value === key && editVarValue.value === submittedValue) editingVar.value = null
     emit('changed')
   } else await keyServerError('var', 'edit')
 }
@@ -163,27 +172,38 @@ const newSecretKey = ref('')
 const newSecretValue = ref('')
 const newSecretAsFile = ref(false)
 async function addSecret() {
-  const key = newSecretKey.value.trim()
+  // Snapshot the submitted draft (see addVar): never clear a newer draft
+  // typed while the request was in flight.
+  const submittedKey = newSecretKey.value
+  const submittedValue = newSecretValue.value
+  const submittedAsFile = newSecretAsFile.value
+  const key = submittedKey.trim()
   fieldErrors.newSecretKey = ''
   fieldErrors.newSecretValue = ''
   if (!validKey(key)) fieldErrors.newSecretKey = t('envVars.error.secretKey')
-  if (!newSecretValue.value) fieldErrors.newSecretValue = t('envVars.error.secretEmpty')
+  if (!submittedValue) fieldErrors.newSecretValue = t('envVars.error.secretEmpty')
   if (fieldErrors.newSecretKey || fieldErrors.newSecretValue) {
     await focusFirstInvalidControl(secretAddForm.value)
     return
   }
   const body =
-    props.fileSecrets && newSecretAsFile.value
-      ? { value: newSecretValue.value, asFile: true }
-      : { value: newSecretValue.value }
+    props.fileSecrets && submittedAsFile
+      ? { value: submittedValue, asFile: true }
+      : { value: submittedValue }
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'PUT', body),
     { success: t('envVars.secretSaved', { key }) }
   )
   if (done !== undefined) {
-    newSecretKey.value = ''
-    newSecretValue.value = ''
-    newSecretAsFile.value = false
+    if (
+      newSecretKey.value === submittedKey &&
+      newSecretValue.value === submittedValue &&
+      newSecretAsFile.value === submittedAsFile
+    ) {
+      newSecretKey.value = ''
+      newSecretValue.value = ''
+      newSecretAsFile.value = false
+    }
     emit('changed')
   } else await keyServerError('secret', 'add')
 }
@@ -209,25 +229,60 @@ function startEditSecret(key: string) {
   fieldErrors.editSecretValue = ''
 }
 async function saveSecret(key: string) {
+  const submittedValue = editSecretValue.value
   fieldErrors.editSecretValue = ''
-  if (!editSecretValue.value) {
+  if (!submittedValue) {
     fieldErrors.editSecretValue = t('envVars.error.secretEmpty')
     await focusControlById(`${idPrefix}-edit-secret-value`)
     return
   }
   const body =
     props.fileSecrets && props.fileSecretKeys.includes(key)
-      ? { value: editSecretValue.value, asFile: true }
-      : { value: editSecretValue.value }
+      ? { value: submittedValue, asFile: true }
+      : { value: submittedValue }
   const done = await action.run(
     () => writeEnv(`${props.path}/secrets/${encodeURIComponent(key)}`, 'PUT', body),
     { success: t('envVars.secretUpdated', { key }) }
   )
   if (done !== undefined) {
-    editingSecret.value = null
-    editSecretValue.value = ''
+    // Keep editing when the user changed the value (or moved to another
+    // row) while this save was in flight; only close the submitted draft.
+    if (editingSecret.value === key && editSecretValue.value === submittedValue) {
+      editingSecret.value = null
+      editSecretValue.value = ''
+    }
     emit('changed')
   } else await keyServerError('secret', 'edit')
+}
+
+/* ---------- inline edit keyboard handling ---------- */
+// Enter confirms an IME candidate while composing; it must neither save
+// the partial value nor be prevented (preventing it breaks composition).
+// keyCode 229 is the legacy "IME processing" marker some browsers send
+// instead of setting isComposing.
+function isComposingKeydown(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229
+}
+// keyCode fallbacks cover virtual keyboards that send key "Unidentified".
+function handleEditVarKeydown(event: KeyboardEvent, key: string) {
+  if (isComposingKeydown(event)) return
+  if (event.key === 'Enter' || event.keyCode === 13) {
+    event.preventDefault()
+    void saveVar(key)
+  } else if (event.key === 'Escape' || event.key === 'Esc' || event.keyCode === 27) {
+    event.preventDefault()
+    editingVar.value = null
+  }
+}
+function handleEditSecretKeydown(event: KeyboardEvent, key: string) {
+  if (isComposingKeydown(event)) return
+  if (event.key === 'Enter' || event.keyCode === 13) {
+    event.preventDefault()
+    void saveSecret(key)
+  } else if (event.key === 'Escape' || event.key === 'Esc' || event.keyCode === 27) {
+    event.preventDefault()
+    editingSecret.value = null
+  }
 }
 
 /* ---------- .env bulk paste ---------- */
@@ -341,8 +396,7 @@ async function copyEnv() {
               "
               autofocus
               @input="clearFieldError('editVarValue')"
-              @keydown.enter.prevent="saveVar(v.key)"
-              @keydown.esc.prevent="editingVar = null"
+              @keydown="handleEditVarKeydown($event, v.key)"
             />
             <span
               v-if="fieldErrors.editVarValue"
@@ -483,8 +537,7 @@ async function copyEnv() {
               "
               autofocus
               @input="clearFieldError('editSecretValue')"
-              @keydown.enter.prevent="saveSecret(k)"
-              @keydown.esc.prevent="editingSecret = null"
+              @keydown="handleEditSecretKeydown($event, k)"
             />
             <span
               v-if="fieldErrors.editSecretValue"

@@ -11,6 +11,7 @@
   "containerMaxInstances",
   "containerRegistryCredentials",
   "containerStoppedState",
+  "containerStoppedVolumeArchive",
   "containerTcpPorts",
   "containerVolumeBackup",
   "containerVolumeRestore",

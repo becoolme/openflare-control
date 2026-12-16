@@ -1072,11 +1072,125 @@ maybe('management API edges', () => {
     const otherWf = `/api/v1/cells/${other}/${wf}`
     expect((await call(app, 'GET', otherWf)).body.data.workflows).toHaveLength(0)
     expect((await call(app, 'DELETE', `${otherWf}/wf-scope`)).status).toBe(404)
-    expect((await call(app, 'POST', `${otherWf}/wf-scope/ops`, { kind: 'WF_GET' })).status).toBe(
-      404
-    )
+    expect(
+      (
+        await call(app, 'POST', `${otherWf}/wf-scope/ops`, {
+          kind: 'WF_GET',
+          instanceId: 'i-scope',
+        })
+      ).status
+    ).toBe(404)
     expect((await call(app, 'GET', `${otherWf}/wf-scope/stats`)).status).toBe(404)
     expect((await call(app, 'DELETE', `${base}/${wf}/wf-scope`)).status).toBe(200)
+  })
+
+  it('validates workflow op payloads before enqueueing them', async () => {
+    const name = 'wf-validate'
+    await pool.query(
+      `insert into plane_workflows (workflow_id, worker_id, team_id, cluster_id, name, class_name)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [`wfv-${suffix}`, `${team}:${worker}`, team, cell, name, 'WfValidate']
+    )
+    const path = `${base}/teams/${team}/workers/${worker}/workflows/${name}/ops`
+    const countOps = async () =>
+      Number(
+        (
+          await pool.query(
+            `select count(*)::int as n from plane_cell_ops
+              where cell_id=$1 and worker_id=$2 and resource_key=$3 and kind like 'WF\\_%'`,
+            [cell, `${team}:${worker}`, name]
+          )
+        ).rows[0]!.n
+      )
+    const before = await countOps()
+    const maxInstanceId = 'i'.repeat(100)
+    const maxEventType = 'e'.repeat(128)
+    const maxPayload = 'x'.repeat(64 * 1024 - 2)
+    expect(Buffer.byteLength(JSON.stringify(maxPayload), 'utf8')).toBe(64 * 1024)
+    const malformed: unknown[] = [
+      { instanceId: 'i-1' },
+      { kind: 'WF_NOPE', instanceId: 'i-1' },
+      { kind: 'WF_CREATE', params: [] },
+      { kind: 'WF_CREATE', params: null },
+      { kind: 'WF_CREATE', params: 'scalar' },
+      { kind: 'WF_CREATE', instanceId: 'not a valid id' },
+      { kind: 'WF_GET' },
+      { kind: 'WF_GET', instanceId: 'i'.repeat(101) },
+      { kind: 'WF_GET', instanceId: 'i-1', params: {} },
+      { kind: 'WF_ACTION', instanceId: 'i-1' },
+      { kind: 'WF_ACTION', instanceId: 'i-1', action: 'invalid' },
+      { kind: 'WF_ACTION', action: 'pause' },
+      { kind: 'WF_EVENT', instanceId: 'i-1' },
+      { kind: 'WF_EVENT', instanceId: 'i-1', eventType: 'not a valid type' },
+      { kind: 'WF_EVENT', instanceId: 'i-1', eventType: 'e'.repeat(129) },
+      {
+        kind: 'WF_EVENT',
+        instanceId: 'i-1',
+        eventType: 'approval',
+        payload: `${maxPayload}x`,
+      },
+      { kind: 'WF_DELETE' },
+    ]
+    for (const body of malformed) {
+      const res = await call(app, 'POST', path, body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+    expect(await countOps()).toBe(before)
+
+    const expiresAt = Math.floor(Date.now() / 1000) + 600
+    const valid: unknown[] = [
+      { kind: 'WF_CREATE' },
+      { kind: 'WF_CREATE', instanceId: 'i-create', params: { order: 42 }, expiresAt },
+      { kind: 'WF_GET', instanceId: 'i-1' },
+      { kind: 'WF_ACTION', instanceId: 'i-1', action: 'pause' },
+      { kind: 'WF_EVENT', instanceId: 'i-1', eventType: 'approval' },
+      {
+        kind: 'WF_EVENT',
+        instanceId: 'i-1',
+        eventType: 'approval',
+        payload: { approved: true },
+      },
+      {
+        kind: 'WF_EVENT',
+        instanceId: maxInstanceId,
+        eventType: maxEventType,
+        payload: maxPayload,
+      },
+      { kind: 'WF_DELETE', instanceId: 'i-1' },
+    ]
+    for (const body of valid) {
+      const res = await call(app, 'POST', path, body)
+      expect(res.status, JSON.stringify(body)).toBe(202)
+    }
+    expect(await countOps()).toBe(before + valid.length)
+    const stored = await pool.query(
+      `select kind, payload, expires_at from plane_cell_ops
+        where cell_id=$1 and worker_id=$2 and resource_key=$3 and kind like 'WF\\_%'
+        order by seq`,
+      [cell, `${team}:${worker}`, name]
+    )
+    expect(stored.rows[1]?.expires_at).toEqual(new Date(expiresAt * 1000))
+    expect(stored.rows.slice(0, valid.length).map((row) => [row.kind, row.payload])).toEqual([
+      ['WF_CREATE', { workflow: name }],
+      ['WF_CREATE', { workflow: name, instanceId: 'i-create', params: { order: 42 } }],
+      ['WF_GET', { workflow: name, instanceId: 'i-1' }],
+      ['WF_ACTION', { workflow: name, instanceId: 'i-1', action: 'pause' }],
+      ['WF_EVENT', { workflow: name, instanceId: 'i-1', eventType: 'approval' }],
+      [
+        'WF_EVENT',
+        { workflow: name, instanceId: 'i-1', eventType: 'approval', payload: { approved: true } },
+      ],
+      [
+        'WF_EVENT',
+        {
+          workflow: name,
+          instanceId: maxInstanceId,
+          eventType: maxEventType,
+          payload: maxPayload,
+        },
+      ],
+      ['WF_DELETE', { workflow: name, instanceId: 'i-1' }],
+    ])
   })
 
   it('constrains generic cell-ops payloads at the boundary', async () => {

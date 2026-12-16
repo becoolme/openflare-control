@@ -153,14 +153,6 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
-  {
-    // The pinned runtime archives volumes only through a running business
-    // instance. The stopped-volume archive path lands with
-    // becoolme/openflare#828; until a pin bump reports this bit, the plane
-    // accepts it in newer ACKs but treats its absence as unsupported.
-    name: 'containerStoppedVolumeArchive',
-    issue: 'becoolme/openflare#828',
-  },
 ]
 
 /**
