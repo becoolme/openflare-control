@@ -468,6 +468,244 @@ describe('command palette keyboard interaction', () => {
     w.unmount()
   })
 
+  function setPaletteQuery(input: HTMLInputElement, value: string) {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  function paletteLinkLabels(dialog: HTMLElement) {
+    return [...dialog.querySelectorAll('.pal-item')].map((el) => el.textContent ?? '')
+  }
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+  const workersOf = (name: string) => ({ workers: [{ name, teamId: 'team-1' }] })
+
+  it("does not offer the previous cell's workers while the next cell loads after reopening", async () => {
+    const cell2 = deferred<ReturnType<typeof workersOf>>()
+    const api = vi.fn(async (path: string) => {
+      if (path.includes('cell-2')) return cell2.promise
+      return workersOf('alpha-only')
+    })
+    vi.stubGlobal('consoleApi', api)
+    cellRefs.cells.value = [
+      { cellId: 'cell-1', status: 'ACTIVE' },
+      { cellId: 'cell-2', status: 'ACTIVE' },
+    ]
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+
+    await search.trigger('click')
+    await flushPromises()
+    let dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    let input = dialog.querySelector<HTMLInputElement>('input')!
+    setPaletteQuery(input, 'alpha-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(true)
+
+    keydown(input, 'Escape')
+    await flushPromises()
+    expect(document.body.querySelector('.dlg')).toBeNull()
+
+    cellRefs.cellId.value = 'cell-2'
+    cellRefs.activeCell.value = 'cell-2'
+    await search.trigger('click')
+    await flushPromises()
+    dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    input = dialog.querySelector<HTMLInputElement>('input')!
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-2/workers')
+
+    // Searching immediately, before cell-2's list arrives, must not offer
+    // cell-1's worker — but static pages stay searchable.
+    setPaletteQuery(input, 'alpha-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(false)
+    setPaletteQuery(input, 'KV')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('KV'))).toBe(true)
+
+    cell2.resolve(workersOf('beta-only'))
+    await flushPromises()
+    setPaletteQuery(input, 'beta-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('beta-only'))).toBe(true)
+    setPaletteQuery(input, 'alpha-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(false)
+    w.unmount()
+  })
+
+  it('ignores a late response for the previous cell after a switch while open', async () => {
+    const cell1 = deferred<ReturnType<typeof workersOf>>()
+    const api = vi.fn(async (path: string) => {
+      if (path.includes('cell-1')) return cell1.promise
+      return workersOf('beta-only')
+    })
+    vi.stubGlobal('consoleApi', api)
+    cellRefs.cells.value = [
+      { cellId: 'cell-1', status: 'ACTIVE' },
+      { cellId: 'cell-2', status: 'ACTIVE' },
+    ]
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+
+    await search.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/workers')
+    let dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    let input = dialog.querySelector<HTMLInputElement>('input')!
+
+    // Switch cells with the palette still open, then let the old fetch land.
+    cellRefs.cellId.value = 'cell-2'
+    cellRefs.activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-2/workers')
+    cell1.resolve(workersOf('alpha-only'))
+    await flushPromises()
+
+    dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    input = dialog.querySelector<HTMLInputElement>('input')!
+    setPaletteQuery(input, 'alpha-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(false)
+    setPaletteQuery(input, 'beta-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('beta-only'))).toBe(true)
+    w.unmount()
+  })
+
+  it('ignores a late failure for the previous cell after a switch while open', async () => {
+    const cell1 = deferred<ReturnType<typeof workersOf>>()
+    const api = vi.fn(async (path: string) => {
+      if (path.includes('cell-1')) return cell1.promise
+      return workersOf('beta-only')
+    })
+    vi.stubGlobal('consoleApi', api)
+    cellRefs.cells.value = [
+      { cellId: 'cell-1', status: 'ACTIVE' },
+      { cellId: 'cell-2', status: 'ACTIVE' },
+    ]
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+
+    await search.trigger('click')
+    await flushPromises()
+    cellRefs.cellId.value = 'cell-2'
+    cellRefs.activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-2/workers')
+
+    cell1.reject(new Error('cell-1 workers failed'))
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    setPaletteQuery(input, 'beta-only')
+    await nextTick()
+    expect(paletteLinkLabels(dialog).some((label) => label.includes('beta-only'))).toBe(true)
+    w.unmount()
+  })
+
+  it('keeps Home and End in Search as caret keys while preserving them on results', async () => {
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+    await search.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    const links = () => [...dialog.querySelectorAll<HTMLElement>('.pal-item')]
+    expect(document.activeElement).toBe(input)
+
+    for (const key of ['Home', 'End'] as const) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      input.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(input)
+    }
+
+    // On a result, Home/End still jump to the first/last item.
+    keydown(input, 'ArrowDown')
+    await nextTick()
+    keydown(document.activeElement!, 'End')
+    expect(document.activeElement).toBe(links().at(-1))
+    keydown(document.activeElement!, 'Home')
+    expect(document.activeElement).toBe(links()[0])
+    w.unmount()
+  })
+
+  it('traps Tab in both directions inside the palette', async () => {
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+    await search.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    const links = () => [...dialog.querySelectorAll<HTMLElement>('.pal-item')]
+
+    // Shift+Tab from Search wraps to the last result instead of leaving.
+    input.focus()
+    keydown(input, 'Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(links().at(-1))
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await nextTick()
+    expect(links().at(-1)!.classList.contains('is-active')).toBe(true)
+
+    // Tab from the last result wraps back to Search.
+    keydown(document.activeElement!, 'Tab')
+    expect(document.activeElement).toBe(input)
+
+    // Landing on a middle result by Tab highlights that result.
+    links()[2]!.focus()
+    await nextTick()
+    expect(links()[2]!.classList.contains('is-active')).toBe(true)
+
+    // With no matches, Search is the only stop and Tab/Shift+Tab stay put.
+    setPaletteQuery(input, 'zzz-no-match')
+    await nextTick()
+    expect(links()).toHaveLength(0)
+    input.focus()
+    keydown(input, 'Tab', { shiftKey: true })
+    expect(document.activeElement).toBe(input)
+    keydown(input, 'Tab')
+    expect(document.activeElement).toBe(input)
+    w.unmount()
+  })
+
+  it('ignores composing Enter but activates on a plain Enter', async () => {
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const search = w.get<HTMLButtonElement>('button.search')
+    await search.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    input.focus()
+
+    // Navigation keys during composition belong to the input method too.
+    keydown(input, 'ArrowDown', { isComposing: true })
+    expect(document.activeElement).toBe(input)
+
+    keydown(input, 'Enter', { isComposing: true })
+    await flushPromises()
+    expect(document.body.querySelector('.dlg')).not.toBeNull()
+    expect(routerPush).not.toHaveBeenCalled()
+
+    keydown(input, 'Enter')
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith('/workers')
+    expect(document.body.querySelector('.dlg')).toBeNull()
+    expect(document.activeElement).toBe(search.element)
+    w.unmount()
+  })
+
   it('shows team and cell fetch failures with retry instead of empty pickers', async () => {
     cellRefs.cells.value = []
     teamRefs.teams.value = []
