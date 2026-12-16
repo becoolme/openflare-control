@@ -160,7 +160,12 @@ test('fresh-setup next hints put the hello proof before the optional DNS step', 
       optional > hello && optional < dns,
       'the DNS step must be presented as the optional browser-testing step after the hello proof'
     )
-    assert.match(r.stdout, /<name>\.localhost/, 'the *.localhost alternative stays in the hints')
+    assert.doesNotMatch(
+      r.stdout,
+      /\.localhost/,
+      'the hints must not send developers through *.localhost custom-hostname verification'
+    )
+    assert.match(r.stdout, /resolver is installed/, 'the browser hostname prerequisite is explicit')
     assert.match(r.stdout, /Host header/, 'the no-DNS Host-header curl path stays explained')
   } finally {
     f.cleanup()

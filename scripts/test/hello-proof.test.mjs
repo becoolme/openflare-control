@@ -159,6 +159,11 @@ test(
   }
 )
 
+test('proof exercises the documented no-DNS Host-header path', () => {
+  assert.match(helloSource, /request\(ingress, \{ headers: \{ host: hostname/)
+  assert.match(helloSource, /curl -H "Host: \$\{hostname\}" http:\/\/127\.0\.0\.1:/)
+})
+
 test('proof resolves the registered cell endpoint instead of hardcoding of-host', () => {
   // No unconditional of-host default remains in the proof...
   assert.doesNotMatch(helloSource, /const INGRESS = process\.env\.INGRESS \?\?/)
