@@ -1,0 +1,177 @@
+[
+  {
+    "name": "MAX_BINDINGS_PER_WORKER",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_BINDING_NAME_LEN",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_COMPAT_FLAGS",
+    "value": 32,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_COMPAT_FLAG_LEN",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_CONTAINER_DELETIONS",
+    "value": 256,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_CPU_MS",
+    "value": 300000,
+    "unit": "milliseconds"
+  },
+  {
+    "name": "MAX_CRONS_PER_WORKER",
+    "value": 32,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_CRON_EXPR_LEN",
+    "value": 128,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_DELETIONS",
+    "value": 256,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_HOSTNAME_LEN",
+    "value": 253,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_IDENTIFIER_LEN",
+    "value": 128,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_MEMORY_MB",
+    "value": 4096,
+    "unit": "mebibytes"
+  },
+  {
+    "name": "MAX_OUTBOUND_CONNECTIONS",
+    "value": 1000,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_PUBLIC_TCP_ALLOW_CIDRS",
+    "value": 32,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_QUEUE_CONSUMERS_PER_WORKER",
+    "value": 100,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_QUEUE_DELIVERY_DELAY_SECS",
+    "value": 86400,
+    "unit": "seconds"
+  },
+  {
+    "name": "MAX_REF_LEN",
+    "value": 256,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_ROUTES_PER_WORKER",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_SERVICE_PROPS_BYTES",
+    "value": 8192,
+    "unit": "bytes"
+  },
+  {
+    "name": "MAX_STANDALONE_ARGV",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_ARG_BYTES",
+    "value": 4096,
+    "unit": "bytes"
+  },
+  {
+    "name": "MAX_STANDALONE_CONTAINERS_PER_TENANT",
+    "value": 128,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_ENV",
+    "value": 128,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_ENV_VALUE_BYTES",
+    "value": 32768,
+    "unit": "bytes"
+  },
+  {
+    "name": "MAX_STANDALONE_PORTS",
+    "value": 16,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_PUBLIC_TCP",
+    "value": 16,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_REPLICAS",
+    "value": 8,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_ROUTES",
+    "value": 64,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_STANDALONE_VOLUMES",
+    "value": 8,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_SUBREQUESTS",
+    "value": 10000,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_TENANTS",
+    "value": 512,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_WORKERS_PER_TENANT",
+    "value": 256,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_WORKER_NAME_LEN",
+    "value": 63,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_WORKFLOWS_PER_WORKER",
+    "value": 32,
+    "unit": "count"
+  },
+  {
+    "name": "MAX_WORKFLOW_STEPS",
+    "value": 100000,
+    "unit": "count"
+  }
+]

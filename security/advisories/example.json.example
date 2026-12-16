@@ -1,0 +1,12 @@
+{
+  "id": "OF-2026-0001",
+  "title": "Upgrade before enabling the affected feature",
+  "summary": "A remote issue affects releases in the listed range. Operators should upgrade.",
+  "severity": "high",
+  "announce": "banner",
+  "affects": ">=0.9.0 <0.11.2",
+  "fixedIn": "0.11.2",
+  "remediation": "1. Back up the plane database.\n2. Upgrade to **0.11.2** or later.\n3. Confirm the console shows the new release.",
+  "url": "https://github.com/becoolme/openflare-control/security/advisories",
+  "publishedAt": "2026-12-07T00:00:00Z"
+}

@@ -1,0 +1,6 @@
+{
+  "identity": "https://github.com/becoolme/openflare-control/.github/workflows/sign-test-fixture.yml@refs/heads/sigstore-release-verification-178",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "generatedBy": ".github/workflows/sign-test-fixture.yml workflow run 47678739476 (2026-12-06)",
+  "note": "Real keyless sigstore bundle over image-digests.fixture.txt. The identity is deliberately NOT the release workflow identity: fixture signatures can never validate as release evidence. Regenerate by dispatching sign-test-fixture.yml on main and committing the uploaded bundle."
+}

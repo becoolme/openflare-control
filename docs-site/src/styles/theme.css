@@ -1,0 +1,684 @@
+/*
+ * OpenFlare docs theme.
+ *
+ * Starlight ships its own styles inside cascade layers; everything in this
+ * file is unlayered, so it wins over those defaults without `!important`.
+ * Colours follow the logo: warm "ink" neutrals plus the flame orange.
+ */
+
+/* ---------------------------------------------------------------- tokens */
+
+:root {
+	--sl-font: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	--sl-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo,
+		monospace;
+
+	/* Dark mode (Starlight's default scheme) */
+	--sl-color-white: #fafaf8;
+	--sl-color-gray-1: hsl(30, 10%, 91%);
+	--sl-color-gray-2: hsl(30, 6%, 76%);
+	--sl-color-gray-3: hsl(30, 4%, 58%);
+	--sl-color-gray-4: hsl(30, 4%, 40%);
+	--sl-color-gray-5: hsl(30, 5%, 21%);
+	--sl-color-gray-6: hsl(30, 6%, 12%);
+	--sl-color-black: #0c0c0e;
+
+	--sl-color-accent-low: hsl(16, 55%, 15%);
+	--sl-color-accent: hsl(17, 100%, 63%);
+	--sl-color-accent-high: hsl(20, 100%, 80%);
+
+	--sl-color-text: hsl(30, 8%, 80%);
+	--sl-color-text-accent: hsl(19, 100%, 70%);
+	--sl-color-bg-nav: #0c0c0e;
+	--of-header-bg: hsla(240, 6%, 5%, 0.78);
+	--sl-color-bg-sidebar: #0c0c0e;
+	--sl-color-bg-inline-code: hsl(30, 6%, 15%);
+	--sl-color-hairline-light: hsl(30, 5%, 18%);
+	--sl-color-hairline: hsl(30, 5%, 14%);
+	--sl-color-hairline-shade: #000;
+
+	--of-surface: hsl(30, 6%, 9%);
+	--of-surface-raised: hsl(30, 6%, 11%);
+	--of-border: hsl(30, 5%, 17%);
+	--of-border-strong: hsl(30, 5%, 26%);
+	--of-glow: hsla(17, 100%, 60%, 0.16);
+	--of-grid-line: hsla(30, 20%, 100%, 0.045);
+	--of-radius: 0.75rem;
+	--of-radius-sm: 0.5rem;
+
+	--sl-content-width: 48rem;
+	--sl-line-height: 1.7;
+	--sl-line-height-headings: 1.15;
+	--sl-text-h1: 2.25rem;
+	--sl-text-h2: 1.625rem;
+	--sl-text-h3: 1.3125rem;
+	--sl-text-h4: 1.125rem;
+	--sl-text-h5: 1rem;
+}
+
+:root[data-theme='light'] {
+	--sl-color-white: #0e0e10;
+	--sl-color-gray-1: hsl(30, 6%, 14%);
+	--sl-color-gray-2: hsl(30, 5%, 26%);
+	--sl-color-gray-3: hsl(30, 4%, 40%);
+	--sl-color-gray-4: hsl(30, 4%, 58%);
+	--sl-color-gray-5: hsl(30, 8%, 85%);
+	--sl-color-gray-6: hsl(36, 18%, 94%);
+	--sl-color-gray-7: hsl(40, 20%, 97%);
+	--sl-color-black: #fff;
+
+	--sl-color-accent-low: hsl(20, 100%, 94%);
+	--sl-color-accent: hsl(14, 92%, 54%);
+	--sl-color-accent-high: hsl(14, 85%, 34%);
+
+	--sl-color-text: hsl(30, 5%, 24%);
+	--sl-color-text-accent: hsl(14, 85%, 42%);
+	--sl-color-bg-nav: #fff;
+	--of-header-bg: hsla(0, 0%, 100%, 0.8);
+	--sl-color-bg-sidebar: hsl(40, 20%, 98.5%);
+	--sl-color-bg-inline-code: hsl(36, 18%, 94%);
+	--sl-color-hairline-light: hsl(30, 10%, 90%);
+	--sl-color-hairline: hsl(30, 10%, 91%);
+	--sl-color-hairline-shade: hsl(30, 10%, 88%);
+
+	--of-surface: hsl(40, 20%, 98.5%);
+	--of-surface-raised: #fff;
+	--of-border: hsl(30, 10%, 89%);
+	--of-border-strong: hsl(30, 8%, 78%);
+	--of-glow: hsla(17, 100%, 58%, 0.14);
+	--of-grid-line: hsla(30, 20%, 10%, 0.05);
+}
+
+@media (min-width: 50em) {
+	:root {
+		--sl-text-h1: 2.75rem;
+		--sl-text-h2: 1.875rem;
+		--sl-text-h3: 1.4375rem;
+		--sl-text-h4: 1.1875rem;
+	}
+}
+
+/* ---------------------------------------------------------------- base */
+
+html {
+	font-feature-settings: 'cv11', 'ss01', 'ss03';
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+	background-color: hsla(17, 100%, 60%, 0.28);
+}
+
+:focus-visible {
+	outline-color: var(--sl-color-accent);
+}
+
+/* ---------------------------------------------------------------- header */
+
+header.header {
+	background-color: var(--of-header-bg);
+	-webkit-backdrop-filter: saturate(1.6) blur(14px);
+	backdrop-filter: saturate(1.6) blur(14px);
+	border-bottom-color: var(--sl-color-hairline);
+}
+
+.site-title {
+	gap: 0.6rem;
+	font-size: 1.125rem;
+	font-weight: 650;
+	letter-spacing: -0.02em;
+	color: var(--sl-color-white);
+}
+
+.site-title img {
+	height: 1.75rem;
+	width: auto;
+}
+
+site-search button[data-open-modal] {
+	border-radius: 0.625rem;
+	border-color: var(--of-border);
+	background-color: var(--of-surface);
+	transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+site-search button[data-open-modal]:hover {
+	border-color: var(--of-border-strong);
+	background-color: var(--of-surface-raised);
+}
+
+site-search kbd {
+	background-color: transparent;
+	border: 1px solid var(--of-border);
+	border-radius: 0.375rem;
+}
+
+starlight-theme-select select,
+.social-icons a {
+	transition: color 0.15s ease;
+}
+
+/* Neutral like the theme select next to it (Starlight defaults to accent). */
+.social-icons a {
+	color: var(--sl-color-gray-2);
+}
+
+.social-icons a:hover {
+	color: var(--sl-color-white);
+}
+
+mobile-starlight-toc nav {
+	border-bottom-color: var(--sl-color-hairline);
+}
+
+/* ---------------------------------------------------------------- sidebar */
+
+.sidebar-pane {
+	border-inline-end-color: var(--sl-color-hairline);
+}
+
+sl-sidebar-state-persist .top-level > li + li {
+	margin-top: 1.25rem;
+}
+
+/* Group headings: small caps-style section labels */
+sl-sidebar-state-persist .top-level > li > details > summary .large {
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--sl-color-gray-3);
+}
+
+sl-sidebar-state-persist .top-level > li > details > summary {
+	padding-block: 0.25rem;
+}
+
+sl-sidebar-state-persist .top-level > li > details > summary .caret {
+	color: var(--sl-color-gray-4);
+	font-size: 1rem;
+}
+
+/* Top-level links (pages outside a group). No uppercase: labels such as
+   "CLI (of)" contain command names whose case matters. */
+sl-sidebar-state-persist .top-level > li > a.large {
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+	color: var(--sl-color-gray-1);
+}
+
+sl-sidebar-state-persist .top-level > li > a.large[aria-current='page'] {
+	color: var(--sl-color-text-accent);
+}
+
+sl-sidebar-state-persist ul ul {
+	margin-top: 0.25rem;
+}
+
+sl-sidebar-state-persist ul ul li {
+	border-inline-start-color: var(--sl-color-hairline-light);
+	margin-inline-start: 0.5rem;
+	padding-inline-start: 0;
+}
+
+sl-sidebar-state-persist a {
+	position: relative;
+	border-radius: 0 0.4rem 0.4rem 0;
+	padding-block: 0.32em;
+	padding-inline: 0.85rem 0.5rem;
+	color: var(--sl-color-gray-2);
+	transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+sl-sidebar-state-persist .top-level > li > a {
+	border-radius: 0.4rem;
+	padding-inline: 0.5rem;
+}
+
+sl-sidebar-state-persist a:hover,
+sl-sidebar-state-persist a:focus-visible {
+	color: var(--sl-color-white);
+	background-color: var(--sl-color-gray-6);
+}
+
+sl-sidebar-state-persist a[aria-current='page'],
+sl-sidebar-state-persist a[aria-current='page']:hover,
+sl-sidebar-state-persist a[aria-current='page']:focus {
+	font-weight: 600;
+	color: var(--sl-color-text-accent);
+	background-color: hsla(17, 100%, 60%, 0.1);
+}
+
+sl-sidebar-state-persist ul ul a[aria-current='page']::before {
+	content: '';
+	position: absolute;
+	inset-block: 0.25rem;
+	inset-inline-start: -1px;
+	width: 2px;
+	border-radius: 2px;
+	background-color: var(--sl-color-accent);
+}
+
+/* ---------------------------------------------------------------- page title + content */
+
+.content-panel + .content-panel {
+	border-top-color: var(--sl-color-hairline);
+}
+
+main h1#_top {
+	font-weight: 700;
+	letter-spacing: -0.03em;
+}
+
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6):not(:where(.not-content *)) {
+	font-weight: 650;
+	letter-spacing: -0.02em;
+}
+
+/* Anchor-linked headings are wrapped (h2 itself is inline), so the
+   section separator goes on the wrapper; bare h2s get it directly. */
+.sl-markdown-content .sl-heading-wrapper.level-h2:not(:where(.not-content *)),
+.sl-markdown-content > h2:not(:where(.not-content *)) {
+	margin-top: 2.75rem;
+	padding-top: 1.75rem;
+	border-top: 1px solid var(--sl-color-hairline);
+}
+
+.sl-markdown-content h3:not(:where(.not-content *)) {
+	margin-top: 2rem;
+}
+
+.sl-markdown-content :is(h4, h5, h6):not(:where(.not-content *)) {
+	letter-spacing: -0.01em;
+}
+
+/* The first h2 on a page should not carry a separator directly under the title */
+.sl-markdown-content > .sl-heading-wrapper.level-h2:first-child,
+.sl-markdown-content > h2:first-child {
+	border-top: 0;
+	padding-top: 0;
+	margin-top: 0;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+	color: var(--sl-color-text-accent);
+	text-decoration-line: underline;
+	text-decoration-color: hsla(17, 100%, 60%, 0.35);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+	transition: text-decoration-color 0.15s ease;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+	text-decoration-color: currentColor;
+}
+
+.sl-markdown-content :is(strong, b):not(:where(.not-content *)) {
+	color: var(--sl-color-white);
+	font-weight: 650;
+}
+
+.sl-markdown-content li::marker {
+	color: var(--sl-color-gray-4);
+}
+
+/* Inline code */
+.sl-markdown-content code:not(:where(.not-content *, pre *)) {
+	padding: 0.15em 0.4em;
+	border: 1px solid var(--of-border);
+	border-radius: 0.375rem;
+	background-color: var(--sl-color-bg-inline-code);
+	color: var(--sl-color-white);
+	font-size: 0.85em;
+	font-weight: 500;
+}
+
+.sl-markdown-content a code:not(:where(.not-content *, pre *)) {
+	color: inherit;
+}
+
+/* Tables */
+.sl-markdown-content table:not(:where(.not-content *)) {
+	display: block;
+	overflow: auto;
+	border: 1px solid var(--of-border);
+	border-radius: var(--of-radius-sm);
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+	border-bottom: 1px solid var(--of-border);
+	padding: 0.6rem 0.9rem;
+}
+
+.sl-markdown-content tr:last-child td:not(:where(.not-content *)) {
+	border-bottom: 0;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+	background-color: var(--of-surface);
+	color: var(--sl-color-white);
+	font-weight: 600;
+	font-size: 0.8125rem;
+	text-align: start;
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+	border-color: var(--sl-color-hairline);
+}
+
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+	border-inline-start: 3px solid var(--sl-color-accent);
+	color: var(--sl-color-gray-2);
+}
+
+/* ---------------------------------------------------------------- asides */
+
+.starlight-aside {
+	border: 1px solid var(--of-aside-border);
+	border-inline-start: 3px solid var(--sl-color-asides-border);
+	border-radius: var(--of-radius-sm);
+	padding: 0.9rem 1.1rem;
+	background-color: var(--of-aside-bg);
+	color: var(--sl-color-text);
+}
+
+.starlight-aside__title {
+	font-size: 0.9375rem;
+	letter-spacing: -0.005em;
+}
+
+.starlight-aside__icon {
+	font-size: 1.15em;
+}
+
+.starlight-aside--note {
+	--sl-color-asides-border: hsl(212, 90%, 60%);
+	--sl-color-asides-text-accent: hsl(212, 95%, 74%);
+	--of-aside-bg: hsla(212, 90%, 60%, 0.07);
+	--of-aside-border: hsla(212, 90%, 60%, 0.22);
+}
+
+.starlight-aside--tip {
+	--sl-color-asides-border: hsl(158, 64%, 46%);
+	--sl-color-asides-text-accent: hsl(158, 60%, 62%);
+	--of-aside-bg: hsla(158, 64%, 46%, 0.07);
+	--of-aside-border: hsla(158, 64%, 46%, 0.22);
+}
+
+.starlight-aside--caution {
+	--sl-color-asides-border: hsl(38, 95%, 55%);
+	--sl-color-asides-text-accent: hsl(40, 95%, 66%);
+	--of-aside-bg: hsla(38, 95%, 55%, 0.07);
+	--of-aside-border: hsla(38, 95%, 55%, 0.24);
+}
+
+.starlight-aside--danger {
+	--sl-color-asides-border: hsl(354, 85%, 60%);
+	--sl-color-asides-text-accent: hsl(354, 90%, 72%);
+	--of-aside-bg: hsla(354, 85%, 60%, 0.07);
+	--of-aside-border: hsla(354, 85%, 60%, 0.22);
+}
+
+:root[data-theme='light'] .starlight-aside--note {
+	--sl-color-asides-text-accent: hsl(212, 80%, 38%);
+	--of-aside-bg: hsl(212, 90%, 97%);
+	--of-aside-border: hsl(212, 70%, 88%);
+}
+
+:root[data-theme='light'] .starlight-aside--tip {
+	--sl-color-asides-text-accent: hsl(158, 70%, 26%);
+	--of-aside-bg: hsl(152, 50%, 96%);
+	--of-aside-border: hsl(152, 40%, 84%);
+}
+
+:root[data-theme='light'] .starlight-aside--caution {
+	--sl-color-asides-text-accent: hsl(30, 90%, 30%);
+	--of-aside-bg: hsl(42, 100%, 95.5%);
+	--of-aside-border: hsl(40, 80%, 82%);
+}
+
+:root[data-theme='light'] .starlight-aside--danger {
+	--sl-color-asides-text-accent: hsl(354, 70%, 40%);
+	--of-aside-bg: hsl(354, 90%, 97%);
+	--of-aside-border: hsl(354, 70%, 88%);
+}
+
+/* ---------------------------------------------------------------- badges */
+
+.sl-badge {
+	border-radius: 999px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+}
+
+/* ---------------------------------------------------------------- table of contents */
+
+starlight-toc h2,
+.right-sidebar-panel h2 {
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--sl-color-gray-3);
+}
+
+starlight-toc nav > ul {
+	border-inline-start: 1px solid var(--sl-color-hairline-light);
+}
+
+starlight-toc a {
+	position: relative;
+	color: var(--sl-color-gray-3);
+	font-size: 0.8125rem;
+	transition: color 0.12s ease;
+}
+
+starlight-toc a:hover {
+	color: var(--sl-color-white);
+}
+
+starlight-toc a[aria-current='true'] {
+	color: var(--sl-color-text-accent);
+	font-weight: 550;
+}
+
+starlight-toc a[aria-current='true']::before {
+	content: '';
+	position: absolute;
+	inset-block: 0.2rem;
+	inset-inline-start: -1px;
+	width: 2px;
+	border-radius: 2px;
+	background-color: var(--sl-color-accent);
+}
+
+/* ---------------------------------------------------------------- footer */
+
+footer .meta {
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-3);
+}
+
+.pagination-links a {
+	border-color: var(--of-border);
+	border-radius: var(--of-radius);
+	background-color: var(--of-surface);
+	box-shadow: none;
+	transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pagination-links a:hover {
+	border-color: hsla(17, 100%, 60%, 0.55);
+	background-color: var(--of-surface-raised);
+}
+
+.pagination-links .link-title {
+	font-size: var(--sl-text-lg);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.pagination-links svg {
+	color: var(--sl-color-gray-3);
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.sl-link-button {
+	border-radius: 0.625rem;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease,
+		border-color 0.15s ease;
+}
+
+.sl-link-button.primary {
+	border-color: transparent;
+	background: linear-gradient(180deg, hsl(19, 100%, 60%), hsl(14, 92%, 52%));
+	color: #fff;
+	box-shadow: 0 1px 0 hsla(0, 0%, 100%, 0.25) inset, 0 8px 24px -8px hsla(15, 100%, 50%, 0.6);
+}
+
+.sl-link-button.primary:hover {
+	color: #fff;
+	transform: translateY(-1px);
+	box-shadow: 0 1px 0 hsla(0, 0%, 100%, 0.25) inset, 0 12px 28px -8px hsla(15, 100%, 50%, 0.7);
+}
+
+.sl-link-button.secondary,
+.sl-link-button.minimal {
+	border: 1px solid var(--of-border-strong);
+	background-color: var(--of-surface);
+	color: var(--sl-color-white);
+	padding-inline: 1.25rem;
+}
+
+.sl-link-button.secondary:hover,
+.sl-link-button.minimal:hover {
+	border-color: var(--sl-color-gray-3);
+	background-color: var(--of-surface-raised);
+	color: var(--sl-color-white);
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.card-grid {
+	gap: 1rem;
+}
+
+/* The home page grid is written with `stagger`; keep the rows even. */
+@media (min-width: 50rem) {
+	.card-grid.stagger {
+		padding-bottom: 0;
+	}
+
+	.card-grid.stagger > *:nth-child(2n) {
+		transform: none;
+	}
+}
+
+.card {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid var(--of-border);
+	border-radius: var(--of-radius);
+	background-color: var(--of-surface);
+	padding: 1.5rem;
+	gap: 0.75rem;
+	transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: radial-gradient(
+		120% 80% at 0% 0%,
+		hsla(17, 100%, 60%, 0.09),
+		transparent 55%
+	);
+	opacity: 0;
+	transition: opacity 0.25s ease;
+	pointer-events: none;
+}
+
+.card:hover {
+	border-color: hsla(17, 100%, 60%, 0.45);
+	transform: translateY(-2px);
+	box-shadow: 0 18px 40px -24px hsla(15, 100%, 45%, 0.45);
+}
+
+.card:hover::before {
+	opacity: 1;
+}
+
+.card .title {
+	font-size: 1.0625rem;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+	gap: 0.75rem;
+}
+
+.card .icon {
+	box-sizing: content-box;
+	width: 1.125rem;
+	height: 1.125rem;
+	padding: 0.45rem;
+	border: 1px solid hsla(17, 100%, 60%, 0.3);
+	border-radius: 0.55rem;
+	background-color: hsla(17, 100%, 60%, 0.1);
+	color: var(--sl-color-text-accent);
+}
+
+.card .body {
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+	line-height: 1.65;
+}
+
+/* ---------------------------------------------------------------- splash (home) */
+
+[data-has-hero] .page {
+	background-image: radial-gradient(
+			60rem 30rem at 50% -8rem,
+			var(--of-glow),
+			transparent 70%
+		);
+	background-repeat: no-repeat;
+}
+
+[data-has-hero] header.header {
+	border-bottom-color: transparent;
+}
+
+[data-has-hero] .content-panel {
+	padding-top: 0;
+}
+
+[data-has-hero] main {
+	padding-bottom: 3rem;
+	/* the hero's background grid bleeds past the content column */
+	overflow-x: clip;
+}
+
+[data-has-hero] .sl-markdown-content > .starlight-aside {
+	margin-top: 2rem;
+}
+
+/* ---------------------------------------------------------------- mobile */
+
+@media (max-width: 50rem) {
+	.sl-markdown-content .sl-heading-wrapper.level-h2:not(:where(.not-content *)),
+	.sl-markdown-content > h2:not(:where(.not-content *)) {
+		margin-top: 2.25rem;
+		padding-top: 1.5rem;
+	}
+
+	.card {
+		padding: 1.25rem;
+	}
+}

@@ -1,0 +1,1554 @@
+<script setup lang="ts">
+import {
+  ConsoleApiError,
+  apiCreateGitConnection,
+  apiGitConnection,
+  apiGitConnections,
+  apiGitHubApps,
+  apiGitInstallations,
+  apiPatchGitConnection,
+  apiPutGitInstallation,
+  apiStartUpdate,
+  apiSwitchEdgeMode,
+  apiSwitchScaleZero,
+  apiSwitchUpdateChannel,
+  apiUpdateCheck,
+  apiUpdateJob,
+  apiUpdateStatus,
+  type GitConnectionInfo,
+  type GitHubAppInfo,
+  type GitInstallationInfo,
+  type GitInstallationStatus,
+  type UpdateJob,
+  type UpdateStatus,
+} from '~/composables/useConsoleApi'
+import { useToasts } from '~/composables/useToast'
+import { useI18n } from '~/composables/useI18n'
+import type { ActionErrorInfo } from '~/composables/useAction'
+import {
+  focusControlById,
+  isFieldValidationStatus,
+  serverErrorField,
+} from '~/utils/formValidation'
+import {
+  type GitConnectionDraft,
+  type GitInstallationDraft,
+  gitInstallationInputFrom,
+  gitInstallationValidationKey,
+  normalizeGitConnectionCreateDraft,
+  normalizeGitConnectionPatchDraft,
+  normalizeGitInstallationDraft,
+  validateGitConnectionDraftFields,
+  validateGitInstallationDraftFields,
+  type GitConnectionValidationField,
+  type GitInstallationValidationField,
+} from '~/utils/gitDeploy'
+
+definePageMeta({
+  nav: 'Settings',
+  crumbs: () => [{ label: 'settings' }],
+})
+
+const status = ref<UpdateStatus | null>(null)
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const job = ref<UpdateJob | null>(null)
+const loading = ref(true)
+const checking = ref(false)
+const starting = ref(false)
+const loadError = ref<string | null>(null)
+const checkError = ref<string | null>(null)
+const pollError = ref<string | null>(null)
+const confirmOpen = ref(false)
+const successOpen = ref(false)
+const confirmText = ref('')
+const upgradeError = ref<string | null>(null)
+const toasts = useToasts()
+const { updaterConfigured, refresh: refreshAuth } = useConsoleAuth()
+const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
+
+/* GitHub App installations are control-plane-global. Management stays here;
+ * worker settings links to this card when repository binding has nothing to select. */
+const defaultGitPrivateKeySecretRef = 'file:/run/secrets/github_app_private_key'
+const defaultGitWebhookSecretRef = 'file:/run/secrets/github_webhook_secret'
+const gitHubApps = ref<GitHubAppInfo[]>([])
+const gitHubAppsLoading = ref(true)
+const gitHubAppsError = ref<string | null>(null)
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const gitInstallationsLoading = ref(true)
+const gitInstallationsUnavailable = ref(false)
+const gitInstallationsError = ref<string | null>(null)
+const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationDialogOpen = ref(false)
+const gitInstallationEditing = ref(false)
+const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationAction = useAction()
+const gitInstallationForm = reactive<GitInstallationDraft>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+const gitInstallationFieldErrors = reactive<
+  Record<GitInstallationValidationField, string>
+>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: '',
+  status: '',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+
+function fillGitInstallationForm(installation?: GitInstallationInfo) {
+  gitInstallationForm.installationId = installation?.installationId ?? ''
+  gitInstallationForm.appId = installation?.appId ?? ''
+  gitInstallationForm.accountLogin = installation?.accountLogin ?? ''
+  gitInstallationForm.accountType = installation?.accountType ?? 'Organization'
+  gitInstallationForm.status = installation?.status ?? 'ACTIVE'
+  gitInstallationForm.privateKeySecretRef =
+    installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
+  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+}
+
+function clearGitInstallationFieldErrors() {
+  for (const field of Object.keys(gitInstallationFieldErrors) as GitInstallationValidationField[])
+    gitInstallationFieldErrors[field] = ''
+}
+
+function gitInstallationFieldId(field: GitInstallationValidationField): string {
+  return `git-installation-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitInstallationFieldOrder: GitInstallationValidationField[] = [
+  'installationId',
+  'appId',
+  'accountLogin',
+  'accountType',
+  'status',
+  'privateKeySecretRef',
+  'webhookSecretRef',
+]
+
+async function focusGitInstallationInvalid() {
+  const field = gitInstallationFieldOrder.find((name) => gitInstallationFieldErrors[name])
+  if (field) await focusControlById(gitInstallationFieldId(field))
+}
+
+function validateGitInstallationForm(): boolean {
+  clearGitInstallationFieldErrors()
+  const errors = validateGitInstallationDraftFields(gitInstallationForm)
+  for (const [field, error] of Object.entries(errors)) {
+    gitInstallationFieldErrors[field as GitInstallationValidationField] = t(
+      gitInstallationValidationKey(error)
+    )
+  }
+  return !gitInstallationFieldOrder.some((field) => gitInstallationFieldErrors[field])
+}
+
+async function refreshGitInstallations() {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  gitInstallationsUnavailable.value = false
+  gitInstallationsLoading.value = true
+  try {
+    const data = await apiGitInstallations()
+    gitInstallations.value = data.installations
+    gitInstallationsUnavailable.value = false
+  } catch (error) {
+    if (error instanceof ConsoleApiError && error.status === 404) {
+      gitInstallations.value = []
+      gitInstallationsUnavailable.value = true
+    } else {
+      gitInstallationsError.value = error instanceof Error ? error.message : String(error)
+    }
+  } finally {
+    gitInstallationsLoading.value = false
+  }
+}
+
+async function refreshGitHubApps() {
+  gitHubAppsError.value = null
+  try {
+    const data = await apiGitHubApps()
+    gitHubApps.value = data.apps
+  } catch (error) {
+    gitHubApps.value = []
+    gitHubAppsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitHubAppsLoading.value = false
+  }
+}
+
+function openGitInstallationAdd() {
+  fillGitInstallationForm()
+  gitInstallationEditing.value = false
+  gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
+  gitInstallationDialogOpen.value = true
+}
+
+function openGitInstallationEdit(installation: GitInstallationInfo) {
+  fillGitInstallationForm(installation)
+  gitInstallationEditing.value = true
+  gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
+  gitInstallationDialogOpen.value = true
+}
+
+function closeGitInstallationDialog() {
+  gitInstallationDialogOpen.value = false
+  gitInstallationFormActionError.value = null
+  clearGitInstallationFieldErrors()
+}
+
+async function saveGitInstallation() {
+  gitInstallationFormActionError.value = null
+  if (!validateGitInstallationForm()) {
+    await focusGitInstallationInvalid()
+    return
+  }
+  const normalized = normalizeGitInstallationDraft(gitInstallationForm)
+  const editing = gitInstallationEditing.value
+  const saved = await gitInstallationAction.run(
+    () => apiPutGitInstallation(normalized.installationId, normalized.input),
+    {
+      success: editing
+        ? t('settings.githubInstallationUpdated')
+        : t('settings.githubInstallationRegistered'),
+    }
+  )
+  if (saved !== undefined) {
+    closeGitInstallationDialog()
+    await refreshGitInstallations()
+  } else {
+    const detail = gitInstallationAction.errorDetail.value
+    const message = detail?.message ?? gitInstallationAction.error.value ?? ''
+    const conflict = detail?.code === 'OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
+    const field = conflict
+      ? 'privateKeySecretRef'
+      : message.includes('privateKeySecretRef and webhookSecretRef')
+        ? 'privateKeySecretRef'
+        : serverErrorField(message, [
+            ['privateKeySecretRef', ['privatekeysecretref', 'private key']],
+            ['webhookSecretRef', ['webhooksecretref', 'webhook secret']],
+            ['installationId', ['installationid', 'installation id', 'installation']],
+            ['appId', ['appid', 'app id']],
+            ['accountLogin', ['accountlogin', 'account login']],
+            ['accountType', ['accounttype', 'account type']],
+            ['status', ['status']],
+          ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitInstallationFieldErrors[field] = message
+      gitInstallationFormActionError.value = null
+      await focusGitInstallationInvalid()
+    } else {
+      gitInstallationFormActionError.value = detail
+    }
+  }
+}
+
+async function transitionGitInstallation(
+  installation: GitInstallationInfo,
+  target: GitInstallationStatus
+) {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  const updated = await gitInstallationAction.run(
+    () =>
+      apiPutGitInstallation(
+        installation.installationId,
+        gitInstallationInputFrom(installation, target)
+      ),
+    {
+      success:
+        target === 'ACTIVE'
+          ? t('settings.githubInstallationActivated')
+          : t('settings.githubInstallationSuspended'),
+    }
+  )
+  if (updated !== undefined) await refreshGitInstallations()
+  else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
+}
+
+/* Self-hosted forge connections. The item read is intentional: edit always
+ * re-reads the row so the form is not built from a stale list projection. */
+const gitConnections = ref<GitConnectionInfo[]>([])
+const gitConnectionsLoading = ref(true)
+const gitConnectionsError = ref<string | null>(null)
+const gitConnectionsActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionDialogOpen = ref(false)
+const gitConnectionEditingId = ref<string | null>(null)
+const gitConnectionFormError = ref<string | null>(null)
+const gitConnectionFormActionError = ref<ActionErrorInfo | null>(null)
+const gitConnectionAction = useAction()
+const gitConnectionItemLoading = ref(false)
+const gitConnectionWebhookSecret = ref<string | null>(null)
+const gitConnectionWebhookSecretPath = ref<string | null>(null)
+const gitConnectionForm = reactive<GitConnectionDraft>({
+  provider: 'gitlab',
+  displayName: '',
+  baseUrl: '',
+  tokenUsername: '',
+  accessToken: '',
+  status: 'ACTIVE',
+  rotateWebhookSecret: false,
+})
+const gitConnectionFieldErrors = reactive<Record<GitConnectionValidationField, string>>({
+  provider: '',
+  displayName: '',
+  baseUrl: '',
+  accessToken: '',
+  tokenUsername: '',
+  status: '',
+})
+
+function fillGitConnectionForm(connection?: GitConnectionInfo) {
+  gitConnectionForm.provider = connection?.provider ?? 'gitlab'
+  gitConnectionForm.displayName = connection?.displayName ?? ''
+  gitConnectionForm.baseUrl = connection?.baseUrl ?? ''
+  gitConnectionForm.tokenUsername = connection?.tokenUsername ?? ''
+  gitConnectionForm.accessToken = ''
+  gitConnectionForm.status = connection?.status ?? 'ACTIVE'
+  gitConnectionForm.rotateWebhookSecret = false
+}
+
+function clearGitConnectionFieldErrors() {
+  for (const field of Object.keys(gitConnectionFieldErrors) as GitConnectionValidationField[])
+    gitConnectionFieldErrors[field] = ''
+}
+
+function gitConnectionFieldId(field: GitConnectionValidationField): string {
+  return `git-connection-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+}
+
+const gitConnectionFieldOrder: GitConnectionValidationField[] = [
+  'provider',
+  'displayName',
+  'baseUrl',
+  'tokenUsername',
+  'status',
+  'accessToken',
+]
+
+async function focusGitConnectionInvalid() {
+  const field = gitConnectionFieldOrder.find((name) => gitConnectionFieldErrors[name])
+  if (field) await focusControlById(gitConnectionFieldId(field))
+}
+
+function validateGitConnectionForm(mode: 'create' | 'edit'): boolean {
+  clearGitConnectionFieldErrors()
+  gitConnectionFormError.value = null
+  Object.assign(gitConnectionFieldErrors, validateGitConnectionDraftFields(gitConnectionForm, mode))
+  return !gitConnectionFieldOrder.some((field) => gitConnectionFieldErrors[field])
+}
+
+async function refreshGitConnections() {
+  gitConnectionsError.value = null
+  gitConnectionsActionError.value = null
+  try {
+    const data = await apiGitConnections()
+    gitConnections.value = data.connections
+  } catch (error) {
+    gitConnections.value = []
+    gitConnectionsError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    gitConnectionsLoading.value = false
+  }
+}
+
+function openGitConnectionAdd() {
+  fillGitConnectionForm()
+  gitConnectionEditingId.value = null
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
+  gitConnectionDialogOpen.value = true
+}
+
+async function openGitConnectionEdit(connection: GitConnectionInfo) {
+  if (gitConnectionItemLoading.value) return
+  gitConnectionItemLoading.value = true
+  gitConnectionsActionError.value = null
+  try {
+    const fresh = await apiGitConnection(connection.connectionId)
+    fillGitConnectionForm(fresh.connection)
+    gitConnectionEditingId.value = connection.connectionId
+    gitConnectionFormError.value = null
+    gitConnectionFormActionError.value = null
+    gitConnectionDialogOpen.value = true
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    gitConnectionsActionError.value =
+      error instanceof ConsoleApiError
+        ? { message, code: error.code, status: error.status, errorId: error.errorId }
+        : { message }
+    toasts.err(message)
+  } finally {
+    gitConnectionItemLoading.value = false
+  }
+}
+
+function closeGitConnectionDialog() {
+  gitConnectionDialogOpen.value = false
+  gitConnectionForm.accessToken = ''
+  gitConnectionFormError.value = null
+  gitConnectionFormActionError.value = null
+  clearGitConnectionFieldErrors()
+}
+
+async function saveGitConnection() {
+  gitConnectionFormActionError.value = null
+  const editingId = gitConnectionEditingId.value
+  if (!validateGitConnectionForm(editingId ? 'edit' : 'create')) {
+    await focusGitConnectionInvalid()
+    return
+  }
+  const editing = Boolean(editingId)
+  const saved = await gitConnectionAction.run(
+    () =>
+      editingId
+        ? apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))
+        : apiCreateGitConnection(normalizeGitConnectionCreateDraft(gitConnectionForm)),
+    { success: editing ? 'git connection updated' : 'git connection created' }
+  )
+  if (saved !== undefined) {
+    closeGitConnectionDialog()
+    if (saved.webhookSecret) {
+      gitConnectionWebhookSecret.value = saved.webhookSecret
+      gitConnectionWebhookSecretPath.value = saved.connection.webhookPath
+    }
+    await refreshGitConnections()
+  } else {
+    const detail = gitConnectionAction.errorDetail.value
+    const message = detail?.message ?? gitConnectionAction.error.value ?? ''
+    const field = serverErrorField(message, [
+      ['displayName', ['displayname', 'display name']],
+      ['tokenUsername', ['tokenusername', 'token username']],
+      ['accessToken', ['accesstoken', 'access token']],
+      ['baseUrl', ['baseurl', 'base url']],
+      ['provider', ['provider']],
+      ['status', ['status']],
+    ] as const)
+    if (field && isFieldValidationStatus(detail?.status)) {
+      gitConnectionFieldErrors[field] = message
+      gitConnectionFormActionError.value = null
+      gitConnectionFormError.value = null
+      await focusGitConnectionInvalid()
+    } else {
+      gitConnectionFormActionError.value = detail
+    }
+  }
+}
+
+function dismissGitConnectionWebhookSecret() {
+  gitConnectionWebhookSecret.value = null
+  gitConnectionWebhookSecretPath.value = null
+}
+
+const gitConnectionsDisplayError = computed(
+  () => gitConnectionsActionError.value?.message ?? gitConnectionsError.value
+)
+const gitConnectionFormDisplayError = computed(
+  () => gitConnectionFormActionError.value?.message ?? gitConnectionFormError.value
+)
+
+const gitInstallationsDisplayError = computed(
+  () => gitInstallationsActionError.value?.message ?? null
+)
+const gitInstallationFormDisplayError = computed(
+  () => gitInstallationFormActionError.value?.message ?? null
+)
+
+const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
+const latestVersion = computed(() => status.value?.latestVersion ?? null)
+const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
+const upgradeAdvisories = computed(() => {
+  if (!status.value?.advisories?.length) return activeAdvisories.value
+  const dismissed = new Set(
+    (advisoryFeed.value?.advisories ?? [])
+      .filter((advisory) => advisory.dismissed)
+      .map((advisory) => advisory.id)
+  )
+  return status.value.advisories.filter((advisory) => !dismissed.has(advisory.id))
+})
+const advisoryFeedUnavailable = computed(() => {
+  const updater = status.value?.advisoryFeed?.status
+  const plane = advisoryFeed.value?.status
+  if (updater === 'ok' || plane === 'ok') return false
+  return updater === 'unavailable' || plane === 'unavailable'
+})
+const advisoryFixedNow = (fixedIn: string | null) =>
+  Boolean(fixedIn && latestVersion.value && fixedIn.replace(/^v/, '') === latestVersion.value.replace(/^v/, ''))
+const upgradeReleaseNotes = computed(() => {
+  const notes = status.value?.releaseNotes
+  if (!notes || notes.state !== 'ok' || notes.targetVersion !== latestVersion.value) return []
+  return Array.isArray(notes.versions) ? notes.versions : []
+})
+const supported = computed(() => Boolean(status.value?.support.supported))
+const isActiveJobStatus = (status: UpdateJob['status']) => status === 'QUEUED' || status === 'RUNNING'
+const jobActive = computed(() => (job.value ? isActiveJobStatus(job.value.status) : false))
+const canUpgrade = computed(
+  () =>
+    supported.value &&
+    updateAvailable.value &&
+    Boolean(latestVersion.value) &&
+    !jobActive.value &&
+    !starting.value
+)
+const statusTone = computed(() => {
+  if (jobActive.value) return 'info' as const
+  if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
+  if (updateAvailable.value || !supported.value) return 'warn' as const
+  return 'ok' as const
+})
+const statusText = computed(() => {
+  if (jobActive.value) return `updating to ${job.value?.targetVersion}`
+  if (job.value?.status === 'FAILED') return 'last update failed'
+  if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
+  if (updateAvailable.value) return 'update available'
+  if (!supported.value) return 'manual update'
+  return 'up to date'
+})
+
+const STEP_ORDER = [
+  'preflight',
+  'backup',
+  'checkout',
+  'env',
+  'plan',
+  'pull',
+  'control',
+  'edge',
+  'runtime',
+  'console',
+  'verify',
+  'done',
+]
+
+/** Honest per-stage service impact. The point of the staged rollout is that
+ *  only the edge and runtime stages touch tenant traffic (requests are held
+ *  rather than failed, within EDGE_UPSTREAM_HOLD_MS) — the UI must say
+ *  exactly when that window is happening instead of hiding behind a single
+ *  progress bar. */
+const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
+  queued: { label: 'queued', impact: 'none' },
+  preflight: { label: 'preflight checks', impact: 'none' },
+  backup: { label: 'postgres backup', impact: 'none' },
+  checkout: { label: 'release checkout', impact: 'none' },
+  env: { label: 'pinning image tag', impact: 'none' },
+  plan: { label: 'planning reconciliation', impact: 'none' },
+  pull: { label: 'pulling images', impact: 'none' },
+  control: { label: 'updating control plane', impact: 'management' },
+  edge: { label: 'updating edge router (requests held)', impact: 'tenant' },
+  runtime: { label: 'updating worker runtime (requests held)', impact: 'tenant' },
+  console: { label: 'updating console', impact: 'management' },
+  verify: { label: 'verifying release', impact: 'none' },
+  rollback: { label: 'rolling back to previous release', impact: 'tenant' },
+  done: { label: 'done', impact: 'none' },
+}
+/* ---------- update channel ----------
+ * Channel switching is intentionally not a rollout job: it only changes which
+ * immutable release coordinates future checks may discover. The updater reads
+ * the authoritative env file on every check, so the write takes effect without
+ * recreating the sidecar. */
+const updateChannel = computed(() => status.value?.updateChannel ?? null)
+const updateChannelCurrent = computed(() => updateChannel.value?.channel ?? 'stable')
+const updateChannelTarget = computed<'stable' | 'rc'>(() =>
+  updateChannelCurrent.value === 'rc' ? 'stable' : 'rc'
+)
+const channelSwitchOpen = ref(false)
+const channelSwitchText = ref('')
+const channelSwitching = ref(false)
+const channelSwitchError = ref<string | null>(null)
+
+function openChannelSwitch() {
+  channelSwitchText.value = ''
+  channelSwitchError.value = null
+  channelSwitchOpen.value = true
+}
+
+async function submitChannelSwitch() {
+  const target = updateChannelTarget.value
+  if (channelSwitchText.value !== target || channelSwitching.value) return
+  channelSwitching.value = true
+  channelSwitchError.value = null
+  try {
+    await apiSwitchUpdateChannel(target)
+    channelSwitchOpen.value = false
+    toasts.ok(t('settings.channelSwitched', { target }))
+    await refreshStatus()
+    await checkUpdates(true)
+  } catch (error) {
+    channelSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(channelSwitchError.value)
+  } finally {
+    channelSwitching.value = false
+  }
+}
+
+/* ---------- Cloudflare edge proxy mode ----------
+ * The switch job shares the updater's job store, so the generic polling
+ * infrastructure covers it — the two cards partition jobs by kind. */
+const edgeMode = computed(() => status.value?.edgeMode ?? null)
+const edgeModeCurrent = computed(() => edgeMode.value?.mode ?? null)
+const edgeModeJob = computed(() => (job.value?.kind === 'edge-mode' ? job.value : null))
+const platformJob = computed(() =>
+  job.value?.kind === 'edge-mode' || job.value?.kind === 'scale-zero' ? null : job.value
+)
+const edgeSwitchOpen = ref(false)
+const edgeSwitchText = ref('')
+const edgeSwitching = ref(false)
+const edgeSwitchError = ref<string | null>(null)
+const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
+  edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
+)
+const edgeModeLabel = computed(() => {
+  if (!edgeMode.value?.available) return t('common.unavailable')
+  if (!edgeModeCurrent.value) return t('settings.unknownWord')
+  return edgeModeCurrent.value
+})
+
+/* ---------- tenant scale-to-zero ----------
+ * This is cell-local host runtime policy for the all-in-one deployment. The
+ * updater persists it in the installation env file, cell-init re-renders
+ * of-host.toml, and the runtime chain is recreated. */
+const scaleZero = computed(() => status.value?.scaleZero ?? null)
+const scaleZeroJob = computed(() => (job.value?.kind === 'scale-zero' ? job.value : null))
+const scaleSwitchOpen = ref(false)
+const scaleSwitchText = ref('')
+const scaleSwitching = ref(false)
+const scaleSwitchError = ref<string | null>(null)
+const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
+const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
+const scaleZeroLabel = computed(() => {
+  if (!scaleZero.value?.available) return t('common.unavailable')
+  if (scaleZero.value.enabled === null) return t('settings.unknownWord')
+  return scaleZero.value.enabled ? t('overview.enabled') : t('settings.disabledWord')
+})
+
+function openScaleSwitch() {
+  scaleSwitchText.value = ''
+  scaleSwitchError.value = null
+  scaleSwitchOpen.value = true
+}
+
+async function submitScaleSwitch() {
+  const target = scaleZeroTarget.value
+  const expected = scaleZeroTargetLabel.value
+  if (scaleSwitchText.value !== expected || scaleSwitching.value) return
+  scaleSwitching.value = true
+  scaleSwitchError.value = null
+  try {
+    const started = await apiSwitchScaleZero(target)
+    job.value = started.job
+    scaleSwitchOpen.value = false
+    toasts.ok(target ? t('settings.scaleEnableStarted') : t('settings.scaleDisableStarted'))
+    void pollJob(started.job.id)
+  } catch (error) {
+    scaleSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(scaleSwitchError.value)
+  } finally {
+    scaleSwitching.value = false
+  }
+}
+
+function openEdgeSwitch() {
+  edgeSwitchText.value = ''
+  edgeSwitchError.value = null
+  edgeSwitchOpen.value = true
+}
+
+async function submitEdgeSwitch() {
+  const target = edgeTargetMode.value
+  if (edgeSwitchText.value !== target || edgeSwitching.value) return
+  edgeSwitching.value = true
+  edgeSwitchError.value = null
+  try {
+    const started = await apiSwitchEdgeMode(target)
+    job.value = started.job
+    edgeSwitchOpen.value = false
+    toasts.ok(t('settings.edgeSwitchStarted', { target }))
+    void pollJob(started.job.id)
+  } catch (error) {
+    edgeSwitchError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(edgeSwitchError.value)
+  } finally {
+    edgeSwitching.value = false
+  }
+}
+
+const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
+const impactTone = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'err'
+  if (stepInfo.value.impact === 'management') return 'warn'
+  return 'neu'
+})
+const impactText = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
+  if (stepInfo.value.impact === 'management') return 'management-only interruption · tenants unaffected'
+  return 'no service impact'
+})
+const progress = computed(() => {
+  if (!job.value) return 0
+  if (job.value.status === 'SUCCEEDED') return 100
+  if (job.value.step === 'rollback') return 85
+  const index = STEP_ORDER.indexOf(job.value.step)
+  if (index < 0) return 8
+  return Math.max(5, Math.round((index / (STEP_ORDER.length - 1)) * 100))
+})
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTick: (() => Promise<void>) | null = null
+let pollingJobId: string | null = null
+let inFlightJobId: string | null = null
+let disposed = false
+const isHidden = () => typeof document !== 'undefined' && document.hidden
+function clearPollTimer() {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = null
+}
+function stopPolling() {
+  clearPollTimer()
+  pollTick = null
+  pollingJobId = null
+}
+function schedulePollTick() {
+  clearPollTimer()
+  if (disposed || !pollTick || isHidden()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    if (pollTick) void pollTick()
+  }, 1500)
+}
+function onPollVisibilityChange() {
+  if (isHidden()) {
+    clearPollTimer()
+    return
+  }
+  if (!disposed && pollTick && pollingJobId && inFlightJobId !== pollingJobId) void pollTick()
+}
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', onPollVisibilityChange)
+
+async function refreshStatus() {
+  loadError.value = null
+  try {
+    status.value = await apiUpdateStatus()
+    const summary = status.value.job
+    if (!summary) return
+    const active = summary.status === 'QUEUED' || summary.status === 'RUNNING'
+    if (active && job.value?.id !== summary.id) {
+      void pollJob(summary.id)
+    } else if (!active && job.value?.id !== summary.id) {
+      job.value = { ...summary, log: [] }
+      maybeCelebrateUpdate(summary)
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function checkUpdates(silent = false) {
+  if (checking.value) return
+  checking.value = true
+  checkError.value = null
+  try {
+    await apiUpdateCheck()
+    await refreshStatus()
+    if (!silent) toasts.ok(t('settings.releaseCheckComplete'))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    checkError.value = message
+    if (!silent) toasts.err(message)
+  } finally {
+    checking.value = false
+  }
+}
+
+function openConfirm() {
+  confirmText.value = ''
+  upgradeError.value = null
+  confirmOpen.value = true
+}
+
+async function submitUpdate() {
+  const target = latestVersion.value
+  if (!target || confirmText.value !== target || starting.value) return
+  starting.value = true
+  upgradeError.value = null
+  try {
+    const started = await apiStartUpdate(target)
+    job.value = started.job
+    confirmOpen.value = false
+    toasts.ok(t('settings.updateStarted', { version: target }))
+    void pollJob(started.job.id)
+  } catch (error) {
+    upgradeError.value = error instanceof Error ? error.message : String(error)
+    toasts.err(upgradeError.value)
+  } finally {
+    starting.value = false
+  }
+}
+
+async function pollJob(jobId: string) {
+  if (pollingJobId === jobId && pollTick) return
+  stopPolling()
+  pollingJobId = jobId
+  const tick = async () => {
+    if (disposed || pollingJobId !== jobId || isHidden() || inFlightJobId === jobId) return
+    inFlightJobId = jobId
+    try {
+      const found = await apiUpdateJob(jobId)
+      // A request in flight at unmount must not touch page state or schedule
+      // the next tick: that is how polling used to outlive the page. If the tab
+      // has since hidden, discard this result and fetch fresh state on return.
+      if (disposed || pollingJobId !== jobId || isHidden()) return
+      if (inFlightJobId === jobId) inFlightJobId = null
+      pollError.value = null
+      job.value = found.job
+      if (found.job.status === 'SUCCEEDED') {
+        // edge-mode jobs are not platform upgrades: nothing was updated, so
+        // the toast and the celebration must name the switch instead.
+        if (found.job.kind === 'edge-mode') {
+          toasts.ok(t('settings.edgeSwitched', { target: found.job.edgeModeTarget ?? '' }))
+        } else if (found.job.kind === 'scale-zero') {
+          toasts.ok(found.job.scaleZeroTarget ? t('settings.scaleNowEnabled') : t('settings.scaleNowDisabled'))
+        } else {
+          toasts.ok(t('settings.platformUpdated', { version: found.job.targetVersion ?? '' }))
+        }
+        maybeCelebrateUpdate(found.job)
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+      if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
+        toasts.err(
+          found.job.error ??
+            t('settings.jobFailed', {
+              label:
+                found.job.kind === 'edge-mode'
+                  ? t('settings.edgeModeSwitchLabel')
+                  : found.job.kind === 'scale-zero'
+                    ? t('settings.scaleZeroSwitchLabel')
+                    : t('settings.updateLabel'),
+              status:
+                found.job.status === 'INTERRUPTED'
+                  ? t('settings.interruptedWord')
+                  : t('settings.failedWord'),
+            })
+        )
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+    } catch (error) {
+      if (disposed || pollingJobId !== jobId) return
+      // The console container itself is recreated during a real upgrade. Keep
+      // polling through that window instead of declaring the job lost.
+      pollError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null
+    }
+    if (disposed || pollingJobId !== jobId) return
+    schedulePollTick()
+  }
+  pollTick = tick
+  void tick()
+}
+
+// A finished upgrade is easy to miss when the operator is not watching the
+// job card at the right second: surface one prominent dialog per succeeded
+// job, whether the success is observed live through polling or discovered
+// on a later visit. Dismissal is remembered per job so the dialog never
+// nags twice for the same upgrade.
+function celebratedKey(jobId: string) {
+  return `openflare-update-celebrated-${jobId}`
+}
+
+function maybeCelebrateUpdate(found: { id: string; status: string; kind?: string }) {
+  if (found.status !== 'SUCCEEDED') return
+  // the celebration is platform-upgrade only — an edge-mode switch neither
+  // recreates the console nor needs the reload prompt
+  if (found.kind === 'edge-mode' || found.kind === 'scale-zero') return
+  try {
+    if (window.localStorage.getItem(celebratedKey(found.id))) return
+  } catch {
+    // storage can be unavailable (private mode) — the dialog simply reappears
+  }
+  successOpen.value = true
+}
+
+function dismissSuccess() {
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // best-effort persistence only
+    }
+  }
+  successOpen.value = false
+}
+
+function reloadConsole() {
+  // reloading is itself an acknowledgment of the finished upgrade — without
+  // this the celebration dialog would resurface right after the reload
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // storage unavailable — worst case the dialog reappears once more
+    }
+  }
+  window.location.reload()
+}
+
+onMounted(async () => {
+  void refreshGitHubApps()
+  void refreshGitInstallations()
+  void refreshGitConnections()
+  void refreshAdvisories()
+  const appMarker = route.query.githubApp
+  if (typeof appMarker === 'string') {
+    if (appMarker === 'created') toasts.ok(t('settings.githubAppCreated'))
+    else if (appMarker === 'installed') toasts.ok(t('settings.githubAppInstalled'))
+    else if (appMarker === 'requested') toasts.ok(t('settings.githubAppRequested'))
+    else toasts.err(t('settings.githubAppFailed', { marker: appMarker }))
+    const query = { ...route.query }
+    delete query.githubApp
+    void router.replace({ query })
+    if (appMarker === 'installed') void refreshGitInstallations()
+  }
+  // Without the updater profile there is no status to load: skip the
+  // request instead of logging a failed one on this page too. The metrics
+  // below render their unavailable state from the null status.
+  if (updaterConfigured.value === null) await refreshAuth()
+  if (updaterConfigured.value === false) {
+    loading.value = false
+  } else {
+    await refreshStatus()
+  }
+  useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
+  // Backend check on page entry, but do not toast interrupt the operator if
+  // the registry or updater sidecar is unavailable.
+  const active = status.value?.job
+  const activeRunning = active?.status === 'QUEUED' || active?.status === 'RUNNING'
+  if (status.value?.support.supported && !activeRunning) void checkUpdates(true)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onPollVisibilityChange)
+})
+</script>
+
+<template>
+  <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('settings.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          {{ t('settings.subtitle') }}
+        </p>
+      </div>
+      <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
+        <UiIcon name="redo" />{{ checking ? t('common.checking') : t('settings.checkUpdates') }}
+      </UiButton>
+    </div>
+
+    <TeamMembers />
+    <SecurityTwoFactor />
+    <SecurityStepUp />
+    <SecuritySessions />
+    <RuntimeSettings />
+    <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
+    <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
+      {{ status.support.reason }}
+    </UiBanner>
+    <UiBanner v-else-if="updaterConfigured === false" tone="warn" icon="lock">
+      {{ t('settings.updaterUnavailable') }}
+    </UiBanner>
+    <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
+    <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
+      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed release train, so it is not offered.
+    </UiBanner>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard :label="t('settings.metric.currentRelease')">
+        <template #value><span class="mono">{{ currentVersion }}</span></template>
+        <UiMetricFoot>{{ status?.currentVersionSource ?? t('common.unavailable') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.latestStable')">
+        <template #value><span class="mono">{{ latestVersion ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.updateState')">
+        <template #value>
+          <span style="display: inline-flex; align-items: center; gap: 7px">
+            <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
+            <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
+          </span>
+        </template>
+        <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.registry')">
+        <template #value><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.mode ?? t('settings.updaterUnavailable') }}</UiMetricFoot>
+      </UiMetricCard>
+    </div>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.platformUpdate') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.platformUpdateHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600">
+            <template v-if="updateAvailable && latestVersion">{{ currentVersion }} → {{ latestVersion }}</template>
+            <template v-else-if="jobActive">{{ t('settings.updateInProgress', { version: job?.targetVersion ?? '' }) }}</template>
+            <template v-else>{{ t('settings.noUpdate') }}</template>
+          </div>
+          <div class="muted" style="font-size: 12.5px">
+            {{ t('settings.updateNote') }}
+          </div>
+        </div>
+        <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
+          <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion ?? '' }) }}
+        </UiButton>
+      </div>
+
+      <div v-if="upgradeAdvisories.length" class="upgrade-advisories" data-upgrade-advisories>
+        <div
+          v-for="advisory in upgradeAdvisories"
+          :key="advisory.id"
+          class="upgrade-advisory"
+        >
+          <UiBadge
+            :tone="advisory.severity === 'critical' || advisory.severity === 'high' ? 'err' : advisory.severity === 'medium' ? 'warn' : 'info'"
+            dot
+          >
+            {{ advisory.severity }}
+          </UiBadge>
+          <div class="upgrade-advisory-body">
+            <b>{{ advisory.title }}</b>
+            <span class="muted"> {{ advisory.summary }}</span>
+            <div v-if="advisory.fixedIn" class="upgrade-advisory-fixed">
+              Fixed in
+              <span class="mono" :class="{ 'fixed-target': advisoryFixedNow(advisory.fixedIn) }">
+                {{ advisory.fixedIn }}
+              </span>
+              <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
+            </div>
+          </div>
+          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer">Details</a>
+        </div>
+      </div>
+      <div v-else-if="advisoryFeedUnavailable" class="muted upgrade-advisory-unavailable" data-advisory-unavailable>
+        Advisory feed unavailable — upgrade guidance cannot be shown right now.
+      </div>
+
+      <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            {{ t('settings.updateChannel') }} <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="updateChannelCurrent === 'rc'">
+              {{ t('settings.channelRcHint') }}
+            </template>
+            <template v-else>
+              {{ t('settings.channelStableHint') }}
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="updateChannel?.available"
+          variant="secondary"
+          :disabled="jobActive || channelSwitching"
+          @click="openChannelSwitch"
+        >
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: updateChannelTarget }) }}
+        </UiButton>
+      </div>
+
+      <div v-if="platformJob" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
+            <UiIcon v-if="isActiveJobStatus(platformJob.status)" name="spin" :size="13" class="job-spin" />
+            <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
+            <span class="muted" style="font-size: 12.5px">target {{ platformJob!.targetVersion }}</span>
+          </div>
+          <UiButton v-if="platformJob.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
+            Reload console
+          </UiButton>
+        </div>
+        <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ platformJob.step }})</span></span>
+            <UiBadge v-if="platformJob.status === 'RUNNING' || platformJob.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
+          </span>
+          <span>{{ progress }}%</span>
+        </div>
+        <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" style="margin-top: 10px" />
+        <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
+          Console is reconnecting while containers are recreated…
+        </UiBanner>
+        <pre v-if="platformJob.log?.length" class="update-log">{{ platformJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.edgeProxy') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeProxyHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="edgeModeCurrent === 'proxied' ? 'ok' : edgeModeCurrent === 'dns-only' ? 'warn' : 'neu'" dot>{{ edgeModeLabel }}</UiBadge>
+            <span v-if="edgeMode?.baseDomain" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">*.{{ edgeMode.baseDomain }}</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 640px">
+            <template v-if="edgeModeCurrent === 'proxied'">
+              {{ t('settings.edgeProxiedHint') }}
+            </template>
+            <template v-else-if="edgeModeCurrent === 'dns-only'">
+              {{ t('settings.edgeDnsOnlyHint') }}
+            </template>
+            <template v-else>
+              {{ t('settings.edgeUnknownHint') }}
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="edgeMode?.available && (edgeModeCurrent === 'proxied' || edgeModeCurrent === 'dns-only')"
+          variant="secondary"
+          :disabled="jobActive || edgeSwitching"
+          @click="openEdgeSwitch"
+        >
+          <UiIcon name="redo" />{{ t('settings.switchTo', { target: edgeTargetMode }) }}
+        </UiButton>
+      </div>
+
+      <div v-if="edgeModeJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
+          <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
+          <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeSwitchingTo', { target: edgeModeJob.edgeModeTarget ?? '', step: edgeModeJob.step }) }}</span>
+        </div>
+        <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
+        <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">{{ t('settings.scaleToZero') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ t('settings.scaleToZeroHint') }}</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
+            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">{{ t('settings.idleMinutes', { minutes: Math.round(scaleZero.idleMs / 60000) }) }}</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="scaleZero?.enabled">
+              {{ t('settings.scaleEnabledHint') }}
+            </template>
+            <template v-else-if="scaleZero?.enabled === false">
+              {{ t('settings.scaleDisabledHint') }}
+            </template>
+            <template v-else>
+              {{ t('settings.scaleUnknownHint') }}
+            </template>
+          </div>
+          <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
+        </div>
+        <UiButton
+          v-if="scaleZero?.available && scaleZero.enabled !== null"
+          variant="secondary"
+          :disabled="jobActive || scaleSwitching"
+          @click="openScaleSwitch"
+        >
+          <UiIcon name="redo" />{{ scaleZeroTarget ? t('common.enable') : t('common.disable') }}
+        </UiButton>
+      </div>
+
+      <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
+          <span class="muted" style="font-size: 12.5px">{{ t(scaleZeroJob.scaleZeroTarget ? 'settings.scaleSwitchingEnable' : 'settings.scaleSwitchingDisable', { step: scaleZeroJob.step }) }}</span>
+        </div>
+        <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
+        <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <GitConnections
+      v-model:provider="gitConnectionForm.provider"
+      v-model:display-name="gitConnectionForm.displayName"
+      v-model:base-url="gitConnectionForm.baseUrl"
+      v-model:token-username="gitConnectionForm.tokenUsername"
+      v-model:access-token="gitConnectionForm.accessToken"
+      v-model:status="gitConnectionForm.status"
+      v-model:rotate-webhook-secret="gitConnectionForm.rotateWebhookSecret"
+      :connections="gitConnections"
+      :loading="gitConnectionsLoading"
+      :error="gitConnectionsDisplayError"
+      :error-code="gitConnectionsActionError?.code ?? null"
+      :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
+      :dialog-open="gitConnectionDialogOpen"
+      :editing="Boolean(gitConnectionEditingId)"
+      :form-error="gitConnectionFormDisplayError"
+      :form-error-code="gitConnectionFormActionError?.code ?? null"
+      :field-errors="gitConnectionFieldErrors"
+      :webhook-secret="gitConnectionWebhookSecret"
+      :webhook-secret-path="gitConnectionWebhookSecretPath"
+      @add="openGitConnectionAdd"
+      @edit="openGitConnectionEdit"
+      @cancel="closeGitConnectionDialog"
+      @save="saveGitConnection"
+      @dismiss-secret="dismissGitConnectionWebhookSecret"
+      @clear-field="gitConnectionFieldErrors[$event] = ''"
+    />
+
+    <GitInstallations
+      v-model:installation-id="gitInstallationForm.installationId"
+      v-model:app-id="gitInstallationForm.appId"
+      v-model:account-login="gitInstallationForm.accountLogin"
+      v-model:account-type="gitInstallationForm.accountType"
+      v-model:status="gitInstallationForm.status"
+      v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
+      v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
+      :installations="gitInstallations"
+      :loading="gitInstallationsLoading"
+      :unavailable="gitInstallationsUnavailable"
+      :error="gitInstallationsDisplayError"
+      :load-error="gitInstallationsError"
+      :error-code="gitInstallationsActionError?.code ?? null"
+      :pending="gitInstallationAction.pending.value"
+      :dialog-open="gitInstallationDialogOpen"
+      :editing="gitInstallationEditing"
+      :form-error="gitInstallationFormDisplayError"
+      :form-error-code="gitInstallationFormActionError?.code ?? null"
+      :field-errors="gitInstallationFieldErrors"
+      @add="openGitInstallationAdd"
+      @edit="openGitInstallationEdit"
+      @cancel="closeGitInstallationDialog"
+      @save="saveGitInstallation"
+      @transition="transitionGitInstallation"
+      @refresh="refreshGitInstallations"
+      @clear-field="gitInstallationFieldErrors[$event] = ''"
+    />
+
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
+    />
+
+    <Teleport to="body">
+      <UiDialog :open="successOpen && platformJob" :label="t('settings.updateComplete')" width="440px" alert @close="dismissSuccess">
+      <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+            <span class="success-badge"><UiIcon name="check" :size="26" /></span>
+            <div style="font-weight: 700; font-size: 17px">{{ t('settings.updateComplete') }}</div>
+            <div class="muted" style="font-size: 13.5px">
+              {{ t('settings.updateCompleteBody', { version: platformJob!.targetVersion }) }}
+            </div>
+          </div>
+          <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
+            <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
+              {{ t('settings.reloadNote') }}
+            </p>
+            <div style="display: flex; justify-content: center; gap: 8px">
+              <UiButton variant="secondary" type="button" @click="dismissSuccess">{{ t('common.later') }}</UiButton>
+              <UiButton variant="primary" type="button" @click="reloadConsole">{{ t('settings.reloadConsole') }}</UiButton>
+            </div>
+          </div>
+    </UiDialog>
+
+      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert :static="starting" @close="!starting && (confirmOpen = false)">
+      <div class="dlg-h">
+            {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
+          </div>
+          <form class="dlg-body" @submit.prevent="submitUpdate">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.upgradeBody') }}
+            </p>
+            <div v-if="upgradeReleaseNotes.length" class="update-notes">
+              <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
+              <div class="update-notes-scroll" tabindex="0" :aria-label="t('settings.updateNotesAria')">
+                <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
+                  <div class="update-notes-version">
+                    <span class="mono">{{ notesVersion.version }}</span>
+                    <span v-if="notesVersion.title"> — {{ notesVersion.title }}</span>
+                  </div>
+                  <ul v-if="notesVersion.entries.length">
+                    <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
+                  </ul>
+                  <p v-else class="update-notes-empty">{{ t('settings.updateNotesEmpty') }}</p>
+                </section>
+              </div>
+            </div>
+            <label>
+              <span class="muted">{{ t('settings.typeToConfirm', { version: latestVersion ?? '' }) }}</span>
+              <input
+                v-model="confirmText"
+                :placeholder="latestVersion ?? ''"
+                autofocus
+              />
+            </label>
+            <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" :disabled="starting" @click="!starting && (confirmOpen = false)">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
+                {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert :static="channelSwitching" @close="!channelSwitching && (channelSwitchOpen = false)">
+      <div class="dlg-h">
+        {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
+      </div>
+      <form class="dlg-body" @submit.prevent="submitChannelSwitch">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          <template v-if="updateChannelTarget === 'rc'">
+            {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span> {{ t('settings.channelRcBodyAfter') }}
+          </template>
+          <template v-else>
+            {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span> {{ t('settings.channelStableBodyAfter') }}
+          </template>
+        </p>
+        <label>
+          <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ updateChannelTarget }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
+          <input
+            v-model="channelSwitchText"
+            :placeholder="updateChannelTarget"
+            autofocus
+          />
+        </label>
+        <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" :disabled="channelSwitching" @click="!channelSwitching && (channelSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
+            {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
+          </UiButton>
+        </div>
+      </form>
+    </UiDialog>
+
+      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert :static="scaleSwitching" @close="!scaleSwitching && (scaleSwitchOpen = false)">
+      <div class="dlg-h">
+            {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
+          </div>
+          <form class="dlg-body" @submit.prevent="submitScaleSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span>{{ t('settings.scaleBodyAfter') }}
+            </p>
+            <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.scaleEnabledAfterBefore') }} <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> {{ t('settings.scaleEnabledAfterAfter') }}
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.scaleDisabledAfter') }}
+            </p>
+            <label>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ scaleZeroTargetLabel }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
+              <input
+                v-model="scaleSwitchText"
+                :placeholder="scaleZeroTargetLabel"
+                autofocus
+              />
+            </label>
+            <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" :disabled="scaleSwitching" @click="!scaleSwitching && (scaleSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
+                {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+
+      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert :static="edgeSwitching" @close="!edgeSwitching && (edgeSwitchOpen = false)">
+      <div class="dlg-h">
+            {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
+          </div>
+          <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.edgeBodyBefore') }} <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
+            </p>
+            <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.edgeProxiedAfter') }}
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              {{ t('settings.edgeDnsOnlyAfter') }}
+            </p>
+            <p
+              v-if="edgeTargetMode === 'proxied'"
+              style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
+            >
+              {{ t('settings.edgePreflightBefore') }} <strong>Full</strong> {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>. {{ t('settings.edgePreflightAfter') }}
+            </p>
+            <label>
+              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ edgeTargetMode }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
+              <input
+                v-model="edgeSwitchText"
+                :placeholder="edgeTargetMode"
+                autofocus
+              />
+            </label>
+            <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" :disabled="edgeSwitching" @click="!edgeSwitching && (edgeSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
+                {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
+              </UiButton>
+            </div>
+          </form>
+    </UiDialog>
+    </Teleport>
+  </div>
+</template>
+
+<style>
+.settings-switch-error {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
+.pg-settings .job-spin {
+  color: var(--t3);
+  flex: 0 0 auto;
+}
+.pg-settings .progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--s2);
+  overflow: hidden;
+}
+.pg-settings .progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.35s ease;
+}
+.dlg .update-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dlg .update-notes-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--t2);
+}
+.dlg .update-notes-scroll {
+  height: 220px;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  padding: 11px 12px;
+}
+.dlg .update-notes-scroll section + section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b1);
+}
+.dlg .update-notes-version {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--t1);
+  margin-bottom: 7px;
+}
+.dlg .update-notes-scroll ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.dlg .update-notes-scroll li + li {
+  margin-top: 6px;
+}
+.dlg .update-notes-empty {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+.pg-settings .update-log {
+  margin: 12px 0 0;
+  max-height: 280px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  color: var(--t2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.success-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok, #3fb950);
+  border: 1px solid var(--ok, #3fb950);
+}
+.upgrade-advisories {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+}
+.upgrade-advisory {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.upgrade-advisory-body {
+  min-width: 0;
+  flex: 1;
+}
+.upgrade-advisory-fixed {
+  margin-top: 2px;
+}
+.upgrade-advisory-fixed .fixed-target {
+  font-weight: 700;
+  color: var(--ok, #2f9e63);
+}
+.upgrade-advisory-unavailable {
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+  font-size: 12.5px;
+}
+</style>
