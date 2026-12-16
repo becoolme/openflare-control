@@ -25,6 +25,7 @@ import { type AdminDeps, sha256 } from './context.js'
 import { assertContainerCredentialScopes } from './registryCredentials.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
+import { claimTeamBundle, effectiveTeamBundleQuotaBytes } from '../teamBundleQuotas.js'
 
 export type CreateVersionResult = Awaited<
   ReturnType<AdminDeps['store']['createVersionWithBindings']>
@@ -132,6 +133,23 @@ export async function createVersionInTransaction(
   }
   if (deps.bundleStore.has && !(await deps.bundleStore.has(bundleKeyFor(body.bundleSha256)))) {
     throw new OfControlError(409, 'Bundle content is missing', 'OF_BUNDLE_NOT_UPLOADED')
+  }
+  // Charge the bundle against the owning team's quota before registering
+  // it: this is the single admission point every version-creating route
+  // funnels through (/deploy, /versions, deploy-source, git artifact
+  // deploy, clones), so no successful deploy can add distinct bytes to the
+  // shared store past the team's limit. Admission already holds the global
+  // bundle lock, which precedes the per-team claim lock in the canonical
+  // order. The owner row is re-read below for the binding checks; a missing
+  // worker fails here instead. With the quota disabled nothing here runs,
+  // leaving the original flow (and its later owner check) untouched.
+  const bundleQuota = effectiveTeamBundleQuotaBytes(deps.teamBundleQuotaBytes)
+  if (bundleQuota !== null) {
+    const [bundleOwner] = (await qrows('select team_id from plane_workers where id=$1', [
+      workerId,
+    ])) as { team_id: string }[]
+    if (!bundleOwner) throw new OfControlError(404, 'Worker not found')
+    await claimTeamBundle(client, bundleOwner.team_id, body.bundleSha256, actualBytes, bundleQuota)
   }
   await store.registerBundleObject(
     {

@@ -900,7 +900,13 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
     const jobId = parse(resourceId, c.req.param('jobId'))
     const d = parse(digest, c.req.param('digest'))
     const runner = artifactRunnerId(c)
-    await assertArtifactJobAccess(deps, jobId, runner, 'upload artifacts for', uploadStatuses)
+    const scope = await assertArtifactJobAccess(
+      deps,
+      jobId,
+      runner,
+      'upload artifacts for',
+      uploadStatuses
+    )
     const bytes = new Uint8Array(await readBody(c, deps.maxBundleBytes ?? 128 * 1024 * 1024))
     try {
       parseAndValidateRuntimeBundle(d, bytes)
@@ -910,7 +916,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       }
       throw error
     }
-    await uploadPlaneBundle(deps, d, bytes, { requireRuntimeBundle: true })
+    await uploadPlaneBundle(deps, d, bytes, { requireRuntimeBundle: true, teamId: scope.teamId })
     await assertArtifactJobAccess(deps, jobId, runner, 'upload artifacts for', uploadStatuses)
     return c.json({ data: { jobId, digest: d, bytes: bytes.byteLength } }, 201)
   })
