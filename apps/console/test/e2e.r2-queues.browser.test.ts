@@ -739,8 +739,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
       await upload.click()
       await expect.poll(() => postCounts.get(two) ?? 0, { timeout: 10_000 }).toBe(2)
+      await expect
+        .poll(() => store.get(bucketId)?.get(two)?.body.toString(), { timeout: 10_000 })
+        .toBe('second body')
       expect(postCounts.get(one)).toBe(1)
-      expect(postSequence.filter((key) => key === one)).toHaveLength(1)
+      expect(postSequence).toEqual([one, two, two])
 
       releaseFirst = true
       await expect
