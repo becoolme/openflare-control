@@ -728,6 +728,13 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
 
       const resume = dialog.getByRole('button', { name: 'Resume observation', exact: true })
       await expect.poll(() => resume.count(), slowT).toBe(1)
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect.poll(() => dialog.count(), T).toBe(0)
+      await page.getByRole('button', { name: 'New instance' }).click()
+      await expect.poll(() => dialog.count(), T).toBe(1)
+      await expect.poll(() => dialog.textContent(), T).toContain(createOp.id)
+      await expect.poll(() => resume.count(), T).toBe(1)
+
       const separate = dialog.getByRole('button', { name: 'Start another instance', exact: true })
       expect(await separate.count()).toBe(1)
       expect((await createRows()).length).toBe(before + 1)
