@@ -578,25 +578,54 @@ maybe('TLS verification lifecycle', () => {
 
   it('sweeps every verified custom hostname, oldest first, regardless of owner type', async () => {
     probeCalls = []
+    // Seed more than one production sweep batch of unrelated never-probed rows
+    // before the targets. The sweep query gives no ordering guarantee among
+    // unchecked rows, so a single bounded pass can legitimately skip the rows
+    // under test and leave earlier fixtures unchecked.
+    const priorHosts = await insertBulkHostnames(`prior${suffix}`, 120, {
+      checkedInsideInterval: false,
+    })
+    for (const host of priorHosts) probeResults.set(host, okResult())
     const sweptA = `swepta${suffix}`
     const hostA = await createWorkerWithCustomHost(sweptA)
     const sweptB = `sweptb${suffix}`
     const hostB = await createWorkerWithCustomHost(sweptB)
     probeResults.set(hostA, okResult())
     probeResults.set(hostB, failResult('connect', 'connection refused'))
-    const report = await runTlsVerificationSweep(
-      {
-        pool,
-        probe: async (hostname) => {
-          probeCalls.push(hostname)
-          return probeResults.get(hostname) ?? failResult('dns')
-        },
-        probeConfig: { timeoutMs: 1000, port: 443 },
-        pendingWindowMs: 30 * 60_000,
+    const deps = {
+      pool,
+      probe: async (hostname: string) => {
+        probeCalls.push(hostname)
+        return probeResults.get(hostname) ?? failResult('dns')
       },
-      { batchSize: 100, concurrency: 2 }
+      probeConfig: { timeoutMs: 1000, port: 443 },
+      pendingWindowMs: 30 * 60_000,
+    }
+    const batchSize = 100
+    const pending = await pool.query<{ total: number }>(
+      `select count(*)::int as total
+         from plane_hostnames
+        where kind='CUSTOM' and status='VERIFIED' and route_enabled
+          and tls_checked_at is null`
     )
-    expect(report.scanned).toBeGreaterThanOrEqual(2)
+    // Every bounded pass consumes at most one batch of never-probed rows. The
+    // extra passes tolerate rows that become due between the count and a sweep.
+    const maxSweeps = Math.ceil(pending.rows[0]!.total / batchSize) + 2
+    let scanned = 0
+    let uncheckedSuffix = Number.MAX_SAFE_INTEGER
+    for (let sweep = 0; sweep < maxSweeps; sweep += 1) {
+      const report = await runTlsVerificationSweep(deps, { batchSize, concurrency: 2 })
+      scanned += report.scanned
+      const statuses = await pool.query(
+        `select count(*) filter (where tls_checked_at is null) as unchecked
+           from plane_hostnames
+          where kind='CUSTOM' and status='VERIFIED' and route_enabled and hostname like $1`,
+        [`%${suffix}.example.net`]
+      )
+      uncheckedSuffix = Number(statuses.rows[0].unchecked)
+      if (uncheckedSuffix === 0 && probeCalls.includes(hostA) && probeCalls.includes(hostB)) break
+    }
+    expect(scanned).toBeGreaterThanOrEqual(2)
     expect(probeCalls).toContain(hostA)
     expect(probeCalls).toContain(hostB)
     const rows = await pool.query(
@@ -610,13 +639,7 @@ maybe('TLS verification lifecycle', () => {
     // PENDING rows created above by earlier tests must not become ACTIVE just
     // because the sweep now passes for unrelated names; and PENDING/other
     // lifecycle rows are sweep targets only when verified.
-    const statuses = await pool.query(
-      `select count(*) filter (where tls_checked_at is null) as unchecked
-         from plane_hostnames
-        where kind='CUSTOM' and status='VERIFIED' and route_enabled and hostname like $1`,
-      [`%${suffix}.example.net`]
-    )
-    expect(Number(statuses.rows[0].unchecked)).toBe(0)
+    expect(uncheckedSuffix).toBe(0)
   })
 
   it('skips hostnames that are no longer verified-and-routed in the sweep', async () => {
