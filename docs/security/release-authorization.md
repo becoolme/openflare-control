@@ -129,6 +129,10 @@ reintroduced. The npm publisher reference must remain a full commit SHA.
   build or signing when they do not. Custom-registry dispatches may still
   override those inputs because they do not publish canonical release
   assets.
+- After upload, `release-assets` smokes the public quickstart contract before
+  the run can succeed: it verifies the signed digest record and compose hash,
+  compares the extracted compose bundle with a fresh stamping of the release
+  checkout, and checks the anonymous GHCR tag on every first-party image.
 - Signing uses this workflow's default-branch OIDC identity
   (`release-images.yml@refs/heads/main`). The installer, updater, and
   one-line bootstrap require exactly that identity; the signed digest

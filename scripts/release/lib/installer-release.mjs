@@ -460,7 +460,7 @@ async function readBoundedAssetBytes(response, asset, maxBytes) {
   return Buffer.concat(chunks)
 }
 
-async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, maxBytes }) {
+export async function downloadAsset({ owner, repo, tag, asset, fetchImpl, timeoutMs, maxBytes }) {
   const url = releaseAssetUrl({ owner, repo, tag, asset })
   let response
   try {

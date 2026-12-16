@@ -1064,6 +1064,36 @@ test('release-images.yml publishes the installer asset contract after the images
     'SBOM asset assertion loop missing'
   )
 
+  const assetAssertion = assets.steps.find(
+    (step) => step.name === 'Assert the asset contract is published'
+  )
+  const quickstartSmoke = assets.steps.find(
+    (step) => step.name === 'Smoke the published quickstart contract'
+  )
+  assert.ok(assetAssertion, 'post-upload asset contract assertion missing')
+  assert.ok(quickstartSmoke, 'post-publish quickstart smoke step missing')
+  assert.equal(quickstartSmoke.if, "steps.gate.outputs.digests == 'true'")
+  assert.match(
+    quickstartSmoke.run,
+    /scripts\/release\/smoke-published-release\.mjs/,
+    'quickstart smoke must execute the published-release verifier'
+  )
+  for (const requiredArg of [
+    '--tag "$TAG"',
+    '--commit "$RELEASE_SHA"',
+    '--checkout .',
+    '--cosign /tmp/cosign',
+  ]) {
+    assert.ok(
+      quickstartSmoke.run.includes(requiredArg),
+      `quickstart smoke is missing ${requiredArg}`
+    )
+  }
+  assert.ok(
+    assets.steps.indexOf(assetAssertion) < assets.steps.indexOf(quickstartSmoke),
+    'the quickstart smoke must run after the post-upload asset assertion'
+  )
+
   // image verification behavior is preserved: the build still refuses
   // mutable-tag digest re-resolution. In the matrix layout each parallel leg
   // records its own digest evidence as an artifact, and the digests job
@@ -1244,6 +1274,11 @@ test('release publication is blocked by release-quality checks and green main CI
     cutRelease,
     /completed successful CI push run/,
     'cut-release must refuse to tag before the exact main commit is CI-green'
+  )
+  assert.match(
+    cutRelease,
+    /RELEASE_TRAIN_IMAGE_NAMES/,
+    'cut-release verification must cover the complete compose release train, not only the updater runtime inventory'
   )
 })
 

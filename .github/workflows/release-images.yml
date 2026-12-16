@@ -983,4 +983,21 @@ jobs:
               exit 1
             fi
           done < dist/release-assets/sboms/sboms.manifest.txt
-          echo "release assets published for $TAG — deep verification: node scripts/cut-release.mjs $TAG --verify"
+          echo "release assets published for $TAG"
+      - name: Smoke the published quickstart contract
+        if: steps.gate.outputs.digests == 'true'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+        run: |
+          # Verify the public contract a quickstart user consumes: the signed
+          # digest record, the exact compose archive it pins, the stamped
+          # compose content against this release checkout, and the anonymous
+          # GHCR tag on every first-party image. Authentication and hash
+          # checks happen inside the script before the archive is extracted.
+          node scripts/release/smoke-published-release.mjs \
+            --tag "$TAG" \
+            --commit "$RELEASE_SHA" \
+            --checkout . \
+            --cosign /tmp/cosign
+          echo "quickstart smoke passed for $TAG — full panel verification: node scripts/cut-release.mjs $TAG --verify"

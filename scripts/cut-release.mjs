@@ -23,18 +23,14 @@ import {
   compareStableVersions,
   latestStableVersion,
 } from '../apps/updater/lib/semver.mjs'
-import {
-  RELEASE_IMAGE_NAMES,
-  listGhcrTags,
-  ghcrRepository,
-  queryReleaseUpdate,
-} from '../apps/updater/lib/registry.mjs'
+import { listGhcrTags, ghcrRepository, queryReleaseUpdate } from '../apps/updater/lib/registry.mjs'
 import { packageInstaller } from './release/package-installer.mjs'
 import {
   parseGitHubRemote,
   verifyReleaseInstallerAssets,
 } from './release/lib/installer-release.mjs'
 import { readOpenflareCliPin } from './release/resolve-openflare-cli-pin.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES } from './release/stamp-compose-digests.mjs'
 
 const REGISTRY = 'ghcr.io/becoolme'
 
@@ -59,7 +55,9 @@ const version = tag.slice(1)
 if (VERIFY) {
   console.log(`release: verifying ${tag} anonymously on ${REGISTRY}`)
   let missing = 0
-  for (const image of RELEASE_IMAGE_NAMES) {
+  // The updater discovery inventory deliberately omits build-only images,
+  // but release verification covers the complete compose/direct-release train.
+  for (const image of RELEASE_TRAIN_IMAGE_NAMES) {
     const repo = ghcrRepository(REGISTRY, image)
     try {
       const tags = await listGhcrTags(repo)

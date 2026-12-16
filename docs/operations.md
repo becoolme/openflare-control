@@ -987,7 +987,13 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    quickstart, with the tarball sha256 bound into the signed digest record as
    `# compose-sha256:`. Strict rc tags publish the same digest and compose assets
    (without the stable installer bundle) so rc updates follow the same
-   enforcement path.
+   enforcement path. Before the release workflow can finish, its final smoke
+   step downloads the just-published quickstart assets as a user would,
+   verifies the digest record's sigstore bundle with the pinned release-workflow
+   identity, checks the exact commit and compose-archive hash bindings, extracts
+   the archive only after those checks, compares the stamped compose files with
+   a fresh stamping of the tagged checkout, and verifies that the compose
+   release tag exists anonymously on every first-party GHCR image.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
@@ -997,7 +1003,8 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    releases upgrading to it) before the release is considered accepted; see
    [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
-3. `--verify` anonymously checks that every image carries the tag, then checks
+3. `--verify` remains the operator's independent post-release check. It
+   anonymously checks that every image carries the tag, then checks
    the installer asset contract on the release: `install.sh`, `ofctl` and
    `install` are all present, each published sha256 matches its asset and names
    exactly that asset, the installer's embedded tag equals the release tag, and
