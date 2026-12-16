@@ -333,10 +333,10 @@ export async function syncR2PublicAccess(
       cause: 'R2_PUBLIC_ACCESS',
       target: { workerId, requestTeamId: bucket.team_id },
       // Take the same admission locks as a normal deployment before the
-      // cell lock: the global bundle lock precedes the bucket lock, and both
-      // precede the cell lock (which bucket create/delete also take after the
-      // bucket lock). Taking the bundle lock inside the cell transaction
-      // would invert the order against concurrent deployments and deadlock.
+      // cell lock: the global bundle lock precedes the bucket lock, and
+      // bucket delete also takes the bucket lock before its cell lock. Taking
+      // the bundle lock inside the cell transaction would invert the order
+      // against concurrent deployments and deadlock.
       beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
         workerId,
         admissionKeys,

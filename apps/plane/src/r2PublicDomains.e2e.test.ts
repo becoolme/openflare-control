@@ -351,62 +351,69 @@ maybe('R2 public bucket domain ownership', () => {
     expect(await versionStatuses()).toEqual(['ACTIVE'])
   })
 
-  it('takes the bundle and bucket locks before the cell lock during a toggle', async () => {
-    const bucket = `locks-${suffix}`
-    expect((await createBucket(teamA, bucket)).status).toBe(201)
+  it('takes the version admission locks before the cell lock during a toggle', async () => {
     const locker = new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 400 })
-    const blocker = await locker.connect()
-    let pending: ReturnType<typeof call> | undefined
     try {
-      await blocker.query("select pg_advisory_lock(hashtextextended('plane-bundles',0))")
-      pending = call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })
-      // Wait until the toggle is blocked on the bundle lock held by the
-      // simulated concurrent deployment.
-      let waiting = false
-      for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
-        const { rows: waiters } = await locker.query(
-          `select 1 from pg_locks
-            where locktype='advisory' and not granted
-              and database=(select oid from pg_database where datname=current_database())
-              and ((classid::bigint << 32) | objid::bigint)=hashtextextended('plane-bundles',0)
-            limit 1`
+      for (const kind of ['bundle', 'bucket'] as const) {
+        const bucket = `locks-${kind}-${suffix}`
+        expect((await createBucket(teamA, bucket)).status).toBe(201)
+        const lockKey = kind === 'bundle' ? 'plane-bundles' : `r2:${bucket}`
+        const blocker = await locker.connect()
+        let pending: ReturnType<typeof call> | undefined
+        try {
+          await blocker.query('select pg_advisory_lock(hashtextextended($1,0))', [lockKey])
+          pending = call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })
+          // Wait until the toggle is blocked on the admission lock held by
+          // the simulated concurrent deployment.
+          let waiting = false
+          for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+            const { rows: waiters } = await locker.query(
+              `select 1 from pg_locks
+                where locktype='advisory' and not granted
+                  and database=(select oid from pg_database where datname=current_database())
+                  and ((classid::bigint << 32) | objid::bigint)=hashtextextended($1,0)
+                limit 1`,
+              [lockKey]
+            )
+            waiting = waiters.length > 0
+            if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          expect(waiting).toBe(true)
+          // Because the toggle waits for the admission lock before taking the
+          // cell lock, a concurrent deployment can still lock the cell without
+          // waiting behind the toggle in an inverted order.
+          const cellClient = await locker.connect()
+          try {
+            await cellClient.query('begin')
+            await cellClient.query("set local lock_timeout='300ms'")
+            const locked = await cellClient.query(
+              'select 1 from plane_cells where cluster_id=$1 for update',
+              [cell]
+            )
+            expect(locked.rowCount).toBe(1)
+            await cellClient.query('rollback')
+          } finally {
+            cellClient.release()
+          }
+          await blocker.query('select pg_advisory_unlock(hashtextextended($1,0))', [lockKey])
+          const enabled = await pending
+          expect(enabled.status).toBe(200)
+        } finally {
+          await blocker
+            .query('select pg_advisory_unlock(hashtextextended($1,0))', [lockKey])
+            .catch(() => undefined)
+          blocker.release()
+          await pending?.catch(() => undefined)
+        }
+        const { rows } = await pool.query(
+          'select public_access from plane_r2_buckets where bucket_name=$1',
+          [bucket]
         )
-        waiting = waiters.length > 0
-        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(rows[0]?.public_access).toBe(true)
       }
-      expect(waiting).toBe(true)
-      // Because the toggle waits for the bundle lock before taking the cell
-      // lock, a concurrent deployment can still lock the cell without waiting
-      // behind the toggle in an inverted order.
-      const cellClient = await locker.connect()
-      try {
-        await cellClient.query('begin')
-        await cellClient.query("set local lock_timeout='300ms'")
-        const locked = await cellClient.query(
-          'select 1 from plane_cells where cluster_id=$1 for update',
-          [cell]
-        )
-        expect(locked.rowCount).toBe(1)
-        await cellClient.query('rollback')
-      } finally {
-        cellClient.release()
-      }
-      await blocker.query("select pg_advisory_unlock(hashtextextended('plane-bundles',0))")
-      const enabled = await pending
-      expect(enabled.status).toBe(200)
     } finally {
-      await blocker
-        .query("select pg_advisory_unlock(hashtextextended('plane-bundles',0))")
-        .catch(() => undefined)
-      blocker.release()
-      await pending?.catch(() => undefined)
       await locker.end()
     }
-    const { rows } = await pool.query(
-      'select public_access from plane_r2_buckets where bucket_name=$1',
-      [bucket]
-    )
-    expect(rows[0]?.public_access).toBe(true)
   })
 
   it('rolls back the public-access toggle when the sync fails, and the retry succeeds', async () => {
