@@ -70,9 +70,42 @@ const paletteDialog = ref<HTMLElement | null>(null)
 const searchButton = ref<HTMLElement | null>(null)
 const paletteActive = ref(0)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
+// Cell the cached workers belong to. Results are only offered while this
+// still matches the active cell, so a previous cell's workers can never be
+// shown (or navigated to) after a switch while the next fetch is in flight.
+const paletteWorkersCell = ref<string | null>(null)
 const paletteLoading = ref(false)
 const paletteError = ref<string | null>(null)
 let paletteSeq = 0
+
+async function loadPaletteWorkers(cell: string) {
+  const seq = ++paletteSeq
+  paletteWorkers.value = []
+  paletteWorkersCell.value = null
+  paletteError.value = null
+  if (!cell) {
+    paletteLoading.value = false
+    return
+  }
+  paletteLoading.value = true
+  try {
+    const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/workers`
+    )
+    // Ignore late responses for a cell that is no longer active (closed,
+    // reopened on another cell, or switched while the palette was open).
+    if (seq !== paletteSeq || activeCell.value !== cell) return
+    paletteWorkers.value = data.workers
+    paletteWorkersCell.value = cell
+  } catch (e) {
+    if (seq !== paletteSeq || activeCell.value !== cell) return
+    paletteWorkers.value = []
+    paletteWorkersCell.value = cell
+    paletteError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === paletteSeq && activeCell.value === cell) paletteLoading.value = false
+  }
+}
 
 function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -82,6 +115,10 @@ function onKey(e: KeyboardEvent) {
 }
 watch(paletteOpen, async (openNow) => {
   if (!openNow) {
+    // Invalidate any in-flight fetch so a late response cannot populate
+    // results for a palette that is already closed.
+    paletteSeq++
+    paletteLoading.value = false
     // The watcher runs before the teleport is removed, so this still knows
     // whether closing strands focus inside the palette.
     const hadPaletteFocus = paletteDialog.value?.contains(document.activeElement) === true
@@ -89,27 +126,28 @@ watch(paletteOpen, async (openNow) => {
     if (hadPaletteFocus) searchButton.value?.focus()
     return
   }
-  const seq = ++paletteSeq
   paletteQuery.value = ''
   paletteActive.value = 0
   paletteError.value = null
+  paletteWorkers.value = []
+  paletteWorkersCell.value = null
   await nextTick()
   paletteInput.value?.focus()
-  if (activeCell.value) {
-    paletteLoading.value = true
-    try {
-      const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
-      )
-      if (seq !== paletteSeq) return
-      paletteWorkers.value = data.workers
-    } catch (e) {
-      if (seq !== paletteSeq) return
-      paletteWorkers.value = []
-      paletteError.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      if (seq === paletteSeq) paletteLoading.value = false
-    }
+  await loadPaletteWorkers(activeCell.value)
+})
+watch(activeCell, (cell) => {
+  // A cell switch invalidates results fetched for the previous cell. While
+  // the palette is open, refetch for the new cell; static pages stay
+  // searchable either way.
+  paletteWorkers.value = []
+  paletteWorkersCell.value = null
+  paletteError.value = null
+  paletteActive.value = 0
+  if (paletteOpen.value) {
+    void loadPaletteWorkers(cell)
+  } else {
+    paletteSeq++
+    paletteLoading.value = false
   }
 })
 watch(paletteQuery, () => {
@@ -129,7 +167,13 @@ const PAGES = computed(() => [
 ])
 const paletteItems = computed(() => {
   const q = paletteQuery.value.trim().toLowerCase()
-  const workerEntries = paletteWorkers.value.map((w) => ({
+  // Key the cached workers by cell: never offer another cell's workers,
+  // even if a stale list somehow survived a switch.
+  const cellWorkers =
+    paletteWorkersCell.value !== null && paletteWorkersCell.value === activeCell.value
+      ? paletteWorkers.value
+      : []
+  const workerEntries = cellWorkers.map((w) => ({
     kind: t('topbar.kind.worker'),
     label: `${w.teamId} / ${w.name}`,
     to: workerPath(w),
@@ -146,6 +190,12 @@ function goActive() {
   const item = paletteItems.value[paletteActive.value] ?? paletteItems.value[0]
   if (item) go(item.to)
 }
+function onPaletteEnter(event: KeyboardEvent) {
+  // An Enter that confirms an IME composition belongs to the input method,
+  // not to the palette: leave the user editing the query.
+  if (event.isComposing || event.keyCode === 229) return
+  goActive()
+}
 function paletteLinks() {
   return Array.from(paletteDialog.value?.querySelectorAll<HTMLElement>('.pal-item') ?? [])
 }
@@ -157,12 +207,57 @@ function focusPaletteItem(index: number) {
   target?.focus()
   target?.scrollIntoView({ block: 'nearest' })
 }
+const PALETTE_FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+function paletteFocusables() {
+  return Array.from(
+    paletteDialog.value?.querySelectorAll<HTMLElement>(PALETTE_FOCUSABLE) ?? []
+  ).filter((el) => !el.closest('[hidden], [aria-hidden="true"]'))
+}
+function trapPaletteTab(event: KeyboardEvent) {
+  const all = paletteFocusables()
+  if (!all.length) {
+    event.preventDefault()
+    paletteInput.value?.focus()
+    return
+  }
+  const index = all.indexOf(document.activeElement as HTMLElement)
+  const wrap = event.shiftKey ? index <= 0 : index === -1 || index === all.length - 1
+  if (!wrap) return
+  event.preventDefault()
+  const target = event.shiftKey ? all[all.length - 1] : all[0]
+  target?.focus()
+}
+function onPaletteFocusIn(event: FocusEvent) {
+  // Keep the highlighted result in step with the focused one however focus
+  // got there (arrows, Tab through the list, or pointer).
+  const index = paletteLinks().indexOf(event.target as HTMLElement)
+  if (index >= 0) paletteActive.value = index
+}
 function onPaletteKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     paletteOpen.value = false
     return
   }
+  if (event.key === 'Tab') {
+    trapPaletteTab(event)
+    return
+  }
+  // While an IME composition is active, navigation keys belong to the
+  // input method (candidate selection, caret movement), not the palette.
+  if (event.isComposing) return
+  const inInput =
+    event.target === paletteInput.value || document.activeElement === paletteInput.value
+  // Home/End in the search box move the text caret; only steal them when
+  // focus is on a result, where they jump to the first/last item.
+  if (inInput && (event.key === 'Home' || event.key === 'End')) return
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
   const links = paletteLinks()
   if (!links.length) return
@@ -171,7 +266,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
   const base = focused >= 0 ? focused : paletteActive.value
   if (event.key === 'Home') focusPaletteItem(0)
   else if (event.key === 'End') focusPaletteItem(links.length - 1)
-  else if (event.key === 'ArrowDown') focusPaletteItem(focused >= 0 ? base + 1 : base + 1)
+  else if (event.key === 'ArrowDown') focusPaletteItem(base + 1)
   else focusPaletteItem(focused >= 0 ? base - 1 : links.length - 1)
 }
 </script>
@@ -334,9 +429,11 @@ function onPaletteKeydown(event: KeyboardEvent) {
           ref="paletteDialog"
           class="dlg"
           role="dialog"
+          aria-modal="true"
           :aria-label="t('topbar.commandPalette')"
           style="width: 520px; overflow: hidden"
           @keydown="onPaletteKeydown"
+          @focusin="onPaletteFocusIn"
         >
           <input
             ref="paletteInput"
@@ -356,7 +453,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
               font-size: 14px;
               box-sizing: border-box;
             "
-            @keydown.enter="goActive"
+            @keydown.enter="onPaletteEnter"
           />
           <div style="max-height: 300px; overflow-y: auto; padding: 6px">
             <a

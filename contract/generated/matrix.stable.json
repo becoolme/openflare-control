@@ -11957,7 +11957,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database.",
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the still-active version is republished under the activation locks with live vars preserved and stale active selections retried; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database.",
           "fields": [
             "build",
             "cache",
@@ -12052,7 +12052,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the active version is re-activated via activateVersionWithVarsAndPublish; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database.",
+          "evidence": "apps/plane/src/admin/deployHook.ts registers POST workers/{name}/deploy-hook: env selects or guards the Worker environment (409 OF_DEPLOY_HOOK_ENV_REQUIRED / OF_DEPLOY_HOOK_ENV_MISMATCH), build=latest queues redeployGitDeployment for git-bound Workers and records deployHook metadata on the job, otherwise the still-active version is republished under the activation locks with live vars preserved and stale active selections retried; cache=0 is echoed and recorded. apps/plane/src/admin/deployHook.test.ts pins parameter parsing and target selection; apps/plane/src/deployHook.e2e.test.ts exercises the HTTP route against a real database.",
           "fields": [
             "action",
             "activated",
