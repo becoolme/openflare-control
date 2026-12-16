@@ -6,7 +6,7 @@
 import { gzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
@@ -33,6 +33,7 @@ class NoBundles implements BundleStore {
 maybe('deploy hook e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `hook-${suffix}`
   const team = `hook-a-${suffix}`
@@ -63,9 +64,10 @@ maybe('deploy hook e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
     app = createApp({
       metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
+      store,
       pool,
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
@@ -83,7 +85,7 @@ maybe('deploy hook e2e', () => {
     })
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     await pool.query(
-      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      `update plane_cells set capabilities='{"standaloneContainers":true,"flagship":true}'::jsonb where cell_id=$1`,
       [cell]
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'hook-a' })).status).toBe(201)
@@ -94,6 +96,11 @@ maybe('deploy hook e2e', () => {
         })
       ).status
     ).toBe(200)
+    await pool.query(
+      `insert into plane_flagship_apps (team_id, app_id, config, updated_at)
+       values ($1,'hook-flags',$2,now())`,
+      [team, JSON.stringify({ appId: 'hook-flags', flags: {} })]
+    )
     // A Worker row with a legacy environment name and no active version.
     await pool.query(
       `insert into plane_workers (id, team_id, cluster_id, name, environment_name)
@@ -105,6 +112,70 @@ maybe('deploy hook e2e', () => {
   afterAll(async () => {
     await pool.end()
   })
+
+  async function createWorker(name: string): Promise<void> {
+    const created = await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+  }
+
+  async function deploySource(
+    name: string,
+    versionId: string,
+    marker: string,
+    options: Record<string, unknown> = {}
+  ): Promise<any> {
+    const deployed = await call('POST', `${workers}/${name}/deploy-source`, {
+      versionId,
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: `export default { fetch() { return new Response(${JSON.stringify(marker)}) } }\n`,
+        },
+      ],
+      ...options,
+    })
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
+    return deployed
+  }
+
+  function varsByKey(response: any): Record<string, string> {
+    return Object.fromEntries(
+      response.body.data.vars.map((entry: { key: string; value: string }) => [
+        entry.key,
+        entry.value,
+      ])
+    )
+  }
+
+  async function latestPublicationRevision(name: string): Promise<number> {
+    const [row] = (
+      await pool.query(
+        'select coalesce(max(revision),0) as revision from plane_publications where cell_id=$1 and worker_id=$2',
+        [cell, `${team}:${name}`]
+      )
+    ).rows
+    return Number(row.revision)
+  }
+
+  async function publishedBindings(
+    name: string,
+    revision: number
+  ): Promise<{ name: string; varRef?: string }[]> {
+    const [row] = (
+      await pool.query('select envelope from plane_publications where cell_id=$1 and revision=$2', [
+        cell,
+        revision,
+      ])
+    ).rows
+    const workerIdValue = `${team}:${name}`
+    for (const tenant of row?.envelope.payload.tenants ?? []) {
+      for (const worker of tenant.workers) {
+        if (worker.workerId === workerIdValue) return worker.bindings
+      }
+    }
+    return []
+  }
 
   it('rejects unknown hook parameters naming the key, on both targets', async () => {
     const worker = await call('POST', `${workers}/hook-worker/deploy-hook?bogus=1`)
@@ -129,6 +200,124 @@ maybe('deploy hook e2e', () => {
 
     const missing = await call('POST', `${workers}/no-such-worker/deploy-hook`)
     expect(missing.status).toBe(404)
+  })
+
+  it('preserves live Worker vars for current and unbound latest redeploys', async () => {
+    for (const build of ['current', 'latest'] as const) {
+      const name = `live-${build}-${suffix}`
+      const versionId = `v1-${build}-${suffix}`
+      await createWorker(name)
+      await deploySource(name, versionId, `live-${build}`, {
+        vars: { KEEP: 'version', DELETE_ME: 'version' },
+      })
+      expect((await call('PUT', `${workers}/${name}/vars/KEEP`, { value: 'edited' })).status).toBe(
+        200
+      )
+      expect((await call('PUT', `${workers}/${name}/vars/ADDED`, { value: 'live' })).status).toBe(
+        200
+      )
+      expect((await call('DELETE', `${workers}/${name}/vars/DELETE_ME`)).status).toBe(200)
+
+      const before = await latestPublicationRevision(name)
+      const hooked = await call('POST', `${workers}/${name}/deploy-hook?build=${build}`)
+      expect(hooked.status, JSON.stringify(hooked.body)).toBe(200)
+      expect(hooked.body.data.action).toBe('reactivate')
+      expect(hooked.body.data.versionId).toBe(versionId)
+      expect(hooked.body.data.revision).toBeGreaterThan(before)
+      const live = await call('GET', `${workers}/${name}/vars`)
+      expect(varsByKey(live)).toEqual({ ADDED: 'live', KEEP: 'edited' })
+      const published = await publishedBindings(name, hooked.body.data.revision)
+      const publishedNames = published.map((binding) => binding.name)
+      expect(publishedNames).toContain('ADDED')
+      expect(publishedNames).toContain('KEEP')
+      expect(publishedNames).not.toContain('DELETE_ME')
+      const addedRef = published.find((binding) => binding.name === 'ADDED')?.varRef
+      const keepRef = published.find((binding) => binding.name === 'KEEP')?.varRef
+      if (!addedRef || !keepRef) throw new Error('published live var bindings are missing varRef')
+      const renderInputs = await call('GET', `/api/v1/cells/${cell}/render-inputs`)
+      expect(renderInputs.status, JSON.stringify(renderInputs.body)).toBe(200)
+      expect(renderInputs.body.data.tenants[team].vars[addedRef]).toBe('live')
+      expect(renderInputs.body.data.tenants[team].vars[keepRef]).toBe('edited')
+
+      if (build === 'current') {
+        const activated = await call(
+          'POST',
+          `${workers}/${name}/versions/${versionId}/activate`,
+          {}
+        )
+        expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+        const restored = await call('GET', `${workers}/${name}/vars`)
+        expect(varsByKey(restored)).toEqual({ DELETE_ME: 'version', KEEP: 'version' })
+      }
+    }
+  })
+
+  it('retries with the fresh active version when activation races current and unbound latest hooks', async () => {
+    for (const build of ['current', 'latest'] as const) {
+      const name = `race-${build}-${suffix}`
+      const workerIdValue = `${team}:${name}`
+      const firstVersionId = `race-v1-${build}-${suffix}`
+      const secondVersionId = `race-v2-${build}-${suffix}`
+      await createWorker(name)
+      await deploySource(name, firstVersionId, `race-one-${build}`, {
+        vars: { MODE: 'v1', STALE: 'yes' },
+        bindings: [
+          {
+            name: 'FLAGS',
+            type: 'FLAGSHIP',
+            resourceId: 'hook-flags',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+      })
+      await deploySource(name, secondVersionId, `race-two-${build}`, {
+        activate: false,
+        publish: false,
+        vars: { MODE: 'v2' },
+      })
+
+      const original = store.getVersionByVersionId
+      let releasePause!: () => void
+      const pause = new Promise<void>((resolve) => {
+        releasePause = resolve
+      })
+      let barrierUsed = false
+      store.getVersionByVersionId = async (workerId, versionId) => {
+        const version = await original.call(store, workerId, versionId)
+        if (!barrierUsed && workerId === workerIdValue && versionId === firstVersionId) {
+          barrierUsed = true
+          await pause
+        }
+        return version
+      }
+
+      try {
+        const hookPromise = call('POST', `${workers}/${name}/deploy-hook?build=${build}`)
+        await vi.waitFor(() => expect(barrierUsed).toBe(true), { timeout: 10000 })
+        const activated = await call(
+          'POST',
+          `${workers}/${name}/versions/${secondVersionId}/activate`,
+          {}
+        )
+        expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+        expect(activated.body.data.revision).toBeGreaterThan(0)
+        releasePause()
+        const hooked = await hookPromise
+        expect(hooked.status, JSON.stringify(hooked.body)).toBe(200)
+        expect(hooked.body.data.versionId).toBe(secondVersionId)
+        expect(hooked.body.data.revision).toBeGreaterThan(activated.body.data.revision)
+        expect(barrierUsed).toBe(true)
+
+        const limits = await call('GET', `${workers}/${name}/limits`)
+        expect(limits.body.data.activeVersionId).toBe(secondVersionId)
+        const live = await call('GET', `${workers}/${name}/vars`)
+        expect(varsByKey(live)).toEqual({ MODE: 'v2' })
+      } finally {
+        releasePause()
+        store.getVersionByVersionId = original
+      }
+    }
   })
 
   it('redeploys a direct-image container for build=current and build=latest, with env guarding', async () => {

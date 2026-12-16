@@ -50,6 +50,16 @@ async function assertAssetBindingsInTransaction(
   }
 }
 
+async function assertActivationExternalReferences(
+  deps: AdminDeps,
+  client: PoolClient,
+  teamIdValue: string,
+  version: ActivatableVersion
+): Promise<void> {
+  await assertAssetBindingsInTransaction(deps, client, teamIdValue, version.bindings ?? [])
+  await assertContainerCredentialScopes(deps, client, teamIdValue, version.containers ?? [])
+}
+
 export async function isWorkflowTarget(
   client: PoolClient,
   cell: string,
@@ -105,6 +115,56 @@ export interface ActivatableVersion {
 type VersionCreationResult = Awaited<ReturnType<typeof createVersion>>
 export type DeployMutationResult = VersionCreationResult & { activated: boolean }
 
+type ReferenceActivationTx = {
+  assertVersionReferences?: (
+    teamId: string,
+    workerIdToActivate: string,
+    version: ActivatableVersion
+  ) => Promise<void>
+  applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
+  workerSecretCount?: (workerId: string) => Promise<number>
+}
+
+async function assertVersionActivationReferences(
+  tx: OfCellTx,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  version: ActivatableVersion,
+  publish: boolean
+): Promise<ReferenceActivationTx> {
+  assertWorkerCompatibility(version.compatibilityDate, version.compatibilityFlags)
+  assertSecretsStoreBindings(version.bindings ?? [])
+  const referenceTx = tx as unknown as ReferenceActivationTx
+  if (referenceTx.assertVersionReferences) {
+    await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
+  }
+  // An unpublished selection may stage a peer before its first deployment.
+  if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
+  return referenceTx
+}
+
+async function assertActivationEnvBudget(
+  referenceTx: ReferenceActivationTx,
+  workerIdToActivate: string,
+  varValues: Readonly<Record<string, string>>,
+  jsonVars: Readonly<Record<string, unknown>> | null | undefined
+): Promise<void> {
+  if (typeof referenceTx.workerSecretCount !== 'function') {
+    throw new OfControlError(501, 'store does not support worker env budgets')
+  }
+  const activationEnvEntries =
+    Object.keys(varValues).length +
+    Object.keys(jsonVars ?? {}).length +
+    (await referenceTx.workerSecretCount(workerIdToActivate))
+  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
+      409,
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
+    )
+  }
+}
+
 /**
  * Activate inside a caller-supplied cell transaction. This is the exact
  * operation sequence used by the management API; exporting the primitive lets
@@ -118,44 +178,54 @@ export async function activateVersionInTransaction(
   version: ActivatableVersion,
   publish = true
 ): Promise<void> {
-  assertWorkerCompatibility(version.compatibilityDate, version.compatibilityFlags)
-  assertSecretsStoreBindings(version.bindings ?? [])
-  const referenceTx = tx as unknown as {
-    assertVersionReferences?: (
-      teamId: string,
-      workerIdToActivate: string,
-      version: ActivatableVersion
-    ) => Promise<void>
-    applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
-    workerSecretCount?: (workerId: string) => Promise<number>
-  }
-  if (referenceTx.assertVersionReferences) {
-    await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
-  }
-  // An unpublished selection may stage a peer before its first deployment.
-  if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
+  const referenceTx = await assertVersionActivationReferences(
+    tx,
+    teamIdValue,
+    workerIdToActivate,
+    version,
+    publish
+  )
   await tx.activateVersion(workerIdToActivate, version.versionId)
   if (typeof referenceTx.applyVersionVars !== 'function') {
     throw new OfControlError(501, 'store does not support version vars')
   }
-  if (typeof referenceTx.workerSecretCount !== 'function') {
-    throw new OfControlError(501, 'store does not support worker env budgets')
-  }
   // Secrets can be created after a candidate version was saved, and legacy
   // versions can predate this budget. Re-validate at activation time because
   // activation atomically replaces the worker's text vars.
-  const activationEnvEntries =
-    Object.keys(version.varValues ?? {}).length +
-    Object.keys(version.jsonVars ?? {}).length +
-    (await referenceTx.workerSecretCount(workerIdToActivate))
-  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
-    throw new OfControlError(
-      409,
-      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'OF_WORKER_ENV_LIMIT'
-    )
-  }
+  await assertActivationEnvBudget(
+    referenceTx,
+    workerIdToActivate,
+    version.varValues ?? {},
+    version.jsonVars
+  )
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+}
+
+export async function activateVersionPreservingLiveVarsInTransaction(
+  deps: AdminDeps,
+  client: PoolClient,
+  tx: OfCellTx,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  version: ActivatableVersion
+): Promise<void> {
+  await assertActivationExternalReferences(deps, client, teamIdValue, version)
+  const liveVars = await client.query('select key, value from plane_vars where worker_id=$1', [
+    workerIdToActivate,
+  ])
+  const liveVarValues = Object.fromEntries(
+    liveVars.rows.map((row) => [String(row.key), String(row.value)])
+  )
+  const effectiveVersion = { ...version, varValues: liveVarValues }
+  const referenceTx = await assertVersionActivationReferences(
+    tx,
+    teamIdValue,
+    workerIdToActivate,
+    effectiveVersion,
+    true
+  )
+  await tx.activateVersion(workerIdToActivate, version.versionId)
+  await assertActivationEnvBudget(referenceTx, workerIdToActivate, liveVarValues, version.jsonVars)
 }
 
 export async function activateVersionWithVarsAndPublish(
@@ -182,10 +252,9 @@ export async function activateVersionWithVarsAndPublish(
       ),
     },
     async (client, tx) => {
-      await assertAssetBindingsInTransaction(deps, client, teamIdValue, version.bindings ?? [])
       // Credential scope can narrow after a version was admitted; activating
       // it signs the pull again, so the scope proof is repeated here.
-      await assertContainerCredentialScopes(deps, client, teamIdValue, version.containers ?? [])
+      await assertActivationExternalReferences(deps, client, teamIdValue, version)
       await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
     }
   )
