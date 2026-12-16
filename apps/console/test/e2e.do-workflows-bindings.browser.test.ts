@@ -324,7 +324,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
         // html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('.do-head .gl').textContent())
-          .toContain(locale === 'zh-CN' ? '存储与数据库' : 'Storage & Databases')
+          .toContain(
+            locale === 'zh-CN' ? '\u5b58\u50a8\u4e0e\u6570\u636e\u5e93' : 'Storage & Databases'
+          )
         // The printed key is the full value (also in title and on the copy
         // button), even though it now wraps instead of overflowing.
         const title = await keySpan.getAttribute('title')

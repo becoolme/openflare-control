@@ -483,7 +483,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         // html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('h2.pnl-t').textContent())
-          .toBe(locale === 'zh-CN' ? '用户' : 'Users')
+          .toBe(locale === 'zh-CN' ? '\u7528\u6237' : 'Users')
         // The document itself must not widen past the viewport…
         const widths = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,

@@ -966,7 +966,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
         // static html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('section.card .sec-t').first().textContent())
-          .toBe(locale === 'zh-CN' ? '定时触发器' : 'Cron triggers')
+          .toBe(locale === 'zh-CN' ? '\u5b9a\u65f6\u89e6\u53d1\u5668' : 'Cron triggers')
         const widths = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,
           client: document.documentElement.clientWidth,
@@ -991,7 +991,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
         // static html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('section.card .sec-t').first().textContent())
-          .toBe(locale === 'zh-CN' ? '定时触发器' : 'Cron triggers')
+          .toBe(locale === 'zh-CN' ? '\u5b9a\u65f6\u89e6\u53d1\u5668' : 'Cron triggers')
         const widths = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,
           client: document.documentElement.clientWidth,
