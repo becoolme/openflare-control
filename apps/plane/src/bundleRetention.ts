@@ -251,14 +251,14 @@ async function deleteBundleObject(
  * Best-effort byte cleanup for a deploy that stored bundle bytes and then
  * failed before its transaction committed. The registry row rolls back with
  * that transaction, so the digest is collectable exactly while no committed
- * registry row or version names it. Publications need no separate probe:
- * every publication that names a digest keeps the registry row alive under
- * the sweep's live-set rule, so the row exists whenever a publication does.
- * The plane-bundles lock serializes the check+delete with in-flight
- * same-digest deploys. Registration-first deploys either hold the lock here
- * (their row is committed before cleanup re-checks) or rewrite the bytes with
- * their own unconditional put afterwards; byte-first uploads re-probe and
- * repair the bytes under the same lock before committing registration.
+ * registry row, version or publication names it. The publication check is
+ * deliberate: the inconsistent registry-missing states this module repairs
+ * must not make cleanup delete bytes underneath a retained envelope. The
+ * plane-bundles lock serializes the check+delete with in-flight same-digest
+ * deploys. Registration-first deploys either hold the lock here (their row is
+ * committed before cleanup re-checks) or rewrite the bytes with their own
+ * unconditional put afterwards; byte-first uploads re-probe and repair the
+ * bytes under the same lock before committing registration.
  */
 export async function deleteFailedDeployBytes(
   pool: Pool,
@@ -266,26 +266,22 @@ export async function deleteFailedDeployBytes(
   digest: string
 ): Promise<boolean> {
   if (!store.delete || !/^[0-9a-f]{64}$/.test(digest)) return false
-  const client = await pool.connect()
-  try {
-    // Serializes with bundle registration, version admission and the
-    // retention sweep, which all take the same key.
-    await client.query('select pg_advisory_lock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
+  const deleteBytes = store.delete.bind(store)
+  return withBundleMutationLock(pool, async (client) => {
+    // Use the full live-set probe, not only version rows: a pre-atomicity
+    // failure can leave the registry missing while a retained publication
+    // still authorizes a cell fetch for this digest.
     const { rows } = await client.query(
-      `select exists(select 1 from plane_bundle_objects b where b.digest=$1)
-           or exists(select 1 from plane_versions v where v.bundle_sha256=$1)
-         as referenced`,
+      `select (
+           exists(select 1 from plane_bundle_objects b where b.digest=$1)
+           or ${bundleDigestReferencePredicate('$1')}
+         ) as referenced`,
       [digest]
     )
     if ((rows[0] as { referenced?: unknown } | undefined)?.referenced !== false) return false
-    await store.delete(bundleKeyFor(digest))
+    await deleteBytes(bundleKeyFor(digest))
     return true
-  } finally {
-    await client
-      .query('select pg_advisory_unlock(hashtextextended($1,0))', [BUNDLE_MUTATION_LOCK])
-      .catch(() => undefined)
-    client.release()
-  }
+  })
 }
 
 /** Retry byte deletes whose registry/claim rows have already committed their

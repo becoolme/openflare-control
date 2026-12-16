@@ -13,7 +13,7 @@ import { uploadPlaneBundle } from './admin/bundles.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
-import { pruneBundleObjects } from './bundleRetention.js'
+import { deleteFailedDeployBytes, pruneBundleObjects } from './bundleRetention.js'
 import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
@@ -95,7 +95,7 @@ maybe('bundle retention failure handling', () => {
       secrets: createSecretsCipher('bundle-retention-secrets-key-001'),
       teamBundleQuotaBytes: QUOTA,
     })
-  })
+  }, 60_000)
   afterAll(async () => {
     await pool.end()
   })
@@ -157,6 +157,29 @@ maybe('bundle retention failure handling', () => {
         )
       ).rows[0].n
     )
+
+  async function insertPublicationReference(cellId: string, teamId: string, digest: string) {
+    await pool.query(
+      `insert into plane_publications
+         (cell_id,revision,envelope,payload_digest,envelope_digest,cause,issued_at,expires_at)
+       values ($1,1,$2::jsonb,$3,$4,'TEST',now(),now()+interval '1 hour')`,
+      [
+        cellId,
+        JSON.stringify({
+          payload: {
+            tenants: [
+              {
+                tenantId: teamId,
+                workers: [{ activeVersion: { versionId: 'v-live', artifactDigest: digest } }],
+              },
+            ],
+          },
+        }),
+        'a'.repeat(64),
+        'b'.repeat(64),
+      ]
+    )
+  }
 
   async function insertClaims(teamIds: readonly string[], digest: string, bytes: number) {
     for (const teamId of teamIds) {
@@ -433,26 +456,7 @@ maybe('bundle retention failure handling', () => {
     const digest = sha256(raw)
     await bundles.put(bundleKeyFor(digest), raw)
     await insertClaims([team], digest, raw.byteLength)
-    await pool.query(
-      `insert into plane_publications
-         (cell_id,revision,envelope,payload_digest,envelope_digest,cause,issued_at,expires_at)
-       values ($1,1,$2::jsonb,$3,$4,'TEST',now(),now()+interval '1 hour')`,
-      [
-        cell,
-        JSON.stringify({
-          payload: {
-            tenants: [
-              {
-                tenantId: team,
-                workers: [{ activeVersion: { versionId: 'v-live', artifactDigest: digest } }],
-              },
-            ],
-          },
-        }),
-        'a'.repeat(64),
-        'b'.repeat(64),
-      ]
-    )
+    await insertPublicationReference(cell, team, digest)
 
     await pruneBundleObjects(pool, bundles, 7)
     expect(await claimRows(team, digest)).toBe(1)
@@ -465,6 +469,23 @@ maybe('bundle retention failure handling', () => {
     await pruneBundleObjects(pool, bundles, 7)
     expect(await claimRows(team, digest)).toBe(0)
     expect(await deletionRows(digest)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
+  })
+
+  it('failed-deploy cleanup keeps bytes named by a publication without a registry row', async () => {
+    const cell = `br-cleanup-live-${suffix}`
+    const team = `br-cleanup-live-team-${suffix}`
+    await provision(cell, team)
+    const raw = new TextEncoder().encode(`failed-cleanup-live-${suffix}`)
+    const digest = sha256(raw)
+    await bundles.put(bundleKeyFor(digest), raw)
+    await insertPublicationReference(cell, team, digest)
+
+    await expect(deleteFailedDeployBytes(pool, bundles, digest)).resolves.toBe(false)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(true)
+
+    await pool.query('delete from plane_publications where cell_id=$1', [cell])
+    await expect(deleteFailedDeployBytes(pool, bundles, digest)).resolves.toBe(true)
     expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
   })
 })
