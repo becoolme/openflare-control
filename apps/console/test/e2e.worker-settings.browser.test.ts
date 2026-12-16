@@ -344,13 +344,118 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       )
       expect((await varList()).length).toBe(2)
 
+      // Composing Enter must not save, and a slow add must not clear a newer
+      // draft typed while its request is in flight. One route handler counts
+      // REGION writes and holds the first FIRST write until released.
+      let regionPuts = 0
+      let firstPutHeld = false
+      let releaseFirstPut: (() => void) | null = null
+      await page.route('**/vars/**', async (route) => {
+        const request = route.request()
+        const url = request.url()
+        if (request.method() === 'PUT' && url.endsWith('/vars/REGION')) regionPuts++
+        if (request.method() === 'PUT' && url.endsWith('/vars/FIRST') && !firstPutHeld) {
+          firstPutHeld = true
+          await new Promise<void>((resolve) => {
+            releaseFirstPut = resolve
+          })
+        }
+        await route.continue()
+      })
+      await regionRow.getByRole('button', { name: 'Edit' }).click()
+      const composingInput = regionRow.getByLabel('New value for REGION')
+      await composingInput.fill('partial-composing')
+      await composingInput.evaluate((el) => {
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+          })
+        )
+      })
+      // Give any erroneous save a chance to reach the counter, then check
+      // the editor is still open on the partial value and nothing persisted.
+      await page.waitForTimeout(300)
+      expect(regionPuts).toBe(0)
+      expect(await composingInput.inputValue()).toBe('partial-composing')
+      await expect
+        .poll(async () => (await varList()).find((v) => v.key === 'REGION')?.value)
+        .toBe('us-east')
+
+      // Ordinary Enter still saves and closes the editor.
+      await composingInput.fill('eu-west')
+      await composingInput.press('Enter')
+      await regionRow.getByRole('cell', { name: 'eu-west', exact: true }).waitFor()
+      await expect.poll(() => regionPuts).toBe(1)
+      await expect
+        .poll(async () => (await varList()).find((v) => v.key === 'REGION')?.value)
+        .toBe('eu-west')
+
+      // Delayed FIRST add: type the next draft while the PUT is held, then
+      // release it. FIRST persists; the visible SECOND draft survives; and
+      // submitting that preserved draft clears the fields and persists it.
+      try {
+        const keyInput = vars.getByLabel('Variable name')
+        const valueInput = vars.getByLabel('Variable value')
+        await keyInput.fill('FIRST')
+        await valueInput.fill('val')
+        await vars.getByRole('button', { name: 'Add var' }).click()
+        await expect.poll(() => firstPutHeld).toBe(true)
+        await keyInput.fill('SECOND')
+        await valueInput.fill('draft')
+        releaseFirstPut!()
+        releaseFirstPut = null
+        await vars.getByRole('cell', { name: 'FIRST', exact: true }).waitFor()
+        await expect
+          .poll(async () => (await varList()).find((v) => v.key === 'FIRST')?.value)
+          .toBe('val')
+        expect(await keyInput.inputValue()).toBe('SECOND')
+        expect(await valueInput.inputValue()).toBe('draft')
+        expect((await varList()).map((v) => v.key)).not.toContain('SECOND')
+
+        await vars.getByRole('button', { name: 'Add var' }).click()
+        await vars.getByRole('cell', { name: 'SECOND', exact: true }).waitFor()
+        await expect
+          .poll(async () => (await varList()).find((v) => v.key === 'SECOND')?.value)
+          .toBe('draft')
+        expect(await keyInput.inputValue()).toBe('')
+        expect(await valueInput.inputValue()).toBe('')
+      } finally {
+        releaseFirstPut?.()
+        releaseFirstPut = null
+      }
+
       // Replace secret: empty value is refused, a new value keeps the key set
       const bulkRow = secrets.getByRole('row').filter({ hasText: 'BULK_ONE' })
+      let secretPuts = 0
+      await page.route('**/secrets/**', async (route) => {
+        if (route.request().method() === 'PUT' && route.request().url().endsWith('/BULK_ONE'))
+          secretPuts++
+        await route.continue()
+      })
       await bulkRow.getByRole('button', { name: 'Replace' }).click()
       await bulkRow.getByRole('button', { name: 'Save' }).click()
       await page.getByText('Secret value is empty.').waitFor()
-      await bulkRow.getByLabel('New value for secret BULK_ONE').fill('rotated')
-      await bulkRow.getByLabel('New value for secret BULK_ONE').press('Enter')
+      const secretInput = bulkRow.getByLabel('New value for secret BULK_ONE')
+      await secretInput.fill('partial-secret')
+      await secretInput.evaluate((el) => {
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+          })
+        )
+      })
+      await page.waitForTimeout(300)
+      expect(secretPuts).toBe(0)
+      expect(await secretInput.inputValue()).toBe('partial-secret')
+      await secretInput.fill('rotated')
+      await secretInput.press('Enter')
+      await expect.poll(() => secretPuts).toBe(1)
       await bulkRow.getByRole('button', { name: 'Replace' }).waitFor()
       await expect
         .poll(async () => (await detail(name)).secretKeys)
