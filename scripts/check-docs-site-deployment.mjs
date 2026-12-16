@@ -8,6 +8,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { TextDecoder, TextEncoder } from 'node:util'
 
 export const productionOrigin = 'https://docs.openflare.app'
 
@@ -18,6 +19,7 @@ export const pageChecks = [
   {
     path: '/getting-started/quickstart/',
     markers: [
+      'git clone --depth 1 --branch',
       'openflare-compose.tar.gz',
       'image-digests.txt.sigstore.json',
       'of-host',
@@ -31,6 +33,9 @@ export const pageChecks = [
   {
     path: '/reference/cli/',
     markers: [
+      'wrangler.config.ts',
+      'of upgrade',
+      '--site',
       'of login',
       'of whoami',
       'of kv namespace list',
@@ -40,6 +45,8 @@ export const pageChecks = [
     ],
   },
 ]
+
+export const maxProductionPageBytes = 2 * 1024 * 1024
 
 const entityNames = new Map([
   ['amp', '&'],
@@ -86,16 +93,54 @@ async function readLocalPage(root, pagePath) {
   }
 }
 
+export async function readLimitedResponseText(response, maxBytes = maxProductionPageBytes) {
+  if (!response.body) {
+    const text = await response.text()
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new Error(`documentation page exceeded ${maxBytes} bytes`)
+    }
+    return text
+  }
+
+  const reader = response.body.getReader()
+  const chunks = []
+  let byteLength = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    byteLength += value.byteLength
+    if (byteLength > maxBytes) {
+      await reader.cancel()
+      throw new Error(`documentation page exceeded ${maxBytes} bytes`)
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(byteLength)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
+}
+
 async function fetchProductionPage(origin, pagePath) {
+  let status = 0
   try {
     const response = await fetch(new URL(pagePath, origin), {
       redirect: 'follow',
       signal: AbortSignal.timeout(10_000),
       headers: { 'user-agent': 'openflare-docs-deployment-check' },
     })
-    return { status: response.status, text: htmlToText(await response.text()) }
+    status = response.status
+    if (status !== 200) {
+      await response.body?.cancel()
+      return { status, text: '' }
+    }
+    return { status, text: htmlToText(await readLimitedResponseText(response)) }
   } catch (error) {
-    return { status: 0, text: '', error: error instanceof Error ? error.message : String(error) }
+    const detail = error instanceof Error ? error.message : String(error)
+    return { status: 0, text: '', error: status ? `after HTTP ${status}: ${detail}` : detail }
   }
 }
 

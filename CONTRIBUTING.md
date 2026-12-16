@@ -41,11 +41,14 @@ legacy `becoolme/openflare-docs` repository is retired: do not edit it for
 documentation changes. Once the replacement deployment is live, its README
 should point here and the repository should be archived as external cleanup.
 
-For a documentation change, run the same build and content proof CI uses:
+For a documentation change, run the same strict build and content proof CI
+uses. The `docs` CI job is a required merge check; it runs when `docs-site/`,
+the checker, or the publishing workflow changes and is skipped for unrelated
+pull requests.
 
 ```sh
 pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
-pnpm --dir docs-site run build
+DOCS_STRICT=1 pnpm --dir docs-site run build
 node scripts/check-docs-site-deployment.mjs --root docs-site/dist
 ```
 
@@ -57,6 +60,11 @@ that build produced, deploys it with the separately locked `wrangler` package in
 The deploy-only package exists so wrangler's `esbuild`/`workerd` dependency tree
 cannot change the Astro build's peer resolution; update it deliberately with
 `pnpm --dir docs-site/deploy add wrangler@<exact-version> --ignore-workspace`.
+The deploy command intentionally omits wrangler's `--strict` mode because the
+first automated deployment must replace remote state last written by the
+retired repository or the dashboard. After cutover this workflow is the source
+of truth and deliberately redeploys the reviewed configuration; do not edit the
+Worker through the dashboard.
 
 The Cloudflare credential boundary is external repository configuration:
 

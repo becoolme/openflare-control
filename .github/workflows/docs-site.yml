@@ -41,7 +41,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: docs-site/pnpm-lock.yaml
       - run: pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
-      - run: pnpm --dir docs-site run build
+      - run: DOCS_STRICT=1 pnpm --dir docs-site run build
       - run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -105,12 +105,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: docs-site-dist
-          path: docs-site/dist
-      - name: Verify the downloaded artifact
-        run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -118,11 +112,21 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: docs-site/deploy/pnpm-lock.yaml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-site-dist
+          path: docs-site/dist
+      - name: Verify the downloaded artifact
+        run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
       # The deployment tool is isolated in docs-site/deploy so its dependency
       # tree cannot change the Astro build's peer resolution. Its lockfile pins
       # the exact wrangler release and dependency tree.
       - run: pnpm --dir docs-site/deploy install --frozen-lockfile --ignore-workspace
 
+      # Do not add wrangler's --strict flag here: the first automated deploy
+      # must replace remote state last written through the retired repository
+      # or dashboard. After cutover this workflow is the source of truth and
+      # deliberately redeploys the reviewed configuration.
       - name: Deploy docs.openflare.app
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

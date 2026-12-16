@@ -99,7 +99,8 @@ jobs:
                 .github/workflows/ci.yml) installer=true ;;
             esac
             case "$f" in
-              docs-site/*) docs_site=true ;;
+              docs-site/* | scripts/check-docs-site-deployment.mjs | \
+                .github/workflows/docs-site.yml) docs_site=true ;;
             esac
             case "$f" in
               README.md | CONTRIBUTING.md) code=true ;;
@@ -127,6 +128,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -135,7 +138,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: docs-site/pnpm-lock.yaml
       - run: pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
-      - run: pnpm --dir docs-site run build
+      - run: DOCS_STRICT=1 pnpm --dir docs-site run build
       - run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
 
   # Installer harness (Bash, mocked Cloudflare/Docker; node --test does not

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { readLimitedResponseText } from '../check-docs-site-deployment.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const MAIN_GUARD = "github.ref == 'refs/heads/main'"
@@ -58,7 +59,7 @@ test('docs deployment workflow is main-only, build-gated and artifact-based', ()
     command.includes('pnpm --dir docs-site install --frozen-lockfile --ignore-workspace')
   )
   const siteBuildIndex = buildCommands.findIndex((command) =>
-    command.includes('pnpm --dir docs-site run build')
+    command.includes('DOCS_STRICT=1 pnpm --dir docs-site run build')
   )
   const localVerifyIndex = buildCommands.findIndex((command) =>
     command.includes('node scripts/check-docs-site-deployment.mjs --root docs-site/dist')
@@ -97,6 +98,14 @@ test('docs deployment workflow is main-only, build-gated and artifact-based', ()
     (step) => step.name === 'Verify the downloaded artifact'
   )
   assert.ok(artifactVerifyIndex > downloadIndex, 'downloaded artifact must be verified')
+  const setupNodeIndex = deploySteps.findIndex((step) =>
+    step.uses?.startsWith('actions/setup-node@')
+  )
+  assert.ok(setupNodeIndex > checkoutIndex, 'pinned Node setup must follow checkout')
+  assert.ok(
+    artifactVerifyIndex > setupNodeIndex,
+    'artifact verification must use the pinned Node version rather than a runner default'
+  )
   assert.ok(
     String(deploySteps[artifactVerifyIndex].run).includes(
       'node scripts/check-docs-site-deployment.mjs --root docs-site/dist'
@@ -199,7 +208,7 @@ test('CI docs build proves the same content checker before merge', () => {
   assert.ok(docs, 'CI docs job missing')
   const commands = commandLines(docs)
   const buildIndex = commands.findIndex((command) =>
-    command.includes('pnpm --dir docs-site run build')
+    command.includes('DOCS_STRICT=1 pnpm --dir docs-site run build')
   )
   const verifyIndex = commands.findIndex((command) =>
     command.includes('node scripts/check-docs-site-deployment.mjs --root docs-site/dist')
@@ -211,6 +220,20 @@ test('CI docs build proves the same content checker before merge', () => {
     "${{ !cancelled() && needs.changes.outputs.docs_site != 'false' }}",
     'the required docs lane must fail open when the changes job cannot emit outputs'
   )
+  const checkout = stepsOf(docs).find((step) => step.uses?.startsWith('actions/checkout@'))
+  assert.equal(
+    checkout?.with?.['persist-credentials'],
+    false,
+    'the docs install/build lane must not expose persisted checkout credentials'
+  )
+  const filterRun = String(ci.jobs.changes?.steps?.[0]?.run ?? '')
+  for (const path of [
+    'docs-site/*',
+    'scripts/check-docs-site-deployment.mjs',
+    '.github/workflows/docs-site.yml',
+  ]) {
+    assert.ok(filterRun.includes(path), `CI changes detection must run the docs proof for ${path}`)
+  }
 })
 
 // Execute the real in-workflow verification block against dummy actors and
@@ -291,6 +314,17 @@ test('docs deployment authorization accepts reviewed pushes and admin main dispa
     `feature-branch dispatch must be refused:\n${feature.stdout}${feature.stderr}`
   )
 
+  const maintain = runVerification(
+    script,
+    { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main', ACTOR: 'dummy-maintainer' },
+    'maintain'
+  )
+  assert.equal(
+    maintain.status,
+    0,
+    `maintain-role main dispatch must be accepted:\n${maintain.stdout}${maintain.stderr}`
+  )
+
   const writeRole = runVerification(
     script,
     { EVENT_NAME: 'workflow_dispatch', REF: 'refs/heads/main', ACTOR: 'dummy-writer' },
@@ -301,6 +335,14 @@ test('docs deployment authorization accepts reviewed pushes and admin main dispa
     0,
     `write-role manual dispatch must be refused:\n${writeRole.stdout}${writeRole.stderr}`
   )
+})
+
+test('production documentation page reads are bounded', async () => {
+  await assert.rejects(
+    () => readLimitedResponseText(new Response('x'.repeat(65)), 64),
+    /documentation page exceeded 64 bytes/
+  )
+  assert.equal(await readLimitedResponseText(new Response('x'.repeat(64)), 64), 'x'.repeat(64))
 })
 
 function writePage(rootDir, pagePath, body) {
@@ -323,7 +365,7 @@ test('docs content checker accepts split HTML markers from the current documenta
     writePage(
       dir,
       '/getting-started/quickstart/',
-      '<code>openflare-compose.tar.gz</code> <code>image-digests.txt.sigstore.json</code> of-host sign<span>-</span>in form'
+      '<code>git clone --depth 1 --branch</code> <code>openflare-compose.tar.gz</code> <code>image-digests.txt.sigstore.json</code> of-host sign<span>-</span>in form'
     )
     writePage(
       dir,
@@ -333,7 +375,7 @@ test('docs content checker accepts split HTML markers from the current documenta
     writePage(
       dir,
       '/reference/cli/',
-      '<code>of login</code> <code>of whoami</code> <code>of kv namespace list</code> <code>of r2 object list</code> <code>of d1 migrations apply</code> <code>of queues list</code>'
+      '<code>wrangler.config.ts</code> <code>of upgrade</code> <code>--site</code> <code>of login</code> <code>of whoami</code> <code>of kv namespace list</code> <code>of r2 object list</code> <code>of d1 migrations apply</code> <code>of queues list</code>'
     )
     const result = runContentCheck(dir)
     assert.equal(result.status, 0, `content check must pass:\n${result.stdout}${result.stderr}`)
@@ -375,6 +417,8 @@ test('docs content checker rejects the retired local-development documentation',
     assert.notEqual(result.status, 0, 'retired documentation markers must fail the content check')
     assert.match(result.stderr, /\/guides\/local-development\/: missing marker/)
     assert.match(result.stderr, /"\.of\/"/)
+    assert.match(result.stderr, /\/reference\/cli\/: missing marker/)
+    assert.match(result.stderr, /"wrangler\.config\.ts"/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
