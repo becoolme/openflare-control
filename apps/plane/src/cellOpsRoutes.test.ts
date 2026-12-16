@@ -211,6 +211,21 @@ describe('selectCellOpsPullPage', () => {
     expect(page.map((op) => op.id)).toEqual([waiting.id, freshA.id])
   })
 
+  it('defers a scan-incomplete op and the successors chained behind it', () => {
+    const hiddenSuccessor = {
+      ...candidate(1, 'KV_PUT', 'ns-scan-gap', false),
+      missingPredecessor: true,
+    }
+    const chainedSuccessor = candidate(2, 'KV_PUT', 'ns-scan-gap', false)
+    const unrelatedA = candidate(3, 'KV_PUT', 'ns-unrelated-a', false)
+    const unrelatedB = candidate(4, 'KV_PUT', 'ns-unrelated-b', false)
+    const page = selectCellOpsPullPage(
+      [hiddenSuccessor, chainedSuccessor, unrelatedA, unrelatedB],
+      2
+    )
+    expect(page.map((op) => op.id)).toEqual([unrelatedA.id, unrelatedB.id])
+  })
+
   it('dedupes overlapping scans and tolerates empty input', () => {
     const op = candidate(1, 'KV_PUT', 'ns-1', false)
     expect(selectCellOpsPullPage([op, op, op], 64).map((o) => o.id)).toEqual([op.id])
