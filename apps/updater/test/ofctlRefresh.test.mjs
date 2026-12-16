@@ -189,6 +189,43 @@ test('signed digest evidence for another tag is rejected even when the ofctl che
   })
 })
 
+test('a pre-verified expected binding that disagrees with the downloaded ofctl is rejected', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v9.9.9\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    const original = Buffer.from('#!/bin/sh\necho v0.7.4\n')
+    await writeFile(destination, original, { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const { fetchImpl } = releaseFetch({ asset })
+    let cosignCalls = 0
+
+    await assert.rejects(
+      applyOfctlRefresh({
+        tag: 'v1.2.3',
+        mountDir,
+        fetchImpl,
+        expectedOfctlSha256: 'e'.repeat(64),
+        execTextImpl: async () => {
+          cosignCalls += 1
+          return { stdout: 'Verified OK\n', stderr: '' }
+        },
+        template: TEMPLATE,
+        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+      }),
+      (error) => {
+        assert.ok(error instanceof OfctlRefreshError)
+        assert.equal(error.code, 'OFCTL_EVIDENCE_MISMATCH')
+        return true
+      }
+    )
+
+    assert.equal(cosignCalls, 0, 'the binding is checked before the ofctl verifier runs')
+    assert.deepEqual(await readFile(destination), original, 'existing bytes are untouched')
+  })
+})
+
 test('a pre-verified expected binding is reused without refetching the digest evidence', async () => {
   const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
   await withMount(async (dir) => {
