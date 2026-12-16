@@ -135,6 +135,7 @@ jobs:
           cache-dependency-path: docs-site/pnpm-lock.yaml
       - run: pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
       - run: pnpm --dir docs-site run build
+      - run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
 
   # Installer harness (Bash, mocked Cloudflare/Docker; node --test does not
   # discover it). Serially it takes 10-17 minutes, the longest lane, so it

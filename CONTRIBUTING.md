@@ -34,4 +34,48 @@ Requirements for a change:
   `pnpm run check:sanitized` fails on private host addresses, cell tokens,
   private keys or product-brand references.
 
+## Documentation site
+
+`docs-site/` is the source of truth for <https://docs.openflare.app>. The
+legacy `becoolme/openflare-docs` repository is retired: do not edit it for
+documentation changes. Once the replacement deployment is live, its README
+should point here and the repository should be archived as external cleanup.
+
+For a documentation change, run the same build and content proof CI uses:
+
+```sh
+pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
+pnpm --dir docs-site run build
+node scripts/check-docs-site-deployment.mjs --root docs-site/dist
+```
+
+`.github/workflows/docs-site.yml` publishes the site after a push to `main`
+that changes `docs-site/`, the content checker, or the workflow itself. The
+`deploy` job needs the workflow's `build` job, downloads the exact artifact
+that build produced, deploys it with the separately locked `wrangler` package in
+`docs-site/deploy/`, and then reruns the content checker against the live site.
+The deploy-only package exists so wrangler's `esbuild`/`workerd` dependency tree
+cannot change the Astro build's peer resolution; update it deliberately with
+`pnpm --dir docs-site/deploy add wrangler@<exact-version> --ignore-workspace`.
+
+The Cloudflare credential boundary is external repository configuration:
+
+1. In Cloudflare, disconnect the `openflare-docs` Worker from the legacy
+   repository under **Settings → Builds**. Leaving the old Git integration
+   connected lets a build of the retired repository overwrite the new
+   deployment.
+2. Create a GitHub environment named `docs-production`.
+3. Restrict its deployment branches to the single branch `main`. Required
+   reviewers are not needed for ordinary reviewed pushes; manual dispatch is
+   already limited in the workflow to `admin`/`maintain` actors.
+4. Store `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as environment
+   secrets, not repository secrets. Use an account API token scoped to the one
+   Cloudflare account, with Account Workers Scripts Edit permission (the
+   permission Cloudflare lists both for script deployment and for attaching a
+   Worker custom domain). Do not use the global API key.
+
+Until those settings exist the deployment job fails closed without publishing.
+This file describes the required external state; it is not evidence that the
+settings have been applied.
+
 Security issues: see [SECURITY.md](SECURITY.md); do not open a public issue.

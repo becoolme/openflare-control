@@ -1,0 +1,140 @@
+name: Docs site
+
+# Builds the Astro documentation in docs-site/ and publishes it to the
+# openflare-docs Worker behind docs.openflare.app. Deployment is main-only and
+# uses the docs-production GitHub environment as the external secret boundary.
+# That environment must restrict deployment refs to main and carry the two
+# Cloudflare credentials documented in CONTRIBUTING.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs-site/**
+      - scripts/check-docs-site-deployment.mjs
+      - .github/workflows/docs-site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Publications are serialized. Do not cancel a run once it starts: cancellation
+# between the upload and the live-content check would hide whether the site was
+# left on the intended revision.
+concurrency:
+  group: docs-openflare-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: docs-site/pnpm-lock.yaml
+      - run: pnpm --dir docs-site install --frozen-lockfile --ignore-workspace
+      - run: pnpm --dir docs-site run build
+      - run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site-dist
+          path: docs-site/dist
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: docs-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Verify before checkout or secret use: this step executes no code from
+      # the triggering ref. Pushes to main are already reviewed branch content;
+      # manual dispatches additionally require an admin/maintain actor because
+      # any writer can start a workflow_dispatch.
+      - name: Verify the docs deployment actor and ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::docs deployment is authorized only from main, got ref '$REF'"
+            exit 1
+          fi
+          case "$EVENT_NAME" in
+            push)
+              echo "docs deployment authorized for reviewed push to $REF"
+              ;;
+            workflow_dispatch)
+              if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
+                echo "::error::refusing to authorize docs deployment for actor '$ACTOR'"
+                exit 1
+              fi
+              if ! role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq '.role_name // .permission'); then
+                echo "::error::cannot read repository permission for actor '$ACTOR'; refusing to authorize"
+                exit 1
+              fi
+              case "$role" in
+                admin|maintain) ;;
+                *)
+                  echo "::error::actor '$ACTOR' has repository role '$role'; manual docs deployment requires admin or maintain"
+                  exit 1
+                  ;;
+              esac
+              echo "manual docs deployment authorized for actor $ACTOR from $REF"
+              ;;
+            *)
+              echo "::error::docs deployment does not allow event '$EVENT_NAME'"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-site-dist
+          path: docs-site/dist
+      - name: Verify the downloaded artifact
+        run: node scripts/check-docs-site-deployment.mjs --root docs-site/dist
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: docs-site/deploy/pnpm-lock.yaml
+      # The deployment tool is isolated in docs-site/deploy so its dependency
+      # tree cannot change the Astro build's peer resolution. Its lockfile pins
+      # the exact wrangler release and dependency tree.
+      - run: pnpm --dir docs-site/deploy install --frozen-lockfile --ignore-workspace
+
+      - name: Deploy docs.openflare.app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::docs-production must define CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as environment secrets"
+            exit 1
+          fi
+          pnpm --dir docs-site/deploy exec wrangler deploy --config ../wrangler.jsonc
+
+      - name: Verify the live documentation
+        run: node scripts/check-docs-site-deployment.mjs
