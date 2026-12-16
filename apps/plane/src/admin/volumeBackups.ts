@@ -13,6 +13,7 @@ import {
   mapVolumeBackup,
   mintVolumeBackup,
   nextRunAt,
+  resolveRecordedDestination,
   setVolumeBackupProtected,
   type LoadedDestination,
 } from '../volumeBackups.js'
@@ -441,10 +442,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         if (!destinations.has(destId)) {
           destinations.set(destId, await loadDestination(deps.pool, deps.secrets, destId))
         }
-        const target = destinations.get(destId)
-        if (target) {
+        const disposition = resolveRecordedDestination(r, destinations.get(destId) ?? null)
+        if (disposition.kind === 'current' || disposition.kind === 'recorded-bucket') {
           downloadUrl = presignGetObject(
-            target.dest,
+            disposition.dest,
             String(r.object_key),
             VOLUME_BACKUP_DOWNLOAD_URL_TTL_SEC
           )

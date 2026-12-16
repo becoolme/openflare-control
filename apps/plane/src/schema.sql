@@ -4603,6 +4603,15 @@ alter table plane_volume_backups
   add column if not exists protected boolean not null default false;
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
+-- Failed-upload release sweeps claim a bounded batch and rotate through
+-- rows whose S3 cleanup keeps failing. The attempt marker orders the next
+-- sweep (never-attempted first, then least recently attempted); the claim
+-- marker fences concurrent sweeps off a batch already in flight and doubles
+-- as a crash lease.
+alter table plane_volume_backups
+  add column if not exists upload_release_attempted_at timestamptz;
+alter table plane_volume_backups
+  add column if not exists upload_release_claimed_at timestamptz;
 -- The original table shipped with manual/scheduled only; widen the check
 -- in place so existing installs accept pre-deploy and host-change backups on
 -- next boot. Skip the drop/rebuild when the current definition already
@@ -4637,6 +4646,9 @@ create unique index if not exists plane_volume_backups_op
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+create index if not exists plane_volume_backups_failed_upload
+  on plane_volume_backups (upload_release_attempted_at nulls first, finished_at nulls first, id)
+  where upload_id is not null and status in ('FAILED','EXPIRED');
 
 -- Staged, cell-executed volume restores. The plane stores immutable object
 -- identity and validation evidence, never a presigned URL or decryption secret.

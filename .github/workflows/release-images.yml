@@ -138,14 +138,14 @@ jobs:
           fi
           # The tagged commit must be on main: compare main...<commit>
           # reports 'behind' when the commit is a strict ancestor of main
-          # and 'equal' when it is main's HEAD. 'ahead' and 'diverged'
+          # and 'identical' when it is main's HEAD. 'ahead' and 'diverged'
           # mean the commit carries history main does not have.
           if ! compare_status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$release_sha" --jq '.status'); then
             echo "::error::cannot verify that tag '$RELEASE_TAG' commit $release_sha is on main; refusing to authorize"
             exit 1
           fi
           case "$compare_status" in
-            behind|equal) ;;
+            behind|identical) ;;
             ahead|diverged)
               echo "::error::tag '$RELEASE_TAG' commit $release_sha is not on main (compare status $compare_status); refusing to authorize"
               exit 1
