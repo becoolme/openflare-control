@@ -93,7 +93,7 @@ export interface QueueSendBodyErrorMessages {
 export function sendBodyError(
   body: string,
   contentType: QueueSendContentType,
-  encoding: QueueSendEncoding = 'utf8',
+  encoding: QueueSendEncoding,
   messages: QueueSendBodyErrorMessages
 ): string {
   if (!body.trim()) return ''
