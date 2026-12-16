@@ -111,6 +111,40 @@ release coordinate and its digest is the pulled content. Use the same
 `--project-directory .` and `-f` arguments for every later Compose command in
 this direct-compose checkout.
 
+Two or three minutes later:
+
+```sh
+node scripts/hello-all-in-one.mjs
+```
+
+This runs inside the plane image, so it needs nothing on the host: it
+creates a team, worker and hostname, uploads a real bundle, deploys and
+publishes it, waits for the cell to apply the signed snapshot, then invokes
+the worker through the tenant ingress. You should end with:
+
+```
+worker response: hello from openflare: one click works
+```
+
+Invoke it yourself — the ingress routes on the Host header. With the local
+resolver installed, use the printed hostname directly. The default ingress
+port is `8080`; if `.env` sets `OF_PORT`, use that port instead:
+
+```sh
+curl http://<hostname-printed-by-hello>:8080/
+```
+
+Without the resolver, the same check works through an explicit Host header:
+
+```sh
+curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
+```
+
+The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
+(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
+`127.0.0.1:8787`. Run the same Compose command with `down -v` to remove
+everything including the volumes.
+
 `cell-init` provisions the cell, issues its pull token, renders every config
 and seeds the shared secrets — all idempotent. To browse worker hostnames
 without per-host `/etc/hosts` entries, install the local per-domain resolver
@@ -182,40 +216,6 @@ The historical `install.sh` asset remains as a compatibility shim: it forwards
 and `uninstall` to `ofctl`, and a flag-only invocation still runs the install
 flow. See [operations](docs/operations.md#operator-cli-ofctl) and
 [upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
-
-Two or three minutes later:
-
-```sh
-node scripts/hello-all-in-one.mjs
-```
-
-This runs inside the plane image, so it needs nothing on the host: it
-creates a team, worker and hostname, uploads a real bundle, deploys and
-publishes it, waits for the cell to apply the signed snapshot, then invokes
-the worker through the tenant ingress. You should end with:
-
-```
-worker response: hello from openflare: one click works
-```
-
-Invoke it yourself — the ingress routes on the Host header. With the local
-resolver installed, use the printed hostname directly. The default ingress
-port is `8080`; if `.env` sets `OF_PORT`, use that port instead:
-
-```sh
-curl http://<hostname-printed-by-hello>:8080/
-```
-
-Without the resolver, the same check works through an explicit Host header:
-
-```sh
-curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
-```
-
-The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
-(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
-`127.0.0.1:8787`. Run the same Compose command with `down -v` to remove
-everything including the volumes.
 
 Details:
 
