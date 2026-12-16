@@ -1234,8 +1234,8 @@ create table if not exists plane_bundle_object_deletions (
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
 -- bundle retention atomically removes the registry row and its claims. The
--- physical byte delete can retry briefly after that commit, but those bytes
--- are already unreachable and are no longer charged.
+-- physical byte delete can finish asynchronously after that commit, but those
+-- bytes are already unreachable and are no longer charged.
 create table if not exists plane_team_bundles (
   team_id text not null,
   digest text not null,
