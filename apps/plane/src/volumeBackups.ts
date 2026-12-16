@@ -755,7 +755,11 @@ export async function releaseFailedUploads(deps: VolumeBackupDeps): Promise<numb
   return released
 }
 
-/** Mint every due scheduled backup and advance its policy. */
+/**
+ * Mint every due scheduled backup and advance its policy. A due policy's
+ * advance, operation, backup row and audit event commit together, so a
+ * failed or interrupted enqueue leaves the slot due for the next sweep.
+ */
 export async function scheduleDueVolumeBackups(
   deps: VolumeBackupDeps,
   now = new Date()

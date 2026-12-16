@@ -1419,6 +1419,8 @@ maybe('container volume backups e2e', () => {
   })
 
   it('keeps a due slot retryable when enqueueing fails, and claims it once after recovery', async () => {
+    // A failure on the backup insert also models a process stopping after
+    // the policy advance would have run in the old split transactions.
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],
       enabled: true,
