@@ -310,6 +310,66 @@ maybe('GitHub git-deploy plane foundation', () => {
     return result.rows
   }
 
+  async function waitForDatabase(
+    predicate: () => Promise<boolean>,
+    label: string,
+    ms = 5_000
+  ): Promise<void> {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      if (await predicate()) return
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    throw new Error(`timed out waiting for ${label}`)
+  }
+
+  async function bounded<T>(promise: Promise<T>, label: string, ms = 5_000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms)
+        }),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  async function waitUntilBlockedBy(blockerPid: number, label: string): Promise<number> {
+    let blockedPid: number | undefined
+    await waitForDatabase(async () => {
+      const result = await pool.query(
+        `select pid
+           from pg_stat_activity
+          where datname = current_database()
+            and $1::int = any(pg_blocking_pids(pid))
+          limit 1`,
+        [blockerPid]
+      )
+      blockedPid = result.rows[0]?.pid === undefined ? undefined : Number(result.rows[0].pid)
+      return blockedPid !== undefined
+    }, label)
+    if (blockedPid === undefined)
+      throw new Error(`no backend blocked by ${blockerPid} for ${label}`)
+    return blockedPid
+  }
+
+  async function gitTargetLockHolder(workerId: string, pid?: number): Promise<number | undefined> {
+    const result = await pool.query(
+      `select pid
+         from pg_locks
+        where locktype='advisory' and granted and objsubid=2
+          and classid=hashtext($1)::oid
+          and objid=hashtext($2)::oid
+          and ($3::int is null or pid=$3::int)
+        limit 1`,
+      ['openflare-git-deploy-worker', workerId, pid ?? null]
+    )
+    return result.rows[0]?.pid === undefined ? undefined : Number(result.rows[0].pid)
+  }
+
   it('concurrent Git imports create one Worker and one claimable build without disturbing other roots', async () => {
     const f = await createFixture()
     const endpoint = '/api/v1/cells/' + f.cell + '/workers'
@@ -1831,6 +1891,131 @@ maybe('GitHub git-deploy plane foundation', () => {
       status: 'CLONING',
       runnerId: 'runner-b',
     })
+  })
+
+  it('serializes push supersede against claim without deadlocking and never leases the superseded job', async () => {
+    const fixture = await createFixture()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const first = await webhook(payloadFor(fixture, shaA))
+    expect(first.status).toBe(202)
+    const supersededId = first.body.data.deploymentId
+
+    // Pause the replacement push after it acquires the per-target advisory
+    // lock: the binding row lock is its next lock before it supersedes the
+    // queued job.
+    const blocker = await pool.connect()
+    try {
+      const blockerPid = Number((await blocker.query('select pg_backend_pid() as pid')).rows[0].pid)
+      await blocker.query('begin')
+      await blocker.query('select 1 from plane_git_repositories where binding_id=$1 for update', [
+        fixture.bindingId,
+      ])
+      const replacementPush = webhook(payloadFor(fixture, shaB, { before: shaA }))
+      const pushPid = await waitUntilBlockedBy(blockerPid, 'push to wait on the binding lock')
+      await waitForDatabase(async () => {
+        return (await gitTargetLockHolder(fixture.workerId, pushPid)) === pushPid
+      }, 'push to hold the target advisory lock')
+
+      // The claim starts while the push still holds the target lock. It must
+      // request that lock before locking or leasing the queued candidate.
+      const claim = api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+      await waitUntilBlockedBy(pushPid, 'claim to wait on the target advisory lock')
+      await blocker.query('commit')
+
+      const [push, claimed] = await bounded(Promise.all([replacementPush, claim]), 'push and claim')
+      expect(push.status).toBe(202)
+      expect(push.body.data.outcome).toBe('ENQUEUED')
+      expect(claimed.status).toBe(200)
+      expect(claimed.body.data.job).toMatchObject({
+        deploymentId: push.body.data.deploymentId,
+        status: 'CLONING',
+        runnerId: 'runner-a',
+      })
+
+      const jobs = await jobsFor(fixture.workerId)
+      expect(jobs.find((job) => job.deployment_id === supersededId)).toMatchObject({
+        status: 'SUPERSEDED',
+        superseded_by_deployment_id: push.body.data.deploymentId,
+        runner_id: null,
+        lease_expires_at: null,
+      })
+      expect((await eventsFor(supersededId)).map((event) => event.state)).toEqual([
+        'QUEUED',
+        'SUPERSEDED',
+      ])
+      expect(jobs.find((job) => job.deployment_id === push.body.data.deploymentId)).toMatchObject({
+        status: 'CLONING',
+        runner_id: 'runner-a',
+      })
+    } finally {
+      await blocker.query('rollback').catch(() => {})
+      blocker.release()
+    }
+  })
+
+  it('lets a claim holding the target lock finish before a concurrent push queues its replacement', async () => {
+    const fixture = await createFixture()
+    const shaA = commitSha()
+    const shaB = commitSha()
+    const first = await webhook(payloadFor(fixture, shaA))
+    const claimedId = first.body.data.deploymentId
+
+    // Hold the job row while the claim takes the target advisory lock, so the
+    // opposite schedule is deterministic: claim owns the queue lock first and
+    // the replacement push waits behind it.
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('begin')
+      await blocker.query('select 1 from plane_git_deployments where deployment_id=$1 for update', [
+        claimedId,
+      ])
+      let claimSettled = false
+      const claim = api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+      claim.then(
+        () => {
+          claimSettled = true
+        },
+        () => {
+          claimSettled = true
+        }
+      )
+      let claimPid: number | undefined
+      await waitForDatabase(async () => {
+        if (claimSettled) return true
+        claimPid = await gitTargetLockHolder(fixture.workerId)
+        return claimPid !== undefined
+      }, 'claim to hold the target advisory lock')
+      if (claimPid === undefined) throw new Error('claim settled before taking the target lock')
+
+      const replacementPush = webhook(payloadFor(fixture, shaB, { before: shaA }))
+      await waitUntilBlockedBy(claimPid, 'push to wait on the target advisory lock')
+      await blocker.query('commit')
+
+      const [claimed, push] = await bounded(Promise.all([claim, replacementPush]), 'claim and push')
+      expect(claimed.status).toBe(200)
+      expect(claimed.body.data.job).toMatchObject({
+        deploymentId: claimedId,
+        status: 'CLONING',
+        runnerId: 'runner-a',
+      })
+      expect(push.status).toBe(202)
+      expect(push.body.data.outcome).toBe('ENQUEUED')
+      expect(push.body.data.supersededDeploymentIds).toEqual([])
+
+      const jobs = await jobsFor(fixture.workerId)
+      expect(jobs.find((job) => job.deployment_id === claimedId)).toMatchObject({
+        status: 'CLONING',
+        runner_id: 'runner-a',
+      })
+      expect(jobs.find((job) => job.deployment_id === push.body.data.deploymentId)).toMatchObject({
+        status: 'QUEUED',
+        runner_id: null,
+      })
+    } finally {
+      await blocker.query('rollback').catch(() => {})
+      blocker.release()
+    }
   })
 
   it('enforces state ordering, runner ownership, completion references, events, and terminal immutability', async () => {
