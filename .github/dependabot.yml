@@ -40,6 +40,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Group routine updates; major bumps stay separate so a breaking upgrade
+    # is reviewed on its own. Node majors are ignored below.
     groups:
       npm-minor-patch:
         patterns:

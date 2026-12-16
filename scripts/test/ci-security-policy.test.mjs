@@ -50,6 +50,7 @@ function checkPolicy({ ci, releaseSecurity, dependabot }) {
   )
   for (const step of job.steps ?? []) {
     if (!step.run) continue
+    assert.equal(step.if, undefined, 'security static and audit steps must not be conditional')
     assert.notEqual(
       step['continue-on-error'],
       true,
@@ -135,6 +136,14 @@ for (const [name, mutate, message] of [
       job.steps = job.steps.filter((step) => step.run !== 'pnpm audit --prod --audit-level=high')
     },
     /must run pnpm audit --prod --audit-level=high/,
+  ],
+  [
+    'security step skipped with an if condition',
+    (files) => {
+      const job = files.ci.jobs['security-static']
+      job.steps.find((step) => step.run === 'pnpm check:release-security').if = 'false'
+    },
+    /must not be conditional/,
   ],
   [
     'production audit allowed to fail',
