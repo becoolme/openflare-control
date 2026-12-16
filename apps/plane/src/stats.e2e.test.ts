@@ -46,7 +46,7 @@ maybe('management API stats edges', () => {
     )
   }
   const team = `team-${suffix}`
-  const otherTeam = `oteam-${suffix}`
+  const otherTeam = `${team}-2`
   const recycledTeam = `re-${suffix}`
   const worker = 'w'
   const auth = { authorization: `Bearer ${TOKEN}` }
@@ -178,6 +178,8 @@ maybe('management API stats edges', () => {
     )
     const allMetrics = await call('GET', `${base}/metrics`)
     expect(allMetrics.body.data.requests).toBe(3)
+    const emptyTeamMetrics = await call('GET', `${base}/metrics?teamId=`)
+    expect(emptyTeamMetrics.body.data.requests).toBe(3)
     const teamMetrics = await call('GET', `${base}/metrics?teamId=${encodeURIComponent(team)}`)
     expect(teamMetrics.status).toBe(200)
     expect(teamMetrics.body.data).toMatchObject({ requests: 1, errors: 0, serverErrors: 0 })
@@ -190,15 +192,21 @@ maybe('management API stats edges', () => {
     expect(
       (await call('POST', '/api/v1/teams', { teamId: recycledTeam, name: 'Recycled' })).status
     ).toBe(201)
+    expect((await call('DELETE', `/api/v1/teams/${recycledTeam}`)).status).toBe(200)
+    const beforeRecreateMs = Date.now()
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: recycledTeam, name: 'Recycled again' })).status
+    ).toBe(201)
+    const oldIncarnationMs = beforeRecreateMs - 1000
     await pool.query(
       `insert into plane_logs (cell_id, worker_id, seq, ts_ms, kind, message, outcome, status)
        values ($1,$2,1,$3,'request','','ok',200)`,
-      [cell, `${recycledTeam}:old`, tsMs]
+      [cell, `${recycledTeam}:old`, oldIncarnationMs]
     )
     ingestCellReport(
       metricsStore,
       runtimeReport(
-        Date.now() - 1000,
+        oldIncarnationMs,
         [workerPoint(`${recycledTeam}:old`, 7)],
         [
           {
@@ -211,10 +219,6 @@ maybe('management API stats edges', () => {
         ]
       )
     )
-    expect((await call('DELETE', `/api/v1/teams/${recycledTeam}`)).status).toBe(200)
-    expect(
-      (await call('POST', '/api/v1/teams', { teamId: recycledTeam, name: 'Recycled again' })).status
-    ).toBe(201)
     const recycledLogMetrics = await call(
       'GET',
       `${base}/metrics?teamId=${encodeURIComponent(recycledTeam)}`

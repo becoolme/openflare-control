@@ -470,7 +470,7 @@ export const en = {
   'workers.table.errors': 'Errors',
   'workers.table.p99': 'p99 latency',
   'workers.loading': 'Loading workers…',
-  'workers.emptyCell': 'No workers on {cell} — create one above.',
+  'workers.emptyCell': 'Team {team} has no workers on {cell} — create one above.',
   'workers.emptyFilter': 'No workers match this filter.',
   'workers.resumeTemplate': 'Resume template',
   'workers.entrypoint': 'entrypoint {entrypoint}',

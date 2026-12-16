@@ -13,6 +13,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
   let browser: Browser
   const suffix = Math.random().toString(16).slice(2, 7)
   const cell = `ts-${suffix}`
+  const metricsCell = `tm-${suffix}`
   const teamA = `ta-${suffix}`
   const teamB = `tb-${suffix}`
   const firstWorker = `hello-${suffix}`
@@ -29,6 +30,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     h = await bootHarness()
     browser = await chromium.launch()
     await ok('POST', '/api/v1/cells', { cellId: cell })
+    await ok('POST', '/api/v1/cells', { cellId: metricsCell })
   }, 60_000)
 
   afterAll(async () => {
@@ -36,10 +38,10 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     await h?.close()
   }, 60_000)
 
-  async function openPage(path: string, team?: string): Promise<Page> {
+  async function openPage(path: string, team?: string, cellId = cell): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
     const ctx = await signedInContext(browser, h.consolePort, { baseURL: origin })
-    const cookies = [{ name: 'openflare-cell', value: cell, url: origin }]
+    const cookies = [{ name: 'openflare-cell', value: cellId, url: origin }]
     if (team) cookies.push({ name: 'openflare-team', value: team, url: origin })
     await ctx.addCookies(cookies)
     const page = await ctx.newPage()
@@ -85,8 +87,14 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
 
   it('switching the header team scopes the workers list and aggregate metrics', async () => {
     await ok('POST', '/api/v1/teams', { teamId: teamB, name: 'Second Team' })
-    await ok('POST', `/api/v1/cells/${cell}/workers`, { teamId: teamA, name: workerA })
-    await ok('POST', `/api/v1/cells/${cell}/workers`, { teamId: teamB, name: workerB })
+    const emptyPage = await openPage('/workers', teamA, metricsCell)
+    await expect
+      .poll(() => emptyPage.locator('tbody').textContent())
+      .toContain(`Team ${teamA} has no workers`)
+    await emptyPage.context().close()
+
+    await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamA, name: workerA })
+    await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamB, name: workerB })
     const tsMs = Date.now()
     await h.pool.query(
       `insert into plane_logs (cell_id, worker_id, seq, ts_ms, kind, message, outcome, status)
@@ -94,10 +102,10 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
         ($1,$2,1,$4,'request','','ok',200),
         ($1,$3,1,$4,'request','','ok',200),
         ($1,$3,2,$4,'request','','ok',200)`,
-      [cell, `${teamA}:${workerA}`, `${teamB}:${workerB}`, tsMs]
+      [metricsCell, `${teamA}:${workerA}`, `${teamB}:${workerB}`, tsMs]
     )
 
-    const page = await openPage('/workers', teamA)
+    const page = await openPage('/workers', teamA, metricsCell)
     await page.getByRole('link', { name: workerA, exact: true }).waitFor()
     expect(await page.getByRole('link', { name: workerB, exact: true }).count()).toBe(0)
     await expect.poll(() => metricValue(page, 'Requests').textContent()).toBe('1')

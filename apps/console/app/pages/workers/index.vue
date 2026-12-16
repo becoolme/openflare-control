@@ -131,6 +131,9 @@ const pageRows = computed(() =>
 watch([query, statusFilter, sortKey], () => {
   page.value = 0
 })
+watch([activeCell, activeTeam], () => {
+  page.value = 0
+})
 const statusCounts = computed(() => {
   const c = { ALL: workers.value.length, ACTIVE: 0, FAILED: 0, OTHER: 0 }
   for (const w of workers.value) {
@@ -607,7 +610,7 @@ onMounted(() => {
                 <span>{{ t('workers.noTeamBody') }}</span>
                 <UiButton variant="primary" size="sm" data-test="create-first-team-empty" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
               </div>
-              <template v-else>{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected') }) : t('workers.emptyFilter') }}</template>
+              <template v-else>{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) : t('workers.emptyFilter') }}</template>
             </td>
           </tr>
           <UiLinkRow

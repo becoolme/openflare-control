@@ -292,7 +292,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/cells/:cellId/metrics', async (c) => {
-    const team = c.req.query('teamId')
+    const team = c.req.query('teamId') || null
     const data = await metrics(
       c.req.param('cellId'),
       c.req.query('workerId'),
