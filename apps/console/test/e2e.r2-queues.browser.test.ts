@@ -637,6 +637,22 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       buffer: Buffer.from('replacement bytes'),
     })
     await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(replacement)
+    const clearedReplacement = `auto-cleared-${sfx}.txt`
+    await dlg.getByPlaceholder('notes/hello.txt').fill('')
+    await input.setInputFiles({
+      name: clearedReplacement,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('replacement bytes'),
+    })
+    await expect
+      .poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue())
+      .toBe(clearedReplacement)
+    await input.setInputFiles({
+      name: replacement,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('replacement bytes'),
+    })
+    await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe(replacement)
     await dlg.getByRole('button', { name: 'Upload', exact: true }).click()
     const replacementPut = await cell.waitFor(
       (o) => o.kind === 'R2_PUT' && o.payload.key === replacement

@@ -333,8 +333,8 @@ function openUpload() {
   customMetadata.value = ''
   uploadOpen.value = true
 }
-function markUploadKeyCustom() {
-  uploadKeyCustom.value = true
+function markUploadKeyCustom(event: Event) {
+  uploadKeyCustom.value = !!(event.target as HTMLInputElement).value.trim()
 }
 function syncSingleFileSelection() {
   if (uploadItems.value.length > 1) return
