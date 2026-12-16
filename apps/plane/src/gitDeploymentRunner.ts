@@ -698,7 +698,6 @@ export async function redeployGitDeployment(
   secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
   return redeployGitTarget(pool, { type: 'worker', id: workerId }, options, secrets)
-
 }
 
 /**
@@ -714,7 +713,6 @@ export async function redeployAppGitDeployment(
   secrets?: SecretsCipher
 ): Promise<GitDeploymentRedeployResult> {
   return redeployGitTarget(pool, { type: 'app', id: containerId }, options, secrets)
-
 }
 
 /**

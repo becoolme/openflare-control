@@ -54,6 +54,7 @@ import {
   rows,
   s,
   validateCustomHostname,
+  validationIssueDetail,
   withAdvisoryLocks,
   workerId,
 } from './context.js'
@@ -105,6 +106,8 @@ import {
   assertContainerSpec,
   assertCustomDomainCapacity,
   containerImageRef,
+  containerSecretValueInput,
+  containerVarValueInput,
   createContainerInput,
   createWarnings,
   domainEntry,
@@ -454,10 +457,9 @@ function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown)
   const result = schema.safeParse(value)
   if (result.success) return result.data
   const issue = result.error.issues[0]
-  if (issue?.code === z.ZodIssueCode.custom)
-    throw new OfControlError(400, `Invalid request: ${issue.message}`)
-  const path = issue?.path.join('.') || 'body'
-  throw new OfControlError(400, `Invalid request: ${path}`)
+  if (issue?.code === z.ZodIssueCode.custom && issue.message.trim())
+    throw new OfControlError(400, `Invalid request: ${issue.message.trim()}`)
+  throw new OfControlError(400, `Invalid request: ${validationIssueDetail(issue)}`)
 }
 
 /**
@@ -3361,7 +3363,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       if (!parsed.success)
         throw new OfControlError(
           400,
-          `Invalid request: service '${service.key}': ${parsed.error.issues[0]?.path.join('.') ?? 'body'}`
+          `Invalid request: service '${service.key}': ${validationIssueDetail(parsed.error.issues[0])}`
         )
       return {
         name: service.expanded.body.name,
@@ -4057,7 +4059,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [containerId]
     )
     if (binding) {
-      const result = await redeployAppGitDeployment(deps.pool, containerId, { deployHook: hook }, deps.secrets)
+      const result = await redeployAppGitDeployment(
+        deps.pool,
+        containerId,
+        { deployHook: hook },
+        deps.secrets
+      )
       const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
       return c.json(
         {
@@ -4959,7 +4966,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.put(`${base}/:name/vars/:key`, async (c) => {
     const k = parse(envName, c.req.param('key'))
-    const body = parse(z.object({ value: envValue }).strict(), await readJson(c))
+    const body = parse(containerVarValueInput, await readJson(c))
     const mutation = await redeploy(
       c,
       'CONFIG',
@@ -5107,10 +5114,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.put(`${base}/:name/secrets/:key`, async (c) => {
     const k = parse(envName, c.req.param('key'))
-    const body = parse(
-      z.object({ value: envValue, asFile: z.boolean().optional() }).strict(),
-      await readJson(c)
-    )
+    const body = parse(containerSecretValueInput, await readJson(c))
     const mutation = await redeploy(
       c,
       'SECRETS',

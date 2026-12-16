@@ -8,7 +8,7 @@ import { containerStatusPushSchema, storeContainerStatus } from '../containerSta
 import { trafficReportSchema } from '../traffic/schema.js'
 import { ingestTraffic } from '../traffic/store.js'
 import type { Pool } from 'pg'
-import { withAdvisoryLocks } from '../admin/context.js'
+import { validationIssueDetail, withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
 import { INTERNAL_LOG_KIND, isInternalPollRecord } from '../logstore/internal.js'
 import { parsePushRecords } from '../logstore/push.js'
@@ -263,8 +263,10 @@ export function registerCellTelemetryRoutes(
       const cellId = await auth(c, deps)
       const parsed = cellReportSchema.safeParse(await readJson(c, 8 * 1024 * 1024))
       if (!parsed.success) {
-        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new OfControlError(400, `Invalid cell report: ${path}`)
+        throw new OfControlError(
+          400,
+          `Invalid cell report: ${validationIssueDetail(parsed.error.issues[0])}`
+        )
       }
       const report = parsed.data
       if (report.cellId !== cellId) {
@@ -315,8 +317,10 @@ export function registerCellTelemetryRoutes(
       const cellId = await auth(c, deps)
       const parsed = trafficReportSchema.safeParse(await readJson(c, 8 * 1024 * 1024))
       if (!parsed.success) {
-        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new OfControlError(400, `Invalid traffic report: ${path}`)
+        throw new OfControlError(
+          400,
+          `Invalid traffic report: ${validationIssueDetail(parsed.error.issues[0])}`
+        )
       }
       const report = parsed.data
       if (report.cellId !== cellId) {
@@ -349,8 +353,10 @@ export function registerCellTelemetryRoutes(
       const cellId = await auth(c, deps)
       const parsed = containerStatusPushSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
       if (!parsed.success) {
-        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new OfControlError(400, `Invalid container status: ${path}`)
+        throw new OfControlError(
+          400,
+          `Invalid container status: ${validationIssueDetail(parsed.error.issues[0])}`
+        )
       }
       const result = await withAdvisoryLocks(deps, ['container-status:' + cellId], (client) =>
         storeContainerStatus(client, cellId, parsed.data)
@@ -366,8 +372,10 @@ export function registerCellTelemetryRoutes(
       const cellId = await auth(c, deps)
       const parsed = meterBatchSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
       if (!parsed.success) {
-        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new OfControlError(400, `Invalid meter batch: ${path}`)
+        throw new OfControlError(
+          400,
+          `Invalid meter batch: ${validationIssueDetail(parsed.error.issues[0])}`
+        )
       }
       const batch = parsed.data
       const windowStart = new Date(batch.windowStart)

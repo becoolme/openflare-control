@@ -302,6 +302,50 @@ describe('OpenAPI management spec', () => {
     expect(save?.description).toContain('when a build is enqueued')
   })
 
+  it('types the P1 credential, volume and D1 transfer routes without exposing write-only values', () => {
+    const container = '/api/v1/cells/:cellId/teams/:teamId/containers/:name'
+    const schemas = (doc.components as { schemas: Record<string, unknown> }).schemas
+    // Secret values are write-only: accepted in requests, absent from responses.
+    const putSecret = op('PUT', `${container}/secrets/:key`) as {
+      requestBody: { content: Record<string, { schema: Record<string, unknown> }> }
+      responses: Record<string, { content: Record<string, { schema: unknown }> }>
+    }
+    expect(JSON.stringify(putSecret.requestBody)).toContain('"value"')
+    expect(JSON.stringify(putSecret.requestBody)).toContain('"asFile"')
+    expect(JSON.stringify(putSecret.responses)).not.toContain('"value"')
+    expect(
+      (op('GET', `${container}/secrets`)?.responses as Record<string, unknown>)['200']
+    ).toBeDefined()
+    expect(schemas).toMatchObject({
+      BackupDestination: expect.anything(),
+      RegistryCredential: expect.anything(),
+      WorkerGitBinding: expect.anything(),
+    })
+    const destination = schemas['BackupDestination'] as {
+      properties: Record<string, unknown>
+    }
+    expect(destination.properties).not.toHaveProperty('secretKey')
+    const registryCredential = schemas['RegistryCredential'] as {
+      properties: Record<string, unknown>
+    }
+    expect(registryCredential.properties).not.toHaveProperty('password')
+    // The volume read carries the usage fields that motivated typing it.
+    expect(JSON.stringify(op('GET', `${container}/volumes`))).toContain('usedBytes')
+    expect(JSON.stringify(op('GET', `${container}/volumes`))).toContain('usedBytesAt')
+    for (const [method, path] of [
+      ['POST', '/api/v1/cells/:cellId/token'],
+      ['PUT', '/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential'],
+      ['PUT', '/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection'],
+      ['PUT', '/api/v1/cells/:cellId/pg/:pgId/credential'],
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/export'],
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/import-assets'],
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url'],
+      ['PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding'],
+      ['PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/build-environment'],
+    ] as const)
+      expect(op(method, path), `${method} ${path}`).toMatchObject({ 'x-openflare-typed': true })
+  })
+
   it('has unique operationIds', () => {
     const ids = Object.values(doc.paths).flatMap((item) =>
       Object.values(item).map((operation) => operation.operationId)

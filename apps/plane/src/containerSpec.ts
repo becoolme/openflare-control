@@ -254,6 +254,12 @@ const envEntry = z.object({ name: envName, value: envValue }).strict()
 export const secretEntry = z
   .object({ name: envName, value: envValue, asFile: z.boolean().optional() })
   .strict()
+/** Body of `PUT .../containers/{name}/vars/{key}`: the value half of one env entry. */
+export const containerVarValueInput = z.object({ value: envValue }).strict()
+/** Body of `PUT .../containers/{name}/secrets/{key}`: the value half of one secret entry. */
+export const containerSecretValueInput = z
+  .object({ value: envValue, asFile: z.boolean().optional() })
+  .strict()
 export const domainEntry = z.object({ hostname: z.string().min(1).max(253), portName }).strict()
 
 /** Fields that shape a deployment; shared by POST and PATCH. */

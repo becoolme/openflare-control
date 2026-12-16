@@ -495,7 +495,12 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
         [picked.id]
       )
       if (binding) {
-        const result = await redeployGitDeployment(deps.pool, picked.id, { deployHook: hook }, deps.secrets)
+        const result = await redeployGitDeployment(
+          deps.pool,
+          picked.id,
+          { deployHook: hook },
+          deps.secrets
+        )
         return c.json(
           {
             data: {

@@ -4053,12 +4053,39 @@
       "get": {
         "operationId": "get_backup_destinations",
         "summary": "List backup destinations",
+        "description": "Offsite S3-compatible targets for backup uploads. The secret key is write-only and never returned; legacy endpoint userinfo is masked.",
         "tags": [
           "backup-destinations"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "destinations": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BackupDestination"
+                          }
+                        }
+                      },
+                      "required": [
+                        "destinations"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4072,18 +4099,99 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "post": {
         "operationId": "post_backup_destinations",
-        "summary": "Create backup destinations",
+        "summary": "Create a backup destination",
+        "description": "The secret key is sealed with the plane secrets cipher and write-only over this API; only the backup-runner internal channel reads it back. The endpoint must be a bare http(s) URL without credentials, query or fragment.",
         "tags": [
           "backup-destinations"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "format": "uri"
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "accessKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "secretKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "region": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "endpoint",
+                  "bucket",
+                  "accessKey",
+                  "secretKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/components/schemas/BackupDestination"
+                        }
+                      },
+                      "required": [
+                        "destination"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4097,14 +4205,15 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/backup-destinations/{id}": {
       "delete": {
         "operationId": "delete_backup_destinations_by_id",
-        "summary": "Delete backup destinations",
+        "summary": "Delete a backup destination",
+        "description": "Future backup uploads stop targeting this destination. Existing backup jobs and their recorded upload outcomes are not rewritten.",
         "tags": [
           "backup-destinations"
         ],
@@ -4120,7 +4229,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4134,12 +4267,13 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       },
       "patch": {
         "operationId": "patch_backup_destinations_by_id",
-        "summary": "Update backup destinations",
+        "summary": "Update a backup destination",
+        "description": "Only the supplied fields change. Omitting `secretKey` keeps the stored secret; supplying it rotates the sealed value. An empty body is a no-op.",
         "tags": [
           "backup-destinations"
         ],
@@ -4153,9 +4287,82 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "format": "uri"
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "accessKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "secretKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "region": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "destination": {
+                          "$ref": "#/components/schemas/BackupDestination"
+                        }
+                      },
+                      "required": [
+                        "destination"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4169,7 +4376,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -8394,7 +8601,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/export": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_export",
-        "summary": "Create export",
+        "summary": "Export a D1 database to a downloadable artifact",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `mode` selects full, schema-only or data-only output; `tables` restricts the export to the named tables (duplicates refused). When the export operation is DONE, mint a download URL through the sibling `exports/{opId}/download-url` route. Requires a cell with D1 transfer capability.",
         "tags": [
           "cells",
           "d1"
@@ -8417,9 +8625,77 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "schema",
+                      "data"
+                    ]
+                  },
+                  "tables": {
+                    "minItems": 1,
+                    "maxItems": 256,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8439,14 +8715,15 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_exports_by_opId_download_url",
-        "summary": "Create download url",
+        "summary": "Mint a signed download URL for a finished D1 export",
+        "description": "For a DONE export operation of this database only. The returned path is valid for one hour (`expiresAt`, epoch seconds); its expiring HMAC signature is the whole credential, so it can be handed to a browser or curl directly. The handler reads no request body.",
         "tags": [
           "cells",
           "d1"
@@ -8479,7 +8756,36 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8499,14 +8805,15 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_import",
-        "summary": "Create import",
+        "summary": "Import a previously uploaded D1 asset",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. The operation payload carries the digest attestation recorded at upload, never client-supplied metadata. The asset must belong to this database and not yet be bound to an operation.",
         "tags": [
           "cells",
           "d1"
@@ -8529,9 +8836,66 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "assetId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-z]{26}$"
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "assetId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8551,13 +8915,14 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_import_assets",
-        "summary": "Create import assets",
+        "summary": "Upload a D1 SQL import asset",
+        "description": "Accepts the raw SQL script bytes as the request body (streamed, capped by the transfer byte limit), not a JSON body. The upload is sealed into the transfer artifact store bound to this database and the response attests its digest and size; bind the asset to an operation through `POST .../import`. An asset can be bound to only one operation.",
         "tags": [
           "cells",
           "d1"
@@ -8580,9 +8945,54 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw SQL script bytes (max 256 MiB), streamed into the artifact store"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "assetId": {
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "bytes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "assetId",
+                        "sha256",
+                        "bytes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -8602,7 +9012,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv": {
@@ -9082,7 +9492,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_migrations",
-        "summary": "Create migrations",
+        "summary": "Apply ordered SQL migrations to a D1 database",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Migrations are applied in submission order; names already recorded in the ledger are skipped and reported in `alreadyApplied`. When every requested migration is already applied nothing is enqueued and the response is 200 with `status: \"NOOP\"`; otherwise one `MIGRATIONS_APPLY` operation is enqueued (202, `status: \"PENDING\"`), reusing the in-flight operation when the identical pending set (after filtering already-applied names) is submitted again. Duplicate names inside one request are refused.",
         "tags": [
           "cells",
           "d1"
@@ -9105,9 +9516,174 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "migrations": {
+                    "minItems": 1,
+                    "maxItems": 512,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "sql": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 262144
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "sql"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "migrations"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "NOOP",
+                            "PENDING"
+                          ]
+                        },
+                        "applied": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "alreadyApplied": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "d1"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        },
+                        "reused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "alreadyApplied"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "NOOP",
+                            "PENDING"
+                          ]
+                        },
+                        "applied": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "alreadyApplied": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "d1"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        },
+                        "reused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "alreadyApplied"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9127,7 +9703,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations/status": {
@@ -9397,7 +9973,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/promote": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_promote",
-        "summary": "Create promote",
+        "summary": "Promote a D1 database writer",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. `expectedEpoch` and `expectedLsn` must be supplied together when given. All fields are optional; an empty body still enqueues the promotion.",
         "tags": [
           "cells",
           "d1"
@@ -9420,9 +9997,86 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedEpoch": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedLsn": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "generation": {
+                    "type": "string",
+                    "pattern": "^gen-[0-9a-f]{16}-[0-9a-f]{16}\\.sqlite$"
+                  },
+                  "writerAddr": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9442,7 +10096,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions": {
@@ -9888,7 +10542,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_time_travel",
-        "summary": "Create time travel",
+        "summary": "Restore a D1 database to a past commit",
+        "description": "Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. Exactly one of `atMs` (epoch milliseconds, not meaningfully in the future) or `bookmark` selects the target commit; `dryRun` previews without restoring. A restore discards every commit after the target and never races other pending work on the database.",
         "tags": [
           "cells",
           "d1"
@@ -9911,9 +10566,75 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "atMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8640000000000000
+                  },
+                  "bookmark": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "enum": [
+                            "cell",
+                            "d1"
+                          ]
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -9933,7 +10654,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/workers": {
@@ -10703,7 +11424,8 @@
     "/api/v1/cells/{cellId}/git-deploy/bindings": {
       "get": {
         "operationId": "get_cells_by_cellId_git_deploy_bindings",
-        "summary": "List bindings",
+        "summary": "List Worker git bindings of a cell",
+        "description": "Worker-target bindings only (standalone-app bindings are served by the container surface), newest first, capped at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.",
         "tags": [
           "cells",
           "git-deploy"
@@ -10720,7 +11442,33 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bindings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/WorkerGitBinding"
+                          }
+                        }
+                      },
+                      "required": [
+                        "bindings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -10740,7 +11488,7 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/hostnames/external": {
@@ -11277,7 +12025,8 @@
     "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/connection": {
       "put": {
         "operationId": "put_cells_by_cellId_hyperdrive_by_hyperdriveId_connection",
-        "summary": "Put connection",
+        "summary": "Replace the Hyperdrive connection target and credentials",
+        "description": "Replaces the whole connection target in one write: `origin` plus the credentials that were embedded in the connection URL, supplied here as separate write-only fields. The response is the masked public configuration; credentials are never returned.",
         "tags": [
           "cells",
           "hyperdrive"
@@ -11300,9 +12049,65 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "origin": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "user": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "origin",
+                  "user",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hyperdrive": {
+                          "$ref": "#/components/schemas/Hyperdrive"
+                        }
+                      },
+                      "required": [
+                        "hyperdrive"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11322,13 +12127,14 @@
           "hyperdrive:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/credential": {
       "put": {
         "operationId": "put_cells_by_cellId_hyperdrive_by_hyperdriveId_credential",
-        "summary": "Put credential",
+        "summary": "Set the Hyperdrive origin credentials",
+        "description": "Write-only: the password is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old credential. Refused (409) when the stored origin is not a valid postgres TCP URL.",
         "tags": [
           "cells",
           "hyperdrive"
@@ -11351,9 +12157,60 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "user": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "user",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credentialConfigured": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "credentialConfigured"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -11373,7 +12230,7 @@
           "hyperdrive:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -14591,7 +15448,8 @@
     "/api/v1/cells/{cellId}/pg/{pgId}/credential": {
       "put": {
         "operationId": "put_cells_by_cellId_pg_by_pgId_credential",
-        "summary": "Put credential",
+        "summary": "Set the PostgreSQL tenant credential token",
+        "description": "Write-only: the token is sealed with the plane secrets cipher and never returned; the response only reports `credentialConfigured: true`. Bumping the credential version makes the provider drop sessions on the old token.",
         "tags": [
           "cells",
           "pg"
@@ -14614,9 +15472,54 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credentialConfigured": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "credentialConfigured"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -14636,7 +15539,7 @@
           "pg:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -27256,7 +28159,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_secrets",
-        "summary": "List secrets",
+        "summary": "List container secret names",
+        "description": "Secret values are write-only, sealed at rest, and never returned.",
         "tags": [
           "cells",
           "teams",
@@ -27290,7 +28194,33 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "keys"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -27312,7 +28242,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "put": {
@@ -27459,7 +28389,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_secrets_by_key",
-        "summary": "Delete secrets",
+        "summary": "Delete a container secret",
         "tags": [
           "cells",
           "teams",
@@ -27501,7 +28431,44 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -27521,12 +28488,13 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_secrets_by_key",
-        "summary": "Put secrets",
+        "summary": "Set a container secret",
+        "description": "The value is sealed with the plane secrets cipher and write-only: the response carries only the key name and the new revision, never the value. Platform-managed template secrets cannot be overwritten here.",
         "tags": [
           "cells",
           "teams",
@@ -27566,9 +28534,67 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "asFile": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -27588,7 +28614,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -28046,7 +29072,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_vars",
-        "summary": "List vars",
+        "summary": "List plain-text container variables",
         "tags": [
           "cells",
           "teams",
@@ -28080,7 +29106,45 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "vars": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "value"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "vars"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -28102,7 +29166,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_vars",
@@ -28244,7 +29308,7 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}": {
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_vars_by_key",
-        "summary": "Delete vars",
+        "summary": "Delete a container variable",
         "tags": [
           "cells",
           "teams",
@@ -28286,7 +29350,44 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -28306,11 +29407,12 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_vars_by_key",
-        "summary": "Put vars",
+        "summary": "Set a plain-text container variable",
+        "description": "Redeploys the container spec with the variable set. The response echoes the stored plain-text value.",
         "tags": [
           "cells",
           "teams",
@@ -28350,9 +29452,68 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -28372,13 +29533,14 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_volumes",
-        "summary": "List volumes",
+        "summary": "List the persistent volumes of a container",
+        "description": "`usedBytes`/`usedBytesAt` are the last cell-reported usage; both are `null` before the first report. `mountPath`/`readOnly` come from the current spec mount of the volume name.",
         "tags": [
           "cells",
           "teams",
@@ -28412,7 +29574,78 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "volumeId": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "sizeGb": {
+                                "type": "number"
+                              },
+                              "mountPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "readOnly": {
+                                "type": "boolean"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "usedBytes": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "usedBytesAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "volumeId",
+                              "name",
+                              "sizeGb",
+                              "mountPath",
+                              "readOnly",
+                              "createdAt",
+                              "usedBytes",
+                              "usedBytesAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "volumes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -28434,7 +29667,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations": {
@@ -35171,7 +36404,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
-        "summary": "List binding",
+        "summary": "Get the git source settings of a Worker",
+        "description": "404 `OF_GIT_BINDING_NOT_FOUND` when the Worker has no binding. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.",
         "tags": [
           "cells",
           "teams",
@@ -35206,7 +36440,30 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/WorkerGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -35226,11 +36483,12 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
-        "summary": "Put binding",
+        "summary": "Connect a Worker to a git repository",
+        "description": "Creates or replaces the Worker target binding for exactly one provider scope: a GitHub App `installationId`, or a forge `connectionId` for GitLab/Gitea (the schema rejects the other scope and a missing one). The repository is named either as `repository` (`owner/name`) or as the `repositoryOwner`/`repositoryName` pair, never both shapes. `status: \"DISABLED\"` is the disconnect path and stays available after the scope is suspended or removed; every other write requires an ACTIVE scope, an installation or connection owned by the team, and — for GitHub — a repository and branch the installation can reach, checked before anything is stored. Returns 201 on create and 200 on replace.",
         "tags": [
           "cells",
           "teams",
@@ -35263,9 +36521,153 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "default": "github",
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "gitlab",
+                      "gitea"
+                    ]
+                  },
+                  "installationId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "connectionId": {
+                    "type": "string",
+                    "pattern": "^gc[a-z0-9]{24}$"
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 511
+                  },
+                  "repositoryOwner": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "repositoryName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "rootDirectory": {
+                    "default": ".",
+                    "type": "string"
+                  },
+                  "watchPaths": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "installCommand": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "buildCommand": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "default": "ACTIVE",
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "DISABLED"
+                    ]
+                  }
+                },
+                "required": [
+                  "branch"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/WorkerGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/WorkerGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -35285,13 +36687,14 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_build_environment",
-        "summary": "List build environment",
+        "summary": "Get the sealed git build environment of a Worker",
+        "description": "Lists the per-Worker build variables of its git binding. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.",
         "tags": [
           "cells",
           "teams",
@@ -35326,7 +36729,22 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildEnvironment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -35346,11 +36764,12 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_build_environment",
-        "summary": "Put build environment",
+        "summary": "Set the sealed git build environment of a Worker",
+        "description": "Replaces the whole variable set — the request body is the bare variable array, not an object — and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and never returned.",
         "tags": [
           "cells",
           "teams",
@@ -35383,9 +36802,56 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                    },
+                    "secret": {
+                      "type": "boolean"
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 8192
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "secret"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildEnvironment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -35405,7 +36871,7 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs": {
@@ -37562,7 +39028,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_json_vars",
-        "summary": "Create json vars",
+        "summary": "Create a Worker version with new JSON variables",
+        "description": "Copies the active version configuration and bundle reference, snapshots the live text vars into the new version, and stores `jsonVars` (non-string JSON values only) alongside them. `baseVersionId` must still be the active version (409 when it changed, when a JSON variable collides with a text variable, or when the Worker is not active and activation is requested). Returns 201 when a version was created, 200 when the resulting version already existed.",
         "tags": [
           "cells",
           "teams",
@@ -37594,9 +39061,119 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "baseVersionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "jsonVars": {},
+                  "activate": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "baseVersionId",
+                  "jsonVars"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "activated",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "activated",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -37616,7 +39193,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits": {
@@ -41178,7 +42755,8 @@
     "/api/v1/cells/{cellId}/token": {
       "post": {
         "operationId": "post_cells_by_cellId_token",
-        "summary": "Create token",
+        "summary": "Issue or rotate a cell pull token",
+        "description": "Master-token only. The plaintext token is returned exactly once by this call; only its SHA-256 hash is stored and there is no read route for it. Rotation replaces the stored hash, so the previous token stops authenticating on the next cell poll.",
         "tags": [
           "cells"
         ],
@@ -41193,8 +42771,35 @@
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cellId": {
+                          "type": "string"
+                        },
+                        "token": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cellId",
+                        "token"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -41208,7 +42813,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -42351,8 +43956,9 @@
     "/api/v1/cli-auth/approve": {
       "post": {
         "operationId": "post_cli_auth_approve",
-        "summary": "Approve a CLI browser-login challenge",
-        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "summary": "Approve a CLI browser-login challenge (deprecated)",
+        "description": "Deprecated: approve a challenge supplied by the approval URL, for CLI releases that predate request registration. New clients register a pending request and approve it by id instead. Master administrator access only. Returns a one-time PKCE login code valid for two minutes; only its hash is stored. Reusing a challenge answers 409 `OF_CLI_AUTH_USED`.",
+        "deprecated": true,
         "tags": [
           "management"
         ],
@@ -42506,6 +44112,232 @@
         "security": [],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests": {
+      "post": {
+        "operationId": "post_cli_auth_requests",
+        "summary": "Register a pending CLI browser-login request",
+        "description": "Unauthenticated: records the PKCE S256 challenge, loopback port and key label of one `of login` run and returns a short-lived id (300 seconds) that the approval page names. A challenge can be registered once; a second registration answers 409 `OF_CLI_AUTH_REQUEST_EXISTS`. Registration grants nothing. Attempts are limited per client address (IPv6 grouped by /64) and process-wide; past either bound the answer is 429 `OF_CLI_AUTH_RATE_LIMITED` with `Retry-After`, before the body is parsed.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "port",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "expiresInSeconds": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "expiresInSeconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests/{id}": {
+      "get": {
+        "operationId": "get_cli_auth_requests_by_id",
+        "summary": "Read a pending CLI browser-login request",
+        "description": "Master administrator access only. Returns the loopback port and key label the CLI registered, so the approval page shows server state instead of URL parameters. An unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "port": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "port",
+                        "label",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/cli-auth/requests/{id}/approve": {
+      "post": {
+        "operationId": "post_cli_auth_requests_by_id_approve",
+        "summary": "Approve a registered CLI browser-login request",
+        "description": "Master administrator access only. Returns a one-time PKCE login code valid for two minutes for exactly the challenge and label stored in that registration; only its hash is stored. The registration can be approved once: an unknown id answers 404 `OF_CLI_AUTH_UNKNOWN`, an expired one 410 `OF_CLI_AUTH_EXPIRED` and an approved one 409 `OF_CLI_AUTH_USED`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "expiresInSeconds": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "expiresInSeconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -45997,13 +47829,74 @@
       },
       "post": {
         "operationId": "post_members",
-        "summary": "Create members",
+        "summary": "Create a member and grant one team role",
+        "description": "Creates the member account with an initial team grant. The plaintext `ofm_` credential is returned once by this call only; the plane stores only its hash. The login is shared with console users, so an existing or retired login is refused.",
         "tags": [
           "members"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                  },
+                  "teamId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "viewer",
+                      "deployer"
+                    ]
+                  }
+                },
+                "required": [
+                  "login",
+                  "teamId",
+                  "role"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "credential": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "credential"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -46017,7 +47910,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -51422,7 +53315,8 @@
     "/api/v1/teams/{teamId}/members/{login}": {
       "delete": {
         "operationId": "delete_teams_by_teamId_members_by_login",
-        "summary": "Delete members",
+        "summary": "Remove a team member grant",
+        "description": "Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.",
         "tags": [
           "teams",
           "members"
@@ -51447,7 +53341,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "removed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -51461,12 +53379,13 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       },
       "put": {
         "operationId": "put_teams_by_teamId_members_by_login",
-        "summary": "Put members",
+        "summary": "Grant or change a team member role",
+        "description": "Upserts the grant of an active member: an existing grant changes role, a missing grant is created. The response is the stored role.",
         "tags": [
           "teams",
           "members"
@@ -51489,9 +53408,59 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "viewer",
+                      "deployer"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "viewer",
+                            "deployer"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "role"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -51505,7 +53474,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -53673,7 +55642,8 @@
     "/api/v1/teams/{teamId}/registry-credentials": {
       "get": {
         "operationId": "get_teams_by_teamId_registry_credentials",
-        "summary": "List registry credentials",
+        "summary": "List team registry credentials",
+        "description": "User-managed credentials only: the hidden system pull credential is never listed. Passwords are write-only and never returned; `usedBy` names the active containers and Workers referencing each credential.",
         "tags": [
           "teams"
         ],
@@ -53689,7 +55659,33 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credentials": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/RegistryCredential"
+                          }
+                        }
+                      },
+                      "required": [
+                        "credentials"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53711,12 +55707,13 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "post": {
         "operationId": "post_teams_by_teamId_registry_credentials",
-        "summary": "Create registry credentials",
+        "summary": "Create a team registry credential",
+        "description": "The password is sealed with the plane secrets cipher and write-only over this API: no response returns it, in plaintext or sealed form. The `credentialRef` in the response is the server-minted reference containers name in `imageCredentialRef`.",
         "tags": [
           "teams"
         ],
@@ -53730,9 +55727,69 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]{0,62}$"
+                  },
+                  "registry": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "username": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "repositoryPrefix": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*\\/$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "registry",
+                  "username",
+                  "password",
+                  "repositoryPrefix"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RegistryCredential"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53752,14 +55809,15 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
     "/api/v1/teams/{teamId}/registry-credentials/{ref}": {
       "delete": {
         "operationId": "delete_teams_by_teamId_registry_credentials_by_ref",
-        "summary": "Delete registry credentials",
+        "summary": "Delete a team registry credential",
+        "description": "Refused with 409 `OF_REGISTRY_CREDENTIAL_IN_USE` while an active container or Worker version still references the credential.",
         "tags": [
           "teams"
         ],
@@ -53783,7 +55841,31 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53803,12 +55885,12 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "get": {
         "operationId": "get_teams_by_teamId_registry_credentials_by_ref",
-        "summary": "Get registry credentials",
+        "summary": "Get one team registry credential",
         "tags": [
           "teams"
         ],
@@ -53832,7 +55914,22 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RegistryCredential"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53854,12 +55951,13 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       },
       "patch": {
         "operationId": "patch_teams_by_teamId_registry_credentials_by_ref",
-        "summary": "Update registry credentials",
+        "summary": "Update a team registry credential",
+        "description": "Only `username`, `password` and `repositoryPrefix` can change; omitting `password` keeps the stored secret. An empty body (or no body) is a no-op that returns the current credential. In-use credentials can still be narrowed here; deletion is the operation that refuses while in use.",
         "tags": [
           "teams"
         ],
@@ -53881,9 +55979,53 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "repositoryPrefix": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*\\/$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RegistryCredential"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53903,7 +56045,7 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": true
       }
     },
@@ -56366,6 +58508,64 @@
           "active"
         ],
         "description": "A container volume with its backup policy and latest backup."
+      },
+      "BackupDestination": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "accessKey": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "endpoint",
+          "bucket",
+          "accessKey",
+          "region",
+          "prefix",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "One S3-compatible offsite backup destination. The secret key is write-only and never returned; legacy endpoint userinfo is masked."
       },
       "BackupSettings": {
         "type": "object",
@@ -64301,6 +66501,75 @@
           "created_at"
         ]
       },
+      "RegistryCredential": {
+        "type": "object",
+        "properties": {
+          "credentialRef": {
+            "type": "string",
+            "pattern": "^rc_[0-9a-f]{24}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "registry": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "repositoryPrefix": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "usedBy": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "container",
+                    "worker"
+                  ]
+                },
+                "cellId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "cellId",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "credentialRef",
+          "name",
+          "registry",
+          "username",
+          "repositoryPrefix",
+          "revision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "One team registry credential for private container images. The password is write-only and never returned."
+      },
       "RetentionReport": {
         "type": "object",
         "properties": {
@@ -66556,6 +68825,207 @@
             "additionalProperties": false
           }
         ]
+      },
+      "WorkerGitBinding": {
+        "type": "object",
+        "properties": {
+          "hasBuildEnvironment": {
+            "type": "boolean"
+          },
+          "bindingId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "github",
+              "gitlab",
+              "gitea"
+            ]
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "const": "worker"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "worker"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ]
+          },
+          "workerId": {
+            "type": "string"
+          },
+          "workerName": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "null"
+          },
+          "containerName": {
+            "type": "null"
+          },
+          "repositoryOwner": {
+            "type": "string"
+          },
+          "repositoryName": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "watchPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strategy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "installCommand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildCommand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestDeploymentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latestCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindingId",
+          "provider",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
+          "targetType",
+          "target",
+          "workerId",
+          "workerName",
+          "containerId",
+          "containerName",
+          "repositoryOwner",
+          "repositoryName",
+          "repository",
+          "branch",
+          "rootDirectory",
+          "watchPaths",
+          "strategy",
+          "dockerfilePath",
+          "buildTarget",
+          "buildArgs",
+          "overrides",
+          "installCommand",
+          "buildCommand",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "Git source settings of one Worker. The sealed build environment is served separately; only its presence (`hasBuildEnvironment`) is flagged here, never its values."
       },
       "WorkerGitDeployment": {
         "type": "object",

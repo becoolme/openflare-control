@@ -66,6 +66,175 @@ maybe('cli browser login e2e', () => {
   const challenge2 = createHash('sha256').update(verifier2).digest('base64url')
   const anon = { 'content-type': 'application/json' }
 
+  /** Register the pending request a current `of login` records before it
+   * opens the browser. Unauthenticated, like the CLI that calls it. */
+  async function register(
+    challenge: string,
+    port = 49152,
+    label = 'of on laptop'
+  ): Promise<{ id: string; expiresInSeconds: number }> {
+    const res = await call('POST', '/api/v1/cli-auth/requests', { challenge, port, label }, anon)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    return res.body.data
+  }
+
+  function freshLogin(): { verifier: string; challenge: string } {
+    const verifier = randomBytes(32).toString('base64url')
+    return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+  }
+
+  it('approves exactly the registered request the approval page names', async () => {
+    const login = freshLogin()
+    const label = `registered ${randomBytes(4).toString('hex')}`
+    const { id, expiresInSeconds } = await register(login.challenge, 49876, label)
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(expiresInSeconds).toBe(300)
+
+    // The page reads the row instead of its URL: the port and label it shows
+    // are the ones the CLI registered.
+    const pending = await call('GET', `/api/v1/cli-auth/requests/${id}`)
+    expect(pending.status, JSON.stringify(pending.body)).toBe(200)
+    expect(pending.body.data).toMatchObject({ id, port: 49876, label })
+    expect(Date.parse(pending.body.data.expiresAt)).toBeGreaterThan(Date.now())
+
+    // Anonymous callers can neither read nor approve a registration.
+    expect((await call('GET', `/api/v1/cli-auth/requests/${id}`, undefined, anon)).status).toBe(401)
+    expect(
+      (await call('POST', `/api/v1/cli-auth/requests/${id}/approve`, undefined, anon)).status
+    ).toBe(401)
+
+    const approved = await call('POST', `/api/v1/cli-auth/requests/${id}/approve`)
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    // The registration is single-use: a reopened page is refused, and the
+    // page can no longer read it as pending.
+    const again = await call('POST', `/api/v1/cli-auth/requests/${id}/approve`)
+    expect(again.status).toBe(409)
+    expect(again.body.error.code).toBe('OF_CLI_AUTH_USED')
+    expect((await call('GET', `/api/v1/cli-auth/requests/${id}`)).status).toBe(409)
+    // The code records which registration it came from.
+    const codeRow = await pool.query(
+      'select request_id from plane_cli_auth_codes where challenge=$1',
+      [login.challenge]
+    )
+    expect(codeRow.rows[0].request_id).toBe(id)
+
+    // The code carries the stored challenge and label, so only the CLI that
+    // registered this request can redeem it.
+    const done = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved.body.data.code, verifier: login.verifier },
+      anon
+    )
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    const stored = await pool.query('select label from plane_api_keys where id=$1', [
+      done.body.data.keyId,
+    ])
+    expect(stored.rows[0].label).toBe(label)
+  })
+
+  it('refuses unknown, malformed and expired registration ids', async () => {
+    const unknown = 'A'.repeat(22)
+    const missing = await call('POST', `/api/v1/cli-auth/requests/${unknown}/approve`)
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_CLI_AUTH_UNKNOWN')
+    expect((await call('GET', `/api/v1/cli-auth/requests/${unknown}`)).status).toBe(404)
+    // A link-shaped but malformed id is not a lookup.
+    expect((await call('POST', '/api/v1/cli-auth/requests/short/approve')).status).toBe(404)
+
+    const login = freshLogin()
+    const { id } = await register(login.challenge, 49877, 'expiring')
+    await pool.query(
+      `update plane_cli_auth_requests set expires_at = now() - interval '1 second' where id=$1`,
+      [id]
+    )
+    const expired = await call('POST', `/api/v1/cli-auth/requests/${id}/approve`)
+    expect(expired.status).toBe(410)
+    expect(expired.body.error.code).toBe('OF_CLI_AUTH_EXPIRED')
+    expect((await call('GET', `/api/v1/cli-auth/requests/${id}`)).status).toBe(410)
+  })
+
+  it('registers one pending request per challenge and clears them on revoke', async () => {
+    const login = freshLogin()
+    const first = await register(login.challenge, 49878, 'first')
+    const duplicate = await call(
+      'POST',
+      '/api/v1/cli-auth/requests',
+      { challenge: login.challenge, port: 49879, label: 'second' },
+      anon
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('OF_CLI_AUTH_REQUEST_EXISTS')
+    // The first registration is untouched by the refused duplicate.
+    const stored = await pool.query('select port,label from plane_cli_auth_requests where id=$1', [
+      first.id,
+    ])
+    expect(stored.rows[0]).toMatchObject({ port: 49878, label: 'first' })
+
+    // Incident response drops pending registrations with pending codes.
+    const revoked = await call('DELETE', '/api/v1/cli-auth/pending')
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
+    expect((await call('GET', `/api/v1/cli-auth/requests/${first.id}`)).status).toBe(404)
+    expect((await call('POST', `/api/v1/cli-auth/requests/${first.id}/approve`)).status).toBe(404)
+  })
+
+  it('concurrent approvals of one registration issue one code', async () => {
+    const login = freshLogin()
+    const { id } = await register(
+      login.challenge,
+      49881,
+      `concurrent ${randomBytes(4).toString('hex')}`
+    )
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => call('POST', `/api/v1/cli-auth/requests/${id}/approve`))
+    )
+    expect(results.filter((result) => result.status === 200)).toHaveLength(1)
+    expect(results.filter((result) => result.status === 409)).toHaveLength(results.length - 1)
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_cli_auth_codes where challenge=$1',
+      [login.challenge]
+    )
+    expect(stored.rows[0].n).toBe(1)
+  })
+
+  it('refuses excess registrations with 429 before parsing the body', async () => {
+    const limited = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      consolePassword: PASSWORD,
+      signing: resolvePlaneSigningKey('cliauth-signing-secret-test-000000001'),
+      secrets: createSecretsCipher('cliauth-secrets-key-test-000000000001'),
+      bundleStore: new NoBundles(),
+      trustProxy: true,
+      cliAuthRegisterLimit: createIngressLimit(
+        { limit: 2, windowMs: 60_000 },
+        { limit: 1000, windowMs: 60_000 }
+      ),
+    })
+    const headers = { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.7' }
+    const post = (body: unknown) =>
+      limited.request('/api/v1/cli-auth/requests', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(
+        (await post({ challenge: freshLogin().challenge, port: 49880, label: 'rate' })).status
+      ).toBe(200)
+    }
+    // The refused request never reached the schema: an invalid body still
+    // answers 429, so a flood cannot spend parsing or database work.
+    const refused = await post({ not: 'a registration' })
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('retry-after')).toMatch(/^\d+$/)
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
+      'OF_CLI_AUTH_RATE_LIMITED'
+    )
+  })
+
   it('approve is master-only, exchange issues a revocable key once', async () => {
     const denied = await call('POST', '/api/v1/cli-auth/approve', { challenge, label: 'x' }, anon)
     expect(denied.status).toBe(401)

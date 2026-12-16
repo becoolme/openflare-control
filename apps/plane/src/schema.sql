@@ -110,6 +110,29 @@ delete from plane_cli_auth_codes older
  where older.challenge = newer.challenge
    and (older.expires_at, older.code_hash) < (newer.expires_at, newer.code_hash);
 create unique index if not exists plane_cli_auth_codes_challenge on plane_cli_auth_codes(challenge);
+-- Pending login requests a CLI registers before it opens the browser. Approval
+-- names one of these rows by id, so the values the approval page shows (the
+-- loopback port and the key label) come from server state instead of the
+-- approval URL. Unused rows are short-lived and pruned on registration;
+-- approved rows are kept for the "already used" answer.
+create table if not exists plane_cli_auth_requests (
+  id text primary key,
+  challenge text not null,
+  port integer not null,
+  label text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+-- One challenge belongs to one pending request: a duplicate registration is
+-- refused rather than allowed to shadow the first row.
+create unique index if not exists plane_cli_auth_requests_challenge
+  on plane_cli_auth_requests(challenge);
+create index if not exists plane_cli_auth_requests_expiry
+  on plane_cli_auth_requests(expires_at);
+-- Which registration a code was approved from. Codes approved through the
+-- deprecated URL-only endpoint carry null.
+alter table plane_cli_auth_codes add column if not exists request_id text;
 
 create table if not exists plane_backup_destinations (
   id text primary key,

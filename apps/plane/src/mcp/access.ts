@@ -71,6 +71,9 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/auth/member-api-keys/:id': authUnavailable,
   'POST /api/v1/cli-auth/approve': authUnavailable,
   'POST /api/v1/cli-auth/exchange': authUnavailable,
+  'POST /api/v1/cli-auth/requests': authUnavailable,
+  'GET /api/v1/cli-auth/requests/:id': authUnavailable,
+  'POST /api/v1/cli-auth/requests/:id/approve': authUnavailable,
   'DELETE /api/v1/cli-auth/pending': authUnavailable,
 
   // Cell, edge-router and per-worker control-plane credentials.

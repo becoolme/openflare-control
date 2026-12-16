@@ -222,6 +222,20 @@ export type AuditEvent = {
   details: Record<string, unknown>
 }
 
+export type BackupDestination = {
+  id: string
+  name: string
+  type: string
+  endpoint: string
+  bucket: string
+  accessKey: string
+  region: string | null
+  prefix: string | null
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export type BackupSettings = {
   scheduleHours: number | null
   retentionCount: number | null
@@ -1861,6 +1875,22 @@ export type R2Bucket = {
   created_at: string
 }
 
+export type RegistryCredential = {
+  credentialRef: string
+  name: string
+  registry: string
+  username: string
+  repositoryPrefix: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+  usedBy?: Array<{
+    kind: 'container' | 'worker'
+    cellId: string
+    name: string
+  }>
+}
+
 export type RetentionReport = {
   gitStageLogsDeleted: number
   logsDeleted: number
@@ -2314,6 +2344,46 @@ export type WorkerBinding =
       permissionRead?: boolean
       permissionWrite?: boolean
     }
+
+export type WorkerGitBinding = {
+  hasBuildEnvironment?: boolean
+  bindingId: string
+  provider: 'github' | 'gitlab' | 'gitea'
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'worker'
+  target: {
+    type: 'worker'
+    id: string
+    name: string
+  }
+  workerId: string
+  workerName: string
+  containerId: null
+  containerName: null
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  rootDirectory: string
+  watchPaths: Array<string>
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  installCommand: string | null
+  buildCommand: string | null
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string | null
+  updatedAt: string | null
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
+}
 
 export type WorkerGitDeployment = {
   deploymentId: string

@@ -1,5 +1,79 @@
 # Changelog
 
+## 2026-12-16 — 0.18.0: console users, first-run setup and a hardening sweep
+
+0.18.0 carries 148 reviewed fixes and features since 0.17.0. The headline additions are multi-user console sign-in, a first-run setup flow, and a broad stability and security sweep across the plane, console, runners and installer. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first.
+
+### Upgrade notes
+
+- **Stop-the-world plane upgrade for sealed secrets.** At boot the plane reseals every stored secret as `enc:v2`, which binds each ciphertext to its table, row and column (#1831). Older binaries cannot read `enc:v2`. With more than one plane replica, stop every older replica before starting 0.18.0 (or use a recreate-style rollout). A downgrade after the migration needs a pre-upgrade database backup. The out-of-band `migrate` command now also needs `PLANE_SECRETS_KEY`. Single-host all-in-one installs upgrade normally.
+- **Weak console passwords block plane boot.** The plane applies the setup-password policy to `CONSOLE_AUTH_PASSWORD` and refuses to boot when it is a common or predictable password (#1751, #1815). Replace a weak value before upgrading.
+- **Owners and admins stay enrolled in a second factor** once setup turns enrollment on (#1754). Management-API step-up is also enforced for member bearers through MCP (#1814).
+- **Upgrade the console with or before the plane** when legacy Basic auth is enabled and the admin has a second factor. A newer plane refuses console-marked mutations from older consoles, but those consoles do not mark reads (#1809).
+- **Direct-compose installs verify a signed bundle.** The quickstart and manual Compose docs now download the signed `openflare-compose.tar.gz` and its digest record instead of using tag-only defaults (#1852).
+- **OpenAPI documentation corrections.** Untyped management routes are now typed in the registry (#1726, #1756, #1760, #1868). Some documented response codes and request bodies changed to match what the handlers already return. Runtime behavior is unchanged.
+
+### Console users and access
+
+- Console users with passwords, a users API and a users admin page (#1659, #1749). Users can be renamed and moved between member and admin (#1662). Admins can invite users and reset passwords by link (#1734), with setup, invitation and password-reset pages (#1739).
+- New installations can set `OF_SETUP_TOKEN` instead of `CONSOLE_AUTH_PASSWORD` and finish a one-time first-run setup in the console (#1737, #1854).
+- Common and predictable console passwords are refused (#1751). Changing your own email requires the current password (#1743). A password change revokes minted keys and locks second factors during a move (#1731).
+- `of login --browser` approval is bound to a pending request the CLI registered with the plane, and the page shows the stored port and label. The URL-only approval endpoint is deprecated and kept for older CLI releases (#1870).
+- Legacy Basic, Git webhook and CLI login exchange ingress are throttled per client and process-wide (#1815). Dynamic MCP OAuth client registration is bounded globally (#1715).
+
+### Console and observability
+
+- Worker variables and secrets can be written in one batch publication, including `.env` paste (#1844).
+- Container migration flow in the console (#1708). Existing alert rules and backup destinations can be edited (#1722).
+- Destructive actions ask for confirmation first, dialogs cannot be dismissed while a mutation is in flight, and unsaved work is guarded (#1685, #1782, #1793, #1804).
+- Error, empty and loading states are honest: fetch failures render as errors with retry, stale data is kept on load failures, and polling pauses in hidden tabs (#1682, #1684, #1686, #1687, #1689, #1720, #1791, #1795, #1798, #1800, #1802).
+- Validation errors attach to their form fields (#1699, #1783, #1808). Keyboard and assistive-technology access improved (#1692, #1794). Remaining hardcoded copy is localized (#1691, #1730).
+- The console sends a restrictive content security policy and HSTS (#1810). `CF-Connecting-IP` is trusted only from a verified Cloudflare edge hop (#1827).
+- Metrics surfaces report sampling freshness (#1845). Internal runtime polls are labelled and hidden by default in Observability (#1853). Log loads are guarded and tail rows clear on refilter (#1781).
+- Layout fixes for volume tables, worker log actions, long tokens and catalog setting rows (#1752, #1755, #1757, #1758).
+
+### Workers, templates and the management API
+
+- New worker templates: workflow, queue, Analytics Engine and R2 (#1796, #1816). Multi-service app catalog stacks, starting with Plausible (#1792).
+- D1 databases and K2 streams can be renamed in place (#1725).
+- Op-acceptance responses include a status pointer (#1842). Worker version identifiers and active state are clearer, and publish/activate responses carry a deployment-state pointer (#1864).
+- Validation errors name the offending keys, never their values (#1867).
+- Template and deployment readiness are signalled (#1860). Container creates that claim no hostname are flagged (#1863).
+- K2 streams, vectorize indexes, flagship apps and legacy cell logs are scoped to their own resource kinds (#1670, #1674, #1678, #1668).
+
+### Containers and data
+
+- Public PostgreSQL TLS is verified with a platform CA (#1729). Existing PostgreSQL containers migrate to an app role (#1711). Existing MySQL-family volumes are remediated on redeploy (#1713).
+- Migration cutover is bound to confirmed endpoints (#1683), and volumes must be ready before quiesce (#1664).
+- D1 transfer artifact quotas are fully enforced (#1710). Generic D1 ops are serialized against pending work (#1738), and duplicate D1 inserts no longer happen (#1807).
+- Volume backup object digests are verified at completion (#1696). Backups are deleted and flagged by their recorded destination (#1694).
+
+### Security fixes
+
+- Sealed secrets are bound to their storage coordinates (#1831). Rotated build registry credentials are retired (#1830).
+- Authorization is rechecked inside mutations and after waits (#1806), credential scope is rechecked on start and preview resume (#1700), and version-skew capability and auth edges are closed (#1809).
+- GitHub webhooks are bound to their App (#1677). Detection previews require bound installations (#1679). Forge label approval DNS and backup S3 DNS are pinned (#1790, #1812).
+- Step-up is required for preview link token reveals and team notification secrets (#1667, #1672).
+- Credential generation and comparisons are hardened (#1826). Metrics series and meter rollups are purged on team and worker deletion (#1717, #1719).
+- Release pipeline: mutable workflow and Dockerfile frontend refs are pinned, base image inputs are validated, the bootstrap signer is pinned, and template-manifest dispatch is restricted to main (#1712, #1824, #1825, #1828).
+- Boundary validation is aligned across plane, console and updater (#1801). The updater redacts access-key env values in failure output (#1705). A forced `.env` rewrite enforces owner-only mode (#1695).
+
+### Reliability and performance
+
+- Plane stability batches bound locks, scans, retries, downloads, MCP, alert and ingest paths, and background metrics work (#1649, #1655, #1657, #1660, #1680, #1745, #1811).
+- Git deployments and backups reconcile after lease expiry (#1797). Interrupted compose deploys and lost webhook secrets recover (#1813). Webhook ordering is enforced and closed previews are tombstoned (#1805).
+- The cell-ops pull honours its limit with fair delivery buckets and carries the tenant (#1681, #1859). Cell endpoint literals the runtime parser rejects are refused (#1803), and hello ingress resolves from the registered cell endpoint (#1858).
+- The backup runner bounds execution, sockets, heartbeats and response reads, and cancels wedged pipelines (#1663, #1688, #1698, #1716, #1724).
+- The git runner enforces a kernel-bounded build workspace and fixes five stability defects (#1644, #1676). The build runner logs safe diagnostics and accepts VM-mapped workspace ownership (#1721, #1855).
+- The cell router hardens route-index polling and bounds held upstream reconnects (#1658, #1665). The updater batches nine stability fixes (#1654).
+- The installer bounds unstable operations, hung probes and downloads, and `ofctl doctor` no longer fails healthy Containers and pinned-bind installs (#1669, #1697, #1728, #1744).
+- The publication fixpoint uses an indexed worklist (#1666).
+
+### Docs
+
+- The docs site moved into this repository and was refreshed against the current implementation (#1829).
+- New guides: container overlay platform requirements, manual containers and builds enablement, and an MCP terminal walkthrough (#1846, #1851, #1865).
+
 ## 2026-12-14 — 0.17.0: release signing moves to the default branch
 
 0.17.0 changes how releases are authorized and signed, and carries 33 reviewed fixes and features since 0.16.1. The Runtime pin is still OpenFlare `10e3f08` (`of-v0.1.21`). Read the upgrade notes first: an existing install cannot update to 0.17.0 through its in-panel updater.

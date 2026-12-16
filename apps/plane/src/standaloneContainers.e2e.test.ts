@@ -2298,6 +2298,11 @@ maybe('standalone containers e2e', () => {
         'The address must be the first address in the range, for example 203.0.113.0/24; ' +
         'for one IPv4 address use /32, for example 203.0.113.5/32'
     )
+    const strayKey = await call('POST', `${base}/pg/public-ports`, { ...expose, stray: true })
+    expect(strayKey.status).toBe(400)
+    expect(strayKey.body.error?.message ?? strayKey.body.message).toBe(
+      'Invalid request: unrecognized key(s) "stray"'
+    )
     const open = await call('POST', `${base}/pg/public-ports`, {
       ...expose,
       allowCidrs: ['0.0.0.0/0'],

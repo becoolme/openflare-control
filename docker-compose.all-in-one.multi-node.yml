@@ -50,7 +50,7 @@ services:
     # creates the cell, mints its pull token, renders the four configs and
     # seeds the secrets on the NODE volumes. The endpoint override is what
     # makes the edge router dial of-host-node instead of of-host.
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.17.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.18.0}
     user: '0:0'
     depends_on:
       plane:
@@ -85,7 +85,7 @@ services:
 
   of-host-node:
     <<: [*of-cell-node, *node-data-hosts]
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.17.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.18.0}
     entrypoint:
       - /bin/sh
       - -ec
@@ -139,7 +139,7 @@ services:
 
   cell-controller-node:
     <<: *of-cell-node
-    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.17.0}}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.18.0}}
     network_mode: 'service:of-host-node'
     environment:
       OF_KVROCKS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis-node:6379
@@ -172,7 +172,7 @@ services:
 
   of-provider-node:
     <<: *of-cell-node
-    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.17.0}}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.18.0}}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     network_mode: 'service:of-host-node'
     environment:
@@ -200,7 +200,7 @@ services:
 
   of-sql-node:
     <<: *of-cell-node
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.17.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.18.0}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
       - node-cell-run:/run/of:ro
