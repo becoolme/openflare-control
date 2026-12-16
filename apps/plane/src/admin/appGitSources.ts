@@ -278,6 +278,7 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     const result = await redeployAppGitDeployment(
       deps.pool,
       s(container.container_id),
+      {},
       deps.secrets
     )
     return c.json({ data: result }, 201)

@@ -1293,9 +1293,10 @@ export type D1Insight = {
   lastSeenMs: number
 }
 
-export type DeploymentStatePointer = {
-  revision: number
-  path: string
+export type DeployHookParams = {
+  env: string | null
+  build: 'latest' | 'current'
+  cache: boolean
 }
 
 export type DeployHookToken = {
@@ -1308,6 +1309,11 @@ export type DeployHookToken = {
   createdAt: string | null
   lastUsedAt: string | null
   revokedAt: string | null
+}
+
+export type DeploymentStatePointer = {
+  revision: number
+  path: string
 }
 
 export type Environment = {
