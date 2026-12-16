@@ -13,7 +13,7 @@ export interface RowMenuAction {
   icon?: string
   danger?: boolean
 }
-defineProps<{ actions: RowMenuAction[]; x: number; y: number }>()
+defineProps<{ actions: RowMenuAction[]; x: number; y: number; id?: string }>()
 const emit = defineEmits<{ pick: [key: string]; close: [] }>()
 
 const menu = ref<HTMLElement | null>(null)
@@ -44,12 +44,63 @@ function closeAndRestore() {
   restoreFocus()
   emit('close')
 }
+function pick(key: string) {
+  restoreFocus()
+  emit('pick', key)
+}
+const focusableSelector = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+].join(',')
+function visible(el: HTMLElement) {
+  if (el.closest('[hidden], [aria-hidden="true"]')) return false
+  if (typeof el.checkVisibility === 'function')
+    return el.checkVisibility({ checkVisibilityCSS: true })
+  const style = window.getComputedStyle(el)
+  return style.display !== 'none' && style.visibility !== 'hidden'
+}
+function negativeTabIndex(el: HTMLElement) {
+  const value = el.getAttribute('tabindex')
+  return value !== null && Number(value) < 0
+}
+function nextFocusable() {
+  if (!returnFocus?.isConnected) return null
+  const all = Array.from(document.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+    (el) => !negativeTabIndex(el) && menu.value?.contains(el) !== true && visible(el)
+  )
+  const current = all.indexOf(returnFocus)
+  if (current < 0) return null
+  return all[current + 1] ?? null
+}
+function closeOnTab(event: KeyboardEvent) {
+  if (event.shiftKey) {
+    event.preventDefault()
+    closeAndRestore()
+    return
+  }
+  const next = nextFocusable()
+  if (next) {
+    event.preventDefault()
+    next.focus()
+  }
+  emit('close')
+}
 function onKeydown(event: KeyboardEvent) {
   const all = items()
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
     closeAndRestore()
+    return
+  }
+  if (event.key === 'Tab') {
+    closeOnTab(event)
     return
   }
   if (!all.length) return
@@ -85,6 +136,7 @@ onBeforeUnmount(restoreFocus)
     <div class="rm-backdrop" @click="emit('close')" @contextmenu.prevent="emit('close')" />
     <div
       ref="menu"
+      :id="id"
       class="rmenu menu"
       :style="{ left: `${x}px`, top: `${y}px` }"
       role="menu"
@@ -99,7 +151,7 @@ onBeforeUnmount(restoreFocus)
         :tabindex="index === activeIndex ? 0 : -1"
         :class="{ danger: a.danger }"
         @focus="activeIndex = index"
-        @click.prevent="emit('pick', a.key)"
+        @click.prevent="pick(a.key)"
       >
         <UiIcon v-if="a.icon" :name="a.icon as never" :size="14" />{{ a.label }}
       </a>

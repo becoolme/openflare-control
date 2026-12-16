@@ -204,6 +204,9 @@ async function submitDeploy() {
    trigger button so it never participates in document flow */
 const menuOpen = ref(false)
 const menuPos = reactive({ x: 0, y: 0 })
+const menuActions = computed(() => [
+  { key: 'delete', label: t('worker.delete'), icon: 'trash', danger: true },
+])
 function toggleMenu(event: MouseEvent) {
   if (menuOpen.value) {
     menuOpen.value = false
@@ -213,6 +216,10 @@ function toggleMenu(event: MouseEvent) {
   menuPos.x = Math.max(8, rect.right - 180)
   menuPos.y = rect.bottom + 6
   menuOpen.value = true
+}
+function pickMenuAction(key: string) {
+  menuOpen.value = false
+  if (key === 'delete') confirmDelete.value = true
 }
 const confirmDelete = ref(false)
 function closeDelete() {
@@ -270,17 +277,27 @@ async function submitDelete() {
       <div style="display: flex; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
         <UiButton variant="primary" @click="openDeploy()"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
-        <UiIconButton icon="more" :size="15" :label="t('worker.more')" style="width: 34px; height: 34px; border-color: var(--b2)" @click="toggleMenu" />
+        <UiIconButton
+          icon="more"
+          :size="15"
+          :label="t('worker.more')"
+          style="width: 34px; height: 34px; border-color: var(--b2)"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          :aria-controls="menuOpen ? 'worker-header-menu' : undefined"
+          @click="toggleMenu"
+        />
       </div>
     </div>
-    <Teleport to="body">
-      <template v-if="menuOpen">
-        <div style="position: fixed; inset: 0; z-index: 250" @click="menuOpen = false" @contextmenu.prevent="menuOpen = false" />
-        <div class="menu" :style="{ position: 'fixed', left: `${menuPos.x}px`, top: `${menuPos.y}px`, zIndex: 260, minWidth: '180px' }" role="menu">
-          <a href="#" role="menuitem" style="color: var(--err)" @click.prevent="menuOpen = false; confirmDelete = true"><UiIcon name="trash" :size="14" />{{ t('worker.delete') }}</a>
-        </div>
-      </template>
-    </Teleport>
+    <RowMenu
+      v-if="menuOpen"
+      id="worker-header-menu"
+      :actions="menuActions"
+      :x="menuPos.x"
+      :y="menuPos.y"
+      @pick="pickMenuAction"
+      @close="menuOpen = false"
+    />
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
       <div style="font-size: 13px; min-width: 0">
         <div>{{ t('worker.pendingTemplate', { name: pendingTemplate.name }) }}</div>
