@@ -260,11 +260,13 @@ maybe('build image GC and build-row retention e2e', () => {
     return { promise, resolve, reject }
   }
 
-  async function waitForAdvisoryWaiter(): Promise<void> {
+  async function waitForAdvisoryWaiter(lockKey: string): Promise<void> {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const { rows: lockRows } = await pool.query(
         `select count(*)::int as n from pg_locks
-           where locktype='advisory' and not granted`
+           where locktype='advisory' and not granted and objsubid=1
+             and ((classid::bigint << 32) | objid::bigint) = hashtext($1)::bigint`,
+        [lockKey]
       )
       if (Number(lockRows[0]?.n ?? 0) > 0) return
       await new Promise((resolve) => setTimeout(resolve, 25))
@@ -430,7 +432,9 @@ maybe('build image GC and build-row retention e2e', () => {
       calls.push(input.tag)
       return 'deleted'
     }
-    const report = await pruneBuildImageTags(
+    const activationCommitted = deferred<void>()
+    const finishCredentials = deferred<void>()
+    const gc = pruneBuildImageTags(
       pool,
       { keep: 0 },
       {
@@ -442,12 +446,17 @@ maybe('build image GC and build-row retention e2e', () => {
               'update plane_containers set active_deployment_id=$2 where container_id=$1',
               [container.containerId, older.deploymentId]
             )
+            activationCommitted.resolve()
+            await finishCredentials.promise
           }
           return { registry: REGISTRY, username: 'gc-push-user', password: 'gc-push-password' }
         },
       },
       { batchSize: 1 }
     )
+    await activationCommitted.promise
+    finishCredentials.resolve()
+    const report = await gc
     expect(newer.deploymentId).not.toBe(older.deploymentId)
     expect(calls).toEqual([])
     expect(report).toMatchObject({
@@ -524,7 +533,7 @@ maybe('build image GC and build-row retention e2e', () => {
       },
     })
     try {
-      await waitForAdvisoryWaiter()
+      await waitForAdvisoryWaiter(`plane-container:${team}:${cell}:${name}`)
     } finally {
       finishDelete.resolve()
     }

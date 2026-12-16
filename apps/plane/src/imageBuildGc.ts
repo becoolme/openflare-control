@@ -318,6 +318,15 @@ export async function pruneBuildImageTags(
 
     const client = await pool.connect()
     let inTransaction = false
+    let releaseError: Error | undefined
+    const rollback = async () => {
+      try {
+        await client.query('rollback')
+      } catch (error) {
+        releaseError = error instanceof Error ? error : new Error(String(error))
+      }
+      inTransaction = false
+    }
     try {
       await client.query('begin')
       inTransaction = true
@@ -360,14 +369,12 @@ export async function pruneBuildImageTags(
       )
       // Re-check protection immediately before the external delete: a
       // rollback or activation that committed since the candidate scan can
-      // have made this digest the active one. The container advisory lock
-      // makes this check and the delete one exclusion with those writers.
+      // have made this digest the active one.
       if (
         current.rows.length !== 1 ||
         (await isDigestProtected(client, candidate.containerId, candidate.digest, keep))
       ) {
-        await client.query('rollback')
-        inTransaction = false
+        await rollback()
         continue
       }
 
@@ -384,8 +391,7 @@ export async function pruneBuildImageTags(
         // ignore: the tag stays, nothing is recorded, and the next pass
         // retries. The error text is deliberately not surfaced: it must
         // never carry a credential or token value into the report.
-        await client.query('rollback').catch(() => undefined)
-        inTransaction = false
+        await rollback()
         report.buildImageDeleteFailures += 1
         continue
       }
@@ -419,10 +425,10 @@ export async function pruneBuildImageTags(
       if (outcome === 'deleted') report.buildImagesDeleted += 1
       else report.buildImagesAlreadyGone += 1
     } catch (error) {
-      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      if (inTransaction) await rollback()
       throw error
     } finally {
-      client.release()
+      client.release(releaseError)
     }
   }
   return report
