@@ -6,7 +6,11 @@ import { insertAuditEvent } from './audit.js'
 import { readJsonOrEmpty } from './admin/context.js'
 import { presignGetObject } from './s3Client.js'
 import { VOLUME_RESTORE_DOWNLOAD_URL_TTL_SEC, VOLUME_RESTORE_OP_KIND } from './volumeRestores.js'
-import { loadDestination, type VolumeBackupDeps } from './volumeBackups.js'
+import {
+  loadDestination,
+  resolveRecordedDestination,
+  type VolumeBackupDeps,
+} from './volumeBackups.js'
 import { RESTORE_VALIDATIONS } from './backupPayloads.js'
 
 type Row = Record<string, unknown>
@@ -167,9 +171,12 @@ export async function applyVolumeRestoreAck(
 /** The prepare op a download URL belongs to, checked against the calling cell. */
 async function activePrepare(deps: VolumeBackupDeps, cellId: string, opId: string) {
   const { rows } = await deps.pool.query(
-    `select r.*, o.cell_id as op_cell, o.kind as op_kind, o.status as op_status,
+    `select r.*,
+            b.destination_endpoint, b.destination_bucket, b.destination_region,
+            o.cell_id as op_cell, o.kind as op_kind, o.status as op_status,
             o.expires_at as op_expires_at
        from plane_volume_restores r
+       left join plane_volume_backups b on b.id=r.backup_id
        join plane_cell_ops o on o.id=r.prepare_op_id
       where r.prepare_op_id=$1`,
     [opId]
@@ -212,16 +219,19 @@ export function registerCellVolumeRestoreRoutes(
       const target = row.destination_id
         ? await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
         : null
-      if (!target) {
+      const disposition = resolveRecordedDestination(row, target)
+      if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
         throw new OfControlError(
           409,
-          'The backup destination no longer exists',
+          disposition.kind === 'missing'
+            ? 'The backup destination no longer exists'
+            : 'The backup destination no longer points at the recorded archive location',
           'OF_VOLUME_RESTORE_NO_DESTINATION'
         )
       }
       const now = new Date()
       const url = presignGetObject(
-        target.dest,
+        disposition.dest,
         String(row.object_key),
         VOLUME_RESTORE_DOWNLOAD_URL_TTL_SEC,
         now

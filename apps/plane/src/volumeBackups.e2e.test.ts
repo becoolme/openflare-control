@@ -936,6 +936,127 @@ maybe('container volume backups e2e', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 
+  it('serves history downloads and restore URLs from the archive recorded location', async () => {
+    const backup = await completedBackup()
+    const original = new URL(backup.downloadUrl)
+    expect(original.pathname.startsWith('/bk/')).toBe(true)
+    expect(original.pathname.endsWith(`/${backup.objectKey}`)).toBe(true)
+    expect(original.searchParams.get('X-Amz-Credential')).toMatch(/^AKID\//)
+
+    const prepared = await call(
+      'POST',
+      `/api/v1/backups/volumes/vol_pg/backups/${backup.id}/restore`,
+      { recipientPublicKey: RECIPIENT }
+    )
+    expect(prepared.status).toBe(202)
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    const restoreDownload = () =>
+      call(
+        'POST',
+        `/api/internal/clusters/${CELL}/of/volume-restores/${op.id}/download-url`,
+        {},
+        cellHeaders
+      )
+    const historyFor = async () =>
+      (await call('GET', '/api/v1/backups/volumes/vol_pg/history')).body.data.backups.find(
+        (b: any) => b.id === backup.id
+      ) as any
+
+    // A same-endpoint bucket change keeps signing the recorded bucket. The
+    // new bucket may hold a different object with the same key; it must stay
+    // unreachable through this backup's URL.
+    expect(
+      (await call('PATCH', '/api/v1/backup-destinations/dest1', { bucket: 'new-store' })).status
+    ).toBe(200)
+    let row = await historyFor()
+    let url = new URL(row.downloadUrl)
+    expect(url.pathname).toBe(original.pathname)
+    let download = await restoreDownload()
+    expect(download.status).toBe(200)
+    expect(new URL(download.body.data.url).pathname).toBe(original.pathname)
+
+    // Rotating credentials changes the signer, not the recorded location.
+    expect(
+      (
+        await call('PATCH', '/api/v1/backup-destinations/dest1', {
+          accessKey: 'AKID-rotated',
+          secretKey: 'secret-rotated',
+        })
+      ).status
+    ).toBe(200)
+    row = await historyFor()
+    url = new URL(row.downloadUrl)
+    expect(url.pathname).toBe(original.pathname)
+    expect(url.searchParams.get('X-Amz-Credential')).toMatch(/^AKID-rotated\//)
+    download = await restoreDownload()
+    expect(download.status).toBe(200)
+    expect(new URL(download.body.data.url).pathname).toBe(original.pathname)
+    expect(new URL(download.body.data.url).searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKID-rotated\//
+    )
+
+    // A changed endpoint cannot establish the recorded location: fail closed
+    // instead of signing through the live destination.
+    expect(
+      (
+        await call('PATCH', '/api/v1/backup-destinations/dest1', {
+          endpoint: 'https://changed-s3.example',
+        })
+      ).status
+    ).toBe(200)
+    expect((await historyFor()).downloadUrl).toBeNull()
+    download = await restoreDownload()
+    expect(download.status).toBe(409)
+    expect(download.body.error.code).toBe('OF_VOLUME_RESTORE_NO_DESTINATION')
+
+    // A missing destination row is likewise an explicit unavailable state.
+    expect((await call('DELETE', '/api/v1/backup-destinations/dest1')).status).toBe(200)
+    expect((await historyFor()).downloadUrl).toBeNull()
+    download = await restoreDownload()
+    expect(download.status).toBe(409)
+    expect(download.body.error.code).toBe('OF_VOLUME_RESTORE_NO_DESTINATION')
+  })
+
+  it('keeps legacy backups without a recorded location on the live destination', async () => {
+    await pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, kind, status, destination_id,
+          object_key, bytes, sha256, finished_at)
+       values ('vbk_legacy','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1',
+               'ofb/volumes/vbk_legacy',10,$2,now())`,
+      [CELL, SHA]
+    )
+    const historyUrl = async () => {
+      const history = await call('GET', '/api/v1/backups/volumes/vol_pg/history')
+      const row = history.body.data.backups.find((b: any) => b.id === 'vbk_legacy')
+      return row.downloadUrl ? new URL(row.downloadUrl) : null
+    }
+    expect((await historyUrl())?.pathname).toBe('/bk/ofb/volumes/vbk_legacy')
+
+    // Without a snapshot, the legacy row follows the live destination row.
+    await call('PATCH', '/api/v1/backup-destinations/dest1', {
+      bucket: 'new-store',
+      accessKey: 'AKID-rotated',
+    })
+    expect((await historyUrl())?.pathname).toBe('/new-store/ofb/volumes/vbk_legacy')
+
+    const prepared = await call(
+      'POST',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_legacy/restore',
+      { recipientPublicKey: RECIPIENT }
+    )
+    expect(prepared.status).toBe(202)
+    const op = await pendingRestoreOp('vol_pg', 'prepare')
+    const download = await call(
+      'POST',
+      `/api/internal/clusters/${CELL}/of/volume-restores/${op.id}/download-url`,
+      {},
+      cellHeaders
+    )
+    expect(download.status).toBe(200)
+    expect(new URL(download.body.data.url).pathname).toBe('/new-store/ofb/volumes/vbk_legacy')
+  })
+
   it('rejects completions that drift from the start declaration or the real object', async () => {
     await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
     const op = await pendingOp('vol_pg')
