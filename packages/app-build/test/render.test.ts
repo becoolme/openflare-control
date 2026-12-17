@@ -175,18 +175,19 @@ describe('overrides', () => {
     expect(first.port).toBe(4000)
   })
 
-  it('rejects a runtime override that has no pinned base image digest', async () => {
+  it('builds an unpinned runtime override from its tag without recording a digest', async () => {
     const item = SCENARIOS.find((scenario) => scenario.name === 'nuxt')!
     const { context } = readContext(item.contents)
     const result = await planAppBuild(
       { files: item.files, read: context.read },
       { overrides: { runtimeVersion: '23' } }
     )
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.error.code).toBe('OVERRIDES_INVALID')
-      expect(result.error.message).toContain('no pinned digest')
-    }
+    if (!result.ok) throw new Error(`plan failed: ${result.error.message}`)
+    expect(result.plan.dockerfile).toMatch(/^FROM node:23-bookworm-slim AS /m)
+    expect(result.plan.dockerfile).not.toContain('node:23-bookworm-slim@')
+    expect(result.plan.baseImages.map((entry) => entry.image)).not.toContain(
+      'node:23-bookworm-slim'
+    )
   })
 
   it('applies a framework override to a repository with no manifest', async () => {

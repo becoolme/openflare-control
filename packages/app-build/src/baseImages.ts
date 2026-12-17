@@ -78,6 +78,16 @@ export function goRuntimeBaseImageReference(): string {
   return 'debian:bookworm-slim'
 }
 
+/**
+ * Look up the pinned digest record for one rendered `image:tag`, or `null`
+ * when the tag has no pin (a `runtimeVersion` override outside the
+ * supported version lists).
+ */
+export function findBaseImagePin(image: string): AppBaseImagePin | null {
+  const digest = APP_BASE_IMAGE_DIGESTS[image]
+  return digest ? { image, digest } : null
+}
+
 /** Resolve one rendered `image:tag` to its pinned digest record. */
 export function resolveBaseImagePin(image: string): AppBaseImagePin {
   const digest = APP_BASE_IMAGE_DIGESTS[image]

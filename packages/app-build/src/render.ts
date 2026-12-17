@@ -8,7 +8,7 @@ import {
   nodeBaseImageReference,
   pinnedBaseImageReference,
   pythonBaseImageReference,
-  resolveBaseImagePin,
+  findBaseImagePin,
 } from './baseImages.js'
 import {
   APP_BUILD_TEMPLATE_VERSION,
@@ -392,7 +392,12 @@ export function renderAppDockerfile(
 
   const baseImages: AppBaseImagePin[] = []
   const pinnedBaseImage = (image: string) => {
-    const pin = resolveBaseImagePin(image)
+    // Detected and default versions always have a pin. A `runtimeVersion`
+    // override outside the supported lists keeps building from the mutable
+    // tag (as before pinning) so existing app settings do not start failing;
+    // it is left out of `baseImages` because there is no digest to record.
+    const pin = findBaseImagePin(image)
+    if (!pin) return image
     if (!baseImages.some((entry) => entry.image === pin.image)) baseImages.push(pin)
     return pinnedBaseImageReference(pin)
   }
