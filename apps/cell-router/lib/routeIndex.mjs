@@ -9,15 +9,28 @@
  */
 import { isIPv6 } from 'node:net'
 
+const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
 export class RouteIndexPoller {
   /**
-   * @param {{ planeUrl: string, token: string, intervalMs?: number, fetchTimeoutMs?: number, logger?: typeof console }} opts
+   * @param {{ planeUrl: string, token: string, intervalMs?: number, fetchTimeoutMs?: number, maxResponseBytes?: number, logger?: typeof console }} opts
    */
-  constructor({ planeUrl, token, intervalMs = 2000, fetchTimeoutMs = 5000, logger = console }) {
+  constructor({
+    planeUrl,
+    token,
+    intervalMs = 2000,
+    fetchTimeoutMs = 5000,
+    maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+    logger = console,
+  }) {
+    if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+      throw new Error('maxResponseBytes must be a positive integer')
+    }
     this.planeUrl = planeUrl
     this.token = token
     this.intervalMs = intervalMs
     this.fetchTimeoutMs = fetchTimeoutMs
+    this.maxResponseBytes = maxResponseBytes
     this.logger = logger
     this.table = emptyTable()
     this.etag = null
@@ -97,13 +110,55 @@ export class RouteIndexPoller {
       if (!parseRouteIndexRevision(etag)) {
         throw new Error('route-index response has a malformed revision ETag')
       }
-      const body = await res.json()
+      const body = await readBoundedJson(res, this.maxResponseBytes, controller)
       const table = parseRouteIndex(body, this.table.version)
       return { table, etag }
     } finally {
       clearTimeout(timeout)
     }
   }
+}
+
+/** Read and parse a JSON body while enforcing a hard byte cap. A declared
+ *  content-length over the cap is refused before any body is read; otherwise
+ *  the stream is counted as it arrives and cancelled as soon as it crosses
+ *  the cap, so a buggy plane or proxy cannot be buffered whole. */
+async function readBoundedJson(res, maxBytes, controller) {
+  const declared = res.headers.get('content-length')
+  if (declared !== null) {
+    if (!/^[0-9]+$/.test(declared)) {
+      controller.abort()
+      throw new Error('route-index response has an invalid content-length')
+    }
+    if (BigInt(declared) > BigInt(maxBytes)) {
+      controller.abort()
+      throw new Error(`route-index response exceeds ${maxBytes} bytes`)
+    }
+  }
+  if (!res.body) throw new Error('route-index response has no body')
+  const reader = res.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        controller.abort()
+        await reader.cancel().catch(() => {})
+        throw new Error(`route-index response exceeds ${maxBytes} bytes`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // The stream was already cancelled while a read was settling.
+    }
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
 /** Apply one poll to a poller. Kept outside the exported class so callers
