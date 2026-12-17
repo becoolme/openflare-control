@@ -1033,7 +1033,8 @@ function rawUpgrade(port, host, path = '/ws') {
     let buffer = Buffer.alloc(0)
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk])
-      if (buffer.includes('\r\n\r\n')) {
+      const headerEnd = buffer.indexOf('\r\n\r\n')
+      if (headerEnd >= 0 && buffer.subarray(0, headerEnd).toString('latin1').includes(' 101 ')) {
         socket.destroy()
         resolve(buffer.toString('latin1'))
       }
