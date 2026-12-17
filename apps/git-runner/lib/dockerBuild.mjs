@@ -23,6 +23,7 @@ import {
 import { hostname } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
+import { validRunnerId } from './runnerId.mjs'
 import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   measureWorkspaceUsage,
@@ -117,6 +118,7 @@ export function artifactScanScript(outputPath, artifactPath) {
  * @property {string} script
  * @property {DockerBuildResources} resources
  * @property {string} deploymentId
+ * @property {string} runnerId
  */
 
 /**
@@ -212,7 +214,7 @@ function validateHostTransferPath(path, name) {
  * Construct the complete declarative boundary for one untrusted build. No
  * caller-controlled environment or mounts are accepted here by design.
  *
- * @param {{ image: string, resources: DockerBuildResources }} options
+ * @param {{ image: string, resources: DockerBuildResources, runnerId: string }} options
  * @param {{ job: import('openflare-runner-core').GitDeploymentJob, repoDir: string, artifactDir: string }} request
  * @returns {DockerBuildSpec}
  */
@@ -229,6 +231,9 @@ export function createDockerBuildSpec(options, request) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'builder image reference is invalid', {
       step: 'build',
     })
+  }
+  if (!validRunnerId(options.runnerId)) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'runner id is invalid', { step: 'build' })
   }
   const resources = options.resources
   if (
@@ -278,6 +283,7 @@ export function createDockerBuildSpec(options, request) {
     artifactDir: request.artifactDir,
     image: options.image,
     deploymentId,
+    runnerId: options.runnerId,
     env: {
       CI: 'true',
       HOME: '/tmp',
@@ -378,6 +384,8 @@ export function dockerRunArguments(spec) {
     '--label',
     'openflare.component=git-build',
     '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
     `openflare.deployment=${spec.deploymentId}`,
     `--user=${spec.resources.user}`,
     '--read-only',
@@ -460,6 +468,8 @@ export function dockerVolumeCreateArguments(spec) {
     '--label',
     'openflare.component=git-build',
     '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
     `openflare.deployment=${spec.deploymentId}`,
     spec.volumeName,
   ]
@@ -483,6 +493,8 @@ export function dockerScannerRunArguments(spec) {
     '--network=none',
     '--label',
     'openflare.component=git-build',
+    '--label',
+    `openflare.runner=${spec.runnerId}`,
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
     `--user=${spec.resources.user}`,
@@ -554,6 +566,8 @@ export function dockerNetworkCreateArguments(spec) {
     '--label',
     'openflare.component=git-build',
     '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
     `openflare.deployment=${spec.deploymentId}`,
   ]
   if (spec.resources.networkEgress === 'internal') {
@@ -594,6 +608,8 @@ export function dockerNetworkHolderRunArguments(spec, image, dnsServers) {
     `--name=${spec.networkHolderName}`,
     '--label',
     'openflare.component=git-build',
+    '--label',
+    `openflare.runner=${spec.runnerId}`,
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
     `--network=${spec.networkName}`,
@@ -697,13 +713,14 @@ export function buildWorkspaceBudget(spec) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, networkImage?: string | null, dnsServers?: string[], denyCidrs?: string[], redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, runnerId: string, networkImage?: string | null, dnsServers?: string[], denyCidrs?: string[], redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
     this.dockerBinary = options.dockerBinary ?? 'docker'
     this.image = options.image
     this.resources = options.resources
+    this.runnerId = options.runnerId
     this.networkImage =
       options.networkImage === undefined || options.networkImage === null
         ? null
@@ -1171,7 +1188,10 @@ export class DockerBuildExecutor {
    * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
    */
   async execute(request) {
-    const spec = createDockerBuildSpec({ image: this.image, resources: this.resources }, request)
+    const spec = createDockerBuildSpec(
+      { image: this.image, resources: this.resources, runnerId: this.runnerId },
+      request
+    )
     const networkArgs = dockerNetworkCreateArguments(spec)
     const volumeArgs = dockerVolumeCreateArguments(spec)
     const copyInputArgs = dockerCopyInputArguments(spec)
