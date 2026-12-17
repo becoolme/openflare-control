@@ -564,6 +564,18 @@ maybe('authorization negative matrix e2e', () => {
       expect(
         (await call('PUT', '/api/v1/system/settings', viewerA, { group: 'alerts' })).status
       ).toBe(403)
+      const workerToken = bearer(
+        (
+          await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+            label: 'fallout-worker',
+            scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          })
+        ).data.token
+      )
+      expect((await call('GET', '/api/v1/system/settings', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/metrics/host', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/cron/preview', workerToken)).status).toBe(403)
     })
   })
 
