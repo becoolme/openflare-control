@@ -187,6 +187,14 @@ describe('edge policy audit changes', () => {
       moved: [],
       movedTotal: 0,
     })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('x'), row('b'), row('a')])).toEqual({
+      added: ['x'],
+      removed: [],
+      updated: [],
+      orderChanged: true,
+      moved: [{ id: 'a', from: 0, to: 2 }],
+      movedTotal: 1,
+    })
   })
   it('bounds moved rule entries while reporting the total', () => {
     const before = Array.from({ length: AUDIT_MOVED_RULES_MAX + 5 }, (_, index) => row(`r${index}`))

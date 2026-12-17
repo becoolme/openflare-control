@@ -139,12 +139,12 @@ function ruleOrderChange(before: readonly { id: string }[], after: readonly { id
   const afterShared = afterIds.filter((id) => shared.has(id))
   const reordered = beforeShared.some((id, index) => afterShared[index] !== id)
   if (!reordered) return { orderChanged: false, moved: [], movedTotal: 0 }
-  const beforeRank = new Map(beforeShared.map((id, index) => [id, index]))
   const beforePositions = new Map(beforeIds.map((id, index) => [id, index]))
   const afterPositions = new Map(afterIds.map((id, index) => [id, index]))
-  const moved = afterShared.flatMap((id, rank) => {
-    if (beforeRank.get(id) === rank) return []
-    return [{ id, from: beforePositions.get(id)!, to: afterPositions.get(id)! }]
+  const moved = afterShared.flatMap((id) => {
+    const from = beforePositions.get(id)!
+    const to = afterPositions.get(id)!
+    return from === to ? [] : [{ id, from, to }]
   })
   return {
     orderChanged: true,
