@@ -711,6 +711,7 @@ validate_modes_or_die() {
   validate_bool_or_die OPENFLARE_CREATE_DNS_RECORDS "$OPENFLARE_CREATE_DNS_RECORDS"
   validate_bool_or_die OPENFLARE_ENABLE_UPDATER "$OPENFLARE_ENABLE_UPDATER"
   validate_bool_or_die OPENFLARE_ENABLE_GIT_DEPLOY "$OPENFLARE_ENABLE_GIT_DEPLOY"
+  validate_bool_or_die OPENFLARE_ENABLE_BUILDS "${OPENFLARE_ENABLE_BUILDS:-0}"
   validate_stage_or_die
 }
 

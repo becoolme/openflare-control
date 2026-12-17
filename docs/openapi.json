@@ -14814,7 +14814,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_metrics",
         "summary": "Read aggregated request metrics of a cell",
-        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId` and `windowMs` narrow the read. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
+        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId`, `teamId` and `windowMs` narrow the read. Team-scoped reads include worker and tenant-CPU series for that team; pod/cell-scoped wakes, launches and hibernation are null because they cannot be attributed to one team. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
         "tags": [
           "cells"
         ],
@@ -14835,6 +14835,14 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {

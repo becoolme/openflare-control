@@ -1385,6 +1385,11 @@ traffic can be told apart from a report that has not landed yet.
 | `GET /api/v1/cells/{cell}/usage?windowMs=&teamId=`                                | metered usage rollup (requests, errors, bytes, cron invocations, subrequest split) aggregated from meter batches over the window, optionally filtered to one team                                                                  |
 | `GET /api/v1/cells/{cell}/do-alarms`                                              | the cell's latest Durable Object alarm snapshot (`404` until the first one arrives)                                                                                                                                                |
 
+The cell metrics read also accepts `?teamId=`, which narrows worker traffic
+and tenant CPU to that team. Pod/cell-scoped wakes, launches and hibernated
+tenant counts are `null` on team-scoped reads because the runtime does not
+attribute them to one team.
+
 Scoping follows the resource topology rather than a uniform shape. Workflow
 instance data is keyed by the workflow **name** cell-wide and Durable Object
 instance data by the **class name** cell-wide, because the engine class dirs
