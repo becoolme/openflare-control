@@ -46,7 +46,7 @@ Rules applied by the plane when it reads a secret named `<NAME>`:
 
 The three GitHub push-deploy sources (`github_app_private_key`, `github_webhook_secret`, `git_runner_token`) are optional. When push deploy is off they point at an empty placeholder file shipped in the repository, and the plane treats the feature as disabled.
 
-Some values are still passed as plain environment variables because the underlying images expect them: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY`, `OF_R2_BINDING_ACCESS_KEY`, `OF_R2_BINDING_SECRET_KEY`, and `OPENFLARE_UPDATER_TOKEN` for the console. (`PLANE_BACKUP_TOKEN` likewise lives in `.env` as the source of the file-backed `plane_backup_token` secret.) Protect the env file accordingly: mode `0600`, never committed, never in a shared location.
+Some values are still passed as plain environment variables because the underlying images expect them: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY`, `OF_R2_BINDING_ACCESS_KEY`, `OF_R2_BINDING_SECRET_KEY`, and `OPENFLARE_UPDATER_TOKEN` for the console. (`PLANE_BACKUP_TOKEN` likewise lives in `.env` as the source of the file-backed `plane_backup_token` secret.) Protect the env file accordingly: mode `0640` with the fixed state group `10002` (never world-readable), never committed, never in a shared location.
 
 ### Minimum lengths and format
 
@@ -214,7 +214,7 @@ Also written by the installer: `OPENFLARE_INSTALL_DIR`, `OPENFLARE_ENV_FILE`, `O
 | `OPENFLARE_UPDATER_TOKEN` | required with the `update` profile | Shared token between console and updater. Delivered to the updater as a file. |
 | `UPDATER_PORT` | `8790` | Listen port inside the network. Not published. |
 | `OPENFLARE_REGISTRY` | see global table | Registry the updater pulls from. |
-| `OPENFLARE_REPO_DIR` | `/openflare` | Mount point of the compose directory in the container. |
+| `OPENFLARE_REPO_DIR` | install directory (`/opt/openflare`; `/openflare` when unset) | Mount point of the compose directory in the container; the installer sets it to the absolute checkout path so compose bind sources resolve identically on the client and daemon. |
 | `OPENFLARE_STATE_DIR` | `/state` | State directory (volume `updater-state`). |
 | `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` | Env file the updater edits. |
 | `OPENFLARE_CONFIG_ROOT` | from `.env` | Config root, bind-mounted at the same absolute path. |

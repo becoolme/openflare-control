@@ -19,6 +19,7 @@
 # host is never touched. Usage: bash scripts/updater-drill.sh [--keep]
 set -euo pipefail
 
+CONTROL_REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRILL_ROOT="${DRILL_ROOT:-/tmp/updater-drill}"
 DRILL_AUX="${DRILL_AUX:-/tmp/updater-drill-aux}"
 DRILL_CONFIG_ROOT="${DRILL_CONFIG_ROOT:-/tmp/updater-drill-config}"
@@ -395,9 +396,27 @@ services:
       of-host:
         condition: service_started
 
+  storage-init:
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-updater:\${OPENFLARE_IMAGE_TAG:-${version}}
+    user: '0:0'
+    restart: 'no'
+    network_mode: 'none'
+    entrypoint: ['node', '/init/storage-init.mjs']
+    volumes:
+      - ${CONTROL_REPO_ROOT}/deploy/docker/all-in-one:/init:ro
+      - ${DRILL_ROOT}:/checkout:rw
+      - ${DRILL_CONFIG_ROOT}:/config-root:rw
+      - ${DRILL_AUX}/drill-workspace:/workspace:rw
+      - ${DRILL_AUX}/drill-backups:/backups:rw
+      - ./.updater-state:/state
+
   updater:
     profiles: ['update']
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-updater:\${OPENFLARE_IMAGE_TAG:-${version}}
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+    group_add: ['\${OF_DOCKER_SOCKET_GID:?set OF_DOCKER_SOCKET_GID}', '10002']
     environment:
       UPDATER_PORT: '8790'
       # The updater API supports ghcr release-evidence queries only. The drill
@@ -415,7 +434,7 @@ services:
       OPENFLARE_COSIGN_URL: https://ghcr.io/fixture-cosign
       OPENFLARE_COSIGN_SHA256: ${FIXTURE_COSIGN_SHA256}
       NODE_EXTRA_CA_CERTS: \${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}/release-check-tls/ca.crt
-      OPENFLARE_REPO_DIR: /openflare
+      OPENFLARE_REPO_DIR: ${DRILL_ROOT}
       OPENFLARE_STATE_DIR: /state
       OPENFLARE_CONFIG_ROOT: \${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}
       OPENFLARE_ENV_FILE: \${OPENFLARE_ENV_FILE:?set OPENFLARE_ENV_FILE}
@@ -423,6 +442,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/openflare:rw
+      - ${DRILL_ROOT}:${DRILL_ROOT}:rw
       - \${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}:\${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}:rw
       - ./.updater-state:/state
     healthcheck:
@@ -539,12 +559,18 @@ git push -q "$DRILL_ROOT/origin.git" --tags "refs/heads/*:refs/heads/*"
 git checkout -q --detach refs/tags/v1.0.0
 
 # Authoritative deployment state is deliberately outside the git checkout.
-mkdir -p "$DRILL_CONFIG_ROOT/generated"
+mkdir -p "$DRILL_CONFIG_ROOT/generated" "$DRILL_AUX/drill-workspace" "$DRILL_AUX/drill-backups"
+DOCKER_SOCKET_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock)
+if [ -z "$DOCKER_SOCKET_GID" ]; then
+  fail "cannot determine docker socket gid"
+fi
 cat > "$DRILL_ENV_FILE" <<EOF
 # authoritative external drill env
 OPENFLARE_IMAGE_TAG=v1.0.0
+OPENFLARE_INSTALL_DIR=$DRILL_ROOT
 OPENFLARE_CONFIG_ROOT=$DRILL_CONFIG_ROOT
 OPENFLARE_ENV_FILE=$DRILL_ENV_FILE
+OF_DOCKER_SOCKET_GID=$DOCKER_SOCKET_GID
 OPENFLARE_REGISTRY=$REGISTRY
 POSTGRES_PASSWORD=drillpw
 REDIS_PASSWORD=drill-redis-secret
@@ -727,7 +753,7 @@ version_of() {
 wait_initial_inventory() {
   local healthy_services='postgres plane console redis silo of-sql of-host of-provider cell-controller cell-router backup-runner tls-materializer updater'
   local running_services='worker-dns plane-loopback traefik'
-  local oneshot_services='cell-init silo-init'
+  local oneshot_services='cell-init silo-init storage-init'
   local service state bad
   for i in $(seq 1 120); do
     bad=''
@@ -858,10 +884,10 @@ done
 docker exec updater-drill-postgres-1 psql -U of -d of_plane -q \
   -c 'create table if not exists drill_marker(id int); insert into drill_marker values (42);' >/dev/null
 
-assert_file_mode_600() {
+assert_file_mode_640() {
   local mode
   mode=$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || echo unknown)
-  [ "$mode" = "600" ] || fail "$1 mode is $mode, expected 600"
+  [ "$mode" = "640" ] || fail "$1 mode is $mode, expected 640"
 }
 
 UPDATER_BEFORE=$(docker inspect -f '{{.Id}}' updater-drill-updater-1 2>/dev/null || echo none)
@@ -974,7 +1000,7 @@ node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const
   || fail "update log does not record the generated shared-secret key"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(JSON.stringify(j).includes(process.argv[1]))process.exit(1)" "$DRILL_GENERATED_SECRET_VALUE" \
   || fail "generated shared-secret value leaked into durable job state"
-assert_file_mode_600 "$DRILL_ENV_FILE"
+assert_file_mode_640 "$DRILL_ENV_FILE"
 [ ! -e "$DRILL_ROOT/.env" ] || fail "updater created or used a checkout-local .env"
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
 cexec grep -q 'rendered drill config' "$DRILL_CONFIG_ROOT/generated/drill-config.yml" || fail "required generated config was modified"

@@ -135,7 +135,7 @@ const states = await waitFor(
   () => {
     const current = readComposeStates()
     if (current.length === 0) throw new Error('no compose containers found')
-    const oneShots = new Set(['cell-init', 'silo-init'])
+    const oneShots = new Set(['cell-init', 'silo-init', 'storage-init'])
     const notReady = current
       .filter((s) => {
         if (oneShots.has(s.Service)) return s.State !== 'exited' || Number(s.ExitCode) !== 0

@@ -28,7 +28,7 @@ The supported system backup is the shipped `backup-runner` service (console **Ba
 | System backup artifacts | Volume `backup-data` (`/backups`) | Age-encrypted system backup archives and `.sha256` sidecars written by `backup-runner` | The shipped system backup (offsite S3 copies are managed as destinations, not env vars) |
 | Plane metrics / logs | Volumes `plane-metrics`, `plane-logs` | Derived plane metrics store and log store | `plane-metrics` is deliberately **not** part of backups — it rebuilds from fresh cell reports after a restore |
 | Vectorize / edge state | Volumes `cell-vectorize-data`, `edge-secrets` | Vectorize index files; edge token material | Volume archive (cell-local state, see below) |
-| Operator configuration | `/var/lib/openflare` | `.env` (mode 0600), the `secrets/` directory, rendered Traefik config, `image-digests.txt` | File copy, preserving permissions |
+| Operator configuration | `/var/lib/openflare` | `.env` (mode `0640`, group `10002`), the `secrets/` directory, rendered Traefik config, `image-digests.txt` | File copy, preserving permissions |
 | Secrets | `PLANE_SECRETS_KEY`, `PLANE_SIGNING_SECRET`, `PLANE_ADMIN_TOKEN`, `CONSOLE_AUTH_PASSWORD` and others | See [Security](/operations/security/) | Part of the configuration copy, and also store the first two separately |
 
 The shipped system backup covers **control-plane state only** (database, bundles, assets, installer state). Cell-local state (D1, KV, R2, queues, Durable Objects, Vectorize) is excluded by design — after a system restore, worker configuration is re-published but cell-side data starts empty, so cover it with the volume procedures below or application-level persistence.
@@ -181,7 +181,7 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
 
 The manual sequence below is the fallback (for example when only a `pg_dump` and volume archives survived):
 
-1. Install Docker and restore `/var/lib/openflare` from your configuration archive, preserving ownership and modes (the `secrets/` files are mode 0600 and the database URL is owned by uid 1000).
+1. Install Docker and restore `/var/lib/openflare` from your configuration archive, preserving ownership and modes (the `secrets/` files are mode `0640` with state group `10002`, and the database URL is owned by uid 1000); `storage-init` re-normalizes them on the next `compose up`.
 2. Check out the same release tag in `/opt/openflare` and keep `OPENFLARE_IMAGE_TAG` pinned to it.
 3. Create the volumes by running `$DC create`, or restore the archives into volumes you create with `docker volume create`. Restore `traefik-acme` early.
 4. Start only Postgres (`$DC up -d postgres`), then restore the dump as described above.

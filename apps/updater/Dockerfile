@@ -70,10 +70,12 @@ COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
 COPY apps/updater/lib ./lib
 
-# The process is root because it must create the host-path alias used for
-# docker-in-docker compose path translation. This is not a meaningful extra
-# privilege here: access to /var/run/docker.sock is already host-root
-# equivalent, which is why the API surface is deliberately narrow and internal.
+# Runs as the unprivileged node user (uid 1000). Compose adds the Docker
+# socket group and the fixed state group (10002) for the config root and
+# checkout; the host CLI and self-refresh helpers are separate, fixed-purpose
+# one-shot containers that request root explicitly for their host bind mount
+# operations. The service API surface remains deliberately narrow and internal.
+USER node
 EXPOSE 8790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

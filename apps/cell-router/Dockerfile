@@ -23,8 +23,10 @@ RUN set -eux; \
 WORKDIR /app
 COPY apps/cell-router/package.json apps/cell-router/server.mjs apps/cell-router/healthcheck.mjs ./
 COPY apps/cell-router/lib ./lib
-# Runs as root: the edge token file is installer-written 0640 root-owned on
-# a shared volume. The process holds no other privilege — no Docker socket,
-# no host mounts, tenant traffic only.
+# The edge token is written by cell-init as root:10004 mode 0640 on the
+# shared edge-secrets volume. The router runs as the unprivileged node user
+# (uid 1000) with group 10004 added at deploy time, and holds no other
+# privilege — no Docker socket, no host mounts, tenant traffic only.
+USER node
 EXPOSE 8791
 ENTRYPOINT ["node", "server.mjs"]

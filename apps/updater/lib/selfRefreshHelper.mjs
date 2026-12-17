@@ -12,12 +12,40 @@
  *  only a helper that never runs at all leaves no evidence, which the
  *  evaluating updater surfaces as 'missing' after a generous window. */
 import { spawnSync } from 'node:child_process'
-import { renameSync, writeFileSync } from 'node:fs'
+import { chownSync, lstatSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { SELF_REFRESH_COMPOSE_TIMEOUT_MS } from './selfRefresh.mjs'
 
 const markerPath = process.env.OPENFLARE_SELF_REFRESH_MARKER ?? null
 const jobId = process.env.OPENFLARE_SELF_REFRESH_JOB_ID ?? null
 const startedAt = new Date().toISOString()
+
+const UPDATER_UID = 1000
+const STATE_GID = 10002
+
+// An upgrade from a release whose updater ran as root leaves root-owned state
+// files/volumes behind. Hand them to the unprivileged updater identity both
+// before and after the recreate so the replacement process can read its job
+// records and the completion marker. Only runs when the helper has root.
+function normalizeStateOwner(path) {
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) return
+  let info
+  try {
+    info = lstatSync(path)
+  } catch {
+    return
+  }
+  if (info.isSymbolicLink()) return
+  try {
+    chownSync(path, UPDATER_UID, STATE_GID)
+  } catch {
+    // Docker Desktop filesystems may not expose chown semantics.
+  }
+  if (!info.isDirectory()) return
+  for (const entry of readdirSync(path)) normalizeStateOwner(join(path, entry))
+}
+
+const stateRoot = markerPath ? join(markerPath, '..') : null
 
 let composeArgs = null
 try {
@@ -42,11 +70,13 @@ if (!composeArgs) {
     finishedAt: new Date().toISOString(),
   }
 } else {
+  if (stateRoot) normalizeStateOwner(stateRoot)
   const result = spawnSync('docker', composeArgs, {
     encoding: 'utf8',
     timeout: SELF_REFRESH_COMPOSE_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
   })
+  if (stateRoot) normalizeStateOwner(stateRoot)
   const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.slice(-4000)
   marker = {
     jobId,
@@ -64,6 +94,13 @@ if (markerPath) {
   try {
     const tmp = `${markerPath}.${process.pid}.tmp`
     writeFileSync(tmp, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 })
+    if (typeof process.getuid === 'function' && process.getuid() === 0) {
+      try {
+        chownSync(tmp, UPDATER_UID, STATE_GID)
+      } catch {
+        // Docker Desktop filesystems may not expose chown semantics.
+      }
+    }
     renameSync(tmp, markerPath)
   } catch (error) {
     // A marker that cannot be written is indistinguishable from a helper that

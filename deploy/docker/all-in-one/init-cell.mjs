@@ -251,17 +251,27 @@ if (r.status !== 200) {
   throw new Error(`register cell endpoint: HTTP ${r.status}`)
 }
 const EDGE_DIR = process.env.EDGE_SECRET_DIR ?? '/run/edge'
-await mkdir(EDGE_DIR, { recursive: true, mode: 0o700 })
+// Fixed group shared with cell-router (compose group_add). The directory is
+// traversable only by root and this group; the token stays non-world-readable.
+const EDGE_TOKEN_GID = 10004
+await mkdir(EDGE_DIR, { recursive: true, mode: 0o750 })
+await chown(EDGE_DIR, 0, EDGE_TOKEN_GID)
+await chmod(EDGE_DIR, 0o750)
 const edgeTokenPath = `${EDGE_DIR}/edge-token`
 if (!(await fileUsable(edgeTokenPath, CELL_TOKEN_MIN_BYTES))) {
   r = await api('POST', '/api/v1/edge/tokens')
   if (r.status !== 201 || !r.body?.data?.token) {
     throw new Error(`issue edge token: HTTP ${r.status}`)
   }
-  // The router runs as its own uid in a container that mounts this
-  // directory read-only; world-readable is wrong (defense in depth on a
-  // shared volume), so keep 0640 root-owned — the router image runs as
-  // root for exactly this read.
-  await writeFileAtomic(edgeTokenPath, `${r.body.data.token}\n`, { mode: 0o640 })
+  await writeFileAtomic(edgeTokenPath, `${r.body.data.token}\n`, {
+    mode: 0o640,
+    uid: 0,
+    gid: EDGE_TOKEN_GID,
+  })
+} else {
+  // Upgrade path: repair ownership/mode of an existing token without
+  // rotating it so the unprivileged router can read the same secret.
+  await chown(edgeTokenPath, 0, EDGE_TOKEN_GID)
+  await chmod(edgeTokenPath, 0o640)
 }
 console.log(`all-in-one init: cell ${CELL} ready (key ${key.keyId})`)

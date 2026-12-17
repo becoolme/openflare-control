@@ -29,7 +29,18 @@ LABEL org.opencontainers.image.title="openflare-backup-runner" \
 # image only ever holds public recipients, never an identity.
 RUN apk add --no-cache postgresql16-client ca-certificates age tar
 
+# Dedicated unprivileged identity for the backup runner. Group 10002 is the
+# fixed state group shared with the installer/storage-init so the read-only
+# config root is readable without running as root.
+RUN set -eux; \
+    addgroup -S -g 10002 openflare-state; \
+    adduser -S -D -H -u 10003 -G openflare-state openflare-backup; \
+    mkdir -p /backups; \
+    chown 10003:10002 /backups; \
+    chmod 0750 /backups
+
 WORKDIR /app
 COPY apps/backup-runner/package.json apps/backup-runner/server.mjs ./
 COPY apps/backup-runner/lib ./lib
+USER 10003:10002
 ENTRYPOINT ["node", "server.mjs"]

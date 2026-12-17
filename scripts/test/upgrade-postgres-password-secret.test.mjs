@@ -102,7 +102,7 @@ test('materialized postgres_password assertion rejects missing, malformed and wr
   assert.throws(
     () =>
       assertPostgresPasswordSecretMaterialized({ configRoot, expectedPassword: 'expected-secret' }),
-    /mode is 640, expected exactly 600/
+    /mode is 640 \(gid \d+\), expected 600 or 640 with the state group 10002/
   )
 
   chmodSync(secretPath, 0o600)

@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  ensureDaemonPathAlias,
   composeProfilesForEnv,
   composeProfilesForOverlays,
   CONTAINERS_OVERLAY,
@@ -17,6 +21,23 @@ import {
   selectPullServices,
   selectUpdateServices,
 } from '../lib/dockerCompose.mjs'
+
+test('daemon path aliases accept a same-path checkout bind mount and reject unrelated files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-daemon-alias-'))
+  const mounted = join(dir, 'mounted-checkout')
+  await mkdir(mounted)
+  await ensureDaemonPathAlias(mounted, '/openflare')
+
+  const containerPath = join(dir, 'container-checkout')
+  const alias = join(dir, 'host-checkout')
+  await mkdir(containerPath)
+  await ensureDaemonPathAlias(alias, containerPath)
+  await ensureDaemonPathAlias(alias, containerPath)
+
+  const file = join(dir, 'occupied')
+  await writeFile(file, 'x')
+  await assert.rejects(ensureDaemonPathAlias(file, containerPath), /path exists/)
+})
 
 test('compose args carry project dir, exact external env file and compose file explicitly', () => {
   assert.deepEqual(

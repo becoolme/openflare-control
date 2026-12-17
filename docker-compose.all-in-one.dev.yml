@@ -30,6 +30,11 @@ services:
     build: { context: ., dockerfile: apps/updater/Dockerfile }
     pull_policy: never
 
+  storage-init:
+    image: openflare-updater:local
+    build: { context: ., dockerfile: apps/updater/Dockerfile }
+    pull_policy: never
+
   cell-router:
     image: openflare-cell-router:local
     build: { context: ., dockerfile: apps/cell-router/Dockerfile }
