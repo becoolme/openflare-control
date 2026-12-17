@@ -155,7 +155,7 @@ checks and merging) follow [docs/pr-review.md](docs/pr-review.md).
 main is protected (becoolme/openflare-control#326). The settings are:
 
 - Every PR must pass these GitHub Actions checks before it can merge:
-  `quality`, `control`, `plane`, `image`, `console`,
+  `quality`, `security-static`, `control`, `plane`, `image`, `console`,
   `updater-drill`, `e2e-docker`, `e2e-kind`, `e2e-fullstack`,
   `e2e-multi-node`, `e2e-all-in-one-containers`, `e2e-tls-edge`,
   `e2e-all-in-one-prebuilt`, `k8s`.

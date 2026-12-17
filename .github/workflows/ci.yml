@@ -25,7 +25,8 @@ jobs:
   # - pull_request: `installer` is true when a path the installer harness
   #   reads changed. `e2e` and `cache_e2e` are false when only prose
   #   Markdown changed (docs/ and the repo root, minus files tests read);
-  #   quality, control, plane and console still run on those PRs.
+  #   quality, security-static, control, plane and console still run on
+  #   those PRs.
   # - merge_group: every lane except `installer` runs, so the queue tests the
   #   combined result before it lands. `installer` uses the same path filter
   #   as pull_request, applied to the whole group's diff against its base
@@ -33,7 +34,8 @@ jobs:
   # - workflow_dispatch: everything runs.
   # - push to main: the queue already ran every lane on this exact tree.
   #   Only the jobs that save caches PR runs read (pnpm, rust-cache, the
-  #   type=gha layer cache) run: quality, control and the cache_e2e lanes.
+  #   type=gha layer cache) and the cheap security-static gate run: quality,
+  #   control, security-static and the cache_e2e lanes.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -244,6 +246,30 @@ jobs:
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
+
+  # Cheap static security checks run on every pull request, main push and
+  # merge-queue entry so a gate violation or high-severity production
+  # dependency fails before merge instead of blocking the next release. The
+  # full runtime matrix stays release-only in release-security.yml.
+  security-static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      # Neither check needs node_modules: the static gate uses Node built-ins
+      # and pnpm audit reads the lockfile, so skip installation.
+      # Static invariants: authentication middleware placement, scoped token
+      # boundaries, bounded ingress/egress, shell-free process execution,
+      # container isolation, SSRF pinning, path confinement, and streaming proxying.
+      - run: pnpm check:release-security
+      # Production dependency audit. Build-only console dependencies are
+      # devDependencies, so this lane is scoped to code that can actually ship
+      # in a runtime artifact instead of being drowned out by toolchain noise.
+      - run: pnpm audit --prod --audit-level=high
 
   control:
     needs: quality
