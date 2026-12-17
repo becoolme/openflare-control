@@ -41,7 +41,9 @@ test('CLI build stage fetches exactly the pinned commit and proves the artifact 
 test('runner image has node, git, docker CLI and trusted of, but no compose plugin', () => {
   for (const marker of [
     'FROM ${NODE_IMAGE}',
-    'apt-get install -y --no-install-recommends ca-certificates git',
+    'apt-get install -y --no-install-recommends ca-certificates git nftables',
+    'test -x /usr/sbin/nft',
+    'test -x /bin/sleep',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
     'COPY --from=of-build /out/of /usr/local/bin/of',
     'GIT_RUNNER_OF_BIN=/usr/local/bin/of',
@@ -123,6 +125,7 @@ test('runner image runtime import graph resolves every workspace module', () => 
     assert.deepEqual(missing, [])
     for (const expected of [
       'node_modules/openflare-runner-core/src/index.mjs',
+      'node_modules/openflare-runner-core/src/networkPolicy.mjs',
       'node_modules/openflare-runner-core/src/process.mjs',
       'node_modules/openflare-runner-core/src/redaction.mjs',
       'node_modules/openflare-runner-core/src/stageLogs.mjs',
