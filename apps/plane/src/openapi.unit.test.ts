@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import {
@@ -78,6 +79,11 @@ describe('OpenAPI management spec', () => {
         kind: decision!.kind,
       })
     }
+    const synthetic = new Hono()
+    synthetic.get('/api/v1/widgets', (c) => c.text('ok'))
+    expect(() => buildOpenApiDocument(synthetic)).toThrow(
+      'GET route has no pagination decision: GET /api/v1/widgets'
+    )
   })
 
   it('never describes internal or runner surfaces', () => {

@@ -432,13 +432,18 @@ describe('capped version and backup lists carry truncated', () => {
       error: null,
       created_at: '2026-01-01T00:00:00.000Z',
     })
-    const { app } = harness(registerVolumeBackups, (sql) =>
-      sql.includes('from plane_volume_restores') ? rowsOf(101, restoreRow) : undefined
-    )
-    const res = await app.request('/api/v1/backups/volumes/vol_pg/restores')
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { data: { restores: unknown[]; truncated: boolean } }
-    expect(body.data.restores).toHaveLength(100)
-    expect(body.data.truncated).toBe(true)
+    for (const [count, expected] of [
+      [100, false],
+      [101, true],
+    ] as const) {
+      const { app } = harness(registerVolumeBackups, (sql) =>
+        sql.includes('from plane_volume_restores') ? rowsOf(count, restoreRow) : undefined
+      )
+      const res = await app.request('/api/v1/backups/volumes/vol_pg/restores')
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { data: { restores: unknown[]; truncated: boolean } }
+      expect(body.data.restores).toHaveLength(100)
+      expect(body.data.truncated, `restores with ${count} rows`).toBe(expected)
+    }
   })
 })

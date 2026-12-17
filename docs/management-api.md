@@ -31,9 +31,9 @@ see [mcp.md](mcp.md).
 
 ## Pagination
 
-Every `GET /api/v1/...` operation declares one pagination decision, published in
-OpenAPI as `x-openflare-pagination` and registered in
-`apps/plane/src/openapi/pagination.ts`:
+Every `GET /api/v1/...` operation has one pagination decision in
+`apps/plane/src/openapi/pagination.ts`; documented operations publish it in
+OpenAPI as `x-openflare-pagination`:
 
 - **Cursor or page continuation** — when a collection can plausibly exceed one
   page. Follow `nextCursor` (or `nextPage`) until it is `null`; do not infer
