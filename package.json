@@ -39,6 +39,7 @@
     "templates:generate": "node scripts/templates/generate.mjs",
     "check:templates": "node scripts/templates/generate.mjs --check",
     "templates:check-manifests": "node scripts/templates/check-manifests.mjs",
+    "check:app-build-base-images": "node scripts/app-build/check-base-images.mjs",
     "templates:smoke": "node scripts/templates/smoke-install.mjs",
     "check:contract-wire-replay": "node scripts/contract-matrix-cross-repo-replay.mjs",
     "check:console-types": "node scripts/generate-console-openapi-types.mjs --check",

@@ -116,6 +116,7 @@ function buildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuild
     templateId: null,
     detection: null,
     evidence: [],
+    baseImages: [],
     overrides: {},
     dockerfilePath: 'Dockerfile',
     target: null,

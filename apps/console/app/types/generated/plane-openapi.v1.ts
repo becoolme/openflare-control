@@ -547,6 +547,10 @@ export type ContainerBuild = {
     hasPublicDir: boolean
   } | null
   evidence: Array<string>
+  baseImages: Array<{
+    image: string
+    digest: string
+  }>
   overrides: {
     framework?: string | null
     install?: string | null
@@ -675,6 +679,10 @@ export type ContainerBuildSummary = {
     hasPublicDir: boolean
   } | null
   evidence: Array<string>
+  baseImages: Array<{
+    image: string
+    digest: string
+  }>
   overrides: {
     framework?: string | null
     install?: string | null
@@ -1298,6 +1306,10 @@ export type ContainerUploadDetectionPreview = {
       } | null
       evidence: Array<string>
       port: number | null
+      baseImages: Array<{
+        image: string
+        digest: string
+      }>
     }
     error?: {
       code:
@@ -1477,6 +1489,10 @@ export type GitDetectionPreview = {
       } | null
       evidence: Array<string>
       port: number | null
+      baseImages: Array<{
+        image: string
+        digest: string
+      }>
     }
     error?: {
       code:

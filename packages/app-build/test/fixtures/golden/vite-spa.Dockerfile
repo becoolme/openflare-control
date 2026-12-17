@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-bookworm-slim AS deps
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS deps
 ENV NODE_ENV=development
 WORKDIR /app
 COPY package.json ./
@@ -11,7 +11,7 @@ ENV NODE_ENV=production
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS runtime
 ENV PORT=8080
 COPY --from=build /app/dist /usr/share/nginx/html/
 RUN mkdir -p /etc/nginx/templates && printf '%s\n' \

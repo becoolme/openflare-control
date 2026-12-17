@@ -17470,6 +17470,28 @@
           "defaulted": false
         },
         {
+          "path": "deployments[].build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployments[].build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "deployments[].build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -20947,6 +20969,28 @@
           "defaulted": false
         },
         {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "plan.plan.detection.build",
           "type": "string",
           "optional": false,
@@ -21594,6 +21638,28 @@
           "defaulted": false
         },
         {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "plan.plan.detection.build",
           "type": "string",
           "optional": false,
@@ -22029,6 +22095,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "plan.plan.detection.build",
@@ -48334,6 +48422,28 @@
           "defaulted": false
         },
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -50806,6 +50916,28 @@
           ]
         },
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -51731,6 +51863,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",
@@ -53479,6 +53633,28 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -54404,6 +54580,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",
@@ -68972,6 +69170,28 @@
           ]
         },
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -69897,6 +70117,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",

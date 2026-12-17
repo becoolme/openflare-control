@@ -31,6 +31,8 @@
         "plan.error.code",
         "plan.error.message",
         "plan.ok",
+        "plan.plan.baseImages[].digest",
+        "plan.plan.baseImages[].image",
         "plan.plan.detection.build",
         "plan.plan.detection.confidence",
         "plan.plan.detection.evidence[]",

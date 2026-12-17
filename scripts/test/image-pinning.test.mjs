@@ -624,3 +624,30 @@ test('GitHub workflow service images are digest-pinned', () => {
     }
   }
 })
+
+test('generated app Dockerfile base images are digest-pinned and documented', () => {
+  const source = readFileSync(join(root, 'packages', 'app-build', 'src', 'baseImages.ts'), 'utf8')
+  const entries = new Map(
+    [...source.matchAll(/'([^']+)':\s*\n?\s*'(sha256:[0-9a-f]{64})'/g)].map((match) => [
+      match[1],
+      match[2],
+    ])
+  )
+  assert.ok(entries.size >= 20, 'generated base image digest map must be discovered')
+  for (const version of ['16', '18', '20', '22', '24', '26'])
+    assert.ok(entries.has(`node:${version}-bookworm-slim`), `missing node ${version} pin`)
+  for (const version of ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14'])
+    assert.ok(entries.has(`python:${version}-slim`), `missing python ${version} pin`)
+  for (const version of ['1.19', '1.20', '1.21', '1.22', '1.23', '1.24', '1.25'])
+    assert.ok(entries.has(`golang:${version}-bookworm`), `missing go ${version} pin`)
+  assert.ok(entries.has('nginxinc/nginx-unprivileged:1.27-alpine'))
+  assert.ok(entries.has('debian:bookworm-slim'))
+  const doc = readFileSync(join(root, 'docs', 'image-pinning.md'), 'utf8')
+  for (const [image, digest] of entries) {
+    assert.match(digest, /^sha256:[0-9a-f]{64}$/)
+    assert.ok(
+      doc.includes(`\`${image}\``) && doc.includes(`\`${digest}\``),
+      `generated app base image pin is not documented: ${image}`
+    )
+  }
+})

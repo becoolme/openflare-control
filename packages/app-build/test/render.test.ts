@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { planAppBuild, renderAppDockerfile, type AppBuildDetection } from '../src/index.js'
+import {
+  APP_BASE_IMAGE_DIGESTS,
+  planAppBuild,
+  renderAppDockerfile,
+  type AppBuildDetection,
+} from '../src/index.js'
 import { SCENARIOS, readContext } from './scenarios.js'
 
 async function planFor(name: string) {
@@ -50,6 +55,43 @@ describe('generated Dockerfile invariants', () => {
       expect(finalStage(dockerfile)).toMatch(/^EXPOSE \d+$/m)
     }
   )
+
+  it.each(SCENARIOS.map((scenario) => scenario.name))(
+    '%s pins every external base image to a digest',
+    async (name) => {
+      const plan = await planFor(name)
+      const dockerfile = plan.dockerfile!
+      expect(plan.baseImages.length).toBeGreaterThan(0)
+      for (const pin of plan.baseImages) {
+        expect(pin.image).not.toContain('@')
+        expect(pin.digest).toMatch(/^sha256:[0-9a-f]{64}$/)
+        expect(dockerfile).toContain(`FROM ${pin.image}@${pin.digest} `)
+      }
+      const externalFrom = dockerfile
+        .split('\n')
+        .filter((line) => line.startsWith('FROM '))
+        .filter((line) => !/^FROM (?:deps|build) AS /.test(line))
+      expect(externalFrom.length).toBeGreaterThan(0)
+      for (const line of externalFrom) {
+        expect(line).toMatch(/^FROM [^\s@]+:[^\s@]+@sha256:[0-9a-f]{64}(?: AS \S+)?$/)
+      }
+    }
+  )
+
+  it('has a pinned digest for every supported runtime version', () => {
+    for (const version of ['16', '18', '20', '22', '24', '26'])
+      expect(APP_BASE_IMAGE_DIGESTS[`node:${version}-bookworm-slim`]).toMatch(
+        /^sha256:[0-9a-f]{64}$/
+      )
+    for (const version of ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14'])
+      expect(APP_BASE_IMAGE_DIGESTS[`python:${version}-slim`]).toMatch(/^sha256:[0-9a-f]{64}$/)
+    for (const version of ['1.19', '1.20', '1.21', '1.22', '1.23', '1.24', '1.25'])
+      expect(APP_BASE_IMAGE_DIGESTS[`golang:${version}-bookworm`]).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(APP_BASE_IMAGE_DIGESTS['nginxinc/nginx-unprivileged:1.27-alpine']).toMatch(
+      /^sha256:[0-9a-f]{64}$/
+    )
+    expect(APP_BASE_IMAGE_DIGESTS['debian:bookworm-slim']).toMatch(/^sha256:[0-9a-f]{64}$/)
+  })
 
   it('declares build arguments in builder stages only', async () => {
     const item = SCENARIOS.find((scenario) => scenario.name === 'nuxt')!
@@ -113,13 +155,35 @@ describe('overrides', () => {
     const first = renderAppDockerfile(input, overrides)
     const second = renderAppDockerfile(input, overrides)
     expect(first).toEqual(second)
-    expect(first.dockerfile).toContain('FROM node:18-bookworm-slim AS deps')
+    expect(first.dockerfile).toContain(
+      `FROM node:18-bookworm-slim@${APP_BASE_IMAGE_DIGESTS['node:18-bookworm-slim']} AS deps`
+    )
+    expect(first.baseImages).toEqual([
+      {
+        image: 'node:18-bookworm-slim',
+        digest: APP_BASE_IMAGE_DIGESTS['node:18-bookworm-slim'],
+      },
+    ])
     expect(first.dockerfile).toContain('RUN pnpm install --no-frozen-lockfile')
     expect(first.dockerfile).toContain('RUN pnpm run generate')
     expect(first.dockerfile).toContain('ENV PORT=4000')
     expect(first.dockerfile).toContain('COPY --chown=node:node --from=build /app/.server ./.server')
     expect(first.dockerfile).toContain('exec node custom/server.mjs')
     expect(first.port).toBe(4000)
+  })
+
+  it('rejects a runtime override that has no pinned base image digest', async () => {
+    const item = SCENARIOS.find((scenario) => scenario.name === 'nuxt')!
+    const { context } = readContext(item.contents)
+    const result = await planAppBuild(
+      { files: item.files, read: context.read },
+      { overrides: { runtimeVersion: '23' } }
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.code).toBe('OVERRIDES_INVALID')
+      expect(result.error.message).toContain('no pinned digest')
+    }
   })
 
   it('applies a framework override to a repository with no manifest', async () => {
