@@ -541,7 +541,7 @@ jobs:
   # Keep the fast resource catalog/structural matrix in quality for every PR.
 
   # Multi-node lane: the all-in-one plus a second independent cell stack
-  # (docker-compose.all-in-one.multi-node.yml) so the positive multi-cell
+  # (docker-compose.test.multi-cell.yml) so the positive multi-cell
   # data path — independent pull, per-cell ack, router resolution, direct
   # ingress serving — is exercised on one docker host.
   e2e-multi-node:
@@ -571,7 +571,7 @@ jobs:
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/mn-config
       OF_CELL_ID: mn-e2e
       # Source build with the layer cache, plus the second cell stack.
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.all-in-one.multi-node.yml:docker-compose.all-in-one.multi-node.dev.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.test.multi-cell.yml:docker-compose.test.multi-cell.dev.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -14,7 +14,7 @@
 //      does on a real node. Secrets/dirs are materialized with the same
 //      write-once layout install-node.sh produces.
 //   2. BOOT of the enrolled cell: the cell-b services in
-//      docker-compose.all-in-one.multinode.yml come up only now — the
+//      docker-compose.test.node-enrollment.yml come up only now — the
 //      configs cannot exist before the token is minted, and that ordering
 //      is the enrollment contract under test.
 //   3. POSITIVE: a worker placed in cell-b is pulled, verified, applied
@@ -82,7 +82,7 @@ const workerA = `mna-${suffix}`
 const STAGING = join(process.cwd(), '.ci', 'multinode', 'staging')
 
 // Compose invocations honor COMPOSE_FILE (the lane layers the dev/build
-// overrides through it) and ALWAYS append the multinode overlay — the
+// overrides through it) and ALWAYS append the node-enrollment overlay — the
 // base invocations in the lane never see it, so nothing in this file can
 // start before enrollment.
 const composeFiles = (process.env.COMPOSE_FILE ?? 'docker-compose.all-in-one.yml')
@@ -91,7 +91,7 @@ const composeFiles = (process.env.COMPOSE_FILE ?? 'docker-compose.all-in-one.yml
 const composeArgs = [
   ...composeFiles.flatMap((f) => ['-f', f]),
   '-f',
-  'docker-compose.all-in-one.multinode.yml',
+  'docker-compose.test.node-enrollment.yml',
 ]
 const docker = (args, opts = {}) =>
   execFileSync('docker', args, {

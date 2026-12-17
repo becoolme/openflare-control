@@ -71,7 +71,7 @@ for (const file of [...composeFiles, ...testFiles, ...versionFiles]) {
 
 // Verify every compose default against the same source of truth after any
 // rewrite. This is deliberately an all-compose-files scan, not a hard-coded
-// inventory: every shipped overlay (including the multi-node overlay) must
+// inventory: every shipped overlay (including the test overlays) must
 // drift-check together, and a future compose file cannot bypass the gate by
 // omission. Because the regex is rewritten by the loop above, reread files in
 // write mode; in check mode the original content is the evidence.

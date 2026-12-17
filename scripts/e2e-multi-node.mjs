@@ -8,11 +8,11 @@ import { buildRuntimeBundle } from '../packages/control/dist/index.js'
  * verify-multi-cell-routing.mjs deliberately cannot cover: a worker placed
  * in a NON-local cell must actually be pulled, materialized and served by
  * that cell, with the edge router reaching its ingress over TCP. The lane
- * composes a second independent cell stack (docker-compose.all-in-one.
- * multi-node.yml) into the same project; everything multi-server means is
- * real here — independent pull with the node's own token, per-cell
- * publication/ack, direct router-to-ingress dialing — except cross-machine
- * networking and TLS on the pull path, which are drill-only by definition
+ * composes a second independent cell stack
+ * (docker-compose.test.multi-cell.yml) into the same project; everything
+ * multi-server means is real here — independent pull with the node's own
+ * token, per-cell publication/ack, direct router-to-ingress dialing — except
+ * cross-machine networking and TLS on the pull path, which are drill-only by definition
  * on one host (docs/multi-server.zh-CN.md).
  *
  * The proof shape, in order:
@@ -29,8 +29,7 @@ import { buildRuntimeBundle } from '../packages/control/dist/index.js'
  */
 
 const composeFiles = (
-  process.env.COMPOSE_FILE ??
-  'docker-compose.all-in-one.yml:docker-compose.all-in-one.multi-node.yml'
+  process.env.COMPOSE_FILE ?? 'docker-compose.all-in-one.yml:docker-compose.test.multi-cell.yml'
 )
   .split(':')
   .filter(Boolean)
@@ -103,7 +102,7 @@ await waitFor(
     if (current.length === 0) throw new Error('no compose containers found')
     if (!current.some((s) => s.Service.endsWith('-node'))) {
       throw new Error(
-        'no node services in the compose project — is the multi-node overlay in COMPOSE_FILE?'
+        'no node services in the compose project — is the multi-cell overlay in COMPOSE_FILE?'
       )
     }
     // The whole project must be steady, not just the node stack: the proof

@@ -33,7 +33,7 @@ function fixture() {
     'services:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${OPENFLARE_IMAGE_TAG:-v1.2.3}\n'
   )
   writeFileSync(
-    join(dir, 'docker-compose.all-in-one.multi-node.yml'),
+    join(dir, 'docker-compose.test.multi-cell.yml'),
     'services:\n  node:\n    image: ghcr.io/becoolme/openflare-host:${OPENFLARE_IMAGE_TAG:-v1.2.3}\n'
   )
   return dir
@@ -43,14 +43,14 @@ function runSync(cwd, args = []) {
   return spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' })
 }
 
-test('sync-version rewrites the multi-node overlay with every other compose default', () => {
+test('sync-version rewrites the multi-cell overlay with every other compose default', () => {
   const dir = fixture()
   try {
-    const multiNode = join(dir, 'docker-compose.all-in-one.multi-node.yml')
-    writeFileSync(multiNode, readFileSync(multiNode, 'utf8').replace('v1.2.3', 'v0.11.0'))
+    const multiCell = join(dir, 'docker-compose.test.multi-cell.yml')
+    writeFileSync(multiCell, readFileSync(multiCell, 'utf8').replace('v1.2.3', 'v0.11.0'))
     const result = runSync(dir)
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
-    assert.match(readFileSync(multiNode, 'utf8'), /OPENFLARE_IMAGE_TAG:-v1\.2\.3/)
+    assert.match(readFileSync(multiCell, 'utf8'), /OPENFLARE_IMAGE_TAG:-v1\.2\.3/)
     assert.equal(runSync(dir, ['--check']).status, 0)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -60,11 +60,11 @@ test('sync-version rewrites the multi-node overlay with every other compose defa
 test('check-version fails when any compose overlay default drifts', () => {
   const dir = fixture()
   try {
-    const multiNode = join(dir, 'docker-compose.all-in-one.multi-node.yml')
-    writeFileSync(multiNode, readFileSync(multiNode, 'utf8').replace('v1.2.3', 'v0.11.0'))
+    const multiCell = join(dir, 'docker-compose.test.multi-cell.yml')
+    writeFileSync(multiCell, readFileSync(multiCell, 'utf8').replace('v1.2.3', 'v0.11.0'))
     const result = runSync(dir, ['--check'])
-    assert.notEqual(result.status, 0, 'drifted multi-node overlay was accepted')
-    assert.match(result.stderr, /docker-compose\.all-in-one\.multi-node\.yml/)
+    assert.notEqual(result.status, 0, 'drifted multi-cell overlay was accepted')
+    assert.match(result.stderr, /docker-compose\.test\.multi-cell\.yml/)
     assert.match(result.stderr, /out of sync with v1\.2\.3/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
