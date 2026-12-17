@@ -265,7 +265,10 @@ maintained digest map in `packages/app-build/src/baseImages.ts`. Every base
 image reference in a rendered Dockerfile is written as
 `image:tag@sha256:<digest>` and the resolved pins are returned with the plan
 and stored on the image build record. Updating a runtime version means updating
-the tag, its digest and the golden fixtures together.
+the tag, its digest and the golden fixtures together. The
+`pnpm check:app-build-base-images --write` command refreshes the digests, and
+the scheduled manifest workflow opens an issue when upstream retags or removes
+one.
 
 | image                                     | pinned digest                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
