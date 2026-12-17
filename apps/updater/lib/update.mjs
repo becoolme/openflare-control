@@ -395,9 +395,11 @@ async function restoreRollbackConfigPermissions({
   const helperArgs = [
     'run',
     '--rm',
-    // Narrow fixed-purpose helper container; root is required to restore
-    // ownership/modes on root-owned host bind mounts the updater uid cannot
-    // change itself.
+    // The helper only mutates mounted filesystem metadata; no network is
+    // needed. Root is required to restore ownership/modes on root-owned host
+    // bind mounts the updater uid cannot change itself.
+    '--network',
+    'none',
     '--user',
     '0:0',
     '--entrypoint',

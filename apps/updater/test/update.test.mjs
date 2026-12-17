@@ -3295,6 +3295,7 @@ test('operator-triggered rollback restores legacy config permissions before the 
   )
   assert.ok(helper, 'rollback runs the root permission helper')
   assert.ok(helper.args.includes('--rm'))
+  assert.equal(helper.args[helper.args.indexOf('--network') + 1], 'none')
   assert.equal(helper.args[helper.args.indexOf('--user') + 1], '0:0')
   assert.equal(helper.args[helper.args.indexOf('--entrypoint') + 1], 'node')
   assert.equal(helper.args.at(-2), 'sha256:beefbeefbeef')

@@ -256,6 +256,8 @@ function normalizeConfigRoot() {
 
 function normalizeUpdaterState() {
   if (!existsSync(UPDATER_STATE_DIR)) return
+  // Never widen state beyond owner/group: drop any other bits an old layout
+  // left behind before adding the updater's required owner bits.
   const plan = (bits) => (info) => ({
     uid: UPDATER_UID,
     gid: STATE_GID,
