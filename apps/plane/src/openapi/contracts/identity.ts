@@ -310,7 +310,7 @@ export const identityContracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/member-api-keys': {
     summary: 'Create a member API key',
     description:
-      'The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.',
+      'The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password. `scopes` accepts `*` (default) or the member-usable scopes; any other scope is rejected with 400 `OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED` naming the rejected values.',
     body: createMemberApiKeyInput,
     status: 201,
     response: z.looseObject({ key: MemberApiKey.extend({ token: z.string() }) }),

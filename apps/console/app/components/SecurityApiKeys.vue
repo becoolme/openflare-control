@@ -31,17 +31,15 @@ interface TeamInfo {
 }
 
 const { t } = useI18n()
+// Mirrors MEMBER_API_KEY_SCOPES in the plane's member-key authorizer: only
+// these resource scopes can ever be exercised by an `ofp_` key.
 const RESOURCE_SCOPES = [
-  'workers',
-  'teams',
-  'containers',
-  'kv',
-  'r2',
-  'd1',
-  'queues',
-  'projects',
-  'notifications',
-  'observability',
+  { resource: 'workers', actions: ['read', 'write'] },
+  { resource: 'containers', actions: ['read', 'write'] },
+  { resource: 'teams', actions: ['read', 'write'] },
+  { resource: 'projects', actions: ['read', 'write'] },
+  { resource: 'notifications', actions: ['read', 'write'] },
+  { resource: 'observability', actions: ['read'] },
 ] as const
 
 const keys = ref<MemberApiKey[]>([])
@@ -349,26 +347,22 @@ const teamText = (key: MemberApiKey) =>
             role="group"
             aria-label="Allowed scopes"
           >
-            <template v-for="resource in RESOURCE_SCOPES" :key="resource">
-              <label class="check"
+            <template v-for="entry in RESOURCE_SCOPES" :key="entry.resource">
+              <label
+                v-for="action in entry.actions"
+                :key="`${entry.resource}:${action}`"
+                class="check"
                 ><input
-                  :checked="selectedScopes.includes(`${resource}:read`)"
+                  :checked="selectedScopes.includes(`${entry.resource}:${action}`)"
                   type="checkbox"
                   @change="
-                    scopeToggle(`${resource}:read`, ($event.target as HTMLInputElement).checked)
+                    scopeToggle(
+                      `${entry.resource}:${action}`,
+                      ($event.target as HTMLInputElement).checked
+                    )
                   "
                 />
-                {{ resource }}:read</label
-              >
-              <label class="check"
-                ><input
-                  :checked="selectedScopes.includes(`${resource}:write`)"
-                  type="checkbox"
-                  @change="
-                    scopeToggle(`${resource}:write`, ($event.target as HTMLInputElement).checked)
-                  "
-                />
-                {{ resource }}:write</label
+                {{ entry.resource }}:{{ action }}</label
               >
             </template>
           </div>

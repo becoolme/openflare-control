@@ -55,7 +55,7 @@ stable `/api/v1` operation. The running plane serves the same bytes at
   The `master-only` operations, mainly `/api/v1/api-keys*` and cell/node
   administration, also carry `x-openflare-master-only: true`. Their `security`
   lists only the `adminToken` scheme. Other operations accept `adminToken` or
-  `apiKey` (`ofk_…`). Member API keys (`ofp_…`) use the same resource scope vocabulary but remain constrained to the owning member's current teams and roles.
+  `apiKey` (`ofk_…`). Member API keys (`ofp_…`) use a subset of the resource scope vocabulary (see [Member API keys](#member-api-keys)) and remain constrained to the owning member's current teams and roles.
 
 - **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
   that covers the cell API ([api.md](api.md)) and the git-runner queue
@@ -400,9 +400,33 @@ body when it has none.
 Create input is `{label, expiresAt, teamIds?, scopes?, password?}`. Expiry is
 required and capped by the operator policy (90 days by default); active keys
 per member are capped (10 by default). `teamIds` may narrow the key to teams
-the member currently belongs to; `scopes` uses the operator-key
-`<resource>:read|write` vocabulary and defaults to `*`. The plane stores only
-the SHA-256 hash and a display prefix.
+the member currently belongs to. The plane stores only the SHA-256 hash and a
+display prefix.
+
+`scopes` defaults to `*`, which means every scope a member key can actually
+use (the member route allow-list still bounds the key). Only the following
+scopes are meaningful for an `ofp_` key; any other operator-key scope is
+rejected at creation with `400 OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED` naming the
+rejected values, because member keys are confined by the member route
+allow-list and cannot reach those resources regardless of scope (the scope
+list is fixed at creation — keys have no update route):
+
+| Scope                                       | Member surface                                                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `workers:read`, `workers:write`             | worker metrics/usage/deployment state/version source and `GET /api/v1/identity/workers`; deploy-source, cron run and deploy-hook actions |
+| `containers:read`, `containers:write`       | team containers and registry credentials (writes add the deployer role and the team's `allow_member_container_deploy` check)             |
+| `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings                                                                                     |
+| `projects:read`, `projects:write`           | team projects and project environments                                                                                                   |
+| `notifications:read`, `notifications:write` | metric alerts, alert rules, notification event types and team notification channels                                                      |
+| `observability:read`                        | observability logs, invocations, fields, operations and tail (no write surface)                                                          |
+
+The other operator-key resources (`kv`, `d1`, `r2`, `queues`, `k2`,
+`hyperdrive`, `pg`, `workflows`, `durable-objects`, `domains`, `cells`,
+`backups`, `edge`, `git-deploy`, `assets`, `browser-run`, `vectorize`,
+`flagship`, and the write half of `observability`) are unavailable to member
+keys. Keys minted before this restriction keep their stored scope entries,
+but those entries remain inert. The console scope picker offers only the
+usable scopes above.
 
 Authorization is evaluated on every request as: the member's current
 teams/roles, intersected with the key's team subset, intersected with the
