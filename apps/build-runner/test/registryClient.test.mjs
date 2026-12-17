@@ -149,6 +149,148 @@ test('follows the Bearer token flow when the registry challenges the Basic crede
   )
 })
 
+test('the token realm must stay on the registry origin and scheme', async () => {
+  for (const realm of [
+    'https://auth.example.test/token',
+    'http://registry.example.test/token',
+    'https://registry.example.test:8443/token',
+  ]) {
+    /** @type {{ url: string, init: RequestInit | undefined }[]} */
+    const calls = []
+    const client = new RegistryClient({
+      async fetchImpl(url, init) {
+        calls.push({ url, init })
+        return response(200, JSON.stringify({ token: 'registry-token' }))
+      },
+    })
+    await assert.rejects(
+      () =>
+        client.requestToken({ realm, service: null, scope: null }, 'repository:team-a/api:pull', {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-realm',
+          username: 'builder',
+          password: 'push-password',
+        }),
+      (error) =>
+        error instanceof RunnerError &&
+        error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+        error.message.includes('token realm')
+    )
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('a Bearer challenge with an untrusted realm fails closed before any token request', async () => {
+  /** @type {{ url: string, authorization: string | undefined }[]} */
+  const calls = []
+  const client = new RegistryClient({
+    async fetchImpl(url, init) {
+      const headers = /** @type {Record<string, string>} */ (init?.headers ?? {})
+      calls.push({ url, authorization: headers.authorization })
+      if (url.endsWith('/manifests/build-untrusted-realm')) {
+        return response(401, '', {
+          'www-authenticate':
+            'Bearer realm="https://auth.example.test/token",service="registry",scope="repository:team-a/api:pull"',
+        })
+      }
+      if (url.startsWith('https://auth.example.test/')) {
+        return response(200, JSON.stringify({ token: 'registry-token' }))
+      }
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+
+  await assert.rejects(
+    () =>
+      client.readManifest(
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-untrusted-realm',
+          username: 'builder',
+          password: 'push-password',
+        },
+        'build-untrusted-realm'
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('untrusted token realm')
+  )
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url).origin),
+    ['https://registry.example.test']
+  )
+  assert.equal(calls[0]?.authorization, basic('builder:push-password'))
+})
+
+test('same-origin token realms keep working without following redirects', async () => {
+  for (const input of [
+    {
+      registry: 'registry.example.test',
+      realm: 'https://registry.example.test/token',
+    },
+    {
+      registry: 'localhost:5000',
+      realm: 'http://localhost:5000/token',
+    },
+  ]) {
+    /** @type {{ url: string, init: RequestInit | undefined }[]} */
+    const calls = []
+    const client = new RegistryClient({
+      async fetchImpl(url, init) {
+        calls.push({ url, init })
+        return response(200, JSON.stringify({ token: 'registry-token' }))
+      },
+    })
+    const token = await client.requestToken(
+      { realm: input.realm, service: 'registry', scope: null },
+      'repository:team-a/api:pull',
+      {
+        registry: input.registry,
+        repository: 'team-a/api',
+        reference: 'build-realm',
+        username: 'builder',
+        password: 'push-password',
+      }
+    )
+    assert.equal(token, 'registry-token')
+    assert.equal(calls.length, 1)
+    assert.equal(
+      /** @type {Record<string, string>} */ (calls[0].init?.headers ?? {}).authorization,
+      basic('builder:push-password')
+    )
+    assert.equal(calls[0].init?.redirect, 'manual')
+  }
+})
+
+test('a redirected token request fails as a scan error', async () => {
+  const client = new RegistryClient({
+    async fetchImpl() {
+      return response(302, '', { location: 'https://registry.example.test/other-token' })
+    },
+  })
+  await assert.rejects(
+    () =>
+      client.requestToken(
+        { realm: 'https://registry.example.test/token', service: null, scope: null },
+        'repository:team-a/api:pull',
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-realm',
+          username: 'builder',
+          password: 'push-password',
+        }
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('tried to redirect')
+  )
+})
+
 test('an image index selects a non-attestation Linux manifest', async () => {
   const childDigest = `sha256:${'c'.repeat(64)}`
   const imageConfig = { architecture: 'amd64', os: 'linux', config: {}, history: [] }
