@@ -231,12 +231,25 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
     const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
-    const versions = await deps.store.listVersions(id, {
-      limit: 100,
+    const versionLimit = 100
+    // Fetch two rows beyond the page: one sentinel and one slot for an active
+    // version that may be appended outside the newest-100 window. Comparing
+    // the loaded rows with the final page tells us whether anything is hidden.
+    const loaded = await deps.store.listVersions(id, {
+      limit: versionLimit + 2,
       alwaysIncludeVersionId: activeVersionId,
     })
+    const versions = [...loaded.slice(0, versionLimit)]
+    if (activeVersionId && !versions.some((version) => version.versionId === activeVersionId)) {
+      const active = loaded.find((version) => version.versionId === activeVersionId)
+      if (active) versions.push(active)
+    }
+    const truncated = loaded.length > versions.length
     return c.json({
-      data: { versions: versions.map((version) => workerVersionWire(version, servingVersionId)) },
+      data: {
+        versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
+        truncated,
+      },
     })
   })
 

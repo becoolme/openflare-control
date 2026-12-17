@@ -228,7 +228,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,
 
-  // Reviewed master-only operations that are ordinary reads or maintenance.
+  // Reviewed operations that are ordinary reads or maintenance (including
+  // former master-only fallout now covered by resource scopes).
   // `enrollment-info` returns the plane's public verification key only.
   'GET /api/v1/enrollment-info': reviewedAllowed,
   'GET /api/v1/worker-compatibility': reviewedAllowed,

@@ -18,7 +18,6 @@ import { authorizeMemberRoute } from './members.js'
 import {
   admittedByScopes,
   API_KEY_TOUCH_INTERVAL_MS,
-  apiKeyScopeShape,
   routeShape,
   scopeRequirement,
   shouldTouchApiKeyLastUsed,
@@ -88,6 +87,58 @@ const DEFAULT_POLICY = {
 /** Serializes read-modify-write on the single policy row across replicas. */
 const POLICY_LOCK_KEY = 'member-api-key-policy'
 
+/**
+ * The resource scopes a member API key (`ofp_`) can actually exercise. A
+ * member key is confined first by `authorizeMemberRoute`'s allow-list, then
+ * by its own scopes; a scope that does not appear on any member-reachable
+ * route is dead weight and misleading. Keep this list in sync with that
+ * allow-list (and the console's scope picker):
+ *
+ * - `workers` read/write: worker metrics, usage, deployment state, limits,
+ *   version source and the identity worker list; deploy-source, cron run,
+ *   deploy-hook.
+ * - `containers` read/write: team containers and registry credentials
+ *   (writes additionally require a deployer grant and the team's
+ *   `allow_member_container_deploy`).
+ * - `teams` read/write: team usage, traffic analytics and analytics settings.
+ * - `projects` read/write: team projects and their environments.
+ * - `notifications` read/write: metric alerts, alert rules, event types and
+ *   team notification channels.
+ * - `observability` read: logs, invocations, fields and tail (no member
+ *   route writes observability settings).
+ *
+ * The wildcard `*` is accepted separately and means every scope in this list.
+ */
+export const MEMBER_API_KEY_SCOPES = [
+  'workers:read',
+  'workers:write',
+  'containers:read',
+  'containers:write',
+  'teams:read',
+  'teams:write',
+  'projects:read',
+  'projects:write',
+  'notifications:read',
+  'notifications:write',
+  'observability:read',
+] as const
+
+const memberApiKeyScopeSet: ReadonlySet<string> = new Set(MEMBER_API_KEY_SCOPES)
+
+/** Return the requested scope strings that a member API key cannot use. */
+export function unsupportedMemberApiKeyScopes(scopes: readonly unknown[]): string[] {
+  return scopes.filter(
+    (scope): scope is string =>
+      typeof scope === 'string' && scope !== '*' && !memberApiKeyScopeSet.has(scope)
+  )
+}
+
+/** Request scope list for a member API key: `*` or the usable subset above. */
+export const memberApiKeyScopeShape = z
+  .array(z.enum(['*', ...MEMBER_API_KEY_SCOPES]))
+  .min(1)
+  .max(64)
+
 export const createMemberApiKeyInput = z
   .object({
     label: z.string().trim().min(1).max(80),
@@ -95,8 +146,8 @@ export const createMemberApiKeyInput = z
     expiresAt: z.string().datetime({ offset: true }),
     /** Omitted: all teams the member belongs to. Present: an explicit subset. */
     teamIds: z.array(teamId).max(32).optional(),
-    /** Omitted: every operator-key resource scope, still inside member permissions. */
-    scopes: apiKeyScopeShape.optional(),
+    /** Omitted: `*`, meaning every member-usable scope; still inside member permissions. */
+    scopes: memberApiKeyScopeShape.optional(),
     /** Current member credential, required while the member has no second factor. */
     password: z.string().min(1).max(256).optional(),
   })
@@ -505,13 +556,34 @@ export function registerMemberApiKeys(app: Hono, deps: AdminDeps): void {
         keys: keys.map(mapKey),
         policy: mapPolicyBody(policy),
         requiresPassword: !session.hasFactor,
+        availableScopes: [...MEMBER_API_KEY_SCOPES],
       },
     })
   })
 
   app.post('/api/v1/auth/member-api-keys', async (c) => {
     const session = requireMintingSession(c)
-    const body = parse(createMemberApiKeyInput, await readJson(c, 16 * 1024))
+    const raw = await readJson(c, 16 * 1024)
+    // Name every rejected scope before Zod's enum error (which reports only
+    // the array index) can hide them. Invalid shapes still fall through to
+    // the schema's ordinary 400.
+    const requestedScopes =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as { scopes?: unknown }).scopes
+        : undefined
+    if (Array.isArray(requestedScopes)) {
+      const unsupported = [...new Set(unsupportedMemberApiKeyScopes(requestedScopes))]
+      if (unsupported.length > 0) {
+        throw new OfControlError(
+          400,
+          `Member API keys cannot use unsupported scopes: ${unsupported
+            .map((scope) => JSON.stringify(scope))
+            .join(', ')}`,
+          'OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED'
+        )
+      }
+    }
+    const body = parse(createMemberApiKeyInput, raw)
     const policy = await loadPolicy(deps)
     if (!policy.enabled) {
       throw new OfControlError(

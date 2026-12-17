@@ -8,18 +8,24 @@
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
-      "fields": ["varsRevision", "versions[].isActive", "versions[].keepVars", "versions[].rowId"],
+      "fields": [
+        "varsRevision",
+        "versions[].isActive",
+        "versions[].keepVars",
+        "versions[].rowId",
+        "versionsTruncated"
+      ],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire and returns the worker vars revision; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows."
+      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire, returns the worker vars revision and reports versionsTruncated when the embedded list hides older versions; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
-      "fields": ["versions[].isActive", "versions[].keepVars", "versions[].rowId"],
+      "fields": ["truncated", "versions[].isActive", "versions[].keepVars", "versions[].rowId"],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"

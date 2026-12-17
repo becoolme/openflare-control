@@ -528,13 +528,16 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       `select id, status, payload, result, error, expires_at, created_at
          from plane_cell_ops
         where cell_id=$1 and worker_id=$2 and kind='BROWSER_RUN'
-        order by seq desc limit 50`,
+        order by seq desc limit 51`,
       [cell, id]
     )
+    const truncated = list.length > 50
+    const page = truncated ? list.slice(0, 50) : list
     return c.json({
       data: {
         scope: 'control-plane-quick-actions',
-        runs: list.map((row) => {
+        truncated,
+        runs: page.map((row) => {
           const payload = (row.payload ?? {}) as {
             action?: string
             host?: string

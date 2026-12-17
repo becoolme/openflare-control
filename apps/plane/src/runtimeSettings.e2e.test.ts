@@ -129,6 +129,50 @@ it.skipIf(!process.env.DATABASE_URL)(
       await restarted.runtimeSettings.refresh()
       expect(restarted.notifications.smtp?.pass).toBe(pass)
       expect(restarted.sessions.absoluteTtlMs).toBe(7200000)
+
+      const mint = async (scopes: string[]) => {
+        const created = await app.request('/api/v1/api-keys', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ label: `settings-${scopes.join('-')}`, scopes }),
+        })
+        expect(created.status).toBe(201)
+        const { token } = (await created.json()).data.key
+        return { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+      }
+      const systemRead = await mint(['system:read'])
+      const systemWrite = await mint(['system:write'])
+      const otherKey = await mint(['teams:read'])
+      expect((await app.request(path, { headers: otherKey })).status).toBe(403)
+      expect(
+        (
+          await app.request(path, {
+            method: 'PUT',
+            headers: otherKey,
+            body: JSON.stringify({ group: 'alerts', revision: 1, changes: { diskRatio: 0.8 } }),
+          })
+        ).status
+      ).toBe(403)
+      expect((await app.request(path, { headers: systemRead })).status).toBe(200)
+      // Write does not imply read, and a read key cannot mutate settings.
+      expect((await app.request(path, { headers: systemWrite })).status).toBe(403)
+      expect(
+        (
+          await app.request(path, {
+            method: 'PUT',
+            headers: systemRead,
+            body: JSON.stringify({ group: 'alerts', revision: 1, changes: { diskRatio: 0.8 } }),
+          })
+        ).status
+      ).toBe(403)
+      const scopedSave = await app.request(path, {
+        method: 'PUT',
+        headers: systemWrite,
+        body: JSON.stringify({ group: 'alerts', revision: 1, changes: { diskRatio: 0.8 } }),
+      })
+      expect(scopedSave.status).toBe(200)
+      expect(a.alerts.diskRatio).toBe(0.8)
+
       const bad = secrets.encrypt(
         JSON.stringify({ group: 'sessions', revision: 3, values: { idle: 1, absolute: 7200 } }),
         secretContexts.runtimeSettingsPayload('sessions')

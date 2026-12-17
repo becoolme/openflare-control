@@ -18,6 +18,8 @@ import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from 
 import { assertNoPendingD1Work, withD1OpTransaction } from './services/d1Ops.js'
 
 const expires = opExpiresAt
+/** Maximum rows returned by either generic op ledger; callers get `truncated`. */
+export const CELL_OPS_LIST_LIMIT = 200
 
 // Kinds the generic endpoint accepts. Destructive DROP is intentionally
 // absent: it must go through the resource DELETE lifecycle so reference
@@ -167,10 +169,14 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
          from plane_d1_ops where cell_id=$1 and ($2::text is null or (case
            when status='PENDING' and delivered_at is null and expires_at is not null
              and expires_at <= now() then 'EXPIRED' else status end)=$2)
-        order by seq limit 200`,
-      [c.req.param('cellId'), status ?? null]
+        order by seq limit $3`,
+      [c.req.param('cellId'), status ?? null, CELL_OPS_LIST_LIMIT + 1]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
+    const truncated = list.length > CELL_OPS_LIST_LIMIT
+    const page = truncated ? list.slice(0, CELL_OPS_LIST_LIMIT) : list
+    return c.json({
+      data: { ops: filterOpsForApiKey(c, 'd1', page).map(mapOp), truncated },
+    })
   })
 
   app.post('/api/v1/cells/:cellId/cell-ops', async (c) => {
@@ -243,10 +249,14 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
          from plane_cell_ops where cell_id=$1 and ($2::text is null or (case
            when status='PENDING' and delivered_at is null and expires_at is not null
              and expires_at <= now() then 'EXPIRED' else status end)=$2)
-        order by seq limit 200`,
-      [c.req.param('cellId'), status ?? null]
+        order by seq limit $3`,
+      [c.req.param('cellId'), status ?? null, CELL_OPS_LIST_LIMIT + 1]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > CELL_OPS_LIST_LIMIT
+    const page = truncated ? list.slice(0, CELL_OPS_LIST_LIMIT) : list
+    return c.json({
+      data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated },
+    })
   })
 
   // Unified op lookup, optionally waiting for a terminal state. Data-plane
