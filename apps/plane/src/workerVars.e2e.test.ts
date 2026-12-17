@@ -343,5 +343,25 @@ maybe('worker vars merge and revision', () => {
     expect(overBudget.status).toBe(409)
     expect(overBudget.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
     expect(Object.keys(await textVars(budgetPath))).toHaveLength(128)
+
+    const jsonBudgetPath = await createWorker(`budget-json-${suffix}`)
+    expect((await deploy(jsonBudgetPath, `jbv1-${suffix}`, { JSON_ONLY: { a: 1 } })).status).toBe(
+      201
+    )
+    await pool.query(
+      `insert into plane_vars (worker_id,key,value)
+       select $1,'LIVE_'||g,'x' from generate_series(1,128) g`,
+      [`${team}:budget-json-${suffix}`]
+    )
+    const jsonOverBudget = await deploy(jsonBudgetPath, `jbv2-${suffix}`, {}, { keepVars: true })
+    expect(jsonOverBudget.status).toBe(409)
+    expect(jsonOverBudget.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
+    expect(Object.keys(await textVars(jsonBudgetPath))).toHaveLength(128)
+    const jsonBudgetDetail = await call('GET', jsonBudgetPath)
+    expect(
+      jsonBudgetDetail.body.data.versions.some(
+        (row: { versionId: string }) => row.versionId === `jbv2-${suffix}`
+      )
+    ).toBe(false)
   })
 })
