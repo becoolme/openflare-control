@@ -31110,7 +31110,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name",
         "summary": "Get a worker with its versions and configuration",
-        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.",
+        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.",
         "tags": [
           "cells",
           "teams",
@@ -31179,6 +31179,11 @@
                               "value"
                             ]
                           }
+                        },
+                        "varsRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
                         },
                         "secretKeys": {
                           "type": "array",
@@ -31289,6 +31294,7 @@
                         "worker",
                         "versions",
                         "vars",
+                        "varsRevision",
                         "secretKeys",
                         "defaultHostname",
                         "bindings",
@@ -32906,6 +32912,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy",
         "summary": "Create and (by default) activate a version",
+        "description": "Creates the version and activates it by default. `keepVars` keeps remote-only text variables at activation while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is checked before version creation and returns 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.",
         "tags": [
           "cells",
           "teams",
@@ -33066,6 +33073,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -34142,7 +34157,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
         "summary": "Deploy raw module sources",
-        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. `keepVars` and `expectedVarsRevision` have the same merge and optimistic-concurrency semantics as `deploy`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
         "tags": [
           "cells",
           "teams",
@@ -34278,6 +34293,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -41777,7 +41800,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
         "summary": "Create a version from an uploaded bundle",
-        "description": "Idempotent on `versionId`: an existing identical version returns 200.",
+        "description": "Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.",
         "tags": [
           "cells",
           "teams",
@@ -41938,6 +41961,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -72081,6 +72112,9 @@
           "createdAt": {
             "type": "string"
           },
+          "keepVars": {
+            "type": "boolean"
+          },
           "bindings": {
             "type": "array",
             "items": {
@@ -72156,6 +72190,9 @@
           },
           "createdAt": {
             "type": "string"
+          },
+          "keepVars": {
+            "type": "boolean"
           },
           "bindings": {
             "type": "array",

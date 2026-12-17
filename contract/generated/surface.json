@@ -22900,6 +22900,19 @@
           "defaulted": false
         },
         {
+          "path": "varsRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "versions[].bundleBytes",
           "type": "number",
           "optional": false,
@@ -22945,6 +22958,13 @@
           "path": "versions[].isActive",
           "type": "boolean",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -27479,6 +27499,13 @@
           "path": "versions[].isActive",
           "type": "boolean",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -62371,6 +62398,13 @@
           "defaulted": false
         },
         {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "version.mainModule",
           "type": "string",
           "optional": false,
@@ -62862,6 +62896,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -62886,6 +62935,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -63325,6 +63381,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -64447,6 +64510,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -64481,6 +64559,13 @@
           "constraints": {
             "check:custom": true
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -67675,6 +67760,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -67699,6 +67799,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -68094,6 +68201,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
