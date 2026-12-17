@@ -514,3 +514,32 @@ it('disables list row actions while a removal is pending', async () => {
   expect(api.mock.calls.filter((call) => call[1]?.method === 'PUT')).toHaveLength(1)
   w.unmount()
 })
+
+it('discards a stale failure message after the team context changes', async () => {
+  const put = deferred<{ revision: number }>()
+  const view = securityView()
+  const next = securityView({ revision: 7 })
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(view)
+    .mockReturnValueOnce(put.promise)
+    .mockResolvedValue(next)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  await w.setProps({ team: 'beta' })
+  put.reject(new Error('Old team failure'))
+  await flushPromises()
+  expect(w.text()).not.toContain('Old team failure')
+  expect(w.get('button').exists()).toBe(true)
+  w.unmount()
+})

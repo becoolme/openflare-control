@@ -274,6 +274,7 @@ async function publish(rule?: Rule, group?: List, remove = '') {
     }
   )
   if (request !== generation) {
+    action.error.value = null
     if (allowed.value && !data.value) await refresh()
     return
   }
