@@ -37,6 +37,7 @@ const props = withDefaults(
     tlsPending?: string | null
     verifyingHost?: string | null
     securityHref?: (hostname: string) => string | null | undefined
+    copyRecord?: (value: string) => Promise<unknown> | unknown
     showAddInput?: boolean
     hideEmpty?: boolean
   }>(),
@@ -70,6 +71,10 @@ async function copyText(value: string) {
   } catch {
     /* clipboard unavailable — value stays selectable */
   }
+}
+async function copyRecordValue(value: string) {
+  if (props.copyRecord) await props.copyRecord(value)
+  else await copyText(value)
 }
 function isExpired(row: DomainRow) {
   return !!row.verificationExpiresAt && new Date(row.verificationExpiresAt).getTime() < Date.now()
@@ -405,7 +410,7 @@ const hasUnlistedDefault = computed(
                   ><UiIconButton
                     icon="copy"
                     :label="t('appDomains.copyName')"
-                    @click="copyText(verificationName(row))"
+                    @click="copyRecordValue(verificationName(row))"
                   />
                   <span class="muted">{{ t('worker.hostnames.value') }}</span><span class="mono">{{
                     row.verificationToken
@@ -413,7 +418,7 @@ const hasUnlistedDefault = computed(
                   ><UiIconButton
                     icon="copy"
                     :label="t('appDomains.copyValue')"
-                    @click="copyText(row.verificationToken!)"
+                    @click="copyRecordValue(row.verificationToken!)"
                   />
                 </div>
                 <table v-else class="tbl dns-tbl">

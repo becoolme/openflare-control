@@ -3577,6 +3577,8 @@ export const en = {
   'appSource.redeployQueued': 'Queued redeploy of {sha}',
   'appSource.status.ACTIVE': 'ACTIVE',
   'appSource.status.DISABLED': 'DISABLED',
+  'cf.token': 'Cloudflare API Token',
+  'cf.permissions': 'Zone Read + DNS Edit',
 } as const
 
 export type ConsoleMessages = typeof en

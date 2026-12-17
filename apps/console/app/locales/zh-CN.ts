@@ -3429,4 +3429,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appSource.redeployQueued': '已排队重新部署 {sha}',
   'appSource.status.ACTIVE': '活跃',
   'appSource.status.DISABLED': '已禁用',
+  'cf.token': 'Cloudflare API Token',
+  'cf.permissions': 'Zone 读取 + DNS 编辑',
 }

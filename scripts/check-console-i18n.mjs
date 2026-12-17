@@ -77,8 +77,21 @@ export function findUserVisibleLiterals(source) {
   if (!rawTemplate) return []
   // Preserve indices/newlines while removing comments and interpolations.
   let template = rawTemplate.replace(/<!--[\s\S]*?-->/g, (match) => blankOut(match))
-  template = template.replace(/\{\{[\s\S]*?\}\}/g, (match) => blankOut(match))
   const findings = []
+  for (const mustache of template.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
+    const inner = mustache[1]
+    for (const literal of inner.matchAll(/['"]([^'"]+)['"]/g)) {
+      const value = literal[1].trim()
+      const looksUserFacing = /^[A-Z][A-Za-z0-9 ,.!?…'()-]+$/.test(value)
+      if (!looksUserFacing) continue
+      findings.push({
+        kind: 'text',
+        value,
+        index: (mustache.index ?? 0) + 2 + literal.index,
+      })
+    }
+  }
+  template = template.replace(/\{\{[\s\S]*?\}\}/g, (match) => blankOut(match))
   for (const match of template.matchAll(/>([^<>]+)</g)) {
     const raw = match[1].replace(/\s+/g, ' ').trim()
     if (!/[A-Za-z]{2,}/.test(raw)) continue
@@ -92,16 +105,27 @@ export function findUserVisibleLiterals(source) {
     const text = tag[0]
     const tagStart = tag.index ?? 0
     for (const attr of VISIBLE_ATTRS) {
-      const re = new RegExp(`(?:^|\\s)${attr}="([^"]*)"`, 'g')
-      for (const m of text.matchAll(re)) {
-        const value = m[1].trim()
+      const staticRe = new RegExp(`(?:^|\\s)${attr}=(?:"([^"]*)"|'([^']*)')`, 'g')
+      for (const m of text.matchAll(staticRe)) {
+        const value = (m[1] ?? m[2] ?? '').trim()
         if (!/[A-Za-z]{2,}/.test(value)) continue
-        const valueOffset = m.index + m[0].indexOf('"') + 1
+        const quote = m[0].search(/["']/)
         findings.push({
           kind: 'attr',
           attr,
           value,
-          index: tagStart + valueOffset,
+          index: tagStart + m.index + quote + 1,
+        })
+      }
+      const boundRe = new RegExp('(?::|v-bind:)' + attr + "=\"(?:'([^']*)'|`([^`$]*)`)\"", 'g')
+      for (const m of text.matchAll(boundRe)) {
+        const value = (m[1] ?? m[2] ?? '').trim()
+        if (!/[A-Za-z]{2,}/.test(value)) continue
+        findings.push({
+          kind: 'attr',
+          attr: ':' + attr,
+          value,
+          index: tagStart + m.index,
         })
       }
     }

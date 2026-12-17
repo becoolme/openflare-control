@@ -113,8 +113,8 @@ async function remove(id: string) {
             class="inp"
             v-model="token"
             type="password"
-            placeholder="Cloudflare API Token"
-            aria-label="Cloudflare API Token"
+            :placeholder="t('cf.token')"
+            :aria-label="t('cf.token')"
             autocomplete="new-password"
             maxlength="512"
             required
@@ -134,7 +134,7 @@ async function remove(id: string) {
             rel="noopener noreferrer"
             >{{ t('cf.create') }}</a
           >
-          · Zone Read + DNS Edit</div
+          · {{ t('cf.permissions') }}</div
         >
         <p v-if="action.error.value" role="alert" class="cf-warn">{{ action.error.value }}</p>
       </div>

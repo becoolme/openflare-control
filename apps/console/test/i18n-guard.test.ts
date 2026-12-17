@@ -42,7 +42,8 @@ describe('console template i18n guard', () => {
       'components/Bad.vue': `<template>
   <section>
     <h2>Source settings</h2>
-    <input placeholder="Repository" />
+    <input placeholder="Repository" :aria-label="'Save draft'" />
+    <button>{{ status === 'Active' ? 'Pause' : 'Resume' }}</button>
   </section>
 </template>
 <script setup lang="ts"></script>
@@ -53,6 +54,8 @@ describe('console template i18n guard', () => {
     expect(result.stderr).toContain('components/Bad.vue')
     expect(result.stderr).toContain('Source settings')
     expect(result.stderr).toContain('placeholder="Repository"')
+    expect(result.stderr).toContain('Save draft')
+    expect(result.stderr).toContain('Active')
   })
 
   it('allows a localized file and a file that only renders interpolations', () => {

@@ -24,6 +24,7 @@ const dns = useCloudflareDns(domainPath, () => Promise.all([load(), refresh()]))
 const domains = ref<StandaloneDomain[]>([])
 const loaded = ref(false)
 const loadedPath = ref('')
+const { copy } = useCopy()
 const loadError = ref<string | null>(null)
 async function load() {
   const path = apiPath.value
@@ -239,6 +240,7 @@ async function remove() {
       :domain-connect="domainConnect"
       :dns-states="dns.states"
       :security-href="securityHref"
+      :copy-record="copy"
       :pending="action.pending.value"
       :tls-pending="tlsChecking"
       :verifying-host="verifying"
