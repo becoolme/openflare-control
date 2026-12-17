@@ -1232,22 +1232,24 @@ test('non-origin-form request targets are refused before routing or tunneling', 
   upstream.unref()
   const table = tableWith({
     cells: { local: [`127.0.0.1:${upstream.address().port}`] },
-    routes: { 'pr-1--app.preview.test': 'local' },
+    routes: { 'pr-1--app.preview.test': 'local', 'app.preview.test': 'local' },
   })
   table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
   const router = await startRouter(table)
   try {
-    for (const target of ['http://a.example/', '//a.example/']) {
-      const response = await rawHttp(
-        router.port,
-        `GET ${target} HTTP/1.1\r\nhost: pr-1--app.preview.test\r\nconnection: close\r\n\r\n`
-      )
-      assert.match(response, /^HTTP\/1\.1 400 /)
-      assert.match(response, /malformed request target/)
+    for (const host of ['pr-1--app.preview.test', 'app.preview.test']) {
+      for (const target of ['http://a.example/', '//a.example/']) {
+        const response = await rawHttp(
+          router.port,
+          `GET ${target} HTTP/1.1\r\nhost: ${host}\r\nconnection: close\r\n\r\n`
+        )
+        assert.match(response, /^HTTP\/1\.1 400 /)
+        assert.match(response, /malformed request target/)
 
-      const upgrade = await rawUpgrade(router.port, 'pr-1--app.preview.test', target)
-      assert.match(upgrade, /^HTTP\/1\.1 400 /)
-      assert.match(upgrade, /malformed request target/)
+        const upgrade = await rawUpgrade(router.port, host, target)
+        assert.match(upgrade, /^HTTP\/1\.1 400 /)
+        assert.match(upgrade, /malformed request target/)
+      }
     }
     assert.deepEqual(hits, [])
   } finally {
