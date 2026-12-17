@@ -71,7 +71,7 @@ const REQUEST_TARGET_BASE = 'http://preview.invalid'
  */
 function parseRequestTarget(rawUrl) {
   const target = rawUrl ?? '/'
-  if (!target.startsWith('/') || target.startsWith('//')) {
+  if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) {
     return null
   }
   try {

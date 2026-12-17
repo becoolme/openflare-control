@@ -1215,13 +1215,23 @@ test('a malformed request target is refused before routing and never crashes the
 
 test('non-origin-form request targets are refused before routing or tunneling', async () => {
   const hits = []
-  const upstream = await startUpstream((req, res) => {
-    hits.push(req.url)
-    res.writeHead(200, { 'content-type': 'text/plain' })
-    res.end('ok')
+  const upstream = net.createServer((socket) => {
+    hits.push('connection')
+    socket.once('data', (chunk) => {
+      hits.push(chunk.toString('latin1'))
+      if (chunk.toString('latin1').includes('upgrade: websocket')) {
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+        )
+        return
+      }
+      socket.end('HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok')
+    })
   })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstream.unref()
   const table = tableWith({
-    cells: { local: [`127.0.0.1:${upstream.port}`] },
+    cells: { local: [`127.0.0.1:${upstream.address().port}`] },
     routes: { 'pr-1--app.preview.test': 'local' },
   })
   table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
@@ -1242,7 +1252,8 @@ test('non-origin-form request targets are refused before routing or tunneling', 
     assert.deepEqual(hits, [])
   } finally {
     await router.close()
-    await upstream.close()
+    upstream.closeAllConnections?.()
+    await new Promise((r) => upstream.close(() => r()))
   }
 })
 
