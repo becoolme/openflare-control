@@ -3,7 +3,7 @@
 # credential (the scoped edge token) and no tenant state; the worst case of
 # a restart is seconds of route-index staleness.
 
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev

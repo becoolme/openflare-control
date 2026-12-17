@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
-const props = defineProps<{ cell: string; team: string; worker: string }>()
+const props = withDefaults(
+  defineProps<{ cell: string; team: string; worker: string; expand?: boolean }>(),
+  { expand: false }
+)
 const variables = ref<GitBuildVariable[]>([])
 const savedVariables = ref<GitBuildVariable[]>([])
 const dirty = computed(
@@ -92,9 +96,26 @@ function toggle(event: Event) {
   if (!(event.target as HTMLDetailsElement).open) return
   if (!revision.value && !pending.value) void request()
 }
+
+const root = useTemplateRef<HTMLDetailsElement>('root')
+function expandFromSettingsLink() {
+  if (!props.expand) return
+  const element = root.value
+  if (!element) return
+  element.open = true
+  if (!revision.value && !pending.value) void request()
+  element.scrollIntoView?.({ block: 'start' })
+}
+onMounted(() => void nextTick(expandFromSettingsLink))
+watch(
+  () => props.expand,
+  (expand) => {
+    if (expand) void nextTick(expandFromSettingsLink)
+  }
+)
 </script>
 <template>
-  <details class="card build-settings" @toggle="toggle">
+  <details id="git-build" ref="root" class="card build-settings" @toggle="toggle">
     <summary
       ><span>{{ t('gitBuild.settingsTitle') }}</span
       ><span class="pnl-sub">{{ t('gitBuild.settingsSubtitle') }}</span></summary

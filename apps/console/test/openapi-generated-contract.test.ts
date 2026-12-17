@@ -35,21 +35,23 @@ const mappedConsoleTypes = new Set(
  * to say why, so a new type cannot join the inventory without a decision.
  */
 const consoleOnlyTypes = {
-  // Cell-wide aggregates and page view models assembled by the Console.
-  aggregates: ['CellInfo', 'CellPublicTcpCapability', 'WorkerDetail', 'ServiceCatalog'],
-  // Git-deploy jobs and installation records publish no component schemas;
-  // preview rows and settings are mapped above.
+  // Cell capability and page view models assembled by the Console.
+  aggregates: ['CellPublicTcpCapability', 'WorkerDetail', 'ServiceCatalog'],
+  // Git-deploy input drafts, status aliases and the Worker deployment job row.
+  // Installation and repository-binding records are mapped above;
+  // GitDeploymentJobInfo stays console-only because its Console type keeps
+  // the older worker status set (without PACKING/HANDED_OFF) and allows null
+  // metadata, while WorkerGitDeployment publishes the full status union and
+  // an object metadata.
   gitDeploy: [
     'GitDeploymentStatus',
     'GitInstallationStatus',
     'GitInstallationAccountType',
-    'GitInstallationInfo',
     'GitProviderId',
     'GitTargetType',
     'GitTargetInfo',
     'GitConnectionCreateInput',
     'GitConnectionPatchInput',
-    'GitRepositoryBindingInfo',
     'GitDeploymentBuildLogTail',
     'GitDeploymentJobMetadata',
     'GitDeploymentJobInfo',
@@ -64,8 +66,9 @@ const consoleOnlyTypes = {
     'GitSource',
     'GitBuildVariable',
   ],
-  // Resource details that are not part of the published component schemas.
-  resources: ['R2MountTarget', 'WorkflowInfo'],
+  // R2 mount target is published inline inside R2Bucket rather than as a
+  // separate component schema.
+  resources: ['R2MountTarget'],
   // Console server features with no Plane OpenAPI route.
   browserRun: [
     'BrowserRunBindingInfo',
@@ -85,8 +88,6 @@ const consoleOnlyTypes = {
     'DoStatsInfo',
     'InstanceInfo',
     'InstanceListInfo',
-    'OpInfo',
-    'MetricSeries',
     'MetricRangeParams',
     'HostMetricsInfo',
     'ContainerMetricsInfo',
@@ -101,12 +102,8 @@ const consoleOnlyTypes = {
     'UpdateCheck',
   ],
   deployInput: ['DeploySourceInput'],
-  gitHubApp: [
-    'GitHubAppInfo',
-    'GitHubAppManifestStart',
-    'GitHubAppManifestTarget',
-    'GitHubAppConnectInput',
-  ],
+  // GitHub App setup inputs; GitHubAppInfo is mapped above.
+  gitHubApp: ['GitHubAppManifestStart', 'GitHubAppManifestTarget', 'GitHubAppConnectInput'],
   // Signed advisory feed view; the system advisories route publishes no
   // component schemas.
   advisories: [
@@ -119,6 +116,14 @@ const consoleOnlyTypes = {
 } as const
 
 const consoleOnlyTypeNames = Object.values(consoleOnlyTypes).flat()
+
+/**
+ * Console-only type names that look like a generated schema (exact or without
+ * the `Info` suffix) and the reason the two shapes intentionally differ. Keep
+ * this empty while every such type is mapped above; a new entry needs a
+ * written reason or a contract mapping instead.
+ */
+const justifiedConsoleOnlySchemaMatches: Record<string, string> = {}
 
 const recordedFixtures = [
   {
@@ -207,13 +212,29 @@ describe('generated Console/OpenAPI contract types', () => {
     }
   })
 
+  it('maps or justifies every console-only type that shadows a generated schema name', () => {
+    const generatedSchemaNames = new Set(
+      [...generatedSource.matchAll(/^export type (\w+) =/gm)].map((match) => match[1])
+    )
+    const shadowing = consoleOnlyTypeNames.filter(
+      (name) =>
+        generatedSchemaNames.has(name) || generatedSchemaNames.has(name.replace(/Info$/, ''))
+    )
+    expect(shadowing.filter((name) => !justifiedConsoleOnlySchemaMatches[name]?.trim())).toEqual([])
+  })
+
   it('covers resource schemas beyond Queue and Worker', () => {
     expect(Object.keys(consoleOpenApiContract).sort()).toEqual([
       'AppPreviewSettings',
+      'Cell',
       'ContainerBuildEnvironment',
       'D1Database',
       'GitConnection',
+      'GitHubApp',
+      'GitHubInstallation',
       'KvNamespace',
+      'MetricSeries',
+      'Op',
       'Preview',
       'PreviewSettings',
       'Queue',
@@ -222,6 +243,8 @@ describe('generated Console/OpenAPI contract types', () => {
       'VersionPreview',
       'Worker',
       'WorkerBinding',
+      'WorkerGitBinding',
+      'Workflow',
     ])
   })
 
@@ -274,6 +297,14 @@ describe('generated Console/OpenAPI contract types', () => {
   it('keeps the generated R2 and Team fields the Console consumes', () => {
     for (const field of [
       'bucket_name: string',
+      'bucket_id: string',
+      'shared_storage: boolean',
+      'public_access: boolean',
+      'backend:',
+      'backend_state:',
+      'last_probe?:',
+      'checked_at?:',
+      'domains?: Array<string>',
       'teamId: string',
       'plan: string | null',
       'workers?: number',
@@ -283,10 +314,39 @@ describe('generated Console/OpenAPI contract types', () => {
     }
   })
 
+  it('keeps the generated Cell, GitHub App, installation, workflow, op and metric fields', () => {
+    for (const field of [
+      'capabilities: Record<string, unknown> | null',
+      "status?: 'ACTIVE' | 'DRAINING'",
+      "credentialSource: 'MANIFEST' | 'CONNECTED' | 'LEGACY'",
+      "ownerType: 'User' | 'Organization' | null",
+      "accountType: 'User' | 'Organization'",
+      'workflow_id: string',
+      'class_name: string',
+      'seq: number',
+      'databaseId: string | null',
+      'points: Array<{',
+    ]) {
+      expect(generatedSource).toContain(field)
+    }
+  })
+
+  it('keeps the generated preview settings environment fields', () => {
+    for (const field of [
+      'secret: boolean',
+      'value?: string',
+      'status:',
+      "accessMode: 'TOKEN' | 'PUBLIC'",
+    ]) {
+      expect(generatedSource).toContain(field)
+    }
+  })
+
   it('keeps the generated Git connection, preview and binding fields the Console consumes', () => {
     for (const field of [
       'connectionId: string',
-      'provider: string',
+      "provider: 'gitlab' | 'gitea'",
+      "status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'",
       'hasAccessToken: true',
       'accessMode: ',
       'permissionRead?: boolean',

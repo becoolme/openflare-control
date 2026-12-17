@@ -22,6 +22,8 @@ import Select from '~/components/ui/Select.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.fn()
 const toastOk = vi.fn()
@@ -215,6 +217,107 @@ describe('app source settings', () => {
       buildArgs: {},
     })
     expect(toastOk).toHaveBeenCalledWith('Repository connected')
+  })
+
+  it('renders the app source panel in zh-CN without untranslated English copy', async () => {
+    gitApi.getBinding.mockRejectedValue(
+      new ConsoleApiError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
+    )
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = mountSettings()
+      await flushPromises()
+      const text = w.get('[data-app-source-settings]').text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['appSource.title'])
+      expect(text).toContain(zhCN['gitSource.repository'])
+      expect(text).toContain(zhCN['gitSource.branch'])
+      expect(text).toContain(zhCN['gitSource.rootDirectory'])
+      expect(text).toContain(zhCN['gitSource.watchPaths'])
+      expect(text).toContain(zhCN['appSource.connectRepository'])
+      expect(text).toContain(zhCN['appSource.strategy'])
+      for (const english of [
+        'Source',
+        'Repository',
+        'Branch',
+        'Root directory',
+        'Watch paths',
+        'Connect repository',
+        'Browse repositories',
+        'Strategy',
+        'Dockerfile path',
+        'Build stage',
+        'Node.js version',
+        'Detect from repository',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
+  it('edits the Node.js version as overrides.runtimeVersion and keeps other overrides', async () => {
+    const existing = binding({ overrides: { framework: 'next', runtimeVersion: '20' } })
+    gitApi.getBinding.mockResolvedValue({ binding: existing })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    gitApi.putBinding.mockImplementation(async (_cell, _team, _name, body) => ({
+      binding: binding({ overrides: body.overrides ?? {} }),
+    }))
+
+    const w = mountSettings()
+    await flushPromises()
+    expect(w.get('[data-source-binding]').text()).toContain('Node.js version')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('20')
+    const options = select.findAll('option').map((option) => option.attributes('value'))
+    expect(options).toEqual(['', '26', '24', '22', '20', '18', '16'])
+    await select.setValue('24')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next', runtimeVersion: '24' } })
+    )
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await w.get('select[aria-label="Node.js version for generated builds"]').setValue('')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next' } })
+    )
+  })
+
+  it('hides the Node.js version for Dockerfile builds and keeps an unlisted stored value', async () => {
+    gitApi.getBinding.mockResolvedValue({
+      binding: binding({ overrides: { runtimeVersion: '23' } }),
+    })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+
+    const w = mountSettings()
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('23')
+    expect(select.findAll('option').map((option) => option.attributes('value'))[1]).toBe('23')
+    await w.get('select[aria-label="Build strategy"]').setValue('dockerfile')
+    expect(w.find('select[aria-label="Node.js version for generated builds"]').exists()).toBe(false)
   })
 
   it('does not offer Connect when the binding read fails', async () => {

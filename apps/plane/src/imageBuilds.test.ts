@@ -8,6 +8,7 @@ import {
   AUTO_IMAGE_BUILD_STRATEGY_VERSION,
   DEFAULT_IMAGE_BUILD_CACHE_POLICY,
   IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES,
+  IMAGE_BUILD_MAX_BASE_IMAGES,
   IMAGE_BUILD_PROTECTED_OWNERS_LIMIT,
   defaultImageBuildPushCredentialProvider,
   defaultImageBuildReadCredentialProvider,
@@ -15,6 +16,7 @@ import {
   imageBuildStrategyVersionForPreference,
   imageBuildStrategyVersionForResolved,
   normalizeEffectiveDockerfile,
+  normalizeImageBuildBaseImages,
   normalizeImageBuildCachePolicy,
   normalizeImageBuildDetection,
   normalizeImageBuildLeaseMs,
@@ -194,6 +196,42 @@ describe('image build runner configuration', () => {
     expect(() => normalizeEffectiveDockerfile('FROM\0scratch')).toThrowError(
       expect.objectContaining({ errorCode: 'OF_BUILD_OVERRIDES_INVALID' })
     )
+  })
+
+  it('canonicalizes runner-reported base image digest pins', () => {
+    const digest = `sha256:${'a'.repeat(64)}`
+    expect(normalizeImageBuildBaseImages(null)).toBeNull()
+    expect(normalizeImageBuildBaseImages(undefined)).toBeNull()
+    expect(
+      normalizeImageBuildBaseImages([
+        { image: 'node:22-bookworm-slim', digest, unexpected: 'dropped' },
+      ])
+    ).toEqual([{ image: 'node:22-bookworm-slim', digest }])
+    const invalid: unknown[] = [
+      'node:22-bookworm-slim',
+      [null],
+      [{ image: 'node:22-bookworm-slim', digest: 'sha256:short' }],
+      [{ image: 'node:22-bookworm-slim@' + digest, digest }],
+      [{ image: 'Node:22', digest }],
+      [{ image: 'node:22-bookworm-slim\nRUN evil', digest }],
+      [
+        { image: 'node:22-bookworm-slim', digest },
+        { image: 'node:22-bookworm-slim', digest },
+      ],
+    ]
+    for (const value of invalid) {
+      expect(() => normalizeImageBuildBaseImages(value)).toThrowError(
+        expect.objectContaining({ errorCode: 'OF_BUILD_BASE_IMAGES_INVALID' })
+      )
+    }
+    expect(() =>
+      normalizeImageBuildBaseImages(
+        Array.from({ length: IMAGE_BUILD_MAX_BASE_IMAGES + 1 }, (_, index) => ({
+          image: `node:${index}`,
+          digest,
+        }))
+      )
+    ).toThrowError(expect.objectContaining({ errorCode: 'OF_BUILD_BASE_IMAGES_TOO_LARGE' }))
   })
 
   it('records the per-project cache policy on new jobs', () => {

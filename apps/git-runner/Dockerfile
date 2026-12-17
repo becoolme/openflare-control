@@ -5,7 +5,7 @@
 # independently opt-in high-privilege service.
 
 ARG RUST_IMAGE=rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ARG DOCKER_IMAGE=docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
 
 FROM ${RUST_IMAGE} AS of-build
@@ -21,7 +21,8 @@ FROM ${DOCKER_IMAGE} AS dockercli
 
 FROM ${NODE_IMAGE} AS runner-deps
 WORKDIR /src
-RUN corepack enable
+# Node 25+ no longer bundles corepack; install the pinned release first.
+RUN npm install --global --no-audit --no-fund corepack@0.37.0 && corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/runner-core/package.json packages/runner-core/
 COPY apps/git-runner/package.json apps/git-runner/

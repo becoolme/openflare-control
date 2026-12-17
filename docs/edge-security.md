@@ -18,7 +18,9 @@ The plane signs a new compute.desired revision for each affected cell.
 Publication acknowledges a database commit. Check cell ACKs before assuming
 all hosts have applied it. No workload deployment is needed. Changes use
 the team's revision to reject stale writes. Configuration audits use
-security.policy.update with changed rule and list IDs.
+security.policy.update with changed rule and list IDs, plus a bounded rule
+order indicator with moved rule IDs and positions. Audits never include rule
+conditions or list entries.
 
 ## Example
 

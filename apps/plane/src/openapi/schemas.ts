@@ -5,6 +5,7 @@ import {
 } from '../admin/standaloneContainers.js'
 import { PLATFORM_ROLES } from '../admin/users.js'
 import {
+  appBuildBaseImageSchema,
   appBuildDetectionSchema,
   appBuildFrameworkSchema,
   appBuildOverridesSchema,
@@ -658,13 +659,37 @@ export const KvNamespace = named(
   })
 )
 
+const R2MountTarget = z.union([
+  z.looseObject({
+    type: z.literal('s3'),
+    bucket: z.string(),
+    prefix: z.string(),
+    region: z.string(),
+  }),
+  z.looseObject({
+    type: z.literal('cloudflare-r2'),
+    bucket: z.string(),
+    prefix: z.string(),
+    accountId: z.string(),
+    jurisdiction: z.string(),
+  }),
+])
+
 export const R2Bucket = named(
   'R2Bucket',
   z.looseObject({
     team_id: z.string(),
     cluster_id: z.string(),
     bucket_name: z.string(),
+    bucket_id: z.string(),
     created_at: z.string(),
+    shared_storage: z.boolean(),
+    public_access: z.boolean(),
+    backend: R2MountTarget.nullable(),
+    backend_state: z.enum(['pending', 'ready', 'failed', 'detaching']).nullable(),
+    last_probe: z.string().nullable().optional(),
+    checked_at: timestamp.optional(),
+    domains: z.array(z.string()).optional(),
   })
 )
 
@@ -1280,6 +1305,11 @@ export const ContainerBuildSummary = named(
     evidence: z
       .array(z.string())
       .describe('Detection evidence strings; empty until the runner reports detection.'),
+    baseImages: z
+      .array(appBuildBaseImageSchema)
+      .describe(
+        'Base images pinned to registry digests in the generated Dockerfile; empty for dockerfile builds.'
+      ),
     overrides: appBuildOverridesSchema.describe(
       'Validated app-build overrides stored at enqueue (empty object when none were supplied).'
     ),

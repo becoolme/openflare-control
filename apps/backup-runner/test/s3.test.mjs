@@ -333,6 +333,155 @@ test('#919 multipart upload aborts mid-flight when shouldContinue vetoes a part'
   }
 })
 
+test('#1984 external cancellation stops a multipart part and still aborts the session', async () => {
+  const { dir, file } = await artifactFile()
+  const controller = new AbortController()
+  const leaseError = new Error('backup lease lost: the plane no longer considers this job running')
+  leaseError.code = 'BACKUP_LEASE_LOST'
+  const calls = []
+  let markPartStarted
+  const partStarted = new Promise((resolve) => {
+    markPartStarted = resolve
+  })
+  const fetchImpl = (url, init) => {
+    const parsed = new URL(url)
+    calls.push({ method: init.method, url: parsed, signal: init.signal })
+    if (init.method === 'POST' && parsed.searchParams.has('uploads')) {
+      return Promise.resolve(
+        new Response(
+          '<InitiateMultipartUploadResult><UploadId>up-lease</UploadId></InitiateMultipartUploadResult>',
+          { status: 200 }
+        )
+      )
+    }
+    if (init.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      markPartStarted()
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+      })
+    }
+    if (init.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-lease') {
+      return Promise.resolve(new Response('', { status: 204 }))
+    }
+    return Promise.reject(new Error(`unexpected request ${init.method} ${url}`))
+  }
+  try {
+    const upload = uploadToS3(target, file, 'artifact.tar.gz', {
+      fetchImpl,
+      multipartThresholdBytes: 1,
+      partBytes: 2,
+      signal: controller.signal,
+    })
+    await partStarted
+    controller.abort(leaseError)
+    const error = await upload.then(
+      () => assert.fail('upload must not succeed after lease loss'),
+      (caught) => caught
+    )
+    assert.equal(error, leaseError, 'the typed lease-loss reason is preserved')
+    const partCalls = calls.filter((call) => call.url.searchParams.has('partNumber'))
+    assert.equal(partCalls.length, 1, 'no further part starts after cancellation')
+    assert.equal(partCalls[0].signal.aborted, true, 'the in-flight part request is aborted')
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.searchParams.get('uploadId') === 'up-lease' &&
+          !call.url.searchParams.has('uploads')
+      ),
+      false,
+      'the multipart upload never completes'
+    )
+    const abort = calls.find((call) => call.method === 'DELETE')
+    assert.ok(abort, 'multipart abort issued')
+    assert.equal(abort.url.searchParams.get('uploadId'), 'up-lease')
+    assert.equal(abort.signal.aborted, false, 'the multipart abort itself is not cancelled')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('#1984 pinned transport aborts an in-flight multipart part', async () => {
+  const { dir, file } = await artifactFile()
+  const controller = new AbortController()
+  const leaseError = new Error('backup lease lost: the plane no longer considers this job running')
+  leaseError.code = 'BACKUP_LEASE_LOST'
+  const seen = []
+  let markPartStarted
+  const partStarted = new Promise((resolve) => {
+    markPartStarted = resolve
+  })
+  const server = createServer((req, res) => {
+    const parsed = new URL(req.url, 'http://localhost')
+    seen.push({ method: req.method, query: parsed.searchParams })
+    req.resume()
+    if (req.method === 'POST' && parsed.searchParams.has('uploads')) {
+      res.writeHead(200, { 'content-type': 'application/xml' })
+      res.end(
+        '<InitiateMultipartUploadResult><UploadId>up-pinned-lease</UploadId></InitiateMultipartUploadResult>'
+      )
+      return
+    }
+    if (req.method === 'PUT' && parsed.searchParams.has('partNumber')) {
+      req.on('end', markPartStarted)
+      return
+    }
+    if (req.method === 'DELETE' && parsed.searchParams.get('uploadId') === 'up-pinned-lease') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    res.writeHead(500)
+    res.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const upload = uploadToS3(
+      { ...target, endpoint: `http://127.0.0.1:${server.address().port}` },
+      file,
+      'artifact.tar.gz',
+      {
+        multipartThresholdBytes: 1,
+        partBytes: 2,
+        requestImpl: allowLoopback,
+        signal: controller.signal,
+      }
+    )
+    await partStarted
+    controller.abort(leaseError)
+    const error = await upload.then(
+      () => assert.fail('upload must not succeed after lease loss'),
+      (caught) => caught
+    )
+    assert.equal(error, leaseError, 'the pinned transport preserves the typed lease-loss reason')
+    assert.equal(
+      seen.filter((call) => call.query.has('partNumber')).length,
+      1,
+      'no further part starts after cancellation'
+    )
+    assert.equal(
+      seen.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.query.get('uploadId') === 'up-pinned-lease' &&
+          !call.query.has('uploads')
+      ),
+      false,
+      'the multipart upload never completes'
+    )
+    assert.ok(
+      seen.some(
+        (call) => call.method === 'DELETE' && call.query.get('uploadId') === 'up-pinned-lease'
+      ),
+      'multipart abort issued'
+    )
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('an s3 delete error never echoes the destination access key', async () => {
   const accessKey = 'AKIDEXAMPLE777'
   const echoBody = `<Error><AWSAccessKeyId>${accessKey}</AWSAccessKeyId></Error>`
