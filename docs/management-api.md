@@ -371,10 +371,18 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability`, `vectorize` and `flagship`,
-or `*`
+`containers`, `browser-run`, `notifications`, `observability`, `vectorize`, `flagship` and
+`system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
+`system` covers plane-wide system administration (`/api/v1/system/settings` and
+`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+(`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
+`/api/v1/metrics/host` needs `observability:read`, and
+`/api/v1/enrollment-info` needs `system:read`), and
+`/api/v1/backup-destinations` belongs to the `backups` resource. The
+master-only set and its classification are in
+[security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
 
 ### Member API keys
 

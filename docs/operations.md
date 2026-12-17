@@ -56,7 +56,8 @@ The plane samples its own append-only tables and every scheduled job into the
 
 `GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
 disk usage, so a table that only grows or a job whose duration climbs toward
-its cadence is visible before it turns into an incident.
+its cadence is visible before it turns into an incident. Operator API keys
+with `observability:read` may read it; members and worker tokens cannot.
 
 ### Post-install doctor (Docker all-in-one)
 
@@ -605,7 +606,8 @@ For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and
 run. It is intentionally API-only operator automation for an exceptional manual
 sweep; the normal operator entry points are the in-process sweep and the
 `src/maintain.ts` cron command above, and the console does not duplicate that
-destructive action. An operator with the master token invokes it explicitly:
+destructive action. An operator with the master token or an operator API key
+carrying `system:write` invokes it explicitly:
 
 ```sh
 curl -fsS -X POST \
