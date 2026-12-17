@@ -164,6 +164,81 @@ maybe('hostname API correctness', () => {
     expect(hostnames.rows[0]?.kind).toBe('MANAGED')
   })
 
+  it('names same-team owners in 409s while keeping cross-team and null-team conflicts opaque', async () => {
+    const owner = `so${suffix}`
+    const claimant = `sc${suffix}`
+    const outsider = `sx${suffix}`
+    expect((await createWorker(teamA, owner)).status).toBe(201)
+    expect((await createWorker(teamA, claimant)).status).toBe(201)
+    expect((await createWorker(teamB, outsider)).status).toBe(201)
+    const host = `owned-${suffix}.example.net`
+    const ownerPath = `${base}/teams/${teamA}/workers/${owner}/hostnames`
+    const claimantPath = `${base}/teams/${teamA}/workers/${claimant}/hostnames`
+    const outsiderPath = `${base}/teams/${teamB}/workers/${outsider}/hostnames`
+
+    const attached = await call('POST', ownerPath, { hostname: host })
+    expect(attached.status).toBe(201)
+    dns.set(attached.body.data.verification.name, [[attached.body.data.verification.value]])
+    expect((await call('POST', `${ownerPath}/${host}/verify`)).status).toBe(200)
+
+    const sameTeam = await call('POST', claimantPath, { hostname: host })
+    expect(sameTeam.status).toBe(409)
+    expect(sameTeam.body.error).toEqual({
+      code: 'OF_HOSTNAME_TAKEN',
+      message: `Hostname already claimed by worker '${teamA}:${owner}'`,
+    })
+
+    const crossTeam = await call('POST', outsiderPath, { hostname: host })
+    expect(crossTeam.status).toBe(409)
+    expect(crossTeam.body.error).toEqual({
+      code: 'OF_HOSTNAME_TAKEN',
+      message: 'Hostname already claimed',
+    })
+
+    // Legacy rows can predate the team backfill. A null on either side of the
+    // comparison must not disclose even an owner in the claimant's team.
+    await pool.query('update plane_hostnames set team_id=null where hostname=$1', [host])
+    const nullTeam = await call('POST', claimantPath, { hostname: host })
+    expect(nullTeam.status).toBe(409)
+    expect(nullTeam.body.error).toEqual({
+      code: 'OF_HOSTNAME_TAKEN',
+      message: 'Hostname already claimed',
+    })
+
+    // Containers share the hostname namespace with workers. The error names
+    // whichever resource kind owns the conflicting claim.
+    const project = `prj-${suffix}`
+    const environment = `env-${suffix}`
+    const container = `ctn-${suffix}`
+    const containerHost = `container-owned-${suffix}.example.net`
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+      project,
+      teamA,
+      'hostname-conflict-test',
+    ])
+    await pool.query(
+      'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
+      [environment, project, 'production']
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [container, teamA, cell, environment, 'hostname-conflict-test']
+    )
+    await pool.query(
+      `insert into plane_hostnames
+         (id, hostname, container_id, container_port, status, kind, team_id)
+       values ($1,$2,$3,$4,'VERIFIED','CUSTOM',$5)`,
+      [`hn-${container}`, containerHost, container, 'web', teamA]
+    )
+    const containerConflict = await call('POST', claimantPath, { hostname: containerHost })
+    expect(containerConflict.status).toBe(409)
+    expect(containerConflict.body.error).toEqual({
+      code: 'OF_HOSTNAME_TAKEN',
+      message: `Hostname already claimed by container '${container}'`,
+    })
+  })
+
   it('serializes concurrent custom claims after normalization', async () => {
     const winner = `cwa${suffix}`
     const loser = `cwb${suffix}`

@@ -272,6 +272,41 @@ export interface HostnameClaim extends OfStoreHostname {
 const hostnameTaken = (): OfControlError =>
   new OfControlError(409, 'Hostname already claimed', 'OF_HOSTNAME_TAKEN')
 
+interface HostnameConflictOwner {
+  readonly worker_id: string | null
+  readonly container_id: string | null
+  readonly team_id: string | null
+}
+
+/**
+ * Same-team operators may be told which of their own resources holds a
+ * hostname; cross-team conflicts stay opaque so the error does not confirm
+ * another tenant's use of the name.
+ */
+const hostnameTakenFor = (
+  owner: HostnameConflictOwner | undefined,
+  claimantTeam: string | null
+): OfControlError => {
+  if (!owner || claimantTeam === null || owner.team_id === null || owner.team_id !== claimantTeam) {
+    return hostnameTaken()
+  }
+  if (owner.worker_id !== null) {
+    return new OfControlError(
+      409,
+      `Hostname already claimed by worker '${owner.worker_id}'`,
+      'OF_HOSTNAME_TAKEN'
+    )
+  }
+  if (owner.container_id !== null) {
+    return new OfControlError(
+      409,
+      `Hostname already claimed by container '${owner.container_id}'`,
+      'OF_HOSTNAME_TAKEN'
+    )
+  }
+  return hostnameTaken()
+}
+
 /**
  * How long a released routable hostname stays reserved for the team that
  * released it. It equals the signed-snapshot protocol maximum: a cell that
@@ -403,7 +438,7 @@ export async function claimHostname(
   ])
   const claims = (
     await client.query(
-      `select id, hostname, worker_id, container_id, container_port, status, kind,
+      `select id, hostname, worker_id, container_id, container_port, status, kind, team_id,
           (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
          from plane_hostnames
         where hostname=$1
@@ -419,6 +454,7 @@ export async function claimHostname(
     expired?: boolean
     status: OfStoreHostname['status']
     kind: OfStoreHostname['kind']
+    team_id: string | null
   }[]
 
   const expired = claims.filter((row) => row.expired)
@@ -427,7 +463,36 @@ export async function claimHostname(
       expired.map((row) => row.id),
     ])
   const existing = claims.filter((row) => !row.expired)
-  if (existing.some((row) => !ownedBy(row))) throw hostnameTaken()
+
+  // Resolve the claimant inside the transaction only when a conflict or a
+  // new insert needs it. A worker or container created earlier in the same
+  // transaction is visible here, while an idempotent re-claim keeps its old
+  // query pattern. The same team value is stored on a new claim for the
+  // release-cooldown trigger.
+  let claimantTeam: string | null | undefined
+  const resolveClaimantTeam = async (): Promise<string | null> => {
+    if (claimantTeam !== undefined) return claimantTeam
+    claimantTeam =
+      ((
+        await client.query(
+          `select coalesce(
+             (select team_id from plane_workers where id=$1),
+             (select team_id from plane_containers where container_id=$2)
+           ) as team_id`,
+          [ownerWorker, ownerContainer]
+        )
+      ).rows[0]?.team_id as string | null | undefined) ?? null
+    return claimantTeam
+  }
+
+  const conflicts = existing.filter((row) => !ownedBy(row))
+  if (conflicts.length > 0) {
+    const team = await resolveClaimantTeam()
+    const sameTeam = conflicts.find(
+      (row) => team !== null && row.team_id !== null && row.team_id === team
+    )
+    throw hostnameTakenFor(sameTeam, team)
+  }
   const own = existing.find(ownedBy)
   if (
     own &&
@@ -468,23 +533,11 @@ export async function claimHostname(
     }
   }
 
-  // The owning team is resolved inside the claiming transaction (a worker
-  // created in the same transaction is visible) and stored on the row, so the
-  // release trigger still knows it after an ON DELETE CASCADE.
-  const claimantTeam =
-    ((
-      await client.query(
-        `select coalesce(
-           (select team_id from plane_workers where id=$1),
-           (select team_id from plane_containers where container_id=$2)
-         ) as team_id`,
-        [ownerWorker, ownerContainer]
-      )
-    ).rows[0]?.team_id as string | null | undefined) ?? null
   // A claim that routes without a DNS proof must not take over a name another
   // team released while some cell may still serve the old snapshot. A
   // PENDING custom claim is fine: it routes only after TXT verification.
-  if (status === 'VERIFIED') await assertReleaseCooldownClear(client, hostname, claimantTeam)
+  const insertTeam = await resolveClaimantTeam()
+  if (status === 'VERIFIED') await assertReleaseCooldownClear(client, hostname, insertTeam)
 
   const id = randomUUID()
   try {
@@ -502,7 +555,7 @@ export async function claimHostname(
           input.containerPort ?? null,
           status,
           kind,
-          claimantTeam,
+          insertTeam,
         ]
       )
     ).rows[0] as {
