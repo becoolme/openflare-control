@@ -94,6 +94,7 @@ export const mixedKindsInput = z.discriminatedUnion('kind', [
 ])
 export const looseBody = z.object({ name: z.string() }).extend({ count: z.number() })
 export const passthroughPatch = z.strictObject({ name: z.string() }).passthrough()
+export const loosedBody = z.strictObject({ name: z.string() }).loose()
 `,
   })
   const { findings } = scanInputSchemas(directory)
@@ -103,6 +104,7 @@ export const passthroughPatch = z.strictObject({ name: z.string() }).passthrough
       ['mixedKindsInput', 'discriminatedUnion', false],
       ['looseBody', 'object', false],
       ['passthroughPatch', 'object', false],
+      ['loosedBody', 'object', false],
     ]
   )
 })

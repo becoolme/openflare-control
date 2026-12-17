@@ -24,11 +24,13 @@ state can be produced and inspected over HTTP.
   structured error report operators can find in the plane logs.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
-- Request input schemas named `*Input`, `*Body` or `*Patch` reject unknown
-  fields with a `400` (`unrecognized key(s)`) instead of silently stripping
-  them. They use `z.object(...).strict()`, `z.strictObject(...)`, or a union
-  whose members are strict. `pnpm check:input-schemas` enforces this in CI;
-  reviewed exceptions live in
+- Object request input schemas named `*Input`, `*Body` or `*Patch` reject
+  unknown fields with a `400` (`unrecognized key(s)`) instead of silently
+  stripping them. They use `z.object(...).strict()`, `z.strictObject(...)`, or
+  a union whose members are strict; aliases and re-exports are resolved when
+  the check runs. Primitive or array field helpers with the same suffix are
+  not object schemas and are unaffected. `pnpm check:input-schemas` enforces
+  this in CI; reviewed exceptions live in
   [`scripts/input-schema-strictness-baseline.json`](../scripts/input-schema-strictness-baseline.json)
   and currently cover only the WebAuthn browser payloads.
 

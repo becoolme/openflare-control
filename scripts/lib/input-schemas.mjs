@@ -1,11 +1,13 @@
 /**
  * Static gate for request input schema strictness.
  *
- * Request input schemas are named `*Input`, `*Body` or `*Patch` and must
- * reject unknown fields: `z.object(...).strict()`, `z.strictObject(...)`, or a
- * union whose members are all strict. Zod's default object schema strips
+ * Object request input schemas are named `*Input`, `*Body` or `*Patch` and
+ * must reject unknown fields: `z.object(...).strict()`, `z.strictObject(...)`,
+ * or a union whose members are all strict. Zod's default object schema strips
  * unknown keys, so a typo in a request body would silently no-op instead of
- * returning a 400. Reviewed exceptions live in the shrink-only baseline.
+ * returning a 400. Primitive and array field helpers with the same suffix
+ * (for example `workerIdInput = z.string()`) are not object schemas and are
+ * outside this check. Reviewed exceptions live in the shrink-only baseline.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
