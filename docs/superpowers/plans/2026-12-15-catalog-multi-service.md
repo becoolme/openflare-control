@@ -124,7 +124,7 @@
 **Files:**
 
 - Modify: `apps/plane/src/appCatalog.ts` (`catalogTemplateSummary` ~330, `catalogTemplateDetail` ~384), `apps/plane/src/openapi/registry.ts` (~3939-4030), `contract/definitions/app-catalog.v1.json`
-- Regenerate: `docs/openapi.json`, `apps/console/app/types/generated/plane-openapi*.v1.ts`, contract generated files
+- Regenerate: `docs/openapi.json`, `apps/console/app/types/generated/plane-openapi.v1.ts`, contract generated files
 - Test: `apps/plane/src/appCatalog.stack.unit.test.ts`, `apps/plane/src/standaloneContainers.e2e.test.ts`
 
 **Interfaces:**

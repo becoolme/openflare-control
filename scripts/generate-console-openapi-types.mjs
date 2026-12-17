@@ -3,7 +3,7 @@
  * This is deliberately small and deterministic: it is not a generic OpenAPI
  * generator replacement, but it makes the Console/Plane contract executable
  * for every published schema component. */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import prettier from 'prettier'
 
@@ -71,6 +71,14 @@ const content = await prettier.format(`${chunks.join('\n')}`, { ...prettierConfi
 if (check) {
   if (!existsSync(out) || readFileSync(out, 'utf8') !== content) {
     console.error('console generated OpenAPI types are stale; run pnpm contract:console-types')
+    process.exit(1)
+  }
+  const generatedDir = path.dirname(out)
+  const unexpected = readdirSync(generatedDir).filter((name) => name !== path.basename(out))
+  if (unexpected.length > 0) {
+    console.error(
+      `unexpected files under ${path.relative(root, generatedDir)}: ${unexpected.join(', ')}; no generator produces them`
+    )
     process.exit(1)
   }
   console.log('console generated OpenAPI types are current')
