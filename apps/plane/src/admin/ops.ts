@@ -182,18 +182,32 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(400, `payload.${key} is server-managed — use the scoped endpoint`)
       }
     }
+    // `team_id` is the owning team of the target worker verified on this
+    // cell. When `workerId` is absent it stays NULL: generic workflow/cron
+    // ops resolve their worker cell-side from the signed desired state, and
+    // `payload`/`resourceKey` are caller-supplied, not ownership evidence, so
+    // the plane deliberately records no team rather than guessing one. A
+    // supplied `workerId` that does not resolve fails the lookup with 404 and
+    // never mints a row.
+    let teamId: string | null = null
     if (body.workerId !== undefined) {
       const [worker] = await rows(
         deps,
-        'select 1 from plane_workers where id=$1 and cluster_id=$2',
+        'select team_id from plane_workers where id=$1 and cluster_id=$2',
         [body.workerId, cell]
       )
       if (!worker) throw new OfControlError(404, 'Worker not found')
+      teamId = String(worker.team_id)
     }
     const id = randomUUID()
+    // Same durable attribution as the per-resource op inserts: the op row
+    // carries the authenticated principal, not only the audit log entry.
+    const submitter = opSubmitter(c)
     await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'))`,
+      `insert into plane_cell_ops
+         (id, cell_id, worker_id, resource_key, kind, payload, expires_at,
+          team_id, submitter_kind, submitter_id, submitter_label)
+       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'),$8,$9,$10,$11)`,
       [
         id,
         cell,
@@ -202,6 +216,8 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         body.kind,
         body.payload,
         body.expiresAt ?? null,
+        teamId,
+        ...opSubmitterValues(submitter),
       ]
     )
     const [op] = await rows(deps, 'select seq from plane_cell_ops where id=$1', [id])
