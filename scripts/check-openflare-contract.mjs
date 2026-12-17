@@ -14,9 +14,9 @@
  * (blocking) mode against the revision pinned in OPENFLARE_CONTRACT_REV, so
  * the vendored fixtures must match the runtime this control plane ships
  * with; and `--report` against runtime `main`, which prints the main-vs-main
- * drift (fixtures, limits, capabilities) without failing and without the
- * pin assertion, so an upstream contract change is visible before the pin
- * moves instead of silently diverging. Compatibility flags are checked only
+ * drift (fixtures, limits, capabilities, and source invariants) without failing
+ * and without the pin assertion, so an upstream contract change is visible before
+ * the pin moves instead of silently diverging. Compatibility flags are checked only
  * in pinned/write mode: report mode must not execute code from moving runtime
  * main inside this job.
  */
@@ -299,7 +299,8 @@ if (problems.length) {
 }
 if (report) {
   console.log(
-    `runtime-main contract report: no differences from OpenFlare main ${rev.slice(0, 12) || 'unknown'}`
+    `runtime-main contract report: no checked differences from OpenFlare main ` +
+      `${rev.slice(0, 12) || 'unknown'} (compatibility flags are checked in pinned mode)`
   )
 }
 const checkedArtifacts = report

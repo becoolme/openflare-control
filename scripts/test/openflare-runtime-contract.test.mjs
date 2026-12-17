@@ -388,6 +388,12 @@ describe('runtime contract source parser', () => {
       }
       impl Visitor<'_> {
         fn matches(&self, c: &Condition, policy: &Compiled) -> bool {
+          let value = c.value.as_str();
+          let text = |s: &str| match c.op {
+            Op::Prefix => s.starts_with(value),
+            Op::Contains => s.contains(value),
+            _ => s == value,
+          };
           let found = match c.field {
             Field::Host => Some(if matches!(c.op, Op::Is | Op::Not) {
               host_equals(self.host, value)
@@ -416,6 +422,20 @@ describe('runtime contract source parser', () => {
           edgeSecurity.replace('text(self.host)', 'host_equals(self.host, value)')
         ),
       /literal string matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('s.starts_with(value)', 'host_equals(s, value)')
+        ),
+      /prefix matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('s.contains(value)', 'host_equals(s, value)')
+        ),
+      /contains matching/
     )
     assert.throws(
       () =>

@@ -556,6 +556,14 @@ export function validateEdgeSecurityHostOperatorsSource(edgeSecuritySource) {
           'edge_security.rs host is/not no longer uses the explicit wildcard equality helper',
         ],
         [
+          /Op::Prefix\s*=>\s*s\.starts_with\(value\)/,
+          'edge_security.rs text prefix matching is no longer a literal starts_with operation',
+        ],
+        [
+          /Op::Contains\s*=>\s*s\.contains\(value\)/,
+          'edge_security.rs text contains matching is no longer a literal contains operation',
+        ],
+        [
           /else\s*\{\s*text\(self\.host\)\s*\}/,
           'edge_security.rs host prefix/contains no longer falls back to literal string matching',
         ],
