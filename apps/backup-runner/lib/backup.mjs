@@ -35,6 +35,38 @@ const validChildTimeout = (timeoutMs, name = 'child timeout') => {
 }
 
 /**
+ * Process settings pg_dump legitimately needs for locale, certificates and
+ * client paths. Everything else in the runner environment stays out of the
+ * child: unrelated settings and stray `PG*` variables must not change how the
+ * dump behaves.
+ */
+export const PG_DUMP_ENV_PASSTHROUGH = Object.freeze([
+  'PATH',
+  'HOME',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'PGSSLMODE',
+  'PGSSLROOTCERT',
+  'PGSSLCERT',
+  'PGSSLKEY',
+  'PGSSLCRL',
+])
+
+/** Build the exact allowlisted environment for one pg_dump child. */
+export function pgDumpEnv(config, connectTimeoutSeconds, sourceEnv = process.env) {
+  const env = {}
+  for (const name of PG_DUMP_ENV_PASSTHROUGH) {
+    const value = sourceEnv[name]
+    if (typeof value === 'string') env[name] = value
+  }
+  env.PGPASSWORD = config.pg.password
+  env.PGCONNECT_TIMEOUT = String(connectTimeoutSeconds)
+  return env
+}
+
+/**
  * Backup execution. The artifact is one gzipped tar:
  *   plane.pgdump   — pg_dump custom format of the control-plane database
  *   bundles/       — content-addressed worker bundle store (restore must
@@ -656,11 +688,7 @@ export async function executeBackup({ config, kind, jobId, logger = console, sig
           `--lock-wait-timeout=${lockTimeoutMs}`,
         ],
         {
-          env: {
-            ...process.env,
-            PGPASSWORD: config.pg.password,
-            PGCONNECT_TIMEOUT: String(connectTimeoutSeconds),
-          },
+          env: pgDumpEnv(config, connectTimeoutSeconds),
           label: 'pg_dump',
           timeoutMs: validChildTimeout(
             config.pgDumpTimeoutMs ?? BACKUP_PG_DUMP_TIMEOUT_DEFAULT_MS,
