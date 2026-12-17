@@ -800,6 +800,25 @@ maybe('hostname API correctness', () => {
       rules: [rule],
       lists: [{ id: 'office', name: 'Office', entries: ['192.0.2.0/24'] }],
     }
+    for (const bad of ['192.0.2.5/24', '2001:db8::1/64', '::ffff:192.0.2.0/120']) {
+      const listResult = await call('PUT', path, {
+        ...body,
+        lists: [{ ...body.lists[0], entries: [bad] }],
+      })
+      expect(listResult.status).toBe(400)
+      expect(listResult.body.error.message).toContain('Invalid IP network')
+      const conditionResult = await call('PUT', path, {
+        ...body,
+        rules: [
+          {
+            ...rule,
+            groups: [[{ field: 'ip', op: 'is', name: '', value: bad }]],
+          },
+        ],
+      })
+      expect(conditionResult.status).toBe(400)
+      expect(conditionResult.body.error.message).toContain('Invalid IP network')
+    }
     expect((await call('PUT', path, { ...body, lists: [] })).status).toBe(400)
     expect(
       (await call('PUT', path, { ...body, rules: [{ ...rule, resource: teamB + ':' + name }] }))

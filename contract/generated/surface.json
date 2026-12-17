@@ -32686,8 +32686,7 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "maxLength": 49,
-            "check:custom": true
+            "maxLength": 49
           }
         },
         {
@@ -80177,8 +80176,7 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "maxLength": 49,
-            "check:custom": true
+            "maxLength": 49
           }
         },
         {
