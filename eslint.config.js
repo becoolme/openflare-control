@@ -48,6 +48,27 @@ export default [
     languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: nodeGlobals },
   },
   {
+    // scripts/ are type-checked by TypeScript (scripts/tsconfig.json, checkJs).
+    // Use the TypeScript parser and leave identifier/global resolution to tsc
+    // so the JS-only no-undef assumption does not disagree with checked types.
+    files: ['scripts/**/*.mjs', 'scripts/**/*.js'],
+    ignores: ['scripts/test/**'],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
+      globals: nodeGlobals,
+    },
+    plugins: { '@typescript-eslint': tsPlugin },
+    rules: {
+      'no-undef': 'off',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+    },
+  },
+  {
     files: ['**/*.ts'],
     languageOptions: {
       parser: tsParser,

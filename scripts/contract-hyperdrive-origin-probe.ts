@@ -9,10 +9,7 @@ if (!file) throw new Error('usage: contract-hyperdrive-origin-probe.ts <cases.js
 const cases = JSON.parse(fs.readFileSync(file, 'utf8')) as Array<{ id: string; origin: string }>
 const out = cases.map((row) => {
   const parsed = parseTcpOrigin(row.origin)
-  return {
-    id: row.id,
-    ok: parsed.ok,
-    ...(parsed.ok ? { parts: parsed.parts } : { error: parsed.error }),
-  }
+  if ('error' in parsed) return { id: row.id, ok: false, error: parsed.error }
+  return { id: row.id, ok: true, parts: parsed.parts }
 })
 process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)

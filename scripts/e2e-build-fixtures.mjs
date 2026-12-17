@@ -172,7 +172,10 @@ async function planFixture(name) {
     files: fixture.files,
     read: async (path) => fixture.contents.get(path)?.toString('utf8') ?? null,
   })
-  assert.ok(plan.ok, `${name}: detection failed: ${JSON.stringify(plan.error)}`)
+  assert.ok(
+    plan.ok,
+    `${name}: detection failed: ${JSON.stringify('error' in plan ? plan.error : null)}`
+  )
   assert.equal(plan.plan.strategy, 'generated', `${name}: expected a generated strategy`)
   assert.ok(plan.plan.dockerfile, `${name}: generated plan has no Dockerfile`)
   return { fixture, plan: plan.plan }
@@ -208,14 +211,15 @@ async function waitDeploymentActive(name, deploymentId, label) {
     if (!found) return false
     if (found.status === 'ACTIVE') return found
     if (['FAILED', 'CANCELED', 'SUPERSEDED'].includes(found.status)) {
-      const error = new Error(
-        `${label}: deployment ended ${found.status}: ${JSON.stringify({
-          error: found.error,
-          build: found.build,
-        })}`
+      throw Object.assign(
+        new Error(
+          `${label}: deployment ended ${found.status}: ${JSON.stringify({
+            error: found.error,
+            build: found.build,
+          })}`
+        ),
+        { fatal: true }
       )
-      error.fatal = true
-      throw error
     }
     return false
   }, label)
@@ -237,9 +241,9 @@ async function waitContainerActive(name, label) {
         deployments.length > 0 &&
         deployments.every((item) => ['FAILED', 'CANCELED', 'SUPERSEDED'].includes(item.status))
       ) {
-        const error = new Error(`${label}: no deployment activated (${lastReport})`)
-        error.fatal = true
-        throw error
+        throw Object.assign(new Error(`${label}: no deployment activated (${lastReport})`), {
+          fatal: true,
+        })
       }
       return false
     },

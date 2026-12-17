@@ -341,7 +341,11 @@ export const RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS = 30_000
 
 export async function fetchReleaseSignatureBundle(
   tag,
-  { fetchImpl = fetch, template, timeoutMs = RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS } = {}
+  {
+    fetchImpl = fetch,
+    template = undefined,
+    timeoutMs = RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS,
+  } = {}
 ) {
   const url = `${releaseImageDigestsUrl(tag, template)}.sigstore.json`
   let response

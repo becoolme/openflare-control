@@ -40,6 +40,7 @@ const api = async (method, path, body, raw = false) => {
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   })
   const text = await res.text()
+  /** @type {any} */
   let parsed = text
   try {
     parsed = JSON.parse(text || 'null')

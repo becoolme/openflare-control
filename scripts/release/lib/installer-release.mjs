@@ -550,10 +550,12 @@ export async function verifyReleaseInstallerAssets({
   // sigstore media type. Cryptographic verification happens in the installer
   // and updater at install/update time; here the release-side contract check
   // proves the assets exist and are well-formed before the release ships.
-  for (const [name, result] of [
+  /** @type {Array<[string, Awaited<ReturnType<typeof download>>]>} */
+  const sigstoreBundles = [
     ['install.sh.sigstore.json', installShBundle],
     ['image-digests.txt.sigstore.json', digestsBundle],
-  ]) {
+  ]
+  for (const [name, result] of sigstoreBundles) {
     if (result.missing) continue
     try {
       const parsed = JSON.parse(result.text)

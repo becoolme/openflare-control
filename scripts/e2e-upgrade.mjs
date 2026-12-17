@@ -352,8 +352,12 @@ function materializeDeploymentEnv({
   )
   if (gitDeploy) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    /** @type {Array<[string, string]>} */
     const gitFiles = [
-      ['github_app_private_key', privateKey.export({ type: 'pkcs8', format: 'pem' })],
+      [
+        'github_app_private_key',
+        /** @type {string} */ (privateKey.export({ type: 'pkcs8', format: 'pem' })),
+      ],
       ['github_webhook_secret', `${randomBytes(32).toString('hex')}\n`],
       ['git_runner_token', `${randomBytes(32).toString('hex')}\n`],
     ]

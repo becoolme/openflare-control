@@ -98,6 +98,7 @@ async function api(method, path, body, raw = false) {
     redirect: 'manual',
   })
   const text = await response.text()
+  /** @type {any} */
   let parsed = text
   if (text && (response.headers.get('content-type') ?? '').includes('json')) {
     parsed = JSON.parse(text)

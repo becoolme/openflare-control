@@ -42,6 +42,7 @@ be the REPLACE_ME_DIGEST literal, tags are still rejected.
 Requires 'kubectl kustomize' or 'kustomize' on PATH.`
 
 const DEFAULT_OVERLAY = 'deploy/k8s/overlays/example'
+/** @type {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} */
 const EXEC_OPTS = { encoding: 'utf8', timeout: 30_000 }
 
 /// Render the overlay. Falls back from `kubectl kustomize` to
@@ -1114,6 +1115,7 @@ const R2_BINDING_ENV = {
   accessKeyEnv: ['OF_R2_BINDING_ACCESS_KEY', 'r2-binding-access-key'],
   secretKeyEnv: ['OF_R2_BINDING_SECRET_KEY', 'r2-binding-secret-key'],
 }
+/** @type {Array<[string, unknown]>} */
 const R2_LOCKSTEP_KEYS = [
   ['endpoint', undefined],
   ['region', undefined],
@@ -1132,7 +1134,7 @@ const R2_LOCKSTEP_KEYS = [
 /// cell either claims a capability against pods that mount no route, or
 /// mounts a route nothing can call — fail the render instead. Absent
 /// section => the feature simply stays off, nothing to assert.
-function sharedTokenFailures(rendered, { section: name, env, key, what, envDefault }) {
+function sharedTokenFailures(rendered, { section: name, env, key, what, envDefault = undefined }) {
   const out = []
   let docs
   try {
@@ -1536,10 +1538,12 @@ export function vectorizeFailures(rendered) {
     )
     return out
   }
-  for (const [cname, r] of [
+  /** @type {Array<[string, NonNullable<typeof p>]>} */
+  const vectorizeContainers = [
     ['of-provider', p],
     ['cell-controller', c],
-  ]) {
+  ]
+  for (const [cname, r] of vectorizeContainers) {
     if (r.mount?.readOnly === true) {
       out.push(
         `vectorize: container ${cname} mounts ${r.volume} at ${r.mp} readOnly — index writes/purges mutate the store, a read-only mount is broken wiring`
@@ -2263,7 +2267,8 @@ export function tenantEgressNetpolFailures(rendered) {
         new URL(
           resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
           import.meta.url
-        )
+        ),
+        'utf8'
       )
     )
   } catch (error) {
@@ -2596,7 +2601,8 @@ export function tenantEgressClusterCidrFailures(rendered, { template = false } =
         new URL(
           resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
           import.meta.url
-        )
+        ),
+        'utf8'
       )
     )
   } catch (error) {
@@ -2778,7 +2784,7 @@ export function main({
   if (positional.length > 1) return fail(`expected at most one overlay dir\n${USAGE}`, 2)
 
   const dir = resolve(positional[0] ?? DEFAULT_OVERLAY)
-  const stat = fs.existsSync(dir) && fs.statSync(dir)
+  const stat = fs.existsSync(dir) ? fs.statSync(dir) : null
   if (!stat?.isDirectory?.()) {
     return fail(`not a kustomize overlay directory: ${dir}`, 2)
   }

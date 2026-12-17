@@ -188,11 +188,12 @@ async function waitForDeployment(deploymentId, predicate, label, timeoutMs = 900
       // A terminal deployment never reaches another state: report its error
       // now instead of waiting out the whole timeout.
       if (['FAILED', 'CANCELED'].includes(found.status)) {
-        const error = new Error(
-          `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+        throw Object.assign(
+          new Error(
+            `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+          ),
+          { fatal: true }
         )
-        error.fatal = true
-        throw error
       }
       return false
     },
@@ -481,11 +482,12 @@ async function waitCacheDeployment(deploymentId, label, timeoutMs = 900_000) {
       if (!found) return false
       if (found.status === 'ACTIVE') return found
       if (['FAILED', 'CANCELED'].includes(found.status)) {
-        const error = new Error(
-          `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+        throw Object.assign(
+          new Error(
+            `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+          ),
+          { fatal: true }
         )
-        error.fatal = true
-        throw error
       }
       return false
     },
@@ -559,7 +561,7 @@ async function waitCacheServing(cacheHost, expected, label) {
   )
 }
 
-async function runCacheStep(label, { version, release, ratio, secretChanged, served }) {
+async function runCacheStep(label, { version, release, ratio, secretChanged = undefined, served }) {
   const queued = await deployCacheContext(cacheContext(version), release, label)
   const active = await waitCacheDeployment(queued.deploymentId, `${label} activates`)
   const stages = await cacheBuildLogs(active.deploymentId)

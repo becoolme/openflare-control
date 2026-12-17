@@ -75,9 +75,11 @@ async function withRegistryFetchTimeout(timeoutMs, what, operation) {
   let timer
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error(`${what} timed out after ${timeoutMs}ms`)
-      error.code = 'REGISTRY_FETCH_TIMEOUT'
-      reject(error)
+      reject(
+        Object.assign(new Error(`${what} timed out after ${timeoutMs}ms`), {
+          code: 'REGISTRY_FETCH_TIMEOUT',
+        })
+      )
       controller.abort()
     }, timeoutMs)
   })
@@ -176,9 +178,7 @@ export async function resolveManifestDigest(
   }
   const { response } = result
   if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`)
-    error.status = response.status
-    throw error
+    throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status })
   }
   if (result.advertised) return result.advertised
   return `sha256:${createHash('sha256').update(result.body).digest('hex')}`
@@ -227,7 +227,7 @@ export async function checkManifests({
   timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
   maxTokenBytes = REGISTRY_TOKEN_MAX_BYTES,
   maxManifestBytes = REGISTRY_MANIFEST_MAX_BYTES,
-} = {}) {
+}) {
   const images = templateImages(templates)
   const entries = await mapLimit(images, concurrency, async (image) => {
     try {

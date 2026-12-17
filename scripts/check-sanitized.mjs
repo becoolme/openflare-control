@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(fileURLToPath(new URL('..', import.meta.url)), 'deploy')
 
+/** @type {Array<[RegExp, string]>} */
 const FORBIDDEN = [
   [/\b10\.(?!42\.|43\.)\d{1,3}\.\d{1,3}\.\d{1,3}\b(?!\/)/, 'private 10/8 host address'],
   [/\b192\.168\.\d{1,3}\.\d{1,3}\b(?!\/)/, 'private 192.168 host address'],

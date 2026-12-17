@@ -262,7 +262,7 @@ export function releaseImageDigestsUrl(
 
 export async function fetchReleaseImageDigests(
   tag,
-  { fetchImpl = fetch, template, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
+  { fetchImpl = fetch, template = undefined, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
 ) {
   const url = releaseImageDigestsUrl(tag, template)
   let response

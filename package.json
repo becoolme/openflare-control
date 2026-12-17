@@ -5,11 +5,12 @@
   "scripts": {
     "prepare": "husky",
     "build": "pnpm -r run build",
-    "typecheck": "pnpm --filter openflare-control --filter openflare-app-build build && pnpm -r run typecheck",
+    "typecheck": "pnpm --filter openflare-control --filter openflare-app-build build && pnpm -r run typecheck && tsc -p scripts/tsconfig.json",
     "test": "pnpm -r run test",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "check:scripts-types": "pnpm --filter openflare-control --filter openflare-app-build build && tsc -p scripts/tsconfig.json",
     "check:package": "publint --strict packages/control",
     "check:openflare-contract": "node scripts/check-openflare-contract.mjs",
     "check:package-consumption": "node scripts/check-package-consumption.mjs",
@@ -48,6 +49,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
     "@typescript-eslint/eslint-plugin": "^8.15.0",
     "@typescript-eslint/parser": "^8.15.0",
     "ajv": "^8.20.0",

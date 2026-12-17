@@ -701,6 +701,7 @@ function writeReport(final = false) {
   )
 }
 for (const scenario of defs.scenarios) {
+  /** @type {{ id: string, status: string, error?: string, checks?: unknown[] }} */
   let result
   try {
     result = await runScenario(scenario)

@@ -41,16 +41,21 @@ function cosignArch(arch = process.arch) {
  *  tag or branch ref therefore never satisfies this release. The `tag`
  *  parameter is accepted for call-site compatibility and is intentionally
  *  not part of the identity. */
-export function releaseCertificateIdentity() {
+export function releaseCertificateIdentity(_tag) {
+  void _tag
   return `${SIGSTORE_RELEASE_WORKFLOW_URL}@refs/heads/main`
 }
 
-export function cosignDownloadUrl({ version = COSIGN_VERSION, override = null, arch } = {}) {
+export function cosignDownloadUrl({
+  version = COSIGN_VERSION,
+  override = null,
+  arch = undefined,
+} = {}) {
   if (override) return override
   return `https://github.com/sigstore/cosign/releases/download/${version}/cosign-linux-${cosignArch(arch)}`
 }
 
-export function cosignExpectedSha256({ override = null, arch } = {}) {
+export function cosignExpectedSha256({ override = null, arch = undefined } = {}) {
   if (override) return override
   return cosignArch(arch) === 'arm64' ? COSIGN_LINUX_ARM64_SHA256 : COSIGN_LINUX_AMD64_SHA256
 }

@@ -409,7 +409,7 @@ request.once('error', (error) => {
   const positive = await waitFor(
     async () => {
       try {
-        const result = await httpsThroughFixtureDns(customHost, '/')
+        const result = await httpsThroughFixtureDns(customHost)
         return result.status === 200 && result.body === expectedBody && result
       } catch {
         return false
@@ -476,10 +476,11 @@ request.once('error', (error) => {
     `wrong CNAME chain ${customHost} -> ${wrongTarget} -> ${dnsIp}`
   )
   assert.deepEqual(wrongChain.addresses, [dnsIp])
-  const wrongOutcome = await httpsThroughFixtureDns(customHost, '/').then(
-    (result) => ({ ok: true, result }),
+  const wrongOutcome = await httpsThroughFixtureDns(customHost).then(
+    (result) => ({ ok: true, result, errorMessage: '' }),
     (error) => ({
       ok: false,
+      result: null,
       error,
       errorMessage: [error?.message, error?.stderr].filter(Boolean).join('\n'),
     })
@@ -526,7 +527,7 @@ request.once('error', (error) => {
   await waitFor(
     async () => {
       try {
-        const result = await httpsThroughFixtureDns(customHost, '/')
+        const result = await httpsThroughFixtureDns(customHost)
         return result.status === 200 && result.body === expectedBody && result
       } catch {
         return false

@@ -164,6 +164,7 @@ export function stampComposeTree({ checkout, digestsFile, outDir }) {
 }
 
 function parseArgs(argv) {
+  /** @type {{ checkout: string, digestsFile?: string, outDir?: string }} */
   const args = { checkout: '.' }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -180,7 +181,7 @@ function parseArgs(argv) {
   }
   if (!args.digestsFile) throw new Error('--digests is required')
   if (!args.outDir) throw new Error('--out is required')
-  return args
+  return /** @type {{ checkout: string, digestsFile: string, outDir: string }} */ (args)
 }
 
 const invokedAsScript = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
