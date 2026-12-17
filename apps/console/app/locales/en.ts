@@ -1530,6 +1530,16 @@ export const en = {
   'envVars.varsSavedCount': '{count} vars saved',
   'envVars.secretsSavedCount': '{count} secrets saved',
 
+  'workerVariables.runtimeTitle': 'Runtime variables',
+  'workerVariables.runtimeDescription': 'Available to the worker as env at runtime.',
+  'workerVariables.deployOverwriteNotice':
+    'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
+  'workerVariables.buildTitle': 'Build variables',
+  'workerVariables.buildPointer': 'Git-triggered builds use separate build variables and secrets.',
+  'workerVariables.openBuildSettings': 'Open build settings',
+  'workerVariables.localBuildNote':
+    'Local of deploy builds use the local shell environment. Build variables apply only to Git-triggered builds.',
+
   'hyperdriveConnection.hide': 'Hide',
   'hyperdriveConnection.error.userinfoEncoding':
     'The username or password contains {chars} unencoded — percent-encode it in the URL ({fixes}), or leave the credentials out of the URL and use the Username/Password fields.',

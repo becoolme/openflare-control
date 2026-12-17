@@ -274,7 +274,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         .toEqual(['BULK_ONE', 'BULK_TWO'])
 
       // Paste .env into vars
-      const vars = page.locator('section', { hasText: 'Environment variables' })
+      const vars = page.locator('section', { hasText: 'Runtime variables' })
       await vars.getByRole('button', { name: 'Paste .env' }).click()
       dialog = page.getByRole('dialog', { name: 'Paste .env' })
       await dialog.getByText('Paste .env into vars').waitFor()

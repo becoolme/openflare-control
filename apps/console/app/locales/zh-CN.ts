@@ -1480,6 +1480,16 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'envVars.varsSavedCount': '已保存 {count} 个变量',
   'envVars.secretsSavedCount': '已保存 {count} 个密钥',
 
+  'workerVariables.runtimeTitle': '运行时变量',
+  'workerVariables.runtimeDescription': '在运行时作为 env 提供给 Worker。',
+  'workerVariables.deployOverwriteNotice':
+    '下一次 CLI 部署会用项目配置中的 vars 替换普通变量（keep_vars 不生效）；密钥会保留。',
+  'workerVariables.buildTitle': '构建变量',
+  'workerVariables.buildPointer': 'Git 触发的构建使用单独的构建变量和密钥。',
+  'workerVariables.openBuildSettings': '打开构建设置',
+  'workerVariables.localBuildNote':
+    '本地 of deploy 构建使用本地 shell 环境。构建变量仅适用于 Git 触发的构建。',
+
   'hyperdriveConnection.hide': '隐藏',
   'hyperdriveConnection.error.userinfoEncoding':
     '用户名或密码包含未编码的 {chars} — 请在 URL 中进行百分号编码（{fixes}），或不要在 URL 中包含凭据，改用“用户名/密码”字段。',
