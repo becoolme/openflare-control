@@ -19,6 +19,8 @@ import {
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const label = z.string().trim().min(1).max(80)
+const invalidNetwork =
+  'Invalid IP network: use a canonical CIDR without host bits or IPv4-mapped IPv6'
 function validNetwork(value: string) {
   // Same grammar as the runtime policy check, which rejects the whole cell
   // snapshot when any tenant policy fails it: a canonical network (no bits
@@ -54,7 +56,6 @@ const condition = z
     if (!c.value) return false
     if (['ip', 'list', 'country', 'asn'].includes(c.field) && !['is', 'not'].includes(c.op))
       return false
-    if (c.field === 'ip') return validNetwork(c.value)
     if (c.field === 'country') return /^[A-Z]{2}$/.test(c.value)
     if (c.field === 'asn') return /^\d{1,10}$/.test(c.value) && Number(c.value) <= 4294967295
     return true
@@ -85,7 +86,7 @@ export const edgeInput = z
           .object({
             id,
             name: label,
-            entries: z.array(z.string().max(49).refine(validNetwork)).min(1).max(512),
+            entries: z.array(z.string().max(49)).min(1).max(512),
           })
           .strict()
       )
@@ -101,6 +102,15 @@ export const edgeInput = z
       rules.every((r) => r.groups.flat().every((c) => c.field !== 'list' || keys.has(c.value)))
     )
   }, 'Duplicate ID or missing IP list')
+  .superRefine(({ rules, lists }, ctx) => {
+    const badList = lists.some((l) => l.entries.some((entry) => !validNetwork(entry)))
+    const badCondition = rules.some((r) =>
+      r.groups.some((group) =>
+        group.some((c) => c.field === 'ip' && c.op !== 'missing' && !validNetwork(c.value))
+      )
+    )
+    if (badList || badCondition) ctx.addIssue({ code: 'custom', message: invalidNetwork })
+  })
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
 export const edgeEvent = z
   .object({
