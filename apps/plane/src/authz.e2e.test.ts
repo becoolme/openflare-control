@@ -559,6 +559,11 @@ maybe('authorization negative matrix e2e', () => {
       }
       // Release advisories are member-allow-listed console state, not a key surface.
       expect((await call('GET', '/api/v1/system/advisories', wildcard)).status).toBe(403)
+      // Members and worker tokens are not admitted to system administration.
+      expect((await call('GET', '/api/v1/system/settings', viewerA)).status).toBe(403)
+      expect(
+        (await call('PUT', '/api/v1/system/settings', viewerA, { group: 'alerts' })).status
+      ).toBe(403)
     })
   })
 
