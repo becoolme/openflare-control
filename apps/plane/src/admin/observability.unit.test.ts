@@ -222,6 +222,7 @@ describe('observability apps filter team scope', () => {
   const containers = [
     { container_id: 'ctr-a', team_id: TEAM_A, name: 'shared', deleted_at: null },
     { container_id: 'ctr-b', team_id: TEAM_B, name: 'shared', deleted_at: null },
+    { container_id: 'ctr-only-b', team_id: TEAM_B, name: 'only-b', deleted_at: null },
     { container_id: 'ctr-deleted', team_id: TEAM_A, name: 'shared', deleted_at: new Date() },
   ]
   let app: Hono
@@ -358,6 +359,15 @@ describe('observability apps filter team scope', () => {
     expect(member.containerQuery?.params).toEqual([['shared'], [TEAM_A]])
     expect(member.workerIds).toEqual(['ctr:ctr-a'])
     expect(member.body.data.logs.map((row) => row.message)).toEqual(['log-ctr-a'])
+  })
+
+  it('returns no rows when the apps filter resolves to no container in scope', async () => {
+    const memberOnlyB = await listLogs('?apps=only-b', { 'x-member-login': 'single' })
+    expect(memberOnlyB.containerQuery?.params).toEqual([['only-b'], [TEAM_A]])
+    expect(memberOnlyB.body.data.logs).toEqual([])
+
+    const masterMissing = await listLogs('?apps=missing', { 'x-master': '1' })
+    expect(masterMissing.body.data.logs).toEqual([])
   })
 
   it('keeps unscoped master apps resolution across teams but excludes deleted containers', async () => {

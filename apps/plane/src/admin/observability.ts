@@ -914,12 +914,14 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const q = parse(baseQuery, c.req.query())
     validateBaseQuery(q)
     const scope = await scopeFor(c, deps, q)
+    const appFilterRequested = names(q.apps).length > 0
     const appWorkers = c.get('workerToken') ? [] : await resolveApps(deps, q.apps, scope.teamIds)
     const workers = [...(scope.workerIds ?? []), ...appWorkers]
     try {
       const page = deps.logstore.query({
         ...queryInput(c, scope, q),
         workerIds: workers.length ? workers : scope.workerIds,
+        matchNone: appFilterRequested && workers.length === 0,
       })
       return c.json({
         data: {
