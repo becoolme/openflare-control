@@ -7047,10 +7047,15 @@ export const contracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/metrics': {
     summary: 'Read aggregated request metrics of a cell',
-    query: z.object({ workerId: workerIdQuery, windowMs: windowMsQuery }),
+    query: z.object({
+      workerId: workerIdQuery,
+      teamId: teamQuery.shape.teamId,
+      windowMs: windowMsQuery,
+    }),
     description:
       'Counters come from the periodic cell report, falling back to ingested logs when no ' +
-      'report exists (the fallback is marked `source: "logs"`). `workerId` and `windowMs` narrow the read. ' +
+      'report exists (the fallback is marked `source: "logs"`). `workerId`, `teamId` and `windowMs` narrow the read. ' +
+      'Team-scoped reads include worker and tenant-CPU series for that team; pod/cell-scoped wakes, launches and hibernation are null because they cannot be attributed to one team. ' +
       '`sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is ' +
       'and when the next report is due (`null` when the cadence is not yet observed).',
     response: MetricsAggregate,

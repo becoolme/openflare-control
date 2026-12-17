@@ -77,6 +77,9 @@ beforeEach(() => {
     useTeamSelection: () => ({
       activeTeam,
       teams: ref([{ teamId: 'team-1', name: 'Team' }]),
+      pending: ref(false),
+      error: ref(null),
+      loaded: ref(true),
       refresh: vi.fn(),
     }),
     useCellCapabilities: () => ({ has: () => false }),
