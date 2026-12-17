@@ -150,7 +150,11 @@ test('follows the Bearer token flow when the registry challenges the Basic crede
 })
 
 test('the token realm must stay on the registry origin and scheme', async () => {
-  for (const realm of ['https://auth.example.test/token', 'http://registry.example.test/token']) {
+  for (const realm of [
+    'https://auth.example.test/token',
+    'http://registry.example.test/token',
+    'https://registry.example.test:8443/token',
+  ]) {
     /** @type {{ url: string, init: RequestInit | undefined }[]} */
     const calls = []
     const client = new RegistryClient({
@@ -175,6 +179,50 @@ test('the token realm must stay on the registry origin and scheme', async () => 
     )
     assert.deepEqual(calls, [])
   }
+})
+
+test('a Bearer challenge with an untrusted realm fails closed before any token request', async () => {
+  /** @type {{ url: string, authorization: string | undefined }[]} */
+  const calls = []
+  const client = new RegistryClient({
+    async fetchImpl(url, init) {
+      const headers = /** @type {Record<string, string>} */ (init?.headers ?? {})
+      calls.push({ url, authorization: headers.authorization })
+      if (url.endsWith('/manifests/build-untrusted-realm')) {
+        return response(401, '', {
+          'www-authenticate':
+            'Bearer realm="https://auth.example.test/token",service="registry",scope="repository:team-a/api:pull"',
+        })
+      }
+      if (url.startsWith('https://auth.example.test/')) {
+        return response(200, JSON.stringify({ token: 'registry-token' }))
+      }
+      throw new Error(`unexpected URL ${url}`)
+    },
+  })
+
+  await assert.rejects(
+    () =>
+      client.readManifest(
+        {
+          registry: 'registry.example.test',
+          repository: 'team-a/api',
+          reference: 'build-untrusted-realm',
+          username: 'builder',
+          password: 'push-password',
+        },
+        'build-untrusted-realm'
+      ),
+    (error) =>
+      error instanceof RunnerError &&
+      error.code === 'BUILD_SECRET_SCAN_FAILED' &&
+      error.message.includes('untrusted token realm')
+  )
+  assert.deepEqual(
+    calls.map((call) => new URL(call.url).origin),
+    ['https://registry.example.test']
+  )
+  assert.equal(calls[0]?.authorization, basic('builder:push-password'))
 })
 
 test('same-origin token realms keep working without following redirects', async () => {
