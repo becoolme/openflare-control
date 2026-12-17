@@ -1549,6 +1549,24 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
       call.args.includes('checkout') &&
       call.args.at(-1) === 'refs/tags/v0.7.4'
   )
+  const rollbackPermissionHelperIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  const rollbackReconcileIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'node' && call.args[call.args.indexOf('--target-version') + 1] === 'v0.7.4'
+  )
+  assert.ok(
+    rollbackPermissionHelperIndex > rollbackCheckoutIndex,
+    'automatic rollback runs the root permission helper after checkout'
+  )
+  assert.ok(
+    rollbackPermissionHelperIndex < rollbackReconcileIndex,
+    'automatic rollback restores legacy permissions before the old reconcile hook'
+  )
   const rollbackComposeCalls = calls
     .slice(rollbackCheckoutIndex)
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
