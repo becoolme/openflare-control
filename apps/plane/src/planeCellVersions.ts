@@ -262,6 +262,34 @@ export async function planeCellWorkerSecretCount(
   return Number(row?.count ?? 0)
 }
 
+export type PlaneCellWorkerEnvState = {
+  readonly vars: Readonly<Record<string, string>>
+  readonly secretKeys: readonly string[]
+  readonly workflowBindings: readonly string[]
+}
+
+export async function planeCellWorkerEnvState(
+  client: PoolClient,
+  workerId: string
+): Promise<PlaneCellWorkerEnvState> {
+  const vars = await queryRows(client, 'select key, value from plane_vars where worker_id=$1', [
+    workerId,
+  ])
+  const secrets = await queryRows(client, 'select key from plane_secrets where worker_id=$1', [
+    workerId,
+  ])
+  const workflows = await queryRows(
+    client,
+    'select binding from plane_workflows where worker_id=$1 and binding is not null',
+    [workerId]
+  )
+  return {
+    vars: Object.fromEntries(vars.map((row) => [String(row.key), String(row.value)])),
+    secretKeys: secrets.map((row) => String(row.key)),
+    workflowBindings: workflows.map((row) => String(row.binding)),
+  }
+}
+
 /** Reference-plane-only: replace the worker's render-input vars with the
  * activated version's values inside the same cell transaction. Kept off
  * OfCellTx so other store implementations are not forced to grow it. */

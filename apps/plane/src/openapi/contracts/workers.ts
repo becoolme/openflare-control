@@ -127,12 +127,13 @@ export const workersContracts: Record<string, OperationContract> = {
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
     description:
-      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The embedded version list is capped at 50 newest rows (plus the active version when outside that window); `versionsTruncated` is true when the cap hid rows.',
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The embedded version list is capped at 50 newest rows (plus the active version when outside that window); `versionsTruncated` is true when the cap hid rows. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.',
     response: z.looseObject({
       worker: Worker,
       versions: z.array(WorkerVersionState),
       versionsTruncated: z.boolean(),
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
+      varsRevision: z.number().int().nonnegative(),
       secretKeys: z.array(z.string()),
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
@@ -196,7 +197,8 @@ export const workersContracts: Record<string, OperationContract> = {
   },
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
-    description: 'Idempotent on `versionId`: an existing identical version returns 200.',
+    description:
+      'Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.',
     body: versionBody,
     status: 201,
     alsoStatus: [200],
@@ -204,6 +206,8 @@ export const workersContracts: Record<string, OperationContract> = {
   },
   [`POST ${W}/deploy`]: {
     summary: 'Create and (by default) activate a version',
+    description:
+      'Creates the version and activates it by default. `keepVars` keeps remote-only text variables at activation while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is checked before version creation and returns 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.',
     body: deployBody,
     status: 201,
     alsoStatus: [200],
@@ -223,7 +227,7 @@ export const workersContracts: Record<string, OperationContract> = {
       'Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish ' +
       'pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one ' +
       'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
-      'and cannot be combined with `vars`. Member and worker-token ' +
+      'and cannot be combined with `vars`. `keepVars` and `expectedVarsRevision` have the same merge and optimistic-concurrency semantics as `deploy`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
       '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
       'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',

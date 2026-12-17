@@ -571,6 +571,7 @@ alter table plane_workers add column if not exists creation_key uuid;
 alter table plane_workers add column if not exists creation_template jsonb;
 alter table plane_workers add column if not exists project_name text;
 alter table plane_workers add column if not exists environment_name text;
+alter table plane_workers add column if not exists vars_revision bigint not null default 0;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';

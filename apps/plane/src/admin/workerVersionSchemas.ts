@@ -48,6 +48,8 @@ export const versionBody = z
         ])
       )
       .default({}),
+    keepVars: z.boolean().optional(),
+    expectedVarsRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
     bindings: bindingsSchema,
     observability: z
       .object({

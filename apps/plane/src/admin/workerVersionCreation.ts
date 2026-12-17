@@ -24,6 +24,7 @@ import type { VersionBody } from './workerVersionSchemas.js'
 import { type AdminDeps, sha256 } from './context.js'
 import { assertContainerCredentialScopes } from './registryCredentials.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
+import { assertWorkerVarsRevision } from '../workerVarsRevision.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
 import {
   claimTeamBundle,
@@ -145,6 +146,9 @@ export async function createVersionInTransaction(
     workerId,
   ])) as { team_id: string; cluster_id: string }[]
   if (!owner) throw new OfControlError(404, 'Worker not found')
+  if (body.expectedVarsRevision !== undefined) {
+    await assertWorkerVarsRevision(client, workerId, body.expectedVarsRevision)
+  }
   // Charge the bundle against the owning team's quota before registering
   // it: this is the single admission point every version-creating route
   // funnels through (/deploy, /versions, deploy-source, git artifact
@@ -202,6 +206,28 @@ export async function createVersionInTransaction(
       throw new OfControlError(400, `vars.${name} ${reason}`)
     }
     jsonVars[name] = value
+  }
+
+  let effectiveJsonVars = jsonVars
+  if (body.keepVars) {
+    const [active] = await qrows(
+      `select v.row->'jsonVars' as json_vars
+         from plane_workers w
+         left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+        where w.id=$1`,
+      [workerId]
+    )
+    const activeJsonVars =
+      active?.json_vars !== null &&
+      typeof active?.json_vars === 'object' &&
+      !Array.isArray(active.json_vars)
+        ? (active.json_vars as Record<string, unknown>)
+        : {}
+    effectiveJsonVars = Object.create(null)
+    for (const [name, value] of Object.entries(activeJsonVars)) {
+      if (!Object.hasOwn(body.vars, name)) effectiveJsonVars[name] = value
+    }
+    for (const [name, value] of Object.entries(jsonVars)) effectiveJsonVars[name] = value
   }
 
   const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
@@ -614,7 +640,8 @@ export async function createVersionInTransaction(
     const name = binding?.name
     if (typeof name === 'string') claimEnvName(name, 'binding')
   }
-  for (const name of Object.keys(body.vars)) claimEnvName(name, 'var')
+  const versionVarNames = new Set([...Object.keys(body.vars), ...Object.keys(effectiveJsonVars)])
+  for (const name of versionVarNames) claimEnvName(name, 'var')
   if (body.versionMetadata) claimEnvName(body.versionMetadata, 'versionMetadata')
   const existingSecrets = await qrows('select key from plane_secrets where worker_id=$1', [
     workerId,
@@ -625,7 +652,7 @@ export async function createVersionInTransaction(
   // Version activation replaces the worker text-var table wholesale. Validate
   // the version's complete env namespace up front: text vars + JSON vars +
   // persistent worker secrets share the same Cloudflare-compatible budget.
-  if (Object.keys(body.vars).length + existingSecrets.length > OF_MAX_WORKER_ENV_ENTRIES) {
+  if (versionVarNames.size + existingSecrets.length > OF_MAX_WORKER_ENV_ENTRIES) {
     throw new OfControlError(
       409,
       `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
@@ -681,7 +708,8 @@ export async function createVersionInTransaction(
       versionMetadata: body.versionMetadata ?? null,
       observability: body.observability ?? null,
       cache: body.cache ?? null,
-      jsonVars,
+      jsonVars: effectiveJsonVars,
+      ...(body.keepVars ? { keepVars: true } : {}),
       assetsRouting: body.assetsRouting ?? null,
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
       assetsBasePath,
@@ -718,7 +746,8 @@ export async function createVersionInTransaction(
     versionMetadata: body.versionMetadata ?? null,
     observability: body.observability ?? null,
     cache: body.cache ?? null,
-    jsonVars: Object.keys(jsonVars).length > 0 ? jsonVars : null,
+    jsonVars: Object.keys(effectiveJsonVars).length > 0 ? effectiveJsonVars : null,
+    ...(body.keepVars ? { keepVars: true } : {}),
     assetsRouting: body.assetsRouting ?? null,
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
     assetsBasePath,

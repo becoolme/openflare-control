@@ -442,6 +442,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
         versionsTruncated,
         vars,
+        varsRevision: Number(worker.vars_revision ?? 0),
         activeCompatibility: activeVersion
           ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }
           : null,
