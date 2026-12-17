@@ -78,7 +78,7 @@ maybe('render inputs worker environment batching', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     await pool.query("delete from plane_workers where id like 'ri-batch-%'")
     for (const fixture of fixtures) await seedWorker(fixture)
-  }, 120_000)
+  })
 
   afterAll(async () => {
     await pool.end()
