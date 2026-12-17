@@ -317,4 +317,27 @@ describe('Cloudflare token creation', () => {
       globalThis.fetch = saved
     }
   })
+
+  it('rejects a response whose declared length exceeds the cap without reading it', async () => {
+    const audit: AuditRow[] = []
+    const { pool } = tokenPool({ existing: [], audit })
+    const deps = postDeps(pool, () => 'sealed')
+    const saved = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response('{"success":true,"result":[]}', {
+        status: 200,
+        headers: { 'content-length': String(1024 * 1024 + 1) },
+      })) as typeof fetch
+    try {
+      const app = routeApp(deps, pool, (app) => registerCloudflareDns(app, deps))
+      const res = await app.request(`/api/v1/teams/${TEAM}/cloudflare-tokens`, {
+        method: 'POST',
+        headers: ADMIN,
+        body: JSON.stringify({ name: 'declared-large', token: 'token-value' }),
+      })
+      expect(res.status).toBe(400)
+    } finally {
+      globalThis.fetch = saved
+    }
+  })
 })
