@@ -562,6 +562,41 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).not.toContain('old filter row')
   })
 
+  it('starts the rows and stats requests concurrently', async () => {
+    const started: string[] = []
+    let resolveRows!: (value: unknown) => void
+    let resolveStats!: (value: unknown) => void
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) {
+        started.push('stats')
+        return new Promise((resolve) => {
+          resolveStats = resolve
+        })
+      }
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        started.push('rows')
+        return new Promise((resolve) => {
+          resolveRows = resolve
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(started).toHaveLength(2)
+    expect(started).toEqual(expect.arrayContaining(['rows', 'stats']))
+
+    resolveStats({ buckets: [] })
+    await flush()
+    expect(wrapper.text()).not.toContain('concurrent row')
+
+    resolveRows({ logs: [logRow({ message: 'concurrent row' })], nextCursor: null })
+    await flush()
+    expect(wrapper.text()).toContain('concurrent row')
+  })
+
   it('keeps loaded rows visible with a stale banner and Retry when a refresh fails', async () => {
     let phase = 0
     api.mockImplementation((path: string) => {
@@ -600,6 +635,48 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).toContain('refreshed row')
     expect(wrapper.text()).not.toContain('loaded row')
     expect(wrapper.text()).not.toContain('showing the last loaded results')
+  })
+
+  it('keeps loaded rows and stats when the rows refresh fails', async () => {
+    let phase = 0
+    const originalBucket = {
+      startMs: 1_700_000_000_000,
+      total: 2,
+      groups: { info: 2 },
+      levels: { info: 2 },
+    }
+    const replacementBucket = {
+      startMs: 1_700_000_300_000,
+      total: 9,
+      groups: { error: 9 },
+      levels: { error: 9 },
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats'))
+        return Promise.resolve({ buckets: [phase === 0 ? originalBucket : replacementBucket] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        if (phase === 1) return Promise.reject(new Error('logs down'))
+        return Promise.resolve({ logs: [logRow({ message: 'original row' })], nextCursor: null })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+    const originalHistogram = wrapper
+      .findAll('[data-hist-bucket]')
+      .map((bucket) => bucket.attributes('title'))
+    expect(originalHistogram).toHaveLength(1)
+
+    phase = 1
+    await buttonByText(wrapper, 'Refresh')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+    expect(wrapper.text()).toContain('showing the last loaded results')
+    expect(
+      wrapper.findAll('[data-hist-bucket]').map((bucket) => bucket.attributes('title'))
+    ).toEqual(originalHistogram)
   })
 
   it('does not replace rows when the stats fetch fails', async () => {

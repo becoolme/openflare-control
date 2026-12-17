@@ -169,44 +169,41 @@ async function load() {
   loadingMore.value = false
   loadMoreError.value = ''
   try {
-    // Fetch the page and the histogram before assigning either, so a partial
-    // failure cannot leave new rows beside the previous filter's stats (or
-    // vice versa); on any failure the previous results stay untouched.
-    let fetchedLogs: LogRow[] | null = null
-    let fetchedInvocations: InvocationRow[] | null = null
-    let fetchedCursor: string | null = null
-    if (snapshotView === 'events') {
-      const p = new URLSearchParams(snapshotParams)
-      p.set('limit', '200')
-      const data = await consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
-        `/api/v1/observability/logs?${p}`
-      )
-      if (seq !== requestSeq) return
-      fetchedLogs = data.logs
-      fetchedCursor = data.nextCursor
-    } else {
-      const p = new URLSearchParams(snapshotParams)
-      p.set('limit', '100')
-      const data = await consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
-        `/api/v1/observability/invocations?${p}`
-      )
-      if (seq !== requestSeq) return
-      fetchedInvocations = data.invocations
-      fetchedCursor = data.nextCursor
-    }
+    // Fetch the page and the histogram concurrently, but assign them only
+    // after both settle, so a partial failure cannot leave new rows beside
+    // the previous filter's stats (or vice versa); on any failure the
+    // previous results stay untouched.
+    type PageResult =
+      | { view: 'events'; rows: LogRow[]; cursor: string | null }
+      | { view: 'invocations'; rows: InvocationRow[]; cursor: string | null }
+    const p = new URLSearchParams(snapshotParams)
+    p.set('limit', snapshotView === 'events' ? '200' : '100')
+    const pageFetch: Promise<PageResult> =
+      snapshotView === 'events'
+        ? consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+            `/api/v1/observability/logs?${p}`
+          ).then((data) => ({ view: 'events' as const, rows: data.logs, cursor: data.nextCursor }))
+        : consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+            `/api/v1/observability/invocations?${p}`
+          ).then((data) => ({
+            view: 'invocations' as const,
+            rows: data.invocations,
+            cursor: data.nextCursor,
+          }))
     const sp = new URLSearchParams(snapshotParams)
     sp.set('groupBy', 'level')
     sp.set('interval', '300000')
-    const st = await consoleApi<{ buckets: StatsBucket[] }>(
+    const statsFetch = consoleApi<{ buckets: StatsBucket[] }>(
       `/api/v1/observability/logs/stats?${sp}`
     )
+    const [page, st] = await Promise.all([pageFetch, statsFetch])
     if (seq !== requestSeq) return
-    if (fetchedLogs) {
-      logs.value = fetchedLogs
-      nextCursor.value = fetchedCursor
-    } else if (fetchedInvocations) {
-      invocations.value = fetchedInvocations
-      invocationCursor.value = fetchedCursor
+    if (page.view === 'events') {
+      logs.value = page.rows
+      nextCursor.value = page.cursor
+    } else {
+      invocations.value = page.rows
+      invocationCursor.value = page.cursor
     }
     stats.value = st.buckets
     error.value = ''
