@@ -52,6 +52,9 @@ export interface LogWhereClause {
 export interface LogQueryInput {
   teamIds?: readonly string[]
   workerIds?: readonly string[]
+  /** Return no rows after normal input validation; used when an upstream
+   * selector (such as an app filter) resolved to no matching workers. */
+  matchNone?: boolean
   cellId?: string
   invocationId?: string
   level?: string

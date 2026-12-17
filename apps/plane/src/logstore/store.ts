@@ -674,6 +674,7 @@ export class LogStore {
     const q = this.boundQueryWindow(input)
     const direction = q.after ? 'asc' : 'desc'
     const filter = compileFilters(q)
+    if (q.matchNone) return { logs: [], hasMore: false, nextCursor: null }
     const cursor = this.cursorRow(direction === 'asc' ? q.after : q.before)
     const out: WrittenLogRecord[] = []
     for (const day of this.relevantDays(q, direction)) {

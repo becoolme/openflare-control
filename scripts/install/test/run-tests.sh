@@ -188,6 +188,9 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
@@ -237,7 +240,9 @@ set_valid_inputs() {
 test_cli_precedence() {
   test_begin 'CLI flags override environment values'
   OPENFLARE_BASE_DOMAIN=env.example
+  GIT_RUNNER_DNS_SERVERS=8.8.8.8
   installer_init_defaults
+  assert_eq '' "$GIT_RUNNER_DNS_SERVERS" 'persisted network keys are not implicit installer environment inputs' || return 1
   installer_parse_args \
     --base-domain flag.example --api-host api.flag.example --create-dns --dry-run \
     --acme-ca-certificates /run/secrets/a.pem,/run/secrets/b.pem \
@@ -2896,6 +2901,9 @@ GIT_BUILDER_CPUS=2
 GIT_BUILDER_MEMORY=1g
 GIT_BUILDER_PIDS_LIMIT=256
 GIT_BUILDER_TIMEOUT_MS=900000
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
 OPENFLARE_CONFIG_ROOT=/var/lib/openflare
 OPENFLARE_ENV_FILE=/var/lib/openflare/.env
 OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=/var/lib/openflare/secrets/github_app_private_key
@@ -2930,6 +2938,9 @@ EOF
   assert_eq 1g "$OPENFLARE_GIT_BUILDER_MEMORY" 'legacy builder memory imported' || return 1
   assert_eq 256 "$OPENFLARE_GIT_BUILDER_PIDS_LIMIT" 'legacy builder pids limit imported' || return 1
   assert_eq 900000 "$OPENFLARE_GIT_BUILDER_TIMEOUT_MS" 'legacy builder timeout imported' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$GIT_RUNNER_NETWORK_IMAGE" 'legacy network holder image imported' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'legacy network DNS servers imported' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'legacy network deny CIDRs imported' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
   assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
   if ! cmp -s "$legacy_before" "$legacy_env"; then
@@ -3252,6 +3263,38 @@ test_database_url_secret_file() {
   set_valid_inputs
 }
 
+test_postgres_password_secret_file() {
+  test_begin 'postgres_password secret file derives from persisted POSTGRES_PASSWORD and is rotation-safe'
+  set_valid_inputs
+  use_isolated_install_paths postgres-password
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  local password_file="$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+  [[ -f $password_file ]] || { test_fail 'postgres_password secret file was not written'; return 1; }
+  assert_eq 600 "$(file_mode "$password_file")" 'postgres_password file mode' || return 1
+
+  local env_password
+  env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
+  [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
+  assert_eq "$env_password" "$(cat "$password_file")" 'postgres_password derives from the persisted POSTGRES_PASSWORD' || return 1
+
+  cp "$password_file" "$TEST_TMP/postgres-password-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/postgres-password-before-repeat" "$password_file" || {
+    test_fail 'repeated postgres_password write was not idempotent'; return 1; }
+
+  SECRET_POSTGRES_PASSWORD=''
+  collect_or_generate_secrets
+  assert_eq "$env_password" "$(postgres_password_secret_content)" 'postgres_password re-derives from the persisted password' || return 1
+
+  printf '%s' 'tampered-password' >"$password_file"
+  expect_failure_with 'E_SECRET_ROTATION' write_postgres_password_secret_file || return 1
+  set_valid_inputs
+}
+
 test_gitdeploy_env_and_secret_files() {
   test_begin 'gitdeploy env mapping and external secret files are file-backed and rotation-safe'
   set_valid_inputs
@@ -3336,14 +3379,35 @@ test_gitdeploy_env_and_secret_files() {
   assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
   assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
 
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
+EOF
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   reconfigure_load_existing_nonsecrets
   assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
   assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
   assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$GIT_RUNNER_NETWORK_IMAGE" 'reconfigure preserves network holder image' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'reconfigure preserves network DNS servers' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'reconfigure preserves network deny CIDRs' || return 1
   validate_input_configuration
+  local reconfigured_env
+  reconfigured_env=$(render_env_content)
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_NETWORK_IMAGE='ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DENY_CIDRS='203.0.113.0/24,2001:db8:42::/48'" || return 1
+  GIT_RUNNER_DNS_SERVERS=$'1.1.1.1\nGIT_BUILDER_EGRESS=bridge'
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain control characters' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS="1.1.1.1'8.8.8.8"
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain a single quote' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'
   write_github_secret_files
   cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
     test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
@@ -11094,6 +11158,7 @@ INSTALLER_TESTS=(
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
   test_database_url_secret_file
+  test_postgres_password_secret_file
   test_gitdeploy_env_and_secret_files
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure

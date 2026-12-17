@@ -41,7 +41,7 @@ From the checkout:
 node scripts/all-in-one-setup.mjs
 ```
 
-You should see two `wrote … (mode 0600)` lines (for `.env` and the `database_url` secret file), followed by "next:" hints.
+You should see three `wrote … (mode 0600)` lines (for `.env`, the `database_url` secret file and the `postgres_password` secret file), followed by "next:" hints.
 
 This writes `.env` in the checkout root with mode `0600`; the `--project-directory .` Compose argument makes it the interpolation input even though the verified compose file is stored beside the checkout. It refuses to overwrite an existing `.env` (it exits with an error) unless you pass `--force`.
 
@@ -67,7 +67,7 @@ The script generates random values for the secrets:
 It also:
 
 - sets `OPENFLARE_CONFIG_ROOT` to `.aio-config` inside the checkout;
-- writes `.aio-config/secrets/database_url` (`postgresql://of:<password>@postgres:5432/of_plane`, mode `0600`, in a `0700` directory; chowned to `1000:1000` when run as root, because the plane runs as that user);
+- writes `.aio-config/secrets/database_url` (`postgresql://of:<password>@postgres:5432/of_plane`) and `.aio-config/secrets/postgres_password` (the same password for `backup-runner`), both mode `0600` in a `0700` directory and chowned to `1000:1000` when run as root;
 - adds commented hints for optional settings such as `COMPOSE_PROFILES`, `OPENFLARE_REGISTRY`, `OPENFLARE_IMAGE_TAG`, `OF_BIND`, `CONSOLE_HOST` and `OF_TLS_EMAIL`.
 
 The generated `.env` contains every secret in plain text. Do not commit it. See [Configuration](/docker/configuration/) for every variable.
@@ -78,7 +78,7 @@ The generated `.env` contains every secret in plain text. Do not commit it. See 
 node scripts/all-in-one-setup.mjs --upgrade-env
 ```
 
-`--upgrade-env` adds keys that a newer release needs and your file lacks (`OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, the four `OF_R2_*` keys, `OPENFLARE_CONFIG_ROOT` and a commented `COMPOSE_PROFILES`). Existing values are never rotated. It regenerates the `database_url` secret file from your existing `POSTGRES_PASSWORD`, and fails if that variable is missing.
+`--upgrade-env` adds keys that a newer release needs and your file lacks (`OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, the four `OF_R2_*` keys, `OPENFLARE_CONFIG_ROOT` and a commented `COMPOSE_PROFILES`). Existing values are never rotated. It regenerates the `database_url` and `postgres_password` secret files from your existing `POSTGRES_PASSWORD`, and fails if that variable is missing.
 
 ## Step 2: understand the image pin
 
