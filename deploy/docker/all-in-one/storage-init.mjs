@@ -259,7 +259,7 @@ function normalizeUpdaterState() {
   const plan = (bits) => (info) => ({
     uid: UPDATER_UID,
     gid: STATE_GID,
-    mode: (info.mode & 0o7777) | bits,
+    mode: (info.mode & 0o7777 & ~0o007) | bits,
   })
   walkTree(UPDATER_STATE_DIR, { directory: plan(0o700), file: plan(0o600) })
 }
@@ -280,8 +280,11 @@ function normalizePlaneStore(root) {
   // The plane runs as uid 1000 and writes these stores; a volume first
   // created by this helper must still be writable by that user.
   walkTree(root, {
-    // Setgid lets the plane's future subdirectories/files inherit the state
-    // group; group read+traverse makes them archivable by backup-runner.
+    // The intended setgid lets future plane subdirectories/files inherit the
+    // state group, but storage-init lacks CAP_FSETID, so the kernel may clear
+    // S_ISGID on fchmod; backup-runner still reads new files through the
+    // plane's primary gid 1000 (granted by its group_add). Existing entries
+    // receive gid STATE_GID and group read/traverse for archiving.
     directory: (info) => {
       const mode = info.mode & 0o7777
       return {

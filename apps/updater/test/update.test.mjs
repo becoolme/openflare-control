@@ -553,6 +553,12 @@ function makeExecMock(
           stderr: '',
         }
       }
+      if (args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs') {
+        return {
+          stdout: 'rollback-permissions: restored legacy config permissions\n',
+          stderr: '',
+        }
+      }
       return { stdout: 'helper-container-id\n', stderr: '' }
     }
     if (cmd === 'docker' && (args[0] === 'stop' || args[0] === 'rm')) {
@@ -3255,6 +3261,85 @@ test('operator-triggered rollback provisions an absent generated secret before r
     false,
     'the generated value is not persisted in job state'
   )
+})
+
+test('operator-triggered rollback restores legacy config permissions before the previous release reconcile', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const { calls } = mock
+  const helper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  assert.ok(helper, 'rollback runs the root permission helper')
+  assert.ok(helper.args.includes('--rm'))
+  assert.equal(helper.args[helper.args.indexOf('--user') + 1], '0:0')
+  assert.equal(helper.args[helper.args.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(helper.args.at(-2), 'sha256:beefbeefbeef')
+  assert.equal(helper.timeoutMs, 60_000)
+  const helperEnv = (name) =>
+    helper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
+  assert.equal(helperEnv('OPENFLARE_ROLLBACK_CONFIG_ROOT'), deployment.configRoot)
+  assert.equal(helperEnv('OPENFLARE_ROLLBACK_ENV_FILE'), deployment.envFile)
+  assert.equal(
+    helperEnv('OPENFLARE_ROLLBACK_UID'),
+    String(typeof process.getuid === 'function' ? process.getuid() : 1000)
+  )
+  const volumes = helper.args.flatMap((arg, index) =>
+    arg === '-v' ? [helper.args[index + 1]] : []
+  )
+  assert.ok(
+    volumes.includes(`${deployment.configRoot}:${deployment.configRoot}`),
+    'helper sees the config root at the same path writable'
+  )
+  assert.equal(volumes.length, 1, 'the env file parent is covered by the config root mount')
+  assert.ok(
+    finished.log.some((line) =>
+      line.includes('rollback: rollback-permissions: restored legacy config permissions')
+    ),
+    'the helper outcome is recorded in the job log'
+  )
+
+  const rollbackCheckoutIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'git' &&
+      call.args.includes('checkout') &&
+      call.args.at(-1) === 'refs/tags/v0.7.4'
+  )
+  const reconcileIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'node' && call.args[call.args.indexOf('--target-version') + 1] === 'v0.7.4'
+  )
+  assert.ok(calls.indexOf(helper) > rollbackCheckoutIndex, 'helper runs after rollback checkout')
+  assert.ok(calls.indexOf(helper) < reconcileIndex, 'helper runs before the old reconcile hook')
+})
+
+test('restoreRelease helper mounts a separate env-file directory when it is outside configRoot', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const envDir = await mkdtemp(join(tmpdir(), 'openflare-update-env-'))
+  const envFile = join(envDir, '.env')
+  await writeFile(envFile, deploymentEnv(deployment.configRoot, envFile, { pinTag: 'v0.8.0' }), {
+    mode: 0o600,
+  })
+  deployment.envFile = envFile
+  const { job: finished, mock } = await runRollback(deployment)
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  const helper = mock.calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  assert.ok(helper)
+  const volumes = helper.args.flatMap((arg, index) =>
+    arg === '-v' ? [helper.args[index + 1]] : []
+  )
+  assert.ok(volumes.includes(`${deployment.configRoot}:${deployment.configRoot}`))
+  assert.ok(volumes.includes(`${envDir}:${envDir}`))
 })
 
 test('a failed operator-triggered rollback leaves a consistent FAILED job record', async () => {
