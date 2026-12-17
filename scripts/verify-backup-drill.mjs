@@ -64,6 +64,30 @@ export async function verifyBackupDrill({ api, waitFor, composeArgs, plane, admi
     1_000
   )
   assert.match(job.id, /^[0-9a-f]{26}$/)
+
+  // The runner holds the Postgres password as a file-backed compose secret,
+  // never as an environment entry visible through docker inspect.
+  const runnerContainer = execFileSync(
+    'docker',
+    ['compose', ...composeArgs, 'ps', '-q', 'backup-runner'],
+    { encoding: 'utf8' }
+  ).trim()
+  assert.ok(runnerContainer, 'backup-runner container id is empty')
+  const inspectedEnv = JSON.parse(
+    execFileSync('docker', ['inspect', '--format', '{{json .Config.Env}}', runnerContainer], {
+      encoding: 'utf8',
+    })
+  )
+  assert.equal(
+    inspectedEnv.some((entry) => /^PGPASSWORD=/.test(entry)),
+    false,
+    'backup-runner container env must not contain PGPASSWORD'
+  )
+  assert.ok(
+    inspectedEnv.includes('BACKUP_PG_PASSWORD_FILE=/run/secrets/postgres_password'),
+    'backup-runner container env must point at the postgres_password file secret'
+  )
+
   if (job.artifactFile?.endsWith('.age')) {
     // The drill untars inside the stack, which by design holds no identity.
     throw new Error(

@@ -2,18 +2,22 @@
 import { useI18n } from '~/composables/useI18n'
 import DomainTable from '~/components/DomainTable.vue'
 import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
-import {
-  focusControlById,
-  isFieldValidationStatus,
-  serverErrorField,
-} from '~/utils/formValidation'
+import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import { paramText } from '~/utils/routeParam'
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
 import type { DomainConnectState, DomainRow } from '~/utils/hostnames'
 const { t } = useI18n()
 definePageMeta({
   nav: 'Apps',
-  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
+  crumbs: (r) => [
+    { label: 'apps', to: '/apps' },
+    {
+      label: paramText(r.params.name),
+      dynamic: true,
+      to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
+    },
+    { label: 'domains' },
+  ],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -26,6 +30,11 @@ const loaded = ref(false)
 const loadedPath = ref('')
 const { copy } = useCopy()
 const loadError = ref<string | null>(null)
+const domainConnect = ref<Record<string, DomainConnectState>>({})
+/** Hostname → verification token the current detection was built for. */
+const domainConnectRequested = new Map<string, string>()
+/** Incremented whenever the app path changes, invalidating in-flight detection. */
+let domainConnectGeneration = 0
 async function load() {
   const path = apiPath.value
   if (!path) return
@@ -33,6 +42,9 @@ async function load() {
   if (path !== loadedPath.value) {
     loaded.value = false
     domains.value = []
+    domainConnect.value = {}
+    domainConnectRequested.clear()
+    domainConnectGeneration++
   }
   loadError.value = null
   try {
@@ -48,13 +60,13 @@ async function load() {
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
-const domainConnect = ref<Record<string, DomainConnectState>>({})
-/** Hostname → verification token the current detection was built for. */
-const domainConnectRequested = new Map<string, string>()
 async function detectDomainConnect() {
   const path = apiPath.value
   if (!path) return
+  const generation = domainConnectGeneration
+  const current = () => generation === domainConnectGeneration && path === apiPath.value
   for (const d of domains.value) {
+    if (!current()) return
     if (!d.verification?.value) continue
     if (d.kind && d.kind !== 'CUSTOM') continue
     // A refreshed challenge mints a new TXT value; the previous apply URL is
@@ -65,14 +77,19 @@ async function detectDomainConnect() {
     ) {
       continue
     }
-    domainConnectRequested.set(d.hostname, d.verification.value)
+    const verificationToken = d.verification.value
+    domainConnectRequested.set(d.hostname, verificationToken)
     domainConnect.value = { ...domainConnect.value, [d.hostname]: 'loading' }
     try {
       const offer = await consoleApi<Exclude<DomainConnectState, 'loading' | undefined>>(
         `${path}/domains/${encodeURIComponent(d.hostname)}/domain-connect`
       )
+      if (!current()) return
+      if (domainConnectRequested.get(d.hostname) !== verificationToken) continue
       domainConnect.value = { ...domainConnect.value, [d.hostname]: offer }
     } catch {
+      if (!current()) return
+      if (domainConnectRequested.get(d.hostname) !== verificationToken) continue
       // Detection is an optional accelerator; never let it block the manual
       // DNS instructions or retry in a loop.
       domainConnectRequested.delete(d.hostname)
@@ -119,9 +136,13 @@ const hostname = ref('')
 const portName = ref('')
 const serverHostError = ref('')
 const portError = ref('')
-watch(ports, (p) => {
-  if (!portName.value) portName.value = p[0]?.name ?? ''
-}, { immediate: true })
+watch(
+  ports,
+  (p) => {
+    if (!portName.value) portName.value = p[0]?.name ?? ''
+  },
+  { immediate: true }
+)
 const hostError = computed(() => {
   const h = hostname.value.trim().toLowerCase()
   if (!h) return null
@@ -169,7 +190,8 @@ async function verify(h: string) {
   verifying.value = h
   try {
     const done = await action.run(
-      () => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/verify`, { method: 'POST' }),
+      () =>
+        consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/verify`, { method: 'POST' }),
       { success: t('appDomains.verified', { hostname: h }) }
     )
     if (done !== undefined) {
@@ -204,8 +226,7 @@ async function remove() {
   if (!h) return
   dns.clear(h)
   const done = await action.run(
-    () =>
-      consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}`, { method: 'DELETE' }),
+    () => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}`, { method: 'DELETE' }),
     { success: t('appDomains.removed', { hostname: h }) }
   )
   if (done !== undefined) {

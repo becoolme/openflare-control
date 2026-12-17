@@ -589,12 +589,15 @@ jobs:
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - run: docker compose up -d --build
@@ -678,12 +681,15 @@ jobs:
         run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
@@ -775,6 +781,9 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
           node scripts/prepare-tls-edge-e2e.mjs
           test -s "$OPENFLARE_TRAEFIK_STATIC_CONFIG"
           test -s "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
@@ -871,6 +880,9 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
           # Git deploy (#812): write the fixture GitHub App key, webhook
           # secret and git-runner token through the real installer secret
           # functions as root, so the copies land mode 0600 owned by the
