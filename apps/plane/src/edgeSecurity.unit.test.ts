@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { edgeInput } from './admin/edgeSecurity.js'
+import { AUDIT_MOVED_RULES_MAX, edgeInput, edgePolicyAuditChanges } from './admin/edgeSecurity.js'
 import { projectEdgePolicy } from './edgeProjection.js'
 
 const match = { field: 'list', name: '', value: 'office', op: 'not' }
@@ -146,5 +146,55 @@ it('publishes log-only events without the enforcement simulation flag', () => {
   expect(projectEdgePolicy(policy, new Set(['a']))?.rules[0]).toMatchObject({
     action: 'log',
     simulate: false,
+  })
+})
+
+describe('edge policy audit changes', () => {
+  const row = (id: string) => ({ id })
+  it('distinguishes a real reorder from insertions, removals and identical writes', () => {
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('a'), row('b')])).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('b'), row('a')])).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: true,
+      moved: [
+        { id: 'b', from: 1, to: 0 },
+        { id: 'a', from: 0, to: 1 },
+      ],
+      movedTotal: 2,
+    })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('x'), row('a'), row('b')])).toEqual({
+      added: ['x'],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edgePolicyAuditChanges([row('x'), row('a'), row('b')], [row('a'), row('b')])).toEqual({
+      added: [],
+      removed: ['x'],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+  })
+  it('bounds moved rule entries while reporting the total', () => {
+    const before = Array.from({ length: AUDIT_MOVED_RULES_MAX + 5 }, (_, index) => row(`r${index}`))
+    const after = [...before.slice(1), before[0]!]
+    const changes = edgePolicyAuditChanges(before, after)
+    expect(changes.orderChanged).toBe(true)
+    expect(changes.moved).toHaveLength(AUDIT_MOVED_RULES_MAX)
+    expect(changes.movedTotal).toBe(before.length)
+    expect(Object.keys(changes.moved[0]!)).toEqual(['id', 'from', 'to'])
   })
 })

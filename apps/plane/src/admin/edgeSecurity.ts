@@ -125,6 +125,53 @@ export const edgeEvent = z
     asn: z.number().int().nonnegative().nullable(),
   })
   .strict()
+export const AUDIT_MOVED_RULES_MAX = 20
+
+/** Rule order changes among rules present before and after, so inserting or
+ * removing a rule does not look like a reorder. Only IDs and positions are
+ * returned, never rule conditions or list entries. */
+function ruleOrderChange(before: readonly { id: string }[], after: readonly { id: string }[]) {
+  const beforeIds = before.map((r) => r.id)
+  const afterIds = after.map((r) => r.id)
+  const afterSet = new Set(afterIds)
+  const beforeShared = beforeIds.filter((id) => afterSet.has(id))
+  const shared = new Set(beforeShared)
+  const afterShared = afterIds.filter((id) => shared.has(id))
+  const reordered = beforeShared.some((id, index) => afterShared[index] !== id)
+  if (!reordered) return { orderChanged: false, moved: [], movedTotal: 0 }
+  const beforeRank = new Map(beforeShared.map((id, index) => [id, index]))
+  const beforePositions = new Map(beforeIds.map((id, index) => [id, index]))
+  const afterPositions = new Map(afterIds.map((id, index) => [id, index]))
+  const moved = afterShared.flatMap((id, rank) => {
+    if (beforeRank.get(id) === rank) return []
+    return [{ id, from: beforePositions.get(id)!, to: afterPositions.get(id)! }]
+  })
+  return {
+    orderChanged: true,
+    moved: moved.slice(0, AUDIT_MOVED_RULES_MAX),
+    movedTotal: moved.length,
+  }
+}
+
+function idChanges<T extends { id: string }>(before: readonly T[], after: readonly T[]) {
+  return {
+    added: after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id),
+    removed: before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id),
+    updated: after
+      .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
+      .map((a) => a.id),
+  }
+}
+
+/** Audit details for a policy update: changed IDs plus a bounded rule order
+ * indicator and moved rule IDs/positions. */
+export function edgePolicyAuditChanges(
+  before: readonly { id: string }[],
+  after: readonly { id: string }[]
+) {
+  return { ...idChanges(before, after), ...ruleOrderChange(before, after) }
+}
+
 export const edgeView = z.object({
   revision: z.number(),
   rules: z.array(rule),
@@ -270,21 +317,14 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
           requestTeamId: team,
         })
       }
-      const changes = (before: { id: string }[], after: { id: string }[]) => ({
-        added: after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id),
-        removed: before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id),
-        updated: after
-          .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
-          .map((a) => a.id),
-      })
       await recordAudit(
         c,
         {
           ...event,
           details: {
             revision: revision + 1,
-            rules: changes(saved?.policy.rules ?? [], rules),
-            lists: changes(saved?.policy.lists ?? [], lists),
+            rules: edgePolicyAuditChanges(saved?.policy.rules ?? [], rules),
+            lists: idChanges(saved?.policy.lists ?? [], lists),
           },
         },
         client
