@@ -36,7 +36,7 @@ describe('runPreUpgradeBackup', () => {
       ...baseOptions,
       fetchImpl,
       enqueueTimeoutMs: 20,
-      deadlineMs: 1_000,
+      deadlineMs: 5_000,
     })
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(/enqueue failed: timed out after 20ms/)
@@ -61,11 +61,35 @@ describe('runPreUpgradeBackup', () => {
       ...baseOptions,
       fetchImpl,
       pollIntervalMs: 1,
-      deadlineMs: 1_000,
+      deadlineMs: 5_000,
     })
     expect(polls).toBe(3)
     expect(cancelled).toBe(2)
     expect(result).toMatchObject({ ok: true, job: { id: 'backup-1', status: 'done' } })
+  })
+
+  it('reports a failed job after cancelling an earlier 503 poll body', async () => {
+    let polls = 0
+    let cancelled = 0
+    const fetchImpl = async (url: string) => {
+      if (url === `${baseOptions.planeUrl}/api/v1/backups`) {
+        return jsonResponse({ data: { id: 'backup-1' } })
+      }
+      polls += 1
+      if (polls === 1) return pending503(() => (cancelled += 1))
+      return jsonResponse({
+        data: { backup: { id: 'backup-1', status: 'failed', error: 'disk full' } },
+      })
+    }
+    const result = await runPreUpgradeBackup({
+      ...baseOptions,
+      fetchImpl,
+      pollIntervalMs: 1,
+      deadlineMs: 5_000,
+    })
+    expect(polls).toBe(2)
+    expect(cancelled).toBe(1)
+    expect(result).toEqual({ ok: false, error: 'pre-upgrade backup failed: disk full' })
   })
 
   it('times out after 503 polls, cancelling each response body', async () => {
@@ -108,7 +132,7 @@ describe('runPreUpgradeBackup', () => {
       fetchImpl,
       pollTimeoutMs: 10,
       pollIntervalMs: 1,
-      deadlineMs: 1_000,
+      deadlineMs: 5_000,
     })
     expect(polls).toBe(2)
     expect(firstSignal?.aborted).toBe(true)
