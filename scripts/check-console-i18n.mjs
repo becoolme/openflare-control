@@ -54,11 +54,11 @@ function blankOut(text) {
 
 function extractTemplate(source) {
   const open = source.match(/^<template(?:\s[^>]*)?>/m)
-  if (!open || open.index === undefined) return ''
+  if (!open || open.index === undefined) return { text: '', offset: 0 }
   const start = open.index + open[0].length
   const end = source.lastIndexOf('</template>')
-  if (end < start) return ''
-  return source.slice(start, end)
+  if (end < start) return { text: '', offset: 0 }
+  return { text: source.slice(start, end), offset: start }
 }
 
 function lineAt(source, index) {
@@ -73,7 +73,7 @@ export function findUserVisibleLiterals(source) {
   const scriptEnd = source.indexOf('</script>')
   const script = scriptEnd >= 0 ? source.slice(0, scriptEnd) : source
   if (/\buseI18n\s*\(/.test(script)) return []
-  const rawTemplate = extractTemplate(source)
+  const { text: rawTemplate, offset } = extractTemplate(source)
   if (!rawTemplate) return []
   // Preserve indices/newlines while removing comments and interpolations.
   let template = rawTemplate.replace(/<!--[\s\S]*?-->/g, (match) => blankOut(match))
@@ -87,7 +87,7 @@ export function findUserVisibleLiterals(source) {
       findings.push({
         kind: 'text',
         value,
-        index: (mustache.index ?? 0) + 2 + literal.index,
+        index: offset + (mustache.index ?? 0) + 2 + (literal.index ?? 0) + 1,
       })
     }
   }
@@ -98,12 +98,12 @@ export function findUserVisibleLiterals(source) {
     findings.push({
       kind: 'text',
       value: raw,
-      index: (match.index ?? 0) + 1,
+      index: offset + (match.index ?? 0) + 1,
     })
   }
   for (const tag of template.matchAll(/<[^<>]*>/g)) {
     const text = tag[0]
-    const tagStart = tag.index ?? 0
+    const tagStart = offset + (tag.index ?? 0)
     for (const attr of VISIBLE_ATTRS) {
       const staticRe = new RegExp(`(?:^|\\s)${attr}=(?:"([^"]*)"|'([^']*)')`, 'g')
       for (const m of text.matchAll(staticRe)) {
@@ -166,7 +166,7 @@ function main() {
       continue
     }
     for (const finding of entry.findings) {
-      const line = lineAt(entry.text, finding.index + 1)
+      const line = lineAt(entry.text, finding.index)
       const detail =
         finding.kind === 'attr' ? `${finding.attr}="${finding.value}"` : `text "${finding.value}"`
       unallowlisted.push(`apps/console/app/${rel}:${line}: ${detail}`)
