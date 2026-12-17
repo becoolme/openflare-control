@@ -12,7 +12,23 @@ export default defineNuxtConfig({
   dir: { public: 'brand' },
   devtools: { enabled: false },
   telemetry: false,
-  css: [fromHere('./app/assets/css/console.css'), fromHere('./app/assets/css/form-controls.css')],
+  vite: {
+    build: {
+      assetsInlineLimit(filePath) {
+        if (/\.woff2?(?:\?|$)/.test(filePath)) return false
+      },
+    },
+  },
+  css: [
+    '@fontsource/geist/400.css',
+    '@fontsource/geist/500.css',
+    '@fontsource/geist/600.css',
+    '@fontsource/geist/700.css',
+    '@fontsource/geist-mono/400.css',
+    '@fontsource/geist-mono/500.css',
+    fromHere('./app/assets/css/console.css'),
+    fromHere('./app/assets/css/form-controls.css'),
+  ],
   app: {
     head: {
       title: 'OpenFlare',
@@ -38,12 +54,6 @@ export default defineNuxtConfig({
         { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
         { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
         { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
-        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        {
-          rel: 'stylesheet',
-          href: 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap',
-        },
       ],
     },
   },
