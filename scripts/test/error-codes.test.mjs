@@ -158,11 +158,16 @@ test('CLI init generates a baseline and the gate fails on an unregistered litera
   const temp = mkdtempSync(path.join(tmpdir(), 'error-codes-'))
   try {
     mkdirSync(path.join(temp, 'apps/demo/src'), { recursive: true })
+    mkdirSync(path.join(temp, 'packages/demo'), { recursive: true })
     writeFileSync(path.join(temp, 'apps/demo/src/throw.ts'), "throw new Error('OF_DEMO_NEW')\n")
+    writeFileSync(
+      path.join(temp, 'packages/demo/Panel.vue'),
+      "<script setup>const code = 'OF_DEMO_VUE'</script>\n"
+    )
     const init = spawnSync(process.execPath, [script, '--init'], { cwd: temp, encoding: 'utf8' })
     assert.equal(init.status, 0, init.stderr)
     const generated = JSON.parse(readFileSync(path.join(temp, ERROR_CODES_FILE), 'utf8'))
-    assert.deepEqual(generated, generateErrorCodeRegistry(['OF_DEMO_NEW']))
+    assert.deepEqual(generated, generateErrorCodeRegistry(['OF_DEMO_NEW', 'OF_DEMO_VUE']))
     const generatedCheck = spawnSync(process.execPath, [script], { cwd: temp, encoding: 'utf8' })
     assert.equal(generatedCheck.status, 0, generatedCheck.stderr)
 
@@ -173,6 +178,7 @@ test('CLI init generates a baseline and the gate fails on an unregistered litera
     const failed = spawnSync(process.execPath, [script], { cwd: temp, encoding: 'utf8' })
     assert.notEqual(failed.status, 0)
     assert.match(failed.stdout, /unregistered error code OF_DEMO_NEW/)
+    assert.match(failed.stdout, /unregistered error code OF_DEMO_VUE/)
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }

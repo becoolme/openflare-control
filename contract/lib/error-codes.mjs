@@ -4,7 +4,18 @@ import path from 'node:path'
 
 export const ERROR_CODES_FILE = 'contract/error-codes.v1.json'
 export const ERROR_CODE_SCAN_ROOTS = ['apps', 'packages']
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'])
+const SOURCE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.jsx',
+  '.vue',
+  '.svelte',
+])
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
