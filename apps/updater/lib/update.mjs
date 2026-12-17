@@ -371,6 +371,19 @@ function validateDeclaredLocations({ envText, envFile, configRoot }) {
   }
 }
 
+const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+
+/** Whether the checked-out release ships storage-init (#2000), whose reconcile
+ *  hook accepts the state-group config modes. */
+async function releaseShipsStorageInit(repo) {
+  try {
+    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
 /** Restore the legacy config ownership/modes a pre-#2000 release's reconcile
  *  hook validates before rollback runs it. A pre-#2000 reconcile refuses the
  *  storage-init group modes (0640 files, 0770/0750 directories) and requires
@@ -1136,14 +1149,23 @@ async function restoreRelease({
   }
   // Older reconcile hooks require the legacy owner-only modes and directory
   // ownership restored by a root one-shot before they run in this
-  // unprivileged container.
-  await restoreRollbackConfigPermissions({
-    hostname,
-    execTextImpl,
-    configRoot,
-    envFile,
-    log,
-  })
+  // unprivileged container. Only a release predating #2000 needs that: a
+  // release that ships storage-init accepts the group modes and normalizes
+  // the tree again on compose up, so handing the operator's config tree to
+  // the updater uid there would only take it away from the operator.
+  if (await releaseShipsStorageInit(hostRepo)) {
+    await log(
+      `rollback: ${previousVersion} ships storage-init; legacy config permission restore not needed`
+    )
+  } else {
+    await restoreRollbackConfigPermissions({
+      hostname,
+      execTextImpl,
+      configRoot,
+      envFile,
+      log,
+    })
+  }
   await runReconcileHook({
     repo: hostRepo,
     manifest: rollbackRequirements,

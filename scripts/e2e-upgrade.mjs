@@ -1320,13 +1320,6 @@ async function main() {
             }\n\n${deployment.logsTail(120)}`
           )
         }
-        if (
-          !(rollbackJob.log ?? []).some((line) =>
-            line.includes('rollback-permissions: restored legacy config permissions')
-          )
-        ) {
-          throw new Error('rollback job log has no legacy config permission restoration evidence')
-        }
         try {
           await deployment.waitHealthy(COMPOSE_WAIT_SECONDS * 1000, { afterDeploy: true })
         } catch (error) {
@@ -1376,6 +1369,16 @@ async function main() {
         const baselineHasStorageInit = existsSync(
           join(checkoutDir, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs')
         )
+        const restoredLegacyPermissions = (rollbackJob.log ?? []).some((line) =>
+          line.includes('rollback-permissions: restored legacy config permissions')
+        )
+        if (restoredLegacyPermissions === baselineHasStorageInit) {
+          throw new Error(
+            baselineHasStorageInit
+              ? 'rollback ran the legacy config permission helper for a baseline that ships storage-init'
+              : 'rollback job log has no legacy config permission restoration evidence'
+          )
+        }
         if (!baselineHasStorageInit) {
           assertLegacyConfigModes({ deployment, configRoot, envFile })
           process.stdout.write(

@@ -3337,6 +3337,34 @@ test('operator-triggered rollback restores legacy config permissions before the 
   assert.ok(calls.indexOf(helper) < reconcileIndex, 'helper runs before the old reconcile hook')
 })
 
+test('operator-triggered rollback to a release that ships storage-init skips the permission helper', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  await mkdir(join(deployment.repo, 'deploy', 'docker', 'all-in-one'), { recursive: true })
+  await writeFile(
+    join(deployment.repo, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs'),
+    '// storage-init\n'
+  )
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(
+    mock.calls.some(
+      (call) =>
+        call.cmd === 'docker' && call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+    ),
+    false,
+    'a post-#2000 rollback target keeps the storage-init ownership and modes'
+  )
+  assert.ok(
+    finished.log.some((line) =>
+      line.includes(
+        'rollback: v0.7.4 ships storage-init; legacy config permission restore not needed'
+      )
+    ),
+    'the skipped helper is recorded in the job log'
+  )
+})
+
 test('restoreRelease helper mounts a separate env-file directory when it is outside configRoot', async () => {
   const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
   const envDir = await mkdtemp(join(tmpdir(), 'openflare-update-env-'))
