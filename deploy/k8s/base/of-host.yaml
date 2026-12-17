@@ -588,11 +588,11 @@ spec:
     - { name: controller-health, port: 9090, targetPort: 9090 }
     - { name: controller-metrics, port: 9495, targetPort: 9495 }
 ---
-# Host state (desired/, bundles/, tenants/, do/) — durable so a
-# reschedule does not re-pull every bundle. emptyDir was replaced
-# deliberately: worker state re-materializes from desired, but
-# re-pulling all bundles on every restart is a needless
-# availability hit.
+# Host state (desired/, bundles/, tenants/, do/, desired-fence.json) —
+# durable so a reschedule does not re-pull every bundle and retains the
+# desired-revision fence watermark. emptyDir was replaced deliberately:
+# worker state re-materializes from desired, but re-pulling all bundles
+# on every restart is a needless availability hit.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

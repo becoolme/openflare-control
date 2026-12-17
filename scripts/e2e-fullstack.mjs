@@ -631,7 +631,7 @@ enabled = false
     30_000,
     200
   )
-  await stopNamed('of-host')
+  await stopNamed('of-host', 35_000)
   start('of-host', OF_HOST_BIN, ['--config', ofHostConfigPath], { env: { RUST_LOG: 'info' } })
   await waitHealth(`http://127.0.0.1:${controlPort}/readyz`, 'of-host readyz after restart', 60_000)
   const fenceAfter = JSON.parse(await readFile(ofHostFencePath, 'utf8'))
@@ -641,6 +641,16 @@ enabled = false
     fenceBefore.envelopeDigest,
     'of-host restart keeps fence envelope digest'
   )
+  const resumed = await waitFor(
+    async () => {
+      const response = await workerRequest(ingressPort)
+      return response.status === 200 && response.body.includes(expectedV1) ? response : false
+    },
+    `ingress ${expectedV1} after of-host restart`,
+    60_000,
+    250
+  )
+  assert.match(resumed.body, /asset-ok|stub ok/)
 
   // v2: upload + redeploy/publish; the old generation may serve v1 during
   // the switch, so poll until the new code answers.

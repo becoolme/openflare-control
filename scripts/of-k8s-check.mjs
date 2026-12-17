@@ -1031,7 +1031,7 @@ export function desiredFenceFailures(rendered) {
     }
   }
   const host = files['of-host.toml']
-  if (!host?.desired?.assignmentFile) return out
+  if (!host?.desired || host.desired.assignmentFile === undefined) return out
   const fence = host.desired.fenceFile
   if (typeof fence !== 'string' || fence.trim() === '' || !fence.startsWith('/')) {
     out.push(
