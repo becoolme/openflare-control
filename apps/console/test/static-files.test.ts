@@ -18,6 +18,7 @@ interface Reply {
   status: number
   body: string
   aborted: boolean
+  contentType?: string
   error?: string
 }
 
@@ -46,6 +47,10 @@ function get(port: number, path: string): Promise<Reply> {
           status: res.statusCode ?? 0,
           body: Buffer.concat(chunks).toString(),
           aborted: aborted || !res.complete,
+          contentType:
+            typeof res.headers['content-type'] === 'string'
+              ? res.headers['content-type']
+              : undefined,
         })
       })
     })
@@ -116,6 +121,18 @@ describe('console static files', () => {
     // to serve a normal file after the failed read.
     const ok = await get(port, '/ok.txt')
     expect(ok).toMatchObject({ status: 200, body: 'static body', aborted: false })
+  })
+
+  it('serves plain-text static files with a readable text content type', async () => {
+    const { port } = await boot('', createReadStream)
+
+    const ok = await get(port, '/ok.txt')
+    expect(ok).toMatchObject({
+      status: 200,
+      body: 'static body',
+      aborted: false,
+      contentType: 'text/plain; charset=utf-8',
+    })
   })
 
   it('a read failure after the first chunk terminates the response cleanly', async () => {
