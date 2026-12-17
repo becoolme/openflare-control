@@ -1,8 +1,8 @@
 // Behavioral regression coverage for all-in-one-setup secret file
 // permissions: freshly generated credentials must never be published under
 // a permissive inherited .env mode (on either the --upgrade-env or the
-// full-rewrite path), and the database_url secret must be owner-only even
-// when it pre-existed with group/other bits.
+// full-rewrite path), and the database_url/postgres_password secret files
+// must be owner-only even when they pre-existed with group/other bits.
 //
 //   node --test scripts/test/all-in-one-setup.test.mjs
 
@@ -139,7 +139,33 @@ test('a freshly created .env is owner-only', () => {
     const r = runSetup(f.dir, '--force')
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
     assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
-    assert.match(readFileSync(join(f.dir, '.env'), 'utf8'), /POSTGRES_PASSWORD=[0-9a-f]{32}/)
+    const envText = readFileSync(join(f.dir, '.env'), 'utf8')
+    const password = /^POSTGRES_PASSWORD=([0-9a-f]{32})$/m.exec(envText)
+    assert.ok(password, 'fresh .env is missing its generated Postgres password')
+    const postgresSecret = join(f.dir, '.aio-config', 'secrets', 'postgres_password')
+    assert.equal(readFileSync(postgresSecret, 'utf8'), password[1])
+    assert.equal(statSync(postgresSecret).mode & 0o777, 0o600)
+    assert.equal(
+      readFileSync(join(f.dir, '.aio-config', 'secrets', 'database_url'), 'utf8'),
+      `postgresql://of:${password[1]}@postgres:5432/of_plane`
+    )
+    assert.match(r.stdout, /\/secrets\/postgres_password \(mode 0600\)/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--upgrade-env repairs a permissive postgres_password secret file', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    mkdirSync(join(f.dir, '.aio-config', 'secrets'), { recursive: true })
+    const secret = join(f.dir, '.aio-config', 'secrets', 'postgres_password')
+    writeFileSync(secret, 'leaked\n')
+    chmodSync(secret, 0o644)
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.equal(statSync(secret).mode & 0o077, 0)
+    assert.equal(readFileSync(secret, 'utf8'), 'fixture-password')
   } finally {
     f.cleanup()
   }

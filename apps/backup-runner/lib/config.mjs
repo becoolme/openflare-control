@@ -1,14 +1,28 @@
 import { readFileSync } from 'node:fs'
 
+const readSecretFile = (path, name) => {
+  const value = readFileSync(path, 'utf8').trim()
+  if (!value) throw new Error(`${name} is empty`)
+  return value
+}
+
 /** File-first secret resolution, same contract as every OpenFlare service. */
 const envSecret = (name, env) => {
   const file = env[`${name}_FILE`]
-  if (file) {
-    const value = readFileSync(file, 'utf8').trim()
-    if (!value) throw new Error(`${name}_FILE is empty`)
-    return value
-  }
+  if (file) return readSecretFile(file, `${name}_FILE`)
   return env[name] ?? ''
+}
+
+// The compose deployment mounts the Postgres password as a file-backed secret
+// under BACKUP_PG_PASSWORD_FILE. PGPASSWORD_FILE/PGPASSWORD remain accepted
+// for existing standalone installer setups, but never override a configured
+// file; an empty configured file fails closed instead of falling back.
+const pgPasswordSecret = (env) => {
+  if (env.BACKUP_PG_PASSWORD_FILE) {
+    return readSecretFile(env.BACKUP_PG_PASSWORD_FILE, 'BACKUP_PG_PASSWORD_FILE')
+  }
+  if (env.PGPASSWORD_FILE) return readSecretFile(env.PGPASSWORD_FILE, 'PGPASSWORD_FILE')
+  return env.PGPASSWORD ?? ''
 }
 
 // Wedged backup children must not hold the single-flight runner forever. The
@@ -104,8 +118,10 @@ export function loadConfig(env = process.env) {
   if (!backupToken) throw new Error('BACKUP_TOKEN_FILE/BACKUP_TOKEN is required')
   if (backupToken.length < 32) throw new Error('BACKUP_TOKEN must be at least 32 characters')
 
-  const pgPassword = envSecret('PGPASSWORD', env)
-  if (!pgPassword) throw new Error('PGPASSWORD_FILE/PGPASSWORD is required')
+  const pgPassword = pgPasswordSecret(env)
+  if (!pgPassword) {
+    throw new Error('BACKUP_PG_PASSWORD_FILE/PGPASSWORD_FILE/PGPASSWORD is required')
+  }
 
   const backupDir = env.BACKUP_DIR ?? '/backups'
   const stateDir = env.OPENFLARE_STATE_DIR ?? '/state'

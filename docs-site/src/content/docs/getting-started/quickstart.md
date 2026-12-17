@@ -65,7 +65,7 @@ Run this from the repository root (the `openflare-control` directory from step 1
 node scripts/all-in-one-setup.mjs
 ```
 
-You should see two `wrote … (mode 0600)` lines (one for `.env`, one for the `database_url` secret file) followed by "next:" hints.
+You should see three `wrote … (mode 0600)` lines (for `.env`, the `database_url` secret file and the `postgres_password` secret file) followed by "next:" hints.
 
 This creates a `.env` file in the checkout with generated secrets, and a `.aio-config/` directory holding the file-backed Compose secrets. Existing files are not overwritten, so re-running the script does not rotate credentials.
 

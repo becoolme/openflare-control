@@ -64,6 +64,7 @@ const BUILD_REGISTRY_TLS_KEY_SENTINEL = 'build-registry-tls-key-sentinel-7e8f9a0
 // must never leak into the rendered compose model.
 const DATABASE_URL_SENTINEL =
   'postgresql://of:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/of_plane'
+const POSTGRES_PASSWORD_SENTINEL = 'postgres-password-sentinel-8a6c4e2f-never-in-config'
 
 function writeFixture({
   withRenderedFiles = true,
@@ -96,6 +97,7 @@ function writeFixture({
     BUILD_REGISTRY_TLS_KEY_SENTINEL
   )
   writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), POSTGRES_PASSWORD_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -612,6 +614,56 @@ test(
       text.includes('fixture-postgres-password@postgres'),
       false,
       'composite database credential must not appear in the compose model'
+    )
+  }
+)
+
+test(
+  'backup-runner reads the Postgres password from a file secret, never PGPASSWORD env',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const runner = model.services['backup-runner']
+
+    assert.equal(runner.environment?.PGPASSWORD, undefined, 'PGPASSWORD must not be in env')
+    assert.equal(
+      JSON.stringify(runner.environment ?? {}).includes('fixture-postgres-password'),
+      false,
+      'backup-runner env must not carry the Postgres password'
+    )
+    assert.equal(runner.environment?.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (runner.secrets ?? []).some(
+        (secret) => String(secret.source ?? secret) === 'postgres_password'
+      ),
+      'backup-runner must mount the postgres_password compose secret'
+    )
+
+    const secret = model.secrets?.postgres_password
+    assert.equal(secret?.file, join(fixture.configRoot, 'secrets', 'postgres_password'))
+    assert.equal(secret?.environment, undefined, 'postgres_password must not be environment-backed')
+    assert.equal(
+      text.includes(POSTGRES_PASSWORD_SENTINEL),
+      false,
+      'postgres password secret content leaked into the compose model'
+    )
+
+    const source = parseYaml(readFileSync(composeFile, 'utf8'))
+    const sourceSecret = source.secrets.postgres_password
+    assert.ok(sourceSecret, 'postgres_password compose secret missing from source')
+    assert.match(
+      sourceSecret.file,
+      /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/postgres_password$/,
+      'postgres_password is file-backed from the config-root secrets directory'
+    )
+    assert.equal(sourceSecret.environment, undefined)
+    const sourceEnv = source.services['backup-runner'].environment ?? {}
+    assert.equal(sourceEnv.PGPASSWORD, undefined)
+    assert.equal(sourceEnv.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (source.services['backup-runner'].secrets ?? []).includes('postgres_password'),
+      'backup-runner source secrets must include postgres_password'
     )
   }
 )

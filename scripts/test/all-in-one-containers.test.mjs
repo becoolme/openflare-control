@@ -285,7 +285,12 @@ function writeEnv(extra = []) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-containers-test-'))
   const configRoot = join(dir, 'config-root')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
+  for (const name of [
+    'cloudflare_zone_api_token',
+    'cloudflare_dns_api_token',
+    'database_url',
+    'postgres_password',
+  ]) {
     writeFileSync(join(configRoot, 'secrets', name), 'fixture')
   }
   const staticConfig = join(configRoot, 'config', 'traefik.yml')

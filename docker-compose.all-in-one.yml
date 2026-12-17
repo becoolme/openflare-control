@@ -1129,7 +1129,10 @@ services:
     environment:
       PLANE_URL: 'http://plane:8787'
       BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
-      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # File-backed Postgres password: never interpolated into the service
+      # environment, so docker inspect and the rendered compose model do not
+      # contain it. pg_dump receives it only in its child environment.
+      BACKUP_PG_PASSWORD_FILE: /run/secrets/postgres_password
       PGHOST: postgres
       BACKUP_DIR: /backups
       OPENFLARE_STATE_DIR: /state
@@ -1165,6 +1168,7 @@ services:
       # dynamic without service recreation.
     secrets:
       - plane_backup_token
+      - postgres_password
     volumes:
       - backup-data:/backups
       - plane-bundles:/bundles-ro:ro
@@ -1344,9 +1348,9 @@ secrets:
   # mode 0600), so the assembled URL itself never passes through environment
   # interpolation or the rendered compose model and never lands in
   # `docker inspect` env. POSTGRES_PASSWORD still reaches the postgres service
-  # (and backup-runner's PGPASSWORD) as environment because those upstream
-  # images require it; that is the documented remaining env exposure. A
-  # missing file fails `compose up` closed.
+  # as environment because that upstream image requires it; that is the
+  # documented remaining env exposure. A missing file fails `compose up`
+  # closed.
   # Ownership contract: compose bind-mounts file secrets with host ownership
   # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs
   # as uid 1000, so the installer writes this file mode 0600 owned by
@@ -1354,6 +1358,11 @@ secrets:
   # container on Linux — macOS Docker Desktop masks that entirely.
   database_url:
     file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/database_url
+  # backup-runner's pg_dump password, derived from the same persisted
+  # POSTGRES_PASSWORD by the installer/reconciler. File-backed like
+  # database_url so the service environment carries only the file path.
+  postgres_password:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/postgres_password
   # M9: sourced from the operator's host env at `compose up` time, but exposed
   # to containers as files under /run/secrets (not `docker inspect` env).
   plane_admin_token:
