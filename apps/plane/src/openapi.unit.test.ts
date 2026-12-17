@@ -329,14 +329,6 @@ describe('OpenAPI management spec', () => {
       },
       required: ['datasets'],
     })
-    const parameters = (
-      op('GET', '/api/v1/cells/:cellId/analytics/datasets') as {
-        parameters?: Array<{ in?: string; name?: string; required?: boolean }>
-      }
-    )?.parameters
-    expect(parameters?.filter((parameter) => parameter.in === 'query')).toMatchObject([
-      { name: 'teamId', required: true },
-    ])
   })
 
   it('types the stable contracts with the handlers’ own validators', () => {

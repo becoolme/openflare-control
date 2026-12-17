@@ -8997,19 +8997,7 @@
       "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [
-        {
-          "path": "teamId",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-          }
-        }
-      ],
+      "queryFields": [],
       "responseFields": [
         {
           "path": "datasets[].dataset",
