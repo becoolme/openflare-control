@@ -112,6 +112,7 @@ export const edgeInput = z
     if (badList || badCondition) ctx.addIssue({ code: 'custom', message: invalidNetwork })
   })
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
+
 export const edgeEvent = z
   .object({
     team: teamId,
@@ -125,7 +126,10 @@ export const edgeEvent = z
     asn: z.number().int().nonnegative().nullable(),
   })
   .strict()
-export const AUDIT_MOVED_RULES_MAX = 20
+// IDs are at most 64 characters. Together with six ID samples per change set,
+// eight moved rules keep the worst-case audit shape (100 rules, 32 lists, every
+// ID at full length) below the shared 4 KiB details cap.
+export const AUDIT_MOVED_RULES_MAX = 8
 
 /** Rule order changes among rules present before and after, so inserting or
  * removing a rule does not look like a reorder. Only IDs and positions are
@@ -170,6 +174,51 @@ export function edgePolicyAuditChanges(
   after: readonly { id: string }[]
 ) {
   return { ...idChanges(before, after), ...ruleOrderChange(before, after) }
+}
+
+type EdgeAuditPolicy = {
+  rules?: ReadonlyArray<{ id: string } & Record<string, unknown>>
+  lists?: ReadonlyArray<{ id: string } & Record<string, unknown>>
+}
+
+// Counts and omission numbers stay exact; only the ID lists are sampled.
+export const AUDIT_ID_SAMPLE_LIMIT = 6
+
+function summarizeIds(ids: string[]) {
+  return {
+    count: ids.length,
+    sampleIds: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
+    omittedCount: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
+  }
+}
+
+function summarizeIdChanges(changes: ReturnType<typeof idChanges>) {
+  return {
+    added: summarizeIds(changes.added),
+    removed: summarizeIds(changes.removed),
+    updated: summarizeIds(changes.updated),
+  }
+}
+
+/** Bounded audit details for a policy replacement. Only identifiers and rule
+ * positions are copied: rule conditions and list networks never enter the
+ * audit log. */
+export function edgePolicyAuditDetails(
+  revision: number,
+  before: EdgeAuditPolicy | undefined,
+  after: EdgeAuditPolicy
+): Record<string, unknown> {
+  const rules = edgePolicyAuditChanges(before?.rules ?? [], after.rules ?? [])
+  return {
+    revision,
+    rules: {
+      ...summarizeIdChanges(rules),
+      orderChanged: rules.orderChanged,
+      moved: rules.moved,
+      movedTotal: rules.movedTotal,
+    },
+    lists: summarizeIdChanges(idChanges(before?.lists ?? [], after.lists ?? [])),
+  }
 }
 
 export const edgeView = z.object({
@@ -321,11 +370,7 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
         c,
         {
           ...event,
-          details: {
-            revision: revision + 1,
-            rules: edgePolicyAuditChanges(saved?.policy.rules ?? [], rules),
-            lists: idChanges(saved?.policy.lists ?? [], lists),
-          },
+          details: edgePolicyAuditDetails(revision + 1, saved?.policy, { rules, lists }),
         },
         client
       )

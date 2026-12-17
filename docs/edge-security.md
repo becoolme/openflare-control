@@ -18,9 +18,11 @@ The plane signs a new compute.desired revision for each affected cell.
 Publication acknowledges a database commit. Check cell ACKs before assuming
 all hosts have applied it. No workload deployment is needed. Changes use
 the team's revision to reject stale writes. Configuration audits use
-security.policy.update with changed rule and list IDs, plus a bounded rule
-order indicator with moved rule IDs and positions. Audits never include rule
-conditions or list entries.
+security.policy.update with the new revision, exact added/removed/updated
+counts and bounded samples of changed rule and list IDs. `omittedCount` says
+how many IDs did not fit in a sample. Rule audits also carry a bounded rule
+order indicator with moved rule IDs and positions (`movedTotal` is exact).
+Rule conditions and list networks are not copied into audit details.
 
 ## Example
 
