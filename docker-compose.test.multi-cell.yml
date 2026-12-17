@@ -1,12 +1,12 @@
-# All-in-one multi-node TEST lane overlay — a second, independent cell
-# stack ("the remote node") inside the same compose project, so the
-# positive multi-cell data path is exercised end-to-end on one docker
-# host:
+# Multi-cell routing TEST lane overlay — a second, independent cell
+# stack ("the remote node") inside the same all-in-one compose project,
+# so the positive multi-cell data path is exercised end-to-end on one
+# docker host:
 #
 #   client -> traefik -> cell-router -> route-index -> of-host-node -> workerd
 #
 #   docker compose -f docker-compose.all-in-one.yml \
-#     -f docker-compose.all-in-one.multi-node.yml up -d
+#     -f docker-compose.test.multi-cell.yml up -d
 #
 # Why an overlay in one project instead of deploy/docker/node: a real
 # node is a second machine with its own network — unrepresentable on one

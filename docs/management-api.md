@@ -38,8 +38,11 @@ stable `/api/v1` operation. The running plane serves the same bytes at
 - **Source.** It is generated from the live Hono route table, so a registered
   route cannot be missing from it. The request bodies of the typed operations
   (`x-openflare-typed: true`) are the zod validators that the handlers run.
-  Their response schemas sit in `apps/plane/src/openapi/registry.ts`, next to
-  the route modules' mappers. The other operations document only their path,
+  Their response schemas sit in `apps/plane/src/openapi/schemas.ts`,
+  `apps/plane/src/openapi/resourceSchemas.ts` and the per-domain contract
+  modules under `apps/plane/src/openapi/contracts/`, composed by
+  `apps/plane/src/openapi/registry.ts` and kept next to the route modules'
+  mappers. The other operations document only their path,
   parameters, auth and scope, with a generic `{data}` envelope. Text in this
   file stays the reference for behaviour.
 - **Scope.** The scope comes from `staticScopeRequirement`, the classifier
@@ -1381,6 +1384,11 @@ traffic can be told apart from a report that has not landed yet.
 | `GET /api/v1/cells/{cell}/metrics`, `GET .../teams/{team}/workers/{name}/metrics` | cell/worker time-series counters over `?windowMs=`                                                                                                                                                                                 |
 | `GET /api/v1/cells/{cell}/usage?windowMs=&teamId=`                                | metered usage rollup (requests, errors, bytes, cron invocations, subrequest split) aggregated from meter batches over the window, optionally filtered to one team                                                                  |
 | `GET /api/v1/cells/{cell}/do-alarms`                                              | the cell's latest Durable Object alarm snapshot (`404` until the first one arrives)                                                                                                                                                |
+
+The cell metrics read also accepts `?teamId=`, which narrows worker traffic
+and tenant CPU to that team. Pod/cell-scoped wakes, launches and hibernated
+tenant counts are `null` on team-scoped reads because the runtime does not
+attribute them to one team.
 
 Scoping follows the resource topology rather than a uniform shape. Workflow
 instance data is keyed by the workflow **name** cell-wide and Durable Object

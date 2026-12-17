@@ -83,11 +83,12 @@ function latencies(series: Series[]): Map<string, LatencySummary> {
  * appear in that report and contributes nothing. */
 export function metricsAggregateFromStore(
   store: MetricsStore,
-  args: { cell: string; workerId?: string; from: number; to: number }
+  args: { cell: string; workerId?: string; teamId?: string; from: number; to: number }
 ): MetricsAggregate {
-  const { cell, workerId, from, to } = args
+  const { cell, workerId, teamId, from, to } = args
   const window = windowOf(from, to)
   const match: Record<string, string> = workerId ? { cell, worker_id: workerId } : { cell }
+  const teamFilter = teamId ? { matchPrefix: { worker_id: `${teamId}:` } } : {}
   const reportTs = latestReportTs(store, cell, from, to)
 
   const byWorker = new Map<string, Record<Counter, number>>()
@@ -95,6 +96,7 @@ export function metricsAggregateFromStore(
   for (const s of store.query('worker', {
     metric: Object.values(COUNTERS),
     match,
+    ...teamFilter,
     ...window,
     agg: 'sum',
     groupBy: ['worker_id'],
@@ -113,6 +115,7 @@ export function metricsAggregateFromStore(
   for (const s of store.query('worker', {
     metric: 'inflight',
     match,
+    ...teamFilter,
     ...window,
     agg: 'last',
     groupBy: ['worker_id'],
@@ -125,7 +128,7 @@ export function metricsAggregateFromStore(
   // One read of the histogram rows yields both the per-worker and the overall quantiles.
   const [perWorker = [], overall = []] = store.histogramQuantileSets(
     'worker',
-    { metric: 'request_duration', match, ...window, q: [0.5, 0.99] },
+    { metric: 'request_duration', match, ...teamFilter, ...window, q: [0.5, 0.99] },
     [['worker_id'], []]
   )
   const workerLatency = latencies(perWorker)
@@ -149,36 +152,42 @@ export function metricsAggregateFromStore(
     { cpuMs: null, coldStarts: null, hibernatedTenants: null, launches: null }
   if (!workerId) {
     const sums = new Map(
-      store
-        .query('cell', {
-          metric: ['wakes_ok', 'launches_ready', 'launches_failed'],
-          match: { cell },
-          ...window,
-          agg: 'sum',
-        })
-        .map((s) => [s.metric, valueOf(s) ?? 0])
+      teamId
+        ? []
+        : store
+            .query('cell', {
+              metric: ['wakes_ok', 'launches_ready', 'launches_failed'],
+              match: { cell },
+              ...window,
+              agg: 'sum',
+            })
+            .map((s) => [s.metric, valueOf(s) ?? 0])
     )
     const [cpu] = store.query('tenant', {
       metric: 'cpu_seconds',
-      match: { cell },
+      match: teamId ? { cell, tenant_id: teamId } : { cell },
       ...window,
       agg: 'sum',
     })
-    const [asleep] = store.query('cell', {
-      metric: 'hibernated_tenants',
-      match: { cell },
-      ...window,
-      agg: 'last',
-    })
+    const [asleep] = teamId
+      ? [undefined]
+      : store.query('cell', {
+          metric: 'hibernated_tenants',
+          match: { cell },
+          ...window,
+          agg: 'last',
+        })
     cellView = {
       cpuMs: Math.round((valueOf(cpu) ?? 0) * 1000),
-      coldStarts: sums.get('wakes_ok') ?? 0,
+      coldStarts: teamId ? null : (sums.get('wakes_ok') ?? 0),
       hibernatedTenants:
-        reportTs !== null && lastTsOf(asleep) === reportTs ? valueOf(asleep) : null,
-      launches: {
-        ready: sums.get('launches_ready') ?? 0,
-        failed: sums.get('launches_failed') ?? 0,
-      },
+        !teamId && reportTs !== null && lastTsOf(asleep) === reportTs ? valueOf(asleep) : null,
+      launches: teamId
+        ? null
+        : {
+            ready: sums.get('launches_ready') ?? 0,
+            failed: sums.get('launches_failed') ?? 0,
+          },
     }
   }
 
@@ -211,6 +220,8 @@ export function metricsAggregateFromStore(
     source: 'runtime',
     note: workerId
       ? 'Per-worker CPU and cold starts are not currently attributed (CPU is reported per tenant and cold starts per pod), so both are null here.'
-      : 'CPU sums tenant CPU. Cold starts count successful scale-to-zero wakes.',
+      : teamId
+        ? "CPU sums this team's tenant CPU. Cold starts, launches and hibernated tenants are pod/cell-scoped and are null because the runtime does not attribute them to one team."
+        : 'CPU sums tenant CPU. Cold starts count successful scale-to-zero wakes.',
   }
 }

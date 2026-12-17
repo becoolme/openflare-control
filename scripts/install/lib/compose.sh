@@ -74,6 +74,9 @@ compose_command() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     cmd+=(--profile gitdeploy)
   fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    cmd+=(--profile builds)
+  fi
 
   compose_controlled_docker "${cmd[@]}" "$@"
 }

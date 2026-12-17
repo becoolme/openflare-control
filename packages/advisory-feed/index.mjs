@@ -35,6 +35,7 @@ export const OFFICIAL_ADVISORY_FEED_URL =
  * The matching private key is an offline/CI secret and is intentionally not
  * in this repository. See docs/security/release-advisories.md.
  */
+/** @type {Readonly<Record<string, string>>} */
 export const BUNDLED_ADVISORY_KEYS = Object.freeze({
   'of-advisory-2026-01': 'MCowBQYDK2VwAyEAGgh+rtVOetyv/Qz2oyfvm9jkLE/jgHPSO0X4aY5p8xY=',
 })
@@ -587,7 +588,10 @@ function normalizeDigests(input) {
  * selectors are ANDed when both are present, so a digest-targeted advisory can
  * describe one bad build of an otherwise-fixed version.
  */
-export function evaluateAdvisories(feed, { version: installedVersion, digests = [] } = {}) {
+export function evaluateAdvisories(
+  feed,
+  { version: installedVersion = undefined, digests = [] } = {}
+) {
   const parsedVersion = parseSemver(installedVersion ?? '')
   const installedDigests = normalizeDigests(digests)
   const installed = new Set(installedDigests)

@@ -114,7 +114,7 @@ With the one-click installer and its defaults:
 | `/opt/openflare` | The exact release checkout (a git working tree at the release tag). It holds `docker-compose.all-in-one.yml`, the Traefik templates and the init scripts. Do not edit tracked files here; the installer refuses to continue with local modifications. |
 | `/var/lib/openflare` | The config root: all generated state. Mode `0700`. |
 | `/var/lib/openflare/.env` | The authoritative Compose env file, mode `0600`. It contains your generated secrets. |
-| `/var/lib/openflare/secrets/` | File-backed secrets (mode `0700` directory): `database_url`, the two Cloudflare tokens, and, with GitHub push deploy, the runner token plus — only for installer-supplied legacy App credentials — the GitHub App key and webhook secret. |
+| `/var/lib/openflare/secrets/` | File-backed secrets (mode `0700` directory): `database_url`, `postgres_password`, the two Cloudflare tokens, and, with GitHub push deploy, the runner token plus — only for installer-supplied legacy App credentials — the GitHub App key and webhook secret. |
 | `/var/lib/openflare/config/traefik.yml` | The rendered Traefik static configuration. |
 | `/var/lib/openflare/config/traefik-dynamic/` | The rendered Traefik routes, `edge-routes.yml`, plus `github-webhook.yml` when push deploy is on. |
 | `/var/lib/openflare/acme-ca/` | Copies of custom ACME CA certificates, only if you supplied any (mode `0700`). |

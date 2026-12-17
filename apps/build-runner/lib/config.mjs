@@ -32,6 +32,7 @@ import { envSecret } from './secrets.mjs'
  * @property {string[]} [dnsServers]
  * @property {string[]} [denyCidrs]
  * @property {string | null} registryCaFile host path of the registry CA bundle, or null
+ * @property {'runsc' | 'auto' | 'runc'} runtime BuildKit daemon runtime policy
  */
 
 /** @param {string} value @param {string} name */
@@ -196,6 +197,11 @@ export function loadConfig(env = process.env) {
   if (!cacheConfigResult.ok) throw new Error(cacheConfigResult.error.message)
   const cacheConfig = cacheConfigResult.config
 
+  const runtime = env.BUILD_RUNNER_RUNTIME ?? 'auto'
+  if (runtime !== 'runsc' && runtime !== 'auto' && runtime !== 'runc') {
+    throw new Error('BUILD_RUNNER_RUNTIME must be "runsc", "auto" or "runc"')
+  }
+
   return {
     planeUrl,
     bearerToken,
@@ -288,6 +294,7 @@ export function loadConfig(env = process.env) {
     // operator wants denied in addition to the fixed public-only ranges.
     denyCidrs: parseDenyCidrs(env.BUILD_RUNNER_DENY_CIDRS),
     registryCaFile: registryCaFileFromEnv(env.BUILD_RUNNER_REGISTRY_CA_FILE),
+    runtime,
   }
 }
 

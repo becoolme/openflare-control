@@ -64,6 +64,7 @@ const BUILD_REGISTRY_TLS_KEY_SENTINEL = 'build-registry-tls-key-sentinel-7e8f9a0
 // must never leak into the rendered compose model.
 const DATABASE_URL_SENTINEL =
   'postgresql://of:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/of_plane'
+const POSTGRES_PASSWORD_SENTINEL = 'postgres-password-sentinel-8a6c4e2f-never-in-config'
 
 function writeFixture({
   withRenderedFiles = true,
@@ -96,6 +97,7 @@ function writeFixture({
     BUILD_REGISTRY_TLS_KEY_SENTINEL
   )
   writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), POSTGRES_PASSWORD_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -164,7 +166,8 @@ function writeFixture({
       `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_key')}`,
       'BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES=2147483648',
       'OF_DOCKER_SOCKET_GID=998',
-      'BUILD_RUNNER_ID=fixture-builds'
+      'BUILD_RUNNER_ID=fixture-builds',
+      'BUILD_RUNNER_RUNTIME=runsc'
     )
   }
   writeFileSync(envFile, `${envLines.join('\n')}\n`)
@@ -616,6 +619,56 @@ test(
 )
 
 test(
+  'backup-runner reads the Postgres password from a file secret, never PGPASSWORD env',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const runner = model.services['backup-runner']
+
+    assert.equal(runner.environment?.PGPASSWORD, undefined, 'PGPASSWORD must not be in env')
+    assert.equal(
+      JSON.stringify(runner.environment ?? {}).includes('fixture-postgres-password'),
+      false,
+      'backup-runner env must not carry the Postgres password'
+    )
+    assert.equal(runner.environment?.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (runner.secrets ?? []).some(
+        (secret) => String(secret.source ?? secret) === 'postgres_password'
+      ),
+      'backup-runner must mount the postgres_password compose secret'
+    )
+
+    const secret = model.secrets?.postgres_password
+    assert.equal(secret?.file, join(fixture.configRoot, 'secrets', 'postgres_password'))
+    assert.equal(secret?.environment, undefined, 'postgres_password must not be environment-backed')
+    assert.equal(
+      text.includes(POSTGRES_PASSWORD_SENTINEL),
+      false,
+      'postgres password secret content leaked into the compose model'
+    )
+
+    const source = parseYaml(readFileSync(composeFile, 'utf8'))
+    const sourceSecret = source.secrets.postgres_password
+    assert.ok(sourceSecret, 'postgres_password compose secret missing from source')
+    assert.match(
+      sourceSecret.file,
+      /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/postgres_password$/,
+      'postgres_password is file-backed from the config-root secrets directory'
+    )
+    assert.equal(sourceSecret.environment, undefined)
+    const sourceEnv = source.services['backup-runner'].environment ?? {}
+    assert.equal(sourceEnv.PGPASSWORD, undefined)
+    assert.equal(sourceEnv.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (source.services['backup-runner'].secrets ?? []).includes('postgres_password'),
+      'backup-runner source secrets must include postgres_password'
+    )
+  }
+)
+
+test(
   'GitHub secret files stay disabled behind a zero-byte placeholder by default',
   { skip: skipCompose },
   () => {
@@ -1031,6 +1084,7 @@ test(
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
+    assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, 'runsc')
     assert.equal(
       runner.environment?.BUILD_RUNNER_WORKSPACE_ROOT,
       '/var/lib/openflare-buildrunner/workspace'
@@ -1118,6 +1172,7 @@ test('builds compose source pins the registry and fails closed on placeholder se
 
   const runner = source.services['build-runner']
   assert.deepEqual(runner.profiles, ['builds'])
+  assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, '${BUILD_RUNNER_RUNTIME:-auto}')
   // The runner releases its in-flight lease after BUILD_RUNNER_SHUTDOWN_GRACE_MS
   // (default 30 s); the stop timeout must exceed grace plus release request.
   assert.equal(runner.stop_grace_period, '45s')
@@ -1517,6 +1572,17 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
     'git-runner service is wired behind the gitdeploy profile'
   )
   assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
+  for (const [key, expansion] of [
+    ['GIT_RUNNER_DNS_SERVERS', '${GIT_RUNNER_DNS_SERVERS:-}'],
+    ['GIT_RUNNER_DENY_CIDRS', '${GIT_RUNNER_DENY_CIDRS:-}'],
+    ['GIT_RUNNER_NETWORK_IMAGE', '${GIT_RUNNER_NETWORK_IMAGE:-}'],
+  ]) {
+    assert.equal(
+      source.services['git-runner'].environment?.[key],
+      expansion,
+      `git-runner must receive optional ${key} with empty meaning defaults`
+    )
+  }
   assert.equal(
     source.services['git-builder'],
     undefined,

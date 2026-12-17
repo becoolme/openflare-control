@@ -32,31 +32,39 @@ const upgradeEnv = process.argv.includes('--upgrade-env')
 // current release instead of carrying a stale historical example.
 const releaseTag = `v${JSON.parse(readFileSync(join(root, 'packages', 'control', 'package.json'), 'utf8')).version}`
 
-// The plane's database credential is a file-backed compose secret: assemble
-// database_url from the same POSTGRES_PASSWORD the postgres service uses.
-// The config root lives inside the checkout for this dev path (the installer
-// uses /var/lib/openflare instead) and must be pinned in .env so compose
-// secret sources resolve.
+// The plane's database URL and backup-runner's pg_dump password are
+// file-backed compose secrets derived from the same POSTGRES_PASSWORD the
+// postgres service uses. The config root lives inside the checkout for this
+// dev path (the installer uses /var/lib/openflare instead) and must be pinned
+// in .env so compose secret sources resolve.
 const configRoot = join(root, '.aio-config')
-const writeDatabaseUrlSecret = (postgresPassword) => {
-  const databaseUrlPath = join(configRoot, 'secrets', 'database_url')
+const writePostgresSecret = (name, content) => {
+  const path = join(configRoot, 'secrets', name)
   mkdirSync(join(configRoot, 'secrets'), { recursive: true, mode: 0o700 })
-  // The mode option applies only at creation: a pre-existing permissive
-  // database_url would keep its group/other bits otherwise, and the file
-  // carries the Postgres password. Tighten before writing so the new
-  // secret never lands in a group/other-readable file, and again after
-  // writing so the result does not depend on the creation-time mode.
-  if (existsSync(databaseUrlPath)) chmodSync(databaseUrlPath, 0o600)
-  writeFileSync(databaseUrlPath, `postgresql://of:${postgresPassword}@postgres:5432/of_plane`, {
-    mode: 0o600,
-  })
-  chmodSync(databaseUrlPath, 0o600)
-  // The plane container reads this bind-mounted file as uid 1000. Dev setups
-  // are either on macOS (ownership transparently mapped) or on Linux where
-  // the first user is uid 1000 already; enforce the contract when root.
+  // The mode option applies only at creation: a pre-existing permissive file
+  // would keep its group/other bits otherwise, and the file carries a
+  // credential. Tighten before writing so the new secret never lands in a
+  // group/other-readable file, and again after writing so the result does not
+  // depend on the creation-time mode.
+  if (existsSync(path)) chmodSync(path, 0o600)
+  writeFileSync(path, content, { mode: 0o600 })
+  chmodSync(path, 0o600)
+  // The plane container reads database_url as uid 1000. Dev setups are either
+  // on macOS (ownership transparently mapped) or on Linux where the first
+  // user is uid 1000 already; enforce the contract when root.
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
-    chownSync(databaseUrlPath, 1000, 1000)
+    chownSync(path, 1000, 1000)
   }
+  return path
+}
+const writePostgresSecrets = (postgresPassword) => {
+  const databaseUrlPath = writePostgresSecret(
+    'database_url',
+    `postgresql://of:${postgresPassword}@postgres:5432/of_plane`
+  )
+  const postgresPasswordPath = writePostgresSecret('postgres_password', postgresPassword)
+  console.log(`wrote ${databaseUrlPath} (mode 0600)`)
+  console.log(`wrote ${postgresPasswordPath} (mode 0600)`)
 }
 
 if (existsSync(target) && !force) {
@@ -106,19 +114,21 @@ if (existsSync(target) && !force) {
     additions.push(`OF_TRAFFIC_ANALYTICS_TOKEN=${randomBytes(32).toString('hex')}`)
   }
   if (!hasActive('OPENFLARE_CONFIG_ROOT')) {
-    additions.push('', '# Added by --upgrade-env for the file-backed database_url secret.')
+    additions.push('', '# Added by --upgrade-env for the file-backed database secrets.')
     additions.push(`OPENFLARE_CONFIG_ROOT=${configRoot}`)
   }
-  // The database_url secret file is required regardless of whether any env
-  // keys were missing: derive it from the existing persisted password —
-  // never rotate, just materialize what the compose secret mount needs.
+  // The database_url and postgres_password secret files are required
+  // regardless of whether any env keys were missing: derive both from the
+  // existing persisted password — never rotate, just materialize what the
+  // compose secret mounts need.
   const passwordMatch = /^[\t ]*POSTGRES_PASSWORD=([^\n]+)$/m.exec(before)
   if (!passwordMatch) {
-    console.error('POSTGRES_PASSWORD missing from existing .env — cannot derive database_url.')
+    console.error(
+      'POSTGRES_PASSWORD missing from existing .env — cannot derive the postgres secret files.'
+    )
     process.exit(1)
   }
-  writeDatabaseUrlSecret(passwordMatch[1].trim())
-  console.log(`wrote ${join(configRoot, 'secrets', 'database_url')} (mode 0600)`)
+  writePostgresSecrets(passwordMatch[1].trim())
   if (!additions.length) {
     console.log('.env already has the updater keys; no changes made.')
     process.exit(0)
@@ -193,9 +203,8 @@ const lines = [
 if (existsSync(target)) chmodSync(target, 0o600)
 writeFileSync(target, lines.join('\n'), { mode: 0o600 })
 chmodSync(target, 0o600)
-writeDatabaseUrlSecret(postgresPassword)
 console.log(`wrote ${target} (mode 0600)`)
-console.log(`wrote ${join(configRoot, 'secrets', 'database_url')} (mode 0600)`)
+writePostgresSecrets(postgresPassword)
 console.log('')
 console.log('next:')
 console.log('  docker compose -f docker-compose.all-in-one.yml up -d')

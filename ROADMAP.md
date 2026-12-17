@@ -24,6 +24,12 @@ Last reviewed: 2026-12-16.
 - **Finish the observability work already in flight.** Enriched request logs,
   invocation detail, retention and the remaining cell metrics.
 
+## Recently shipped
+
+- **Release evidence**: SBOM, build provenance and OpenSSF Scorecard on top of
+  the existing cosign and digest verification.
+- **Multi-architecture release images** (`linux/amd64` and `linux/arm64`).
+
 ## Next
 
 - **Console localization**, starting with Simplified Chinese, without relaxing
@@ -32,9 +38,6 @@ Last reviewed: 2026-12-16.
   typed reason when a publication fails.
 - **A general Prometheus exporter** for the plane and cell, alongside the
   existing console metrics.
-- **Release evidence**: SBOM, build provenance and OpenSSF Scorecard on top of
-  the existing cosign and digest verification.
-- **Multi-architecture release images** (`linux/amd64` and `linux/arm64`).
 
 ## Later
 

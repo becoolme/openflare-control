@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
   containerPlatform,
+  extractReleaseAssetSha256,
+  extractReleaseRecordTag,
   fetchReleaseImageDigests,
   imageReferenceBasename,
   parseReleaseImageDigestRecord,
@@ -281,6 +283,40 @@ test('release digest evidence parses strict lines without hardcoding the future 
       ),
     /repeats openflare-plane/
   )
+})
+
+test('release tag and asset sha256 bindings are extracted strictly', () => {
+  const text = record({
+    extra: `\n# tag: v1.2.3\n# ofctl-sha256: ${hex('ofctl')}\n# install-sha256: ${hex('install')}`,
+  })
+  assert.equal(extractReleaseRecordTag(text), 'v1.2.3')
+  assert.equal(extractReleaseAssetSha256(text, 'ofctl'), hex('ofctl'))
+  assert.equal(extractReleaseAssetSha256(text, 'install'), hex('install'))
+  assert.equal(parseReleaseImageDigestRecord(text).size, RELEASE_TRAIN_IMAGE_NAMES.length)
+
+  for (const malformed of [
+    record(),
+    record({ extra: `\n# tag: v1.2.3\n# tag: v1.2.4` }),
+    record({ extra: `\n# tag: latest` }),
+  ]) {
+    assert.throws(() => extractReleaseRecordTag(malformed))
+  }
+
+  assert.throws(() => extractReleaseAssetSha256(record(), 'ofctl'), /0 ofctl sha256 bindings/)
+  assert.throws(
+    () =>
+      extractReleaseAssetSha256(
+        record({ extra: `\n# ofctl-sha256: ${hex('one')}\n# ofctl-sha256: ${hex('two')}` }),
+        'ofctl'
+      ),
+    /2 ofctl sha256 bindings/
+  )
+  assert.throws(
+    () =>
+      extractReleaseAssetSha256(record({ extra: `\n# ofctl-sha256: ${'A'.repeat(64)}` }), 'ofctl'),
+    /binding is malformed/
+  )
+  assert.throws(() => extractReleaseAssetSha256(record(), '../ofctl'), /invalid release asset/)
 })
 
 test('discovery completeness requires the current train while allowing train growth', () => {

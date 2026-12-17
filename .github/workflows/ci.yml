@@ -310,19 +310,18 @@ jobs:
           name: runtime-main-contract-report
           path: contract-report-runtime-main.txt
           if-no-files-found: warn
-      # D/pilot: replay producer fixtures and TS-generated compute.desired through both implementations.
+      # Contract wire replay: decode producer fixtures and TS-generated compute.desired
+      # through both implementations. This is the TS-to-Rust deserialization gate.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: openflare }
-      - continue-on-error: true
-        env:
-          OPENFLARE_PINNED_SOURCE_DIR: openflare
+      - env:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-wire-replay
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: contract-wire-pilot
+          name: contract-wire-replay
           path: contract/reports/
           if-no-files-found: warn
       - run: pnpm --filter openflare-control test:coverage
@@ -541,7 +540,7 @@ jobs:
   # Keep the fast resource catalog/structural matrix in quality for every PR.
 
   # Multi-node lane: the all-in-one plus a second independent cell stack
-  # (docker-compose.all-in-one.multi-node.yml) so the positive multi-cell
+  # (docker-compose.test.multi-cell.yml) so the positive multi-cell
   # data path — independent pull, per-cell ack, router resolution, direct
   # ingress serving — is exercised on one docker host.
   e2e-multi-node:
@@ -571,7 +570,7 @@ jobs:
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/mn-config
       OF_CELL_ID: mn-e2e
       # Source build with the layer cache, plus the second cell stack.
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.all-in-one.multi-node.yml:docker-compose.all-in-one.multi-node.dev.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.test.multi-cell.yml:docker-compose.test.multi-cell.dev.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -589,12 +588,15 @@ jobs:
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - run: docker compose up -d --build
@@ -678,12 +680,15 @@ jobs:
         run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
@@ -775,6 +780,9 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
           node scripts/prepare-tls-edge-e2e.mjs
           test -s "$OPENFLARE_TRAEFIK_STATIC_CONFIG"
           test -s "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
@@ -871,6 +879,9 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
           # Git deploy (#812): write the fixture GitHub App key, webhook
           # secret and git-runner token through the real installer secret
           # functions as root, so the copies land mode 0600 owned by the

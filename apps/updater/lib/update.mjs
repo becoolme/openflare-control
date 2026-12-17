@@ -32,6 +32,8 @@ import {
   writeImageDigestRecordAtomic,
 } from './imageDigests.mjs'
 import {
+  extractReleaseAssetSha256,
+  extractReleaseRecordTag,
   fetchReleaseImageDigests,
   imageReferenceBasename,
   validateComposeImageSupplyChain,
@@ -1214,6 +1216,7 @@ export async function performUpdate(job, store, config) {
   let rollbackState = null
   let pullOnlyImages = []
   let releaseDigestEvidence = null
+  let expectedOfctlSha256 = null
   let backupAgeRecipients = []
   let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
   const digestEvidence = {}
@@ -1655,6 +1658,18 @@ export async function performUpdate(job, store, config) {
           resolvedCommit: resolvedTagCommit,
           tag: target,
         })
+        try {
+          // Only forward the binding when the signed record itself names the
+          // target tag, so two tags on the same commit cannot mix release
+          // assets. Older evidence records predate these headers/bindings; the
+          // refresh helper re-verifies the evidence itself and fails closed if
+          // the target publishes an ofctl without a usable tag-bound binding.
+          if (extractReleaseRecordTag(releaseDigestEvidence.text) === target) {
+            expectedOfctlSha256 = extractReleaseAssetSha256(releaseDigestEvidence.text, 'ofctl')
+          }
+        } catch {
+          expectedOfctlSha256 = null
+        }
         await log(
           `preflight: verified release evidence signature (identity ${report.identity}, issuer ${report.issuer}, commit binding ${resolvedTagCommit.slice(0, 12)}, verifier sha256:${report.cosignSha256.slice(0, 16)}...)`
         )
@@ -2068,6 +2083,9 @@ export async function performUpdate(job, store, config) {
             '-e',
             `OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE=${releaseImageDigestsUrlTemplate}`
           )
+        }
+        if (expectedOfctlSha256) {
+          helperArgs.push('-e', `OPENFLARE_OFCTL_EXPECTED_SHA256=${expectedOfctlSha256}`)
         }
         helperArgs.push(ofctlImage, '/app/lib/ofctlRefreshHelper.mjs')
         const result = await execTextImpl('docker', helperArgs, {

@@ -295,6 +295,10 @@ const FIXTURE_TAG_COMMIT = createHash('sha256')
   .digest('hex')
   .slice(0, 40)
 
+function fixtureOfctlSha256(tag) {
+  return createHash('sha256').update(`fixture-ofctl:${tag}`).digest('hex')
+}
+
 function releaseDigestFixtureText(
   tag,
   { digestOverrides = {}, commit = FIXTURE_TAG_COMMIT, contentMarker = '' } = {}
@@ -305,7 +309,7 @@ function releaseDigestFixtureText(
     return `ghcr.io/becoolme/${name}@sha256:${digest}`
   })
   const commitLine = commit === null ? '' : `# commit: ${commit}\n`
-  return `# fixture release digest evidence${contentMarker}\n${commitLine}${lines.join('\n')}\n`
+  return `# fixture release digest evidence${contentMarker}\n# tag: ${tag}\n${commitLine}# ofctl-sha256: ${fixtureOfctlSha256(tag)}\n${lines.join('\n')}\n`
 }
 
 // Shape-valid sigstore bundle fixture. Discovery and the update flow validate
@@ -1110,6 +1114,11 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_MOUNT'), '/run/openflare-ofctl')
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_DESTINATION'), 'ofctl')
   assert.equal(
+    ofctlEnv('OPENFLARE_OFCTL_EXPECTED_SHA256'),
+    fixtureOfctlSha256('v0.8.0'),
+    'the verified digest-evidence ofctl binding is forwarded to the root CLI helper'
+  )
+  assert.equal(
     ofctlEnv('OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS'),
     null,
     'the unsigned-evidence hatch never reaches the root-executed CLI replacement'
@@ -1847,7 +1856,12 @@ async function writeContractLayout(deployment, envText) {
   await mkdir(dynamicDir, { recursive: true })
   await mkdir(join(deployment.configRoot, 'secrets'), { recursive: true })
   await writeFile(staticConfig, 'entryPoints: {}\n')
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
+  for (const name of [
+    'cloudflare_zone_api_token',
+    'cloudflare_dns_api_token',
+    'database_url',
+    'postgres_password',
+  ]) {
     await writeFile(join(deployment.configRoot, 'secrets', name), `${name}-fixture\n`)
   }
   await writeFile(deployment.envFile, envText, { mode: 0o600 })
