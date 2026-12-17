@@ -643,11 +643,15 @@ test('generated app Dockerfile base images are digest-pinned and documented', ()
   assert.ok(entries.has('nginxinc/nginx-unprivileged:1.27-alpine'))
   assert.ok(entries.has('debian:bookworm-slim'))
   const doc = readFileSync(join(root, 'docs', 'image-pinning.md'), 'utf8')
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   for (const [image, digest] of entries) {
     assert.match(digest, /^sha256:[0-9a-f]{64}$/)
-    assert.ok(
-      doc.includes(`\`${image}\``) && doc.includes(`\`${digest}\``),
-      `generated app base image pin is not documented: ${image}`
+    assert.match(
+      doc,
+      new RegExp(
+        '`' + escapeRegExp(image) + '`\\s*\\|\\s*`' + escapeRegExp(digest) + '(?=`\\s*\\|)'
+      ),
+      `generated app base image pin is not documented in its inventory row: ${image}`
     )
   }
 })

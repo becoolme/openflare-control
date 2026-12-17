@@ -262,13 +262,33 @@ credential or socket).
 
 Generated app Dockerfiles are rendered by `openflare-app-build` from the
 maintained digest map in `packages/app-build/src/baseImages.ts`. Every base
-image reference in a rendered Dockerfile is written as
+image reference for a supported runtime is written as
 `image:tag@sha256:<digest>` and the resolved pins are returned with the plan
-and stored on the image build record. Updating a runtime version means updating
-the tag, its digest and the golden fixtures together. The
-`pnpm check:app-build-base-images --write` command refreshes the digests, and
-the scheduled manifest workflow opens an issue when upstream retags or removes
-one.
+and stored on the image build record. A `runtimeVersion` override outside the
+supported map keeps building from its tag for compatibility and is not recorded
+as a pin. Updating a supported runtime version means updating the tag, its
+digest and the golden fixtures together.
+
+`pnpm check:app-build-base-images --write` is the manual refresh path. It
+resolves every upstream tag, rewrites the digest map, the golden Dockerfile
+fixtures and this inventory in one consistent update, and refuses to write a
+partial refresh when any tag cannot be resolved. The scheduled manifest
+workflow runs the same refresh and keeps exactly one automation pull request
+(`automation/app-build-base-image-digests`) up to date. That pull request runs
+through the normal CI gate; automation never pushes the new digests to `main`.
+If resolution, validation or publication fails, the workflow opens one
+`[app-build] base image digest refresh failed` issue instead of silently
+accepting stale pins.
+
+The publication step must use a dedicated GitHub App rather than
+`GITHUB_TOKEN`: pull requests opened by `GITHUB_TOKEN` do not start the
+required `pull_request` checks. Create or choose an app with only **Contents:
+read and write** and **Pull requests: read and write** repository permissions,
+install it on this repository, and store its client ID in the
+`APP_BASE_IMAGE_REFRESH_CLIENT_ID` Actions secret and its private key in the
+`APP_BASE_IMAGE_REFRESH_PRIVATE_KEY` Actions secret. The workflow mints a
+one-hour installation token restricted to those two permissions, uses it only
+for the refresh branch and pull request, and revokes it when the job ends.
 
 | image                                     | pinned digest                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
