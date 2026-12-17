@@ -7014,7 +7014,9 @@ export const contracts: Record<string, OperationContract> = {
       'sampling freshness: `sampledAt` is when the newest contributing sample was taken ' +
       '(the newest per-minute meter bucket for traffic, the newest runtime report for ' +
       'latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is ' +
-      'when the next sample is due; `null` means not yet observed.',
+      'when the next sample is due; `null` means not yet observed. Traffic points also ' +
+      'carry per-worker `cpuMs` and `coldStarts`; `null` means no contributing meter ' +
+      'sample reported the measurement, distinct from a reported zero.',
     response: z.union([
       z.looseObject({
         windowMs: z.number(),
@@ -7031,6 +7033,8 @@ export const contracts: Record<string, OperationContract> = {
             responseBytes: z.number(),
             cronInvocations: z.number(),
             subrequests: z.record(z.string(), z.number()),
+            cpuMs: z.number().nullable(),
+            coldStarts: z.number().nullable(),
           })
         ),
       }),

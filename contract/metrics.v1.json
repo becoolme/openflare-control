@@ -1121,6 +1121,20 @@
           "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
+          "path": "points[].coldStarts",
+          "status": "runtime-gap",
+          "owner": "metering",
+          "reason": "Pinned Runtime meter batches do not emit per-worker cold-start counts yet; Control folds and exposes the optional field with null for unreported buckets and a live readback scenario pending Runtime measurement.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "points[].cpuMs",
+          "status": "runtime-gap",
+          "owner": "metering",
+          "reason": "Pinned Runtime meter batches do not emit per-worker CPU milliseconds yet; Control folds and exposes the optional field with null for unreported buckets and a live readback scenario pending Runtime measurement.",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "points[].subrequests",
           "status": "covered-real",
           "owner": "metering",

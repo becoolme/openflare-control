@@ -421,10 +421,12 @@ store conformance cases.
   ([docs/management-api.md](docs/management-api.md)).
 - D1, generic cell-op and log channels: implemented (pull/ACK/ingest), not just
   empty shapes.
-- Per-worker CPU/cold starts, queue `delivered`, workflow per-state counters and
-  DO active-instance counts remain explicit `null`s: the runtime reports CPU
-  per tenant process, launches per pod, and has no engine status/liveness index.
-  Instance ids/storage are listed from the engine class dirs.
+- Per-worker CPU/cold starts remain explicit `null`s in the pinned runtime:
+  the usage series folds optional meter `cpuMs`/`coldStarts` fields and
+  distinguishes unreported buckets from zero, pending Runtime measurement.
+  Queue `delivered`, workflow per-state counters and DO active-instance counts
+  come from Runtime reports when available; instance ids/storage are listed
+  from the engine class dirs.
 - Console: list pages (workers, D1, R2, KV, queues, workflows, durable objects)
   read the live management API through a same-origin proxy; `/kit/api` lists the
   remaining gaps (metrics, Hyperdrive, queue/D1/R2/DO stats, workflow instances,

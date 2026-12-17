@@ -21,6 +21,8 @@ interface Point {
   responseBytes: number
   cronInvocations: number
   subrequests: Record<string, number>
+  cpuMs: number | null
+  coldStarts: number | null
 }
 interface LatencyPoint {
   startMs: number
@@ -127,7 +129,7 @@ const logs = (since: number, until: number) => ({
         <thead
           ><tr
             ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress</th><th>Subrequests</th
-            ><th>Cron</th><th>Logs</th></tr
+            ><th>Cron</th><th>CPU</th><th>Cold starts</th><th>Logs</th></tr
           ></thead
         >
         <tbody
@@ -139,6 +141,8 @@ const logs = (since: number, until: number) => ({
             ><td><UiNum :value="p.errors" /></td
             ><td><UiNum :value="p.responseBytes" kind="bytes" /></td><td>{{ subrequests(p) }}</td
             ><td><UiNum :value="p.cronInvocations" /></td
+            ><td>{{ p.cpuMs === null ? '—' : duration(p.cpuMs) }}</td
+            ><td>{{ p.coldStarts === null ? '—' : formatCount(p.coldStarts) }}</td
             ><td
               ><NuxtLink :to="logs(p.startMs, p.startMs + data.stepMs - 1)">View logs</NuxtLink></td
             ></tr

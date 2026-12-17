@@ -4090,6 +4090,98 @@
           "proof": "observation"
         }
       ]
+    },
+    {
+      "id": "metrics.worker.cpu-and-cold-starts",
+      "fixture": "live-recipe",
+      "owner": "metering",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "recipe": [
+        {
+          "id": "worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "const burn=ms=>{const until=performance.now()+ms;while(performance.now()<until){}};burn(50);export default {async fetch(){burn(150);return Response.json({ok:true})}}",
+          "bindings": [],
+          "extra": {},
+          "save": "deployed"
+        },
+        {
+          "id": "cpu-load",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "ok",
+              "op": "equal",
+              "value": true,
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "series",
+          "op": "metric",
+          "endpoint": "usageSeries",
+          "path": "{{base}}/usage/series?windowMs=3600000",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "points[].cpuMs",
+              "op": "someGte",
+              "value": 1,
+              "proof": "observation"
+            },
+            {
+              "path": "points[].coldStarts",
+              "op": "someGte",
+              "value": 1,
+              "proof": "observation"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "worker"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "cpu-load"
+        },
+        {
+          "type": "recipe",
+          "step": "series"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "usageSeries",
+          "path": "points[].cpuMs",
+          "op": "someGte",
+          "value": 1,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "points[].coldStarts",
+          "op": "someGte",
+          "value": 1,
+          "proof": "observation"
+        }
+      ]
     }
   ]
 }

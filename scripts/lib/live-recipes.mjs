@@ -73,6 +73,28 @@ export function assertMetricSum(values, assertion) {
     `metric sum ${assertion.path}`
   )
 }
+/**
+ * At least one observed value reaches the bound. Missing series buckets
+ * (null/undefined) are skipped, but every present value must be a finite
+ * number, and an all-missing or all-below series fails.
+ */
+export function assertMetricSomeGte(values, assertion) {
+  assert.equal(assertion.op, 'someGte', 'metric any-value bound requires the someGte op')
+  assert.ok(
+    typeof assertion.value === 'number' && Number.isFinite(assertion.value),
+    `metric bound ${assertion.path} requires a finite expected minimum`
+  )
+  let matched = false
+  for (const value of values) {
+    if (value === null || value === undefined) continue
+    assert.ok(
+      typeof value === 'number' && Number.isFinite(value),
+      `metric ${assertion.path} observed a non-numeric value`
+    )
+    if (value >= assertion.value) matched = true
+  }
+  assert.ok(matched, `metric ${assertion.path} has no observed value >= ${assertion.value}`)
+}
 export function observedMetricValues(values, assertion) {
   if (assertion.samples === undefined) return values
   assert.equal(assertion.samples, 'observed', 'unknown metric sample selection')
@@ -237,19 +259,25 @@ export function validateLiveRecipe(scenario) {
           'absentText',
           'mimeText',
           'sumEqual',
+          'someGte',
         ].includes(a.op ?? 'equal'),
         'unknown recipe assertion'
       )
-      // A sum is only defined over the expanded values of a metric step;
-      // anywhere else it would silently read a single raw field.
+      // A sum or any-value bound is only defined over the expanded values of
+      // a metric step; anywhere else it would silently read a single raw field.
       assert.ok(
-        (a.op ?? 'equal') !== 'sumEqual' || step.op === 'metric',
-        'sumEqual assertion requires a metric step'
+        !['sumEqual', 'someGte'].includes(a.op ?? 'equal') || step.op === 'metric',
+        `${a.op} assertion requires a metric step`
       )
       if ((a.op ?? 'equal') === 'sumEqual')
         assert.ok(
           typeof a.value === 'number' && Number.isFinite(a.value),
           'sumEqual requires a finite expected total'
+        )
+      if (a.op === 'someGte')
+        assert.ok(
+          typeof a.value === 'number' && Number.isFinite(a.value),
+          'someGte requires a finite expected minimum'
         )
     }
     if (step.op === 'metric')
@@ -378,6 +406,10 @@ export async function runLiveRecipe({
           assert.ok(values.length > 0, `missing metric rows ${assertion.path}`)
           if (assertion.op === 'sumEqual') {
             assertMetricSum(values, assertion)
+            continue
+          }
+          if (assertion.op === 'someGte') {
+            assertMetricSomeGte(values, assertion)
             continue
           }
           for (const value of observedMetricValues(values, assertion))

@@ -1817,11 +1817,15 @@ create table if not exists plane_meter_usage_rollups (
   response_bytes numeric not null default 0,
   cron_invocations numeric not null default 0,
   subrequests jsonb not null default '{}'::jsonb,
+  cpu_ms numeric check (cpu_ms >= 0),
+  cold_starts numeric check (cold_starts >= 0),
   entries bigint not null default 0,
   first_window_start timestamptz not null,
   last_window_start timestamptz not null,
   primary key (bucket_start, cell_id, worker_id)
 );
+alter table plane_meter_usage_rollups add column if not exists cpu_ms numeric check (cpu_ms >= 0);
+alter table plane_meter_usage_rollups add column if not exists cold_starts numeric check (cold_starts >= 0);
 create index if not exists plane_meter_usage_rollups_team_window
   on plane_meter_usage_rollups (team_id, bucket_start, worker_id) where team_id is not null;
 create index if not exists plane_meter_usage_rollups_cell_worker_window
@@ -1866,7 +1870,8 @@ begin
 
   insert into plane_meter_usage_rollups
     (bucket_start, cell_id, worker_id, team_id, requests, errors, request_bytes,
-     response_bytes, cron_invocations, subrequests, entries, first_window_start, last_window_start)
+     response_bytes, cron_invocations, subrequests, cpu_ms, cold_starts, entries,
+     first_window_start, last_window_start)
   with entries as (
     select date_trunc('minute', b.window_start at time zone 'UTC') at time zone 'UTC' as bucket_start,
            b.cell_id,
@@ -1888,6 +1893,12 @@ begin
            sum(coalesce((e->>'requestBytes')::numeric, 0)) as request_bytes,
            sum(coalesce((e->>'responseBytes')::numeric, 0)) as response_bytes,
            sum(coalesce((e->>'cronInvocations')::numeric, 0)) as crons,
+           case when count(*) filter (where jsonb_typeof(e->'cpuMs') = 'number') > 0
+             then sum(case when jsonb_typeof(e->'cpuMs') = 'number'
+               then (e->>'cpuMs')::numeric else 0 end) end as cpu_ms,
+           case when count(*) filter (where jsonb_typeof(e->'coldStarts') = 'number') > 0
+             then sum(case when jsonb_typeof(e->'coldStarts') = 'number'
+               then (e->>'coldStarts')::numeric else 0 end) end as cold_starts,
            count(*) as entries,
            min(window_start) as first_window_start,
            max(window_start) as last_window_start
@@ -1905,7 +1916,7 @@ begin
   )
   select t.bucket_start, t.cell_id, t.worker_id, t.team_id, t.requests, t.errors,
          t.request_bytes, t.response_bytes, t.crons,
-         coalesce(km.subrequests, '{}'::jsonb), t.entries,
+         coalesce(km.subrequests, '{}'::jsonb), t.cpu_ms, t.cold_starts, t.entries,
          t.first_window_start, t.last_window_start
     from totals t left join kind_maps km using (bucket_start, cell_id, worker_id)
    order by 1, 2, 3
@@ -1922,6 +1933,16 @@ begin
         + coalesce((excluded.subrequests->>k)::numeric, 0)))
         from jsonb_object_keys(plane_meter_usage_rollups.subrequests || excluded.subrequests) as keys(k)),
       '{}'::jsonb),
+    cpu_ms = case
+      when plane_meter_usage_rollups.cpu_ms is null then excluded.cpu_ms
+      when excluded.cpu_ms is null then plane_meter_usage_rollups.cpu_ms
+      else plane_meter_usage_rollups.cpu_ms + excluded.cpu_ms
+    end,
+    cold_starts = case
+      when plane_meter_usage_rollups.cold_starts is null then excluded.cold_starts
+      when excluded.cold_starts is null then plane_meter_usage_rollups.cold_starts
+      else plane_meter_usage_rollups.cold_starts + excluded.cold_starts
+    end,
     entries = plane_meter_usage_rollups.entries + excluded.entries,
     first_window_start = least(plane_meter_usage_rollups.first_window_start, excluded.first_window_start),
     last_window_start = greatest(plane_meter_usage_rollups.last_window_start, excluded.last_window_start);

@@ -37,6 +37,11 @@ const meterBatchSchema = z
             subrequests: z.record(z.string(), z.number().int().min(0)),
             cronInvocations: z.number().int().min(0),
             errors: z.number().int().min(0),
+            // Optional so older cells keep validating. Absent means the
+            // runtime did not measure the field for this entry, which the
+            // usage series exposes as null rather than a fabricated zero.
+            cpuMs: z.number().int().min(0).optional(),
+            coldStarts: z.number().int().min(0).optional(),
           })
           .strict()
       )

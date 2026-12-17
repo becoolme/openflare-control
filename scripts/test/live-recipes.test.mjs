@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assertMetricSomeGte,
   assertMetricSum,
   assertRecipe,
   resolveRecipe,
@@ -87,6 +88,79 @@ test('metric sum assertions require the exact total over observed bucket values'
     assert.throws(() => assertMetricSum(values, a))
   assert.throws(() => assertMetricSum([3], { ...a, value: '3' }))
   assert.throws(() => assertMetricSum([3], { ...a, op: 'gte' }))
+})
+
+test('metric someGte assertions need a real finite value and skip missing buckets', () => {
+  const a = { path: 'points[].cpuMs', op: 'someGte', value: 1 }
+  assertMetricSomeGte([null, 0, 2], a)
+  for (const values of [[], [null, undefined], [0, 0], ['2'], [2, NaN], [2, Infinity]])
+    assert.throws(() => assertMetricSomeGte(values, a))
+  assert.throws(() => assertMetricSomeGte([2], { ...a, value: '1' }))
+  assert.throws(() => assertMetricSomeGte([2], { ...a, op: 'gte' }))
+})
+
+test('someGte is a metric-only assertion bounded to a finite measure', () => {
+  const metric = (assertions) => ({ recipe: [{ id: 'm', op: 'metric', assertions }] })
+  validateLiveRecipe(
+    metric([{ path: 'points[].cpuMs', op: 'someGte', value: 1, proof: 'observation' }])
+  )
+  assert.throws(() =>
+    validateLiveRecipe({
+      recipe: [
+        {
+          id: 'r',
+          op: 'request',
+          assertions: [{ path: 'n', op: 'someGte', value: 1 }],
+        },
+      ],
+    })
+  )
+  for (const value of [undefined, '1', NaN, Infinity])
+    assert.throws(() =>
+      validateLiveRecipe(
+        metric([{ path: 'points[].cpuMs', op: 'someGte', value, proof: 'observation' }])
+      )
+    )
+})
+
+test('metric someGte assertions run end to end through a live recipe metric step', async () => {
+  const scenario = () => ({
+    id: 'metrics.worker.cpu-and-cold-starts',
+    recipe: [
+      {
+        id: 'series',
+        op: 'metric',
+        endpoint: 'usageSeries',
+        path: '/series',
+        assertions: [
+          {
+            path: 'points[].cpuMs',
+            op: 'someGte',
+            value: 1,
+            proof: 'observation',
+          },
+        ],
+      },
+    ],
+  })
+  const run = (points) =>
+    runLiveRecipe({
+      scenario: scenario(),
+      api: async () => ({ status: 200, body: { data: { points } } }),
+      waitFor: async (fn) => fn(),
+      ingress: async () => {
+        throw new Error('ingress unused')
+      },
+      cell: 'local',
+      team: 'team-a',
+      name: 'app',
+      ingressUrl: 'http://127.0.0.1:8080',
+    })
+  const ok = await run([{ cpuMs: null }, { cpuMs: 0 }, { cpuMs: 2 }])
+  assert.equal(ok.metricChecks[0].status, 'passed')
+  assert.deepEqual(ok.metricChecks[0].observedValues, [null, 0, 2])
+  await assert.rejects(() => run([{ cpuMs: null }, { cpuMs: 0 }]))
+  await assert.rejects(() => run([]))
 })
 
 test('metric sum assertions run end to end through a live recipe metric step', async () => {

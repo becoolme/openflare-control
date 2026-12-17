@@ -11410,6 +11410,16 @@
               "coveredBy": "metrics.worker.actual-use-window-series"
             },
             {
+              "path": "points[].coldStarts",
+              "status": "runtime-gap",
+              "coveredBy": null
+            },
+            {
+              "path": "points[].cpuMs",
+              "status": "runtime-gap",
+              "coveredBy": null
+            },
+            {
               "path": "points[].subrequests",
               "status": "covered-real",
               "coveredBy": "metrics.binding.subrequest-accounting"
@@ -11443,6 +11453,7 @@
           "scenarios": [
             "metrics.binding.subrequest-accounting",
             "metrics.worker.actual-use-window-series",
+            "metrics.worker.cpu-and-cold-starts",
             "metrics.worker.errors-and-bytes"
           ]
         }
