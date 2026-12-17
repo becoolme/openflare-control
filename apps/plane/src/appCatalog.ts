@@ -648,6 +648,39 @@ function generateJwt(token: CatalogToken): string {
 
 const GENERATED_TOKEN = /__OPENFLARE_GENERATED_\d+__/g
 
+function generatedTokenReferences(token: CatalogToken): string[] {
+  const { token: _name, ...definition } = token
+  return JSON.stringify(definition).match(GENERATED_TOKEN) ?? []
+}
+
+function tokenReferenceClosureIndex(
+  tokens: readonly CatalogToken[]
+): (name: string) => ReadonlySet<string> {
+  const direct = new Map(
+    tokens.map((token) => [token.token, generatedTokenReferences(token)] as const)
+  )
+  const cache = new Map<string, ReadonlySet<string>>()
+  const visit = (current: string, path: ReadonlySet<string>): ReadonlySet<string> => {
+    if (path.has(current)) return new Set()
+    const out = new Set<string>()
+    const nextPath = new Set(path)
+    nextPath.add(current)
+    for (const dependency of direct.get(current) ?? []) {
+      out.add(dependency)
+      if (!direct.has(dependency)) continue
+      for (const transitive of visit(dependency, nextPath)) out.add(transitive)
+    }
+    return out
+  }
+  return (name) => {
+    const cached = cache.get(name)
+    if (cached) return cached
+    const closure = visit(name, new Set())
+    cache.set(name, closure)
+    return closure
+  }
+}
+
 /**
  * A JWT signed with a key that is readable in the operator catalog could be
  * forged for every deployment of the template. A catalog-supplied signing
@@ -699,8 +732,7 @@ export function regenerateCatalogTokenValue(token: CatalogToken): string {
       `Shared value helper '${token.helper}' cannot be rotated`,
       'OF_STACK_VALUE_NOT_ROTATABLE'
     )
-  const { token: _name, ...definition } = token
-  if (JSON.stringify(definition).match(GENERATED_TOKEN))
+  if (generatedTokenReferences(token).length > 0)
     throw new OfControlError(
       409,
       'This shared value is derived from other generated values; provide an explicit replacement value',
@@ -796,9 +828,10 @@ export interface CatalogSharedValueRef {
   readonly kind: 'env' | 'secret'
   readonly key: string
   /**
-   * Materialized entry with every other token substituted and this shared
-   * token left in place. Rendering it with a replacement value reconstructs
-   * the complete entry, including values embedded in connection strings.
+   * Materialized entry with non-shared tokens substituted and every shared
+   * stack token left in place. Rendering it with replacement values
+   * reconstructs the complete entry, including values embedded in connection
+   * strings.
    */
   readonly template: string
 }
@@ -942,33 +975,6 @@ function expandRecipe(
     )
     generatedTokens.set(token.token, token)
   }
-  const sharedValueRefs = ctx.sharedTokens.flatMap((shared) => {
-    const renderTemplate = (raw: string) => {
-      let out = raw
-      for (const [name, replacement] of replacements)
-        if (name !== shared.token) out = out.replaceAll(name, replacement)
-      return out
-    }
-    const refs: CatalogSharedValueRef[] = []
-    for (const entry of recipe.env)
-      if (entry.value.includes(shared.token))
-        refs.push({
-          token: shared.token,
-          kind: 'env',
-          key: entry.name,
-          template: renderTemplate(entry.value),
-        })
-    for (const entry of recipe.secrets)
-      if (entry.value.includes(shared.token))
-        refs.push({
-          token: shared.token,
-          kind: 'secret',
-          key: entry.name,
-          template: renderTemplate(entry.value),
-        })
-    return refs
-  })
-
   const materialized = scrubInputPlaceholders(
     substituteTokens(
       {
@@ -992,6 +998,57 @@ function expandRecipe(
     volumes: { name: string; mountPath: string; readOnly: boolean; sizeGb: number }[]
     domainRequests: { requestedHost: string; portName: string }[]
   }
+
+  const sharedTokenNames = new Set(ctx.sharedTokens.map((token) => token.token))
+  const tokenReferenceClosure = tokenReferenceClosureIndex([...generatedTokens.values()])
+  const sharedValueRefs = ctx.sharedTokens.flatMap((shared) => {
+    const generated = replacements.get(shared.token)
+    if (generated === undefined) return []
+    const dependentTokens = [...generatedTokens.keys()].filter(
+      (name) => name !== shared.token && tokenReferenceClosure(name).has(shared.token)
+    )
+    const renderTemplate = (raw: string, preserveTokens: readonly string[] = []) => {
+      const preserve = new Set([...sharedTokenNames, ...preserveTokens])
+      let out = raw
+      for (const [name, replacement] of replacements)
+        if (!preserve.has(name)) out = out.replaceAll(name, replacement)
+      return out
+    }
+    const refs: CatalogSharedValueRef[] = []
+    const collect = (
+      kind: 'env' | 'secret',
+      rawEntries: readonly { name: string; value: string }[],
+      materializedEntries: readonly { name: string; value: string }[]
+    ) => {
+      rawEntries.forEach((entry, index) => {
+        const direct = entry.value.includes(shared.token)
+        const derivedTokens = dependentTokens.filter((name) => entry.value.includes(name))
+        if (!direct && derivedTokens.length === 0) return
+        const materializedValue = materializedEntries[index]?.value
+        if (materializedValue === undefined) return
+        if (direct) {
+          if (!materializedValue.includes(generated)) return
+        } else {
+          const derivedReplacement = replacements.get(derivedTokens[0]!)
+          if (
+            derivedReplacement === undefined ||
+            derivedReplacement === '' ||
+            !materializedValue.includes(derivedReplacement)
+          )
+            return
+        }
+        refs.push({
+          token: shared.token,
+          kind,
+          key: entry.name,
+          template: renderTemplate(entry.value, derivedTokens),
+        })
+      })
+    }
+    collect('env', recipe.env, materialized.env)
+    collect('secret', recipe.secrets, materialized.secrets)
+    return refs
+  })
 
   const overrides = ctx.values
   const configurable = new Set([
@@ -1214,12 +1271,17 @@ export function lockedCatalogKeys(stack: CatalogStack, serviceKey: string): Set<
     ...stack.tokens,
     ...service.recipe.tokens.filter((token) => token.helper === 'serviceHost'),
   ].map((token) => token.token)
+  const referenceClosure = tokenReferenceClosureIndex([...stack.tokens, ...service.recipe.tokens])
+  const derivedTokens = service.recipe.tokens
+    .filter((token) => lockingTokens.some((locking) => referenceClosure(token.token).has(locking)))
+    .map((token) => token.token)
+  const referenceTokens = [...lockingTokens, ...derivedTokens]
   const locked = new Set<string>()
   const recipe = service.recipe
   for (const entry of [...recipe.env, ...recipe.secrets])
-    if (lockingTokens.some((token) => entry.value.includes(token))) locked.add(entry.name)
+    if (referenceTokens.some((token) => entry.value.includes(token))) locked.add(entry.name)
   for (const setting of recipe.settings)
-    if (lockingTokens.some((token) => setting.value.includes(token))) locked.add(setting.key)
+    if (referenceTokens.some((token) => setting.value.includes(token))) locked.add(setting.key)
   return locked
 }
 

@@ -358,6 +358,73 @@ describe('catalog stack expansion', () => {
     ])
   })
 
+  it('keeps every shared token in a compound rotation template', () => {
+    const out = expandStack({}, (b) => {
+      const stack = stackOf(b)
+      stack.tokens.push({
+        token: '__OPENFLARE_GENERATED_4__',
+        helper: 'password',
+        length: 18,
+        sensitive: true,
+      })
+      const web = stack.services.find((s: Json) => s.key === 'web')
+      web.recipe.secrets[0].value = `${web.recipe.secrets[0].value}:__OPENFLARE_GENERATED_4__`
+    })
+    const refs = out.services
+      .find((item) => item.key === 'web')!
+      .sharedValueRefs.filter((ref) => ref.key === 'DATABASE_URL')
+    expect(refs).toHaveLength(2)
+    for (const ref of refs) {
+      expect(ref.template).toContain('__OPENFLARE_GENERATED_1__')
+      expect(ref.template).toContain('__OPENFLARE_GENERATED_4__')
+    }
+  })
+
+  it('keeps a derived token in provenance so rotation rejects instead of skipping it', () => {
+    const out = expandStack({}, (b) => {
+      const web = stackOf(b).services.find((s: Json) => s.key === 'web').recipe
+      web.tokens.push(
+        {
+          token: '__OPENFLARE_GENERATED_6__',
+          helper: 'jwt',
+          sensitive: true,
+          secret: '__OPENFLARE_GENERATED_1__',
+          payload: { service: 'web' },
+        },
+        {
+          token: '__OPENFLARE_GENERATED_5__',
+          helper: 'jwt',
+          sensitive: true,
+          secret: '__OPENFLARE_GENERATED_6__',
+          payload: { service: 'web' },
+        }
+      )
+      web.secrets.push({ name: 'AUTH_TOKEN', value: 'Bearer __OPENFLARE_GENERATED_5__' })
+    })
+    const refs = out.services
+      .find((item) => item.key === 'web')!
+      .sharedValueRefs.filter((ref) => ref.key === 'AUTH_TOKEN')
+    expect(refs).toHaveLength(1)
+    expect(refs[0]!).toMatchObject({ token: '__OPENFLARE_GENERATED_1__', kind: 'secret' })
+    expect(refs[0]!.template).toBe('Bearer __OPENFLARE_GENERATED_5__')
+    const stack = catalogStackOf(catalogTemplateById('acme-demo-stack')!)!
+    expect(lockedCatalogKeys(stack, 'web')).toContain('AUTH_TOKEN')
+  })
+
+  it('does not track a shared reference scrubbed with a missing optional input', () => {
+    const out = expandStack({}, (b) => {
+      const web = stackOf(b).services.find((s: Json) => s.key === 'web').recipe
+      web.secrets[0].value = web.secrets[0].value.replace(
+        '__OPENFLARE_GENERATED_2__',
+        'openflare-required-db-host'
+      )
+      web.inputPlaceholders.push({ key: 'DB_HOST', placeholder: 'openflare-required-db-host' })
+    })
+    expect(entry(service(out, 'web').body.secrets, 'DATABASE_URL')).toBe('')
+    expect(out.services.find((item) => item.key === 'web')!.sharedValueRefs).toEqual([])
+    expect(out.services.find((item) => item.key === 'db')!.sharedValueRefs).toHaveLength(1)
+  })
+
   it('regenerates a shared password with its original length', () => {
     load(stackFixture)
     const token = catalogTemplateById('acme-demo-stack')!.stack!.tokens.find(

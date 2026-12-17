@@ -359,7 +359,8 @@ export type ComposeDeployInput = z.infer<typeof composeDeployInput>
 /** Rotate one generated value shared by members of a deployed catalog stack.
  * `value` is optional because catalog token metadata normally lets the plane
  * generate a replacement of the same shape; an explicit value is the escape
- * hatch for derived values. The plaintext is never audited or echoed back. */
+ * hatch for derived values. Plaintext is never audited; a caller-supplied
+ * value is never echoed back. */
 export const rotateContainerStackSharedValueInput = z
   .object({
     value: envValue.optional(),
@@ -4201,6 +4202,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           'No live stack container references this shared value',
           'OF_CONTAINER_STACK_VALUE_NOT_FOUND'
         )
+      const stackValueTokens = (
+        await rows(lockClient, 'select token from plane_container_stack_values where stack_id=$1', [
+          stackId,
+        ])
+      ).map((row) => s(row.token))
 
       const generated = input.value === undefined
       const replacement =
@@ -4225,7 +4231,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             s(row.key)
           )
         )
+        if (stackValueTokens.some((name) => name !== token && template.includes(name)))
+          throw new OfControlError(
+            409,
+            `Stack value reference '${s(row.key)}' embeds or depends on another generated value and cannot be rotated yet`,
+            'OF_STACK_VALUE_NOT_ROTATABLE'
+          )
         const rendered = template.replaceAll(token, replacement)
+        if (/__OPENFLARE_GENERATED_\d+__/.test(rendered))
+          throw new OfControlError(
+            409,
+            `Stack value reference '${s(row.key)}' embeds or depends on another generated value and cannot be rotated yet`,
+            'OF_STACK_VALUE_NOT_ROTATABLE'
+          )
         const valid = envValue.safeParse(rendered)
         if (!valid.success)
           throw new OfControlError(
@@ -4289,10 +4307,27 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const rotated: Record<string, unknown>[] = []
       const referenceSummary = (refs: PreparedRef[]) =>
         refs.map((ref) => ({ kind: ref.kind, key: ref.key }))
+      const lockReference = async (client: PoolClient, ref: PreparedRef): Promise<boolean> => {
+        const [current] = await rows(
+          client,
+          `select 1 from plane_container_stack_value_refs
+            where value_id=$1 and container_id=$2 and kind=$3 and key=$4
+            for update`,
+          [valueId, ref.containerId, ref.kind, ref.key]
+        )
+        return current !== undefined
+      }
+      const referenceChanged = (ref: PreparedRef) =>
+        new OfControlError(
+          409,
+          `Stack value reference '${ref.key}' changed or was manually overridden on service '${ref.serviceKey}'`,
+          'OF_STACK_VALUE_REFERENCE_CHANGED'
+        )
 
       const restoreCompleted = async () => {
         const failures: { service: string; container: string; error: string }[] = []
         for (const item of [...completed].reverse()) {
+          const skippedReferences: PreparedRef[] = []
           try {
             await redeploy(
               c,
@@ -4300,6 +4335,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               async (spec, client, row) => {
                 let nextSpec = spec
                 for (const prior of item.prior) {
+                  const ref = item.refs.find(
+                    (candidate) => candidate.kind === prior.kind && candidate.key === prior.key
+                  )
+                  if (!ref || !(await lockReference(client, ref))) {
+                    if (ref) skippedReferences.push(ref)
+                    continue
+                  }
                   if (prior.kind === 'env') {
                     nextSpec = {
                       ...nextSpec,
@@ -4330,6 +4372,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                   valueId,
                   service: item.member.serviceKey,
                   references: referenceSummary(item.refs),
+                  ...(skippedReferences.length
+                    ? { skippedReferences: referenceSummary(skippedReferences) }
+                    : {}),
                 }),
               },
               {
@@ -4363,14 +4408,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             async (spec, client, row) => {
               let nextSpec = spec
               for (const ref of refs) {
+                if (!(await lockReference(client, ref))) throw referenceChanged(ref)
                 if (ref.kind === 'env') {
                   const current = nextSpec.env.find((entry) => entry.name === ref.key)
-                  if (!current)
-                    throw new OfControlError(
-                      409,
-                      `Stack value reference '${ref.key}' no longer exists on service '${ref.serviceKey}'`,
-                      'OF_STACK_VALUE_REFERENCE_CHANGED'
-                    )
+                  if (!current) throw referenceChanged(ref)
                   prior.push({ kind: 'env', key: ref.key, value: current.value })
                   nextSpec = {
                     ...nextSpec,
@@ -4385,12 +4426,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                       where container_id=$1 and key=$2 for update`,
                     [row.container_id, ref.key]
                   )
-                  if (!secret)
-                    throw new OfControlError(
-                      409,
-                      `Stack value reference '${ref.key}' no longer exists on service '${ref.serviceKey}'`,
-                      'OF_STACK_VALUE_REFERENCE_CHANGED'
-                    )
+                  if (!secret) throw referenceChanged(ref)
                   const previous = deps.secrets.decrypt(
                     s(secret.value),
                     secretContexts.containerSecret(s(row.container_id), ref.key)
@@ -4470,7 +4506,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         if (error instanceof OfControlError)
           throw new OfControlError(
             error.status,
-            `${error.message}; previously rotated services were rolled back`,
+            completed.length > 0
+              ? `${error.message}; previously rotated services were rolled back`
+              : error.message,
             error.errorCode
           )
         throw error
@@ -4659,6 +4697,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       cause,
       async (spec, client, row) => {
+        if (patch.env !== undefined) {
+          const provenance = await rows(
+            client,
+            `select key from plane_container_stack_value_refs
+              where container_id=$1 and kind='env'`,
+            [row.container_id]
+          )
+          await removeStackValueRefs(
+            client,
+            s(row.container_id),
+            'env',
+            provenance.map((ref) => s(ref.key))
+          )
+        }
         if (row.template_id != null) {
           const secretNames = (await secretKeys(client, s(row.container_id))).map((x) => s(x.key))
           const migration = mysqlFamilyCredentialMigration(s(row.template_id), spec, secretNames)
@@ -4699,20 +4751,6 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               return migrated
             }
           }
-        }
-        if (patch.env !== undefined) {
-          const provenance = await rows(
-            client,
-            `select key from plane_container_stack_value_refs
-              where container_id=$1 and kind='env'`,
-            [row.container_id]
-          )
-          await removeStackValueRefs(
-            client,
-            s(row.container_id),
-            'env',
-            provenance.map((ref) => s(ref.key))
-          )
         }
         return specFromPatch(spec, patch, image)
       },

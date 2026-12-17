@@ -175,7 +175,7 @@ async function createEnv() {
       <section class="card" style="padding: 16px" data-env-containers>
         <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
         <p v-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
-        <div v-for="stack in containerStacks" :key="stack.id" data-stack-group style="border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0">
+        <div v-for="stack in containerStacks" :key="stack.id" data-stack-group style="border: 1px solid var(--b1); border-radius: 8px; padding: 8px 10px; margin: 8px 0">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px">
             <div style="min-width: 0; overflow-wrap: anywhere"><span style="font-weight: 600">{{ stack.source }}</span> <span class="dim" style="font-size: 12px">{{ stack.sourceKind }} stack · {{ stack.members.length }} services</span></div>
             <UiBadge v-if="stack.status" :tone="containerStatusTone(stack.status)" dot>{{ stack.status }}</UiBadge>

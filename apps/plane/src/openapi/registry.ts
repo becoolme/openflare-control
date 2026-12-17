@@ -5601,7 +5601,7 @@ export const contracts: Record<string, OperationContract> = {
     {
       summary: 'Rotate a generated value shared by members of a container stack',
       description:
-        'Uses the stack provenance recorded at catalog-stack creation, so shared values embedded inside larger env or secret values are re-rendered rather than matched as whole secrets. Every affected live container is updated and redeployed in dependency order. If any redeploy fails, containers already rotated by the request are restored and redeployed in reverse order. Secret plaintext is never included in audit details; a server-generated replacement is returned once in this response.',
+        'Uses the stack provenance recorded at catalog-stack creation, so shared values embedded inside larger env or secret values are re-rendered rather than matched as whole secrets. Every affected live container is updated and redeployed in dependency order. If any redeploy fails, containers already rotated by the request are restored and redeployed in reverse order. Entries embedding more than one rotatable shared value, or depending on a value derived from one, are rejected rather than partially rewritten. Secret plaintext is never included in audit details; a server-generated replacement is returned once in this response.',
       body: rotateContainerStackSharedValueInput,
       response: ContainerStackSharedValueRotation,
     },
