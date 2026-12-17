@@ -148,6 +148,45 @@ describe('edge policy audit details', () => {
     return `${prefix}${serial}${'_'.repeat(64 - prefix.length - serial.length)}`
   }
 
+  it('keeps every ID for small mixed changes', () => {
+    const details = edgePolicyAuditDetails(
+      3,
+      {
+        rules: [
+          { id: 'keep', value: 1 },
+          { id: 'remove', value: 1 },
+        ],
+        lists: [
+          { id: 'list-keep', entries: ['192.0.2.0/24'] },
+          { id: 'list-remove', entries: ['192.0.2.0/24'] },
+        ],
+      },
+      {
+        rules: [
+          { id: 'keep', value: 2 },
+          { id: 'add', value: 1 },
+        ],
+        lists: [
+          { id: 'list-keep', entries: ['2001:db8::/32'] },
+          { id: 'list-add', entries: ['192.0.2.0/24'] },
+        ],
+      }
+    )
+    expect(details).toEqual({
+      revision: 3,
+      rules: {
+        added: { count: 1, ids: ['add'], omittedIds: 0 },
+        removed: { count: 1, ids: ['remove'], omittedIds: 0 },
+        updated: { count: 1, ids: ['keep'], omittedIds: 0 },
+      },
+      lists: {
+        added: { count: 1, ids: ['list-add'], omittedIds: 0 },
+        removed: { count: 1, ids: ['list-remove'], omittedIds: 0 },
+        updated: { count: 1, ids: ['list-keep'], omittedIds: 0 },
+      },
+    })
+  })
+
   it('preserves the revision and exact counts at maximum size without raw match data', () => {
     const network = '192.0.2.0/24'
     const path = '/sensitive-path'

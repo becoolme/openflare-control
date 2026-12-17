@@ -114,8 +114,8 @@ export const edgeInput = z
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
 
 type EdgeAuditPolicy = {
-  rules?: ReadonlyArray<{ id: string }>
-  lists?: ReadonlyArray<{ id: string }>
+  rules?: ReadonlyArray<{ id: string } & Record<string, unknown>>
+  lists?: ReadonlyArray<{ id: string } & Record<string, unknown>>
 }
 
 // IDs are at most 64 characters. Eight samples in each of the six change
@@ -132,8 +132,8 @@ function summarizeIds(ids: string[]) {
 }
 
 function summarizeChanges(
-  before: ReadonlyArray<{ id: string }>,
-  after: ReadonlyArray<{ id: string }>
+  before: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  after: ReadonlyArray<{ id: string } & Record<string, unknown>>
 ) {
   const added = after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id)
   const removed = before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id)
