@@ -459,6 +459,9 @@ export async function claimHostname(
     ])
   const existing = claims.filter((row) => !row.expired)
 
+  // The owning team is resolved inside the claiming transaction (a worker
+  // created in the same transaction is visible) and stored on the row, so the
+  // release trigger still knows it after an ON DELETE CASCADE.
   let claimantTeam: string | null | undefined
   const resolveClaimantTeam = async (): Promise<string | null> => {
     if (claimantTeam !== undefined) return claimantTeam
