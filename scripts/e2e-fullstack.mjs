@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -166,21 +166,26 @@ function dumpLogs() {
   }
 }
 
+async function stopNamed(name, timeoutMs = 8_000) {
+  const entries = processes.filter((entry) => entry.name === name)
+  for (const { child } of entries.reverse()) {
+    if (child.exitCode !== null || child.signalCode !== null) continue
+    child.kill('SIGTERM')
+    const done = await Promise.race([
+      new Promise((r) => child.once('exit', () => r(true))),
+      sleep(timeoutMs).then(() => false),
+    ])
+    if (!done) {
+      child.kill('SIGKILL')
+      await sleep(500)
+    }
+    if (process.env.FULLSTACK_VERBOSE === '1') console.error(`stopped ${name}`)
+  }
+}
+
 async function stopAll() {
   await Promise.all(
-    processes.map(async ({ name, child }) => {
-      if (child.exitCode !== null || child.signalCode !== null) return
-      child.kill('SIGTERM')
-      const done = await Promise.race([
-        new Promise((r) => child.once('exit', () => r(true))),
-        sleep(8_000).then(() => false),
-      ])
-      if (!done) {
-        child.kill('SIGKILL')
-        await sleep(500)
-      }
-      if (process.env.FULLSTACK_VERBOSE === '1') console.error(`stopped ${name}`)
-    })
+    [...new Set(processes.map((entry) => entry.name))].map((name) => stopNamed(name))
   )
 }
 
@@ -468,6 +473,7 @@ controlListen = "127.0.0.1:${controlPort}"
 path = ${q(join(delivery, 'envelope.json'))}
 podId = "pod-0"
 assignmentFile = ${q(join(delivery, 'assignment.json'))}
+fenceFile = ${q(join(stateDir, 'of-host-fence.json'))}
 trustedKeys = [{ keyId = ${q(key.keyId)}, publicKey = ${q(key.publicKey)} }]
 reloadMs = 200
 graceVersions = 1
@@ -608,6 +614,33 @@ enabled = false
   )
   assert.match(first.body, /asset-ok|stub ok/)
   console.log(`v1 served: ${first.body.trim().slice(0, 80)}`)
+
+  // Restarting of-host with the same durable state directory must keep the
+  // persisted desired-revision fence and its watermark intact.
+  const ofHostFencePath = join(stateDir, 'of-host-fence.json')
+  const fenceBefore = await waitFor(
+    async () => {
+      try {
+        const fence = JSON.parse(await readFile(ofHostFencePath, 'utf8'))
+        return Number.isInteger(fence.revision) && fence.revision > 0 ? fence : false
+      } catch {
+        return false
+      }
+    },
+    'of-host desired revision fence',
+    30_000,
+    200
+  )
+  await stopNamed('of-host')
+  start('of-host', OF_HOST_BIN, ['--config', ofHostConfigPath], { env: { RUST_LOG: 'info' } })
+  await waitHealth(`http://127.0.0.1:${controlPort}/readyz`, 'of-host readyz after restart', 60_000)
+  const fenceAfter = JSON.parse(await readFile(ofHostFencePath, 'utf8'))
+  assert.equal(fenceAfter.revision, fenceBefore.revision, 'of-host restart keeps fence revision')
+  assert.equal(
+    fenceAfter.envelopeDigest,
+    fenceBefore.envelopeDigest,
+    'of-host restart keeps fence envelope digest'
+  )
 
   // v2: upload + redeploy/publish; the old generation may serve v1 during
   // the switch, so poll until the new code answers.
