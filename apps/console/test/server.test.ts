@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const source = readFileSync(join(process.cwd(), 'server/main.mjs'), 'utf8')
 const proxySource = readFileSync(join(process.cwd(), 'server/proxy.mjs'), 'utf8')
+const backupSource = readFileSync(join(process.cwd(), 'server/preUpgradeBackup.mjs'), 'utf8')
 
 describe('console proxy surface', () => {
   it('proxies only the management API, never the cell channel', () => {
@@ -49,12 +50,17 @@ describe('console proxy surface', () => {
 
   it('snapshots the control plane before forwarding an update start, failing closed', () => {
     expect(source).toContain('runPreUpgradeBackup')
-    expect(source).toContain('`${planeUrl}/api/v1/backups/${encodeURIComponent(data.id)}`')
-    expect(source).toContain("kind: 'pre-upgrade'")
+    expect(backupSource).toContain(
+      '`${planeUrl}/api/v1/backups/${encodeURIComponent(enqueueResult.id)}`'
+    )
+    expect(backupSource).toContain("kind: 'pre-upgrade'")
     expect(source).toContain('PRE_UPGRADE_BACKUP_FAILED')
     expect(source).toContain('409')
     // bounded wait — the hook must never hang the console request forever
-    expect(source).toContain('8 * 60_000')
+    expect(backupSource).toContain('8 * 60_000')
+    // every request carries a timeout and unread poll bodies are cancelled
+    expect(backupSource).toContain('AbortSignal.timeout')
+    expect(backupSource).toContain('status.body?.cancel()')
     // only the update-start target triggers the snapshot, not status/check
     expect(source).toContain("update.upstream === '/v1/update'")
   })
