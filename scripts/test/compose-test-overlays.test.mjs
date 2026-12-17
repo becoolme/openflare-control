@@ -3,6 +3,7 @@
 // hyphen, so the descriptive names and every reference to them are held together here.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -16,10 +17,40 @@ const multiCell = 'docker-compose.test.multi-cell.yml'
 const multiCellDev = 'docker-compose.test.multi-cell.dev.yml'
 const nodeEnrollment = 'docker-compose.test.node-enrollment.yml'
 
+// Keep the retired names split so this regression guard does not itself
+// satisfy a repository-wide search for them.
+const retiredOverlayPrefix = 'docker-compose.all-in-one.multi'
+const retiredOverlayNames = [
+  `${retiredOverlayPrefix}-node.yml`,
+  `${retiredOverlayPrefix}-node.dev.yml`,
+  `${retiredOverlayPrefix}node.yml`,
+]
+const retiredOverlayNeedles = retiredOverlayNames.flatMap((name) => [
+  name,
+  name.replaceAll('.', '\\.'),
+])
+
 test('descriptive compose test overlay files exist', () => {
   for (const file of [multiCell, multiCellDev, nodeEnrollment]) {
     assert.ok(existsSync(join(root, file)), `${file} is missing`)
   }
+})
+
+test('no tracked file references the retired ambiguous overlay names', () => {
+  const trackedFiles = execFileSync('git', ['ls-files', '-z'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(Boolean)
+  const offenders = []
+  for (const file of trackedFiles) {
+    const text = read(file)
+    for (const retiredName of retiredOverlayNeedles) {
+      if (text.includes(retiredName)) offenders.push(`${file}: ${retiredName}`)
+    }
+  }
+  assert.deepEqual(offenders, [])
 })
 
 test('the e2e multi-node workflow composes existing files in dependency order', () => {
