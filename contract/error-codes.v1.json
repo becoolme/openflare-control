@@ -52,9 +52,8 @@
     },
     {
       "code": "OF_ALERT_RULES_DEPLOYER_ONLY",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "Changing team alert rules requires a team deployer role.",
+      "stability": "contract"
     },
     {
       "code": "OF_ALERT_RULES_FORBIDDEN",
@@ -63,9 +62,8 @@
     },
     {
       "code": "OF_ALERT_RULES_GLOBAL_ADMIN_ONLY",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "Platform-global alert rules require an administrator credential.",
+      "stability": "contract"
     },
     {
       "code": "OF_API_KEY_MASTER_ONLY",
@@ -1866,9 +1864,8 @@
     },
     {
       "code": "OF_LAST_OWNER",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "The installation must keep at least one enabled owner.",
+      "stability": "contract"
     },
     {
       "code": "OF_LEGACY_TOKEN",
@@ -2182,9 +2179,8 @@
     },
     {
       "code": "OF_METRICS_HOST_ADMIN_ONLY",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "Host metrics require the master administrator credential.",
+      "stability": "contract"
     },
     {
       "code": "OF_METRICS_UNAUTHORIZED",
@@ -2886,9 +2882,8 @@
     },
     {
       "code": "OF_USERS_ADMIN_ONLY",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "Managing users requires an owner or administrator account.",
+      "stability": "contract"
     },
     {
       "code": "OF_USERS_OWNER_REQUIRED",
