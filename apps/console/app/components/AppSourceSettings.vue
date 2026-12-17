@@ -8,6 +8,8 @@ import {
   apiDeleteAppGitBinding,
   apiPutAppGitBinding,
 } from '~/composables/useConsoleApi'
+import GitSourceBindingForm from './GitSourceBindingForm.vue'
+import GitSourceBindingSummary from './GitSourceBindingSummary.vue'
 import { useI18n } from '~/composables/useI18n'
 import {
   focusFirstInvalidControl,
@@ -55,7 +57,7 @@ const fieldErrors = reactive({
   dockerfilePath: '',
   buildTarget: '',
 })
-const formEl = ref<HTMLFormElement | null>(null)
+const formComponent = ref<InstanceType<typeof GitSourceBindingForm> | null>(null)
 const editing = ref(false)
 const confirmDisconnect = ref(false)
 const browsing = ref(false)
@@ -97,6 +99,67 @@ const showForm = computed(
       bindingKnown.value &&
       !unavailable.value &&
       installationOptions.value.length > 0)
+)
+const bindingStatusLabel = computed(() => {
+  const status = binding.value?.status
+  if (!status) return ''
+  const key = 'appSource.status.' + status
+  const translated = t(key)
+  return translated === key ? status : translated
+})
+const strategyLabel = (strategy: string | null | undefined) => {
+  const value = strategy ?? 'auto'
+  if (value === 'dockerfile') return t('appSource.strategyDockerfile')
+  if (value === 'generated') return t('appSource.strategyGenerated')
+  return t('appSource.strategyAuto')
+}
+const bindingRows = computed(() => {
+  const current = binding.value
+  if (!current) return []
+  const rows: { label: string; value: string; href?: string | null }[] = [
+    {
+      label: t('gitSource.repository'),
+      value: current.repository,
+      href: repositoryUrl.value,
+    },
+    { label: t('gitSource.branch'), value: current.branch },
+    {
+      label: t('gitSource.installation'),
+      value:
+        installations.value.find(
+          (installation) => installation.installationId === current.installationId
+        )?.accountLogin ??
+        current.installationId ??
+        '—',
+    },
+    { label: t('gitSource.rootDirectory'), value: current.rootDirectory },
+    {
+      label: t('gitSource.watchPaths'),
+      value: current.watchPaths?.length ? current.watchPaths.join(', ') : '—',
+    },
+    { label: t('appSource.strategy'), value: strategyLabel(current.strategy) },
+    { label: t('appSource.dockerfile'), value: current.dockerfilePath ?? 'Dockerfile' },
+  ]
+  if (current.buildTarget) {
+    rows.push({ label: t('appSource.buildTarget'), value: current.buildTarget })
+  }
+  rows.push({
+    label: t('appSource.latestCommit'),
+    value: current.latestCommitSha ? shortCommitSha(current.latestCommitSha) : '—',
+  })
+  return rows
+})
+const formFieldErrors = computed(() => ({
+  scope: fieldErrors.installationId,
+  repository: fieldErrors.repository,
+  branch: fieldErrors.branch,
+  rootDirectory: fieldErrors.rootDirectory,
+  watchPaths: fieldErrors.watchPaths,
+  dockerfilePath: fieldErrors.dockerfilePath,
+  buildTarget: fieldErrors.buildTarget,
+}))
+const submitLabel = computed(() =>
+  binding.value ? t('appSource.updateSource') : t('appSource.connectRepository')
 )
 
 function applyDraft(next: AppGitBindingDraft) {
@@ -219,16 +282,15 @@ function validate(): boolean {
   }
   const dockerfilePath = draft.dockerfilePath.trim()
   if (dockerfilePath && !validDockerfilePath(dockerfilePath))
-    fieldErrors.dockerfilePath = 'Dockerfile path must stay inside the build context.'
+    fieldErrors.dockerfilePath = t('appSource.errorDockerfilePath')
   const buildTarget = draft.buildTarget.trim()
   if (buildTarget && !/^[A-Za-z0-9_.-]{1,128}$/.test(buildTarget))
-    fieldErrors.buildTarget =
-      'Build stage may use letters, digits, . _ - only, up to 128 characters.'
+    fieldErrors.buildTarget = t('appSource.errorBuildTarget')
   return Object.values(fieldErrors).every((message) => !message)
 }
 
 async function focusInvalid() {
-  await focusFirstInvalidControl(formEl.value)
+  await focusFirstInvalidControl(formComponent.value?.formEl ?? null)
 }
 
 async function saveServerError() {
@@ -262,7 +324,7 @@ async function save() {
         props.name,
         appGitBindingPayload(draft, binding.value)
       ),
-    { success: wasBound ? 'Source settings updated' : 'Repository connected' }
+    { success: wasBound ? t('appSource.updated') : t('appSource.connected') }
   )
   if (!result) {
     await saveServerError()
@@ -284,7 +346,7 @@ async function reconnect() {
         props.name,
         appGitBindingPayload(appGitDraftFrom(binding.value), binding.value)
       ),
-    { success: 'Repository reconnected' }
+    { success: t('appSource.reconnected') }
   )
   if (!result) return
   binding.value = result.binding
@@ -294,7 +356,7 @@ async function reconnect() {
 async function disconnect() {
   const result = await action.run(
     () => apiDeleteAppGitBinding(props.cell, props.teamId, props.name),
-    { success: 'Repository disconnected' }
+    { success: t('appSource.disconnected') }
   )
   if (!result) return
   confirmDisconnect.value = false
@@ -305,7 +367,8 @@ async function disconnect() {
 
 async function redeploy() {
   const result = await action.run(() => apiAppGitRedeploy(props.cell, props.teamId, props.name), {
-    success: (response) => `Queued redeploy of ${shortCommitSha(response.job.commitSha)}`,
+    success: (response) =>
+      t('appSource.redeployQueued', { sha: shortCommitSha(response.job.commitSha) }),
   })
   if (result) await load()
 }
@@ -329,9 +392,9 @@ watch(
         flex-wrap: wrap;
       "
     >
-      <span class="sec-t" style="font-size: 14px">Source</span>
+      <span class="sec-t" style="font-size: 14px">{{ t('appSource.title') }}</span>
       <UiBadge v-if="binding" :tone="binding.status === 'ACTIVE' ? 'ok' : 'neu'" dot>
-        {{ binding.status }}
+        {{ bindingStatusLabel }}
       </UiBadge>
       <div style="flex: 1"></div>
       <UiButton
@@ -342,7 +405,7 @@ watch(
         data-source-redeploy
         @click="redeploy"
       >
-        Redeploy latest commit
+        {{ t('appSource.redeploy') }}
       </UiButton>
       <UiButton
         v-if="binding && binding.status === 'DISABLED'"
@@ -352,14 +415,19 @@ watch(
         data-source-reconnect
         @click="reconnect"
       >
-        Reconnect
+        {{ t('appSource.reconnect') }}
       </UiButton>
       <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="edit">
-        Edit
+        {{ t('common.edit') }}
       </UiButton>
       <template v-if="binding?.status === 'ACTIVE'">
         <span v-if="confirmDisconnect" class="muted" style="font-size: 12.5px">
-          Disconnect {{ binding.repository }} ({{ binding.branch }})? Pushes will stop deploying.
+          {{
+            t('appSource.disconnectConfirmText', {
+              repository: binding.repository,
+              branch: binding.branch,
+            })
+          }}
         </span>
         <UiButton
           v-if="!confirmDisconnect"
@@ -369,7 +437,7 @@ watch(
           data-source-disconnect
           @click="confirmDisconnect = true"
         >
-          Disconnect
+          {{ t('appSource.disconnect') }}
         </UiButton>
         <template v-else>
           <UiButton
@@ -380,7 +448,7 @@ watch(
             data-source-disconnect-confirm
             @click="disconnect"
           >
-            Confirm disconnect
+            {{ t('appSource.disconnectConfirm') }}
           </UiButton>
           <UiButton
             variant="secondary"
@@ -388,17 +456,17 @@ watch(
             :disabled="action.pending.value"
             @click="confirmDisconnect = false"
           >
-            Cancel
+            {{ t('common.cancel') }}
           </UiButton>
         </template>
       </template>
     </div>
 
-    <div v-if="loading" style="padding: 14px 16px"
-      ><UiSkeleton :lines="3" label="Loading source settings…"
-    /></div>
+    <div v-if="loading" style="padding: 14px 16px">
+      <UiSkeleton :lines="3" :label="t('appSource.loading')" />
+    </div>
     <div v-else-if="unavailable" class="muted" style="padding: 14px 16px" data-source-unavailable>
-      Source settings are not available on this control plane.
+      {{ t('appSource.unavailable') }}
     </div>
 
     <template v-else>
@@ -412,55 +480,16 @@ watch(
           data-source-retry
           @click="load"
         >
-          Retry
+          {{ t('common.retry') }}
         </UiButton>
       </div>
 
-      <div
+      <GitSourceBindingSummary
         v-if="binding && !showForm"
-        style="padding: 12px 16px; font-size: 13px"
         data-source-binding
-      >
-        <div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); row-gap: 8px">
-          <span class="muted">Repository</span>
-          <a
-            v-if="repositoryUrl"
-            class="mono"
-            :href="repositoryUrl"
-            target="_blank"
-            rel="noopener"
-            style="color: inherit; word-break: break-all"
-            >{{ binding.repository }}</a
-          >
-          <span v-else class="mono" style="word-break: break-all">{{ binding.repository }}</span>
-          <span class="muted">Branch</span><span class="mono">{{ binding.branch }}</span>
-          <span class="muted">Installation</span>
-          <span class="mono">{{
-            installations.find((i) => i.installationId === binding?.installationId)?.accountLogin ??
-            binding.installationId
-          }}</span>
-          <span class="muted">Root directory</span
-          ><span class="mono">{{ binding.rootDirectory }}</span>
-          <span class="muted">Watch paths</span>
-          <span class="mono" style="word-break: break-all">{{
-            binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—'
-          }}</span>
-          <span class="muted">Strategy</span
-          ><span class="mono">{{ binding.strategy ?? 'auto' }}</span>
-          <span class="muted">Dockerfile</span
-          ><span class="mono">{{ binding.dockerfilePath ?? 'Dockerfile' }}</span>
-          <span v-if="binding.buildTarget" class="muted">Build stage</span
-          ><span v-if="binding.buildTarget" class="mono">{{ binding.buildTarget }}</span>
-          <span class="muted">Latest commit</span>
-          <span class="mono">{{
-            binding.latestCommitSha ? shortCommitSha(binding.latestCommitSha) : '—'
-          }}</span>
-        </div>
-        <p class="csf-hint" style="margin-bottom: 0">
-          Pushes to this branch queue a checkout and image build. The current deployment keeps
-          serving until the next build activates.
-        </p>
-      </div>
+        :rows="bindingRows"
+        :hint="t('appSource.pushHint')"
+      />
 
       <div
         v-else-if="!showForm && bindingKnown && installations.length === 0"
@@ -468,149 +497,53 @@ watch(
         style="padding: 14px 16px; font-size: 13px"
         data-source-no-installations
       >
-        <span>No active GitHub installations.</span>
+        <span>{{ t('appSource.noInstallations') }}</span>
         <UiButton variant="secondary" size="sm" to="/settings#github" style="margin-left: 10px">
-          Manage installations
+          {{ t('appSource.manageInstallations') }}
         </UiButton>
       </div>
 
-      <form
+      <GitSourceBindingForm
         v-if="showForm"
-        ref="formEl"
-        aria-label="App source"
-        style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
-        @submit.prevent="save"
+        ref="formComponent"
+        v-model:repository="draft.repository"
+        v-model:branch="draft.branch"
+        v-model:root-directory="draft.rootDirectory"
+        v-model:watch-paths="draft.watchPaths"
+        :installation-id="draft.installationId"
+        :form-label="t('appSource.formAria')"
+        id-prefix="app-source"
+        :providers="['github']"
+        :installations="installationOptions"
+        :field-errors="formFieldErrors"
+        :error="formError"
+        :pending="action.pending.value"
+        :allow-browse="true"
+        :browsing="browsing"
+        :show-cancel="Boolean(binding)"
+        :submit-label="submitLabel"
+        @update:installation-id="draft.installationId = $event"
+        @save="save"
+        @cancel="cancelEdit"
+        @toggle-browse="browsing = !browsing"
       >
-        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <template #extra-fields>
           <label class="control-field">
-            <span class="muted">Installation</span>
-            <UiSelect
-              id="app-source-installation"
-              v-model="draft.installationId"
-              aria-label="GitHub installation"
-              :aria-invalid="fieldErrors.installationId ? 'true' : undefined"
-              :aria-describedby="
-                fieldErrors.installationId ? 'app-source-installation-error' : undefined
-              "
-              @change="fieldErrors.installationId = ''"
-            >
-              <option v-if="!draft.installationId" value="" disabled>Installation</option>
-              <option
-                v-for="installation in installationOptions"
-                :key="installation.installationId"
-                :value="installation.installationId"
-              >
-                {{ installation.accountLogin }} · {{ installation.installationId }}
-              </option>
-            </UiSelect>
-            <span
-              v-if="fieldErrors.installationId"
-              id="app-source-installation-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.installationId }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">Repository</span>
-            <input
-              id="app-source-repository"
-              v-model="draft.repository"
-              placeholder="owner/repo"
-              class="mono"
-              aria-label="Repository"
-              :aria-invalid="fieldErrors.repository ? 'true' : undefined"
-              :aria-describedby="fieldErrors.repository ? 'app-source-repository-error' : undefined"
-              @input="fieldErrors.repository = ''"
-            />
-            <span
-              v-if="fieldErrors.repository"
-              id="app-source-repository-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.repository }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">Branch</span>
-            <input
-              id="app-source-branch"
-              v-model="draft.branch"
-              placeholder="main"
-              class="mono"
-              aria-label="Branch"
-              :aria-invalid="fieldErrors.branch ? 'true' : undefined"
-              :aria-describedby="fieldErrors.branch ? 'app-source-branch-error' : undefined"
-              @input="fieldErrors.branch = ''"
-            />
-            <span
-              v-if="fieldErrors.branch"
-              id="app-source-branch-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.branch }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">Root directory</span>
-            <input
-              id="app-source-root-directory"
-              v-model="draft.rootDirectory"
-              placeholder="."
-              class="mono"
-              aria-label="Root directory"
-              :aria-invalid="fieldErrors.rootDirectory ? 'true' : undefined"
-              :aria-describedby="
-                fieldErrors.rootDirectory ? 'app-source-root-directory-error' : undefined
-              "
-              @input="fieldErrors.rootDirectory = ''"
-            />
-            <span
-              v-if="fieldErrors.rootDirectory"
-              id="app-source-root-directory-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.rootDirectory }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">Watch paths</span>
-            <input
-              id="app-source-watch-paths"
-              v-model="draft.watchPaths"
-              placeholder="packages/shared/**, docs/**"
-              class="mono"
-              aria-label="Watch paths"
-              :aria-invalid="fieldErrors.watchPaths ? 'true' : undefined"
-              :aria-describedby="
-                fieldErrors.watchPaths ? 'app-source-watch-paths-error' : undefined
-              "
-              @input="fieldErrors.watchPaths = ''"
-            />
-            <span
-              v-if="fieldErrors.watchPaths"
-              id="app-source-watch-paths-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.watchPaths }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">Strategy</span>
-            <UiSelect v-model="draft.strategy" aria-label="Build strategy">
-              <option value="auto">Auto</option>
-              <option value="dockerfile">Dockerfile</option>
-              <option value="generated">Generated</option>
+            <span class="muted">{{ t('appSource.strategy') }}</span>
+            <UiSelect v-model="draft.strategy" :aria-label="t('appSource.strategyAria')">
+              <option value="auto">{{ t('appSource.strategyAuto') }}</option>
+              <option value="dockerfile">{{ t('appSource.strategyDockerfile') }}</option>
+              <option value="generated">{{ t('appSource.strategyGenerated') }}</option>
             </UiSelect>
           </label>
           <label class="control-field">
-            <span class="muted">Dockerfile path</span>
+            <span class="muted">{{ t('appSource.dockerfilePath') }}</span>
             <input
               id="app-source-dockerfile-path"
               v-model="draft.dockerfilePath"
               placeholder="Dockerfile"
               class="mono"
-              aria-label="Dockerfile path"
+              :aria-label="t('appSource.dockerfilePath')"
               :aria-invalid="fieldErrors.dockerfilePath ? 'true' : undefined"
               :aria-describedby="
                 fieldErrors.dockerfilePath ? 'app-source-dockerfile-path-error' : undefined
@@ -626,13 +559,13 @@ watch(
             >
           </label>
           <label class="control-field">
-            <span class="muted">Build stage</span>
+            <span class="muted">{{ t('appSource.buildTarget') }}</span>
             <input
               id="app-source-build-target"
               v-model="draft.buildTarget"
               placeholder="production"
               class="mono"
-              aria-label="Build stage"
+              :aria-label="t('appSource.buildTarget')"
               :aria-invalid="fieldErrors.buildTarget ? 'true' : undefined"
               :aria-describedby="
                 fieldErrors.buildTarget ? 'app-source-build-target-error' : undefined
@@ -647,32 +580,15 @@ watch(
               >{{ fieldErrors.buildTarget }}</span
             >
           </label>
-        </div>
-        <UiButton
-          size="sm"
-          style="align-self: flex-start"
-          type="button"
-          @click="browsing = !browsing"
-          >{{ browsing ? 'Close repository list' : 'Browse repositories' }}</UiButton
-        >
-        <GitSourcePicker
-          v-if="browsing"
-          :installation-id="draft.installationId"
-          :catalog-base="`${discoveryBase}/installations/${encodeURIComponent(draft.installationId)}/catalog`"
-          @select="pickSource"
-        />
-        <p v-if="formError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">
-          {{ formError }}
-        </p>
-        <div class="pnl-form-acts">
-          <UiButton v-if="binding" variant="secondary" size="sm" type="button" @click="cancelEdit">
-            Cancel
-          </UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">
-            {{ binding ? 'Update source' : 'Connect repository' }}
-          </UiButton>
-        </div>
-      </form>
+        </template>
+        <template #picker>
+          <GitSourcePicker
+            :installation-id="draft.installationId"
+            :catalog-base="`${discoveryBase}/installations/${encodeURIComponent(draft.installationId)}/catalog`"
+            @select="pickSource"
+          />
+        </template>
+      </GitSourceBindingForm>
     </template>
   </section>
 </template>

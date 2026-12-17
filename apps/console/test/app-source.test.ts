@@ -22,6 +22,8 @@ import Select from '~/components/ui/Select.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.fn()
 const toastOk = vi.fn()
@@ -215,6 +217,42 @@ describe('app source settings', () => {
       buildArgs: {},
     })
     expect(toastOk).toHaveBeenCalledWith('Repository connected')
+  })
+
+  it('renders the app source panel in zh-CN without untranslated English copy', async () => {
+    gitApi.getBinding.mockRejectedValue(
+      new ConsoleApiError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
+    )
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = mountSettings()
+      await flushPromises()
+      const text = w.get('[data-app-source-settings]').text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['appSource.title'])
+      expect(text).toContain(zhCN['gitSource.repository'])
+      expect(text).toContain(zhCN['gitSource.branch'])
+      expect(text).toContain(zhCN['gitSource.rootDirectory'])
+      expect(text).toContain(zhCN['gitSource.watchPaths'])
+      expect(text).toContain(zhCN['appSource.connectRepository'])
+      expect(text).toContain(zhCN['appSource.strategy'])
+      for (const english of [
+        'Source',
+        'Repository',
+        'Branch',
+        'Root directory',
+        'Watch paths',
+        'Connect repository',
+        'Browse repositories',
+        'Strategy',
+        'Dockerfile path',
+        'Build stage',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('does not offer Connect when the binding read fails', async () => {
