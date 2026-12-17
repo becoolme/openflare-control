@@ -44,13 +44,15 @@ LABEL org.opencontainers.image.title="openflare-git-runner" \
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates git; \
+    apt-get install -y --no-install-recommends ca-certificates git nftables; \
     rm -rf /var/lib/apt/lists/*; \
-    test -s /etc/ssl/certs/ca-certificates.crt
+    test -s /etc/ssl/certs/ca-certificates.crt; \
+    test -x /usr/sbin/nft
 
 # Only the Docker CLI is needed. The runner invokes fixed docker network/run/rm
 # argv itself; it does not need compose and must never receive a copy of the
-# updater's broader compose control surface.
+# updater's broader compose control surface. The image also carries nftables
+# so the same image can act as the idle egress-policy holder for bridged builds.
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=of-build /out/of /usr/local/bin/of
 COPY --from=of-build /out/OPENFLARE_CLI_COMMIT /opt/openflare/OPENFLARE_CLI_COMMIT

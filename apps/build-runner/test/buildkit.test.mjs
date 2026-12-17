@@ -134,6 +134,7 @@ function rawBuildKitProgress(options = {}) {
 function fakeProcesses(override) {
   /** @type {{ command: string, args: string[], options: { env?: Record<string, string>, stdin?: string } }[]} */
   const calls = []
+  let installedRuleset = ''
   /**
    * @param {string} command
    * @param {readonly string[]} args
@@ -157,12 +158,11 @@ function fakeProcesses(override) {
       if (args[0] === 'pull') return processResult()
       if (args[0] === 'cp') return processResult()
       if (args[0] === 'exec') {
-        if (args.includes('list')) {
-          return processResult({
-            stdout:
-              'table inet openflare_build {\n  chain output {\n    type filter hook output priority 0; policy drop;\n    ip daddr @deny_v4 drop\n    ip6 daddr @deny_v6 drop\n  }\n}\n',
-          })
+        if (args.includes('-f')) {
+          installedRuleset = typeof options.stdin === 'string' ? options.stdin : ''
+          return processResult()
         }
+        if (args.includes('list')) return processResult({ stdout: installedRuleset })
         return processResult()
       }
       if (args[0] === 'network') {

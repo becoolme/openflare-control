@@ -47,6 +47,24 @@ test('the default policy covers every documented non-public range', () => {
   assert.ok(ruleset.indexOf('policy drop') < ruleset.indexOf('    accept'))
 })
 
+test('an explicit public TCP allowlist replaces the broad public accept', () => {
+  const strict = buildEgressRuleset({ publicTcpPorts: [443, 80, 443] })
+  assert.ok(strict.includes('    tcp dport 80 accept'))
+  assert.ok(strict.includes('    tcp dport 443 accept'))
+  assert.equal(strict.includes('\n    accept\n'), false)
+  assert.ok(
+    strict.indexOf('    ip daddr @deny_v4 drop') < strict.indexOf('    tcp dport 80 accept')
+  )
+  assert.equal(buildEgressRuleset().includes('\n    accept\n'), true)
+  for (const port of [0, 65_536, 1.5, Number.NaN]) {
+    assert.throws(
+      () => buildEgressRuleset({ publicTcpPorts: [port] }),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      String(port)
+    )
+  }
+})
+
 test('operator deny ranges and the bridge gateway join the deny sets', () => {
   const ruleset = buildEgressRuleset({
     denyCidrs: ['203.0.113.0/24', '2001:db8:42::/48'],
@@ -303,14 +321,86 @@ test('holder and network argv carry no shell, host mount or build credential', (
   assert.deepEqual(buildNetworkRemoveArguments(networkName), ['network', 'rm', networkName])
 })
 
-test('the ruleset readback check rejects an empty or wrong table', () => {
+test('the ruleset readback check validates canonical content and accept ordering', () => {
+  const readback = `table inet openflare_build {
+	set deny_v4 {
+		type ipv4_addr
+		flags interval
+		elements = { 0.0.0.0/8, 10.0.0.0/8,
+			     100.64.0.0/10, 127.0.0.0/8,
+			     169.254.0.0/16, 172.16.0.0/12,
+			     192.168.0.0/16, 198.51.100.1,
+			     203.0.113.0/24, 224.0.0.0/4,
+			     240.0.0.0/4 }
+	}
+	set deny_v6 {
+		type ipv6_addr
+		flags interval
+		elements = { ::, ::1, ::ffff:0.0.0.0/96,
+			     64:ff9b::/96, fc00::/7,
+			     fe80::/10, ff00::/8 }
+	}
+	chain output {
+		type filter hook output priority filter; policy drop;
+		ct state established,related accept
+		ip daddr 127.0.0.11 accept
+		udp dport 53 ip daddr 1.1.1.1 accept
+		tcp dport 53 ip daddr 1.1.1.1 accept
+		ip daddr { 100.100.100.200, 169.254.169.254, 169.254.170.2 } drop
+		ip6 daddr fd00:ec2::254 drop
+		udp dport 53 drop
+		tcp dport 53 drop
+		ip daddr @deny_v4 drop
+		ip6 daddr @deny_v6 drop
+		accept
+	}
+}
+`
+  const expectations = {
+    resolvers: ['1.1.1.1'],
+    denyCidrs: ['203.0.113.0/24'],
+    gatewayAddresses: ['198.51.100.1'],
+  }
+  assert.equal(verifyEgressRuleset(readback, expectations), true)
+  assert.equal(verifyEgressRuleset(readback.replace('198.51.100.1,', ''), expectations), false)
+  assert.equal(verifyEgressRuleset(readback, { ...expectations, resolvers: ['8.8.8.8'] }), false)
+  assert.equal(verifyEgressRuleset(readback, { ...expectations, publicTcpPorts: [80, 443] }), false)
+  assert.equal(verifyEgressRuleset(readback.replace('\n\t\taccept\n', '\n'), expectations), false)
   assert.equal(
-    verifyEgressRuleset('table inet openflare_build { policy drop; @deny_v4 @deny_v6 }'),
+    verifyEgressRuleset(
+      readback.replace(
+        '\n\t\tudp dport 53 drop\n\t\ttcp dport 53 drop\n\t\tip daddr @deny_v4 drop\n\t\tip6 daddr @deny_v6 drop\n\t\taccept\n',
+        '\n\t\taccept\n\t\tudp dport 53 drop\n\t\ttcp dport 53 drop\n\t\tip daddr @deny_v4 drop\n\t\tip6 daddr @deny_v6 drop\n'
+      ),
+      expectations
+    ),
+    false,
+    'a broad accept before the deny boundary must not verify'
+  )
+  const restricted = readback.replace(
+    '\n\t\taccept\n',
+    '\n\t\ttcp dport 80 accept\n\t\ttcp dport 443 accept\n'
+  )
+  assert.equal(
+    verifyEgressRuleset(restricted, { ...expectations, publicTcpPorts: [80, 443] }),
     true
   )
-  assert.equal(verifyEgressRuleset(''), false)
-  assert.equal(verifyEgressRuleset('table inet other { }'), false)
-  assert.equal(verifyEgressRuleset('table inet openflare_build { policy accept; }'), false)
+  assert.equal(verifyEgressRuleset(restricted, { ...expectations, publicTcpPorts: [80] }), false)
+  assert.equal(verifyEgressRuleset('', expectations), false)
+  const privateGatewayExpectations = {
+    resolvers: ['1.1.1.1'],
+    gatewayAddresses: ['172.18.0.1'],
+  }
+  assert.equal(
+    verifyEgressRuleset(buildEgressRuleset(privateGatewayExpectations), privateGatewayExpectations),
+    true,
+    'a private Docker gateway is already covered by the base RFC1918 deny range after normalization'
+  )
+  assert.equal(verifyEgressRuleset('table inet other { }', expectations), false)
+  assert.equal(
+    verifyEgressRuleset('table inet openflare_build { policy accept; }', expectations),
+    false
+  )
 })
 
 test('CIDR parsing handles IPv4, IPv6 and embedded IPv4', () => {

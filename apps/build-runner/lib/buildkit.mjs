@@ -1849,7 +1849,14 @@ export class BuildKitExecutor {
         input.signal
       )
       this.assertNetworkOutcome(verify, 'build-network rule verification')
-      if (!verifyEgressRuleset(verify.stdout)) {
+      if (
+        !verifyEgressRuleset(verify.stdout, {
+          denyCidrs: this.denyCidrs,
+          resolvers: this.dnsServers,
+          gatewayAddresses: input.gatewayAddresses,
+          allowTcp: input.allowTcp ?? [],
+        })
+      ) {
         throw new RunnerError(
           'BUILD_NETWORK_POLICY_FAILED',
           'the installed build-network ruleset did not match the requested policy',

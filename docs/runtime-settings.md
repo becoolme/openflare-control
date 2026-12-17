@@ -90,6 +90,10 @@ capture or deletion policies during upgrade.
   `PLANE_ADMIN_TOKEN`, `PLANE_SECRETS_KEY`, `PLANE_SIGNING_SECRET` and `DATABASE_URL`.
 - Network topology, bind addresses, proxies, Docker sockets, UID/GID,
   image digests, registry trust, storage paths and runtime isolation.
+  This includes the git builder egress boundary (`GIT_BUILDER_EGRESS`,
+  `GIT_RUNNER_DNS_SERVERS`, `GIT_RUNNER_DENY_CIDRS` and
+  `GIT_RUNNER_NETWORK_IMAGE`); changing it requires recreating the runner
+  container and must never become tenant-controlled live policy.
   Keep insecure development overrides and unsigned release flags out of the UI.
 - Database pool and migration parameters, worker leases, heartbeats,
   sweep budgets, queue bounds, shutdown grace and process memory ceilings.

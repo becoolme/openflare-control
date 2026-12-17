@@ -22,6 +22,10 @@ import {
   dockerBuildExecArguments,
   dockerRunArguments,
   dockerNetworkCreateArguments,
+  dockerNetworkHolderRunArguments,
+  dockerNetworkInspectArguments,
+  dockerNetworkRulesExecArguments,
+  dockerNetworkVerifyExecArguments,
   dockerScannerRunArguments,
   dockerVolumeCreateArguments,
   parseArtifactScanUsage,
@@ -892,18 +896,230 @@ test('boundary assertion rejects credential env and any host mount in the build 
   assert.throws(() => assertBuildContainerSpecIsolated(mounted), /must not mount host paths/)
 })
 
-test('bridge egress is explicit opt-in while the default network remains internal', () => {
+test('bridge egress uses a verified policy holder namespace while the default network remains internal', () => {
+  const internal = specFixture()
+  assert.equal(dockerNetworkCreateArguments(internal).includes('--internal'), true)
+  assert.equal(dockerRunArguments(internal).includes(`--network=${internal.networkName}`), true)
+
   const spec = specFixture()
   spec.resources = { ...spec.resources, networkEgress: 'bridge' }
   assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
+  assert.equal(
+    dockerRunArguments(spec).includes(`--network=container:${spec.networkHolderName}`),
+    true,
+    'the untrusted build joins the already-filtered holder namespace, not the raw bridge'
+  )
+  assert.deepEqual(dockerNetworkInspectArguments(spec), [
+    'network',
+    'inspect',
+    '--format',
+    '{{json .IPAM.Config}}',
+    spec.networkName,
+  ])
+
+  const holder = dockerNetworkHolderRunArguments(spec, 'openflare-git-runner:test', [
+    '1.1.1.1',
+    '2606:4700:4700::1111',
+  ])
+  for (const expected of [
+    `--name=${spec.networkHolderName}`,
+    `--network=${spec.networkName}`,
+    '--user=0:0',
+    '--read-only',
+    '--cap-drop=ALL',
+    '--cap-add=NET_ADMIN',
+    '--security-opt=no-new-privileges',
+    '--log-driver=none',
+    '--entrypoint=/bin/sleep',
+    '--dns=1.1.1.1',
+    '--dns=2606:4700:4700::1111',
+    'openflare-git-runner:test',
+    'infinity',
+  ]) {
+    assert.equal(holder.includes(expected), true, `holder argv missing ${expected}`)
+  }
+  assert.equal(
+    holder.includes('/bin/sh'),
+    false,
+    'the holder executes no shell or repository input'
+  )
+  assert.equal(holder.includes('--env=GITHUB_TOKEN'), false)
+  assert.deepEqual(dockerNetworkRulesExecArguments(spec), [
+    'exec',
+    '-i',
+    spec.networkHolderName,
+    'nft',
+    '-f',
+    '-',
+  ])
+  assert.deepEqual(dockerNetworkVerifyExecArguments(spec), [
+    'exec',
+    spec.networkHolderName,
+    'nft',
+    'list',
+    'table',
+    'inet',
+    'openflare_build',
+  ])
+})
+
+test('bridge executor installs and verifies the policy before untrusted code starts', async () => {
+  const bridgeResources = { ...resources, networkEgress: 'bridge' }
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, new Redactor(), {
+    resources: bridgeResources,
+    networkImage: 'openflare-git-runner:test',
+    dnsServers: ['1.1.1.1'],
+    denyCidrs: ['203.0.113.0/24'],
+  })
+  await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+
+  const spec = specFixture()
+  /**
+   * @param {(call: { command: string, args: readonly string[], options: Record<string, unknown> }) => boolean} predicate
+   */
+  const indexOf = (predicate) => runner.calls.findIndex(predicate)
+  const networkCreate = indexOf((call) => call.args[0] === 'network' && call.args[1] === 'create')
+  const networkInspect = indexOf((call) => call.args[0] === 'network' && call.args[1] === 'inspect')
+  const holderStart = indexOf(
+    (call) => call.args[0] === 'run' && call.args.includes(`--name=${spec.networkHolderName}`)
+  )
+  const ruleInstall = indexOf(
+    (call) => call.args[0] === 'exec' && call.args.includes('nft') && call.args.includes('-f')
+  )
+  const ruleVerify = indexOf(
+    (call) => call.args[0] === 'exec' && call.args.includes('nft') && call.args.includes('list')
+  )
+  const buildStart = indexOf(
+    (call) => call.args[0] === 'run' && call.args.includes(`--name=${spec.containerName}`)
+  )
+  const untrustedExec = indexOf(
+    (call) =>
+      call.args[0] === 'exec' &&
+      call.args.includes(spec.containerName) &&
+      call.args.includes('/bin/sh') &&
+      !call.args.includes('nft')
+  )
+  for (const [name, index] of Object.entries({
+    networkCreate,
+    networkInspect,
+    holderStart,
+    ruleInstall,
+    ruleVerify,
+    buildStart,
+    untrustedExec,
+  })) {
+    assert.notEqual(index, -1, `${name} was not invoked`)
+  }
+  assert.ok(networkCreate < networkInspect, 'the bridge is inspected only after creation')
+  assert.ok(networkInspect < holderStart, 'gateway addresses are known before the holder starts')
+  assert.ok(holderStart < ruleInstall, 'rules are installed inside the holder namespace')
+  assert.ok(ruleInstall < ruleVerify, 'the installed table is read back before use')
+  assert.ok(ruleVerify < buildStart, 'no unfiltered bridge namespace is ever given to the build')
+  assert.ok(buildStart < untrustedExec, 'repository commands still start only inside the container')
+
+  const buildArgv = runner.calls[buildStart].args
+  assert.equal(buildArgv.includes(`--network=container:${spec.networkHolderName}`), true)
+  const holderArgv = runner.calls[holderStart].args
+  assert.equal(holderArgv.includes('--dns=1.1.1.1'), true)
+  assert.equal(holderArgv.includes('openflare-git-runner:test'), true)
+  const stdin = runner.calls[ruleInstall].options.stdin
+  if (typeof stdin !== 'string') assert.fail('nft ruleset stdin was not captured')
+  assert.match(stdin, /policy drop/)
+  assert.match(stdin, /169\.254\.169\.254/)
+  assert.match(stdin, /198\.51\.100\.1\/32/)
+  assert.match(stdin, /203\.0\.113\.0\/24/)
+  assert.match(stdin, /ip daddr @deny_v4 drop/)
+  assert.match(stdin, /ip6 daddr @deny_v6 drop/)
+  assert.match(stdin, /tcp dport 80 accept/)
+  assert.match(stdin, /tcp dport 443 accept/)
+  assert.equal(
+    stdin.includes('\n    accept\n'),
+    false,
+    'git bridge egress is limited to public TCP 80/443'
+  )
+  const holderRemovals = runner.calls.filter(
+    (call) => call.args[0] === 'rm' && call.args.includes(spec.networkHolderName)
+  )
+  assert.equal(
+    holderRemovals.length >= 2,
+    true,
+    'the holder is reconciled before and after the job'
+  )
 })
 
 /**
- * @param {{ runResult?: object, scanResult?: object, scannerRunResult?: object, copyInputResult?: object, copyArtifactResult?: object, volumeCreateResult?: object, networkResult?: object, networkRmResult?: object, rmResult?: object | ((args: readonly string[]) => object), onBuild?: () => void | Promise<void> }} [behavior]
+ * @param {Record<string, unknown>} behavior
+ * @param {RegExp} detail
+ */
+async function assertBridgeSetupFailsClosed(behavior, detail) {
+  const runner = fakeDockerRunner(behavior)
+  const executor = executorWith(runner, new Redactor(), {
+    resources: { ...resources, networkEgress: 'bridge' },
+    networkImage: 'openflare-git-runner:test',
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {{ code?: string }} */ (error).code === 'BUILD_NETWORK_POLICY_FAILED' &&
+      detail.test(error.message)
+  )
+  const spec = specFixture()
+  assert.equal(
+    runner.calls.some(
+      (call) => call.args[0] === 'run' && call.args.includes(`--name=${spec.containerName}`)
+    ),
+    false,
+    'the untrusted build container must not start when policy setup fails'
+  )
+  assert.equal(
+    runner.calls.some((call) => call.args[0] === 'exec' && call.args.includes(spec.containerName)),
+    false,
+    'repository commands must not execute when policy setup fails'
+  )
+  assert.equal(
+    runner.calls.some(
+      (call) => call.args[0] === 'rm' && call.args.includes(spec.networkHolderName)
+    ),
+    true,
+    'the partially created holder is still cleaned up'
+  )
+}
+
+test('bridge mode fails closed when the policy holder cannot start', async () => {
+  await assertBridgeSetupFailsClosed(
+    { holderRunResult: { code: 1, stderr: 'nftables missing' } },
+    /network holder startup/
+  )
+})
+
+test('bridge mode fails closed when nftables rejects the ruleset', async () => {
+  await assertBridgeSetupFailsClosed(
+    { nftInstallResult: { code: 1, stderr: 'invalid ruleset' } },
+    /network rule installation/
+  )
+})
+
+test('bridge mode fails closed when the readback does not match the requested policy', async () => {
+  await assertBridgeSetupFailsClosed({ nftVerifyResult: { stdout: '' } }, /did not match/)
+})
+
+/**
+ * @param {{ runResult?: object, scanResult?: object, scannerRunResult?: object, copyInputResult?: object, copyArtifactResult?: object, volumeCreateResult?: object, networkResult?: object, networkRmResult?: object, networkInspectResult?: object, holderRunResult?: object, nftInstallResult?: object, nftVerifyResult?: object, selfInspectResult?: object, rmResult?: object | ((args: readonly string[]) => object), onBuild?: () => void | Promise<void> }} [behavior]
  */
 function fakeDockerRunner(behavior = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
   const calls = []
+  let installedRuleset = ''
   const success = {
     code: 0,
     signal: null,
@@ -932,8 +1148,18 @@ function fakeDockerRunner(behavior = {}) {
       if (args[0] === 'volume' && args[1] === 'rm') {
         return result({ code: 1, stderr: 'Error: No such volume: ofgb-vol-test' })
       }
+      if (args[0] === 'network' && args[1] === 'inspect') {
+        return result(
+          behavior.networkInspectResult ?? {
+            stdout: JSON.stringify([{ Subnet: '198.51.100.0/24', Gateway: '198.51.100.1' }]),
+          }
+        )
+      }
       if (args[0] === 'network' && args[1] === 'create') {
         return result(behavior.networkResult ?? {})
+      }
+      if (args[0] === 'inspect' && args[1] === '--format') {
+        return result(behavior.selfInspectResult ?? { stdout: 'openflare-git-runner:test\n' })
       }
       if (args[0] === 'volume' && args[1] === 'create') {
         return result(behavior.volumeCreateResult ?? {})
@@ -945,10 +1171,20 @@ function fakeDockerRunner(behavior = {}) {
         )
       }
       if (args[0] === 'run') {
+        if (args.some((arg) => arg.includes('ofgb-netpol-'))) {
+          return result(behavior.holderRunResult ?? {})
+        }
         const scanner = args.some((arg) => arg.includes('ofgb-scan-'))
         return result(scanner ? (behavior.scannerRunResult ?? {}) : {})
       }
       if (args[0] === 'exec') {
+        if (args.includes('nft')) {
+          if (args.includes('-f')) {
+            installedRuleset = typeof options.stdin === 'string' ? options.stdin : ''
+            return result(behavior.nftInstallResult ?? {})
+          }
+          return result(behavior.nftVerifyResult ?? { stdout: installedRuleset })
+        }
         if (args.includes('node')) return result({ stdout: '1 1', ...(behavior.scanResult ?? {}) })
         await behavior.onBuild?.()
         return result(behavior.runResult ?? {})

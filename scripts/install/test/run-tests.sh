@@ -187,6 +187,9 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
@@ -3242,14 +3245,30 @@ test_gitdeploy_env_and_secret_files() {
   assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
   assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
 
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
+EOF
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   reconfigure_load_existing_nonsecrets
   assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
   assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
   assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$GIT_RUNNER_NETWORK_IMAGE" 'reconfigure preserves network holder image' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'reconfigure preserves network DNS servers' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'reconfigure preserves network deny CIDRs' || return 1
   validate_input_configuration
+  local reconfigured_env
+  reconfigured_env=$(render_env_content)
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_NETWORK_IMAGE='ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DENY_CIDRS='203.0.113.0/24,2001:db8:42::/48'" || return 1
   write_github_secret_files
   cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
     test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
