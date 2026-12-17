@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "identity-members-typed",
+  "version": 1,
+  "owner": "members",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/members",
+      "method": "POST",
+      "path": "/api/v1/members",
+      "io": "body",
+      "fields": ["login", "role", "teamId"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema createMemberInput in apps/plane/src/admin/members.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/memberCredential.e2e.test.ts and apps/plane/src/users.e2e.test.ts create members through the real route exercises the route via real HTTP."
+    },
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/members/{login}",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "io": "body",
+      "fields": ["role"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema grantMemberRoleInput in apps/plane/src/admin/members.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/memberCredential.e2e.test.ts and apps/plane/src/authz.e2e.test.ts grant and change team roles through the real route exercises the route via real HTTP."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/members",
+      "method": "POST",
+      "path": "/api/v1/members",
+      "fields": ["credential", "login"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/memberCredential.e2e.test.ts receives the one-time credential from the create response and signs in with it; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/members/{login}",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "fields": ["role"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authz.e2e.test.ts reads the stored role back from the grant response; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "DELETE /api/v1/teams/{teamId}/members/{login}",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "fields": ["removed"],
+      "owner": "members",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authz.e2e.test.ts and apps/plane/src/memberCredential.e2e.test.ts revoke a team grant through the real route and prove access is lost while the account survives; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

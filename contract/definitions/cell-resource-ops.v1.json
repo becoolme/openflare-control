@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 1,
+  "id": "cell-resource-ops",
+  "version": 1,
+  "owner": "cells",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1-ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1-ops",
+      "io": "body",
+      "fields": ["databaseId", "expiresAt", "kind", "payload.*"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema d1OpsInput in apps/plane/src/admin/ops.ts. apps/plane/src/services.e2e.test.ts submits D1 operations through the low-level channel and polls their results."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "io": "body",
+      "fields": ["expiresAt", "kind", "payload.*"],
+      "owner": "kv",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema kvOpsInput in apps/plane/src/admin/services/kv.ts; the handler rejects caller-supplied tenantId/namespaceId scope fields and encodes text values for the cell. apps/plane/src/services.e2e.test.ts drives KV get/put/delete/list ops over HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+      "io": "body",
+      "fields": ["expiresAt", "kind", "payload.*"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema r2OpsInput in apps/plane/src/admin/services/r2.ts; the handler rejects caller-supplied tenantId/bucketId scope fields and encodes payloads for the cell. apps/plane/src/services.e2e.test.ts drives R2 list/head/get/put/delete ops over HTTP."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+      "io": "body",
+      "fields": ["dead_letter_queue", "enabled", "max_retries"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema queueConsumerHttpInput in apps/plane/src/admin/services/queues.ts. apps/plane/src/opContracts.test.ts enables and disables the HTTP consumer, sets and clears the dead-letter queue, and rejects enabling while a Worker consumer exists."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
+      "io": "body",
+      "fields": ["batch_size", "visibility_timeout_ms"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema queuePullInput in apps/plane/src/admin/services/queues.ts (batch_size and visibility_timeout_ms defaults). apps/plane/src/opContracts.test.ts pulls with defaults and explicit sizes and rejects an oversized batch."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+      "io": "body",
+      "fields": ["acks[].lease_id", "retries[].delay_seconds", "retries[].lease_id"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema queueAckInput in apps/plane/src/admin/services/queues.ts (lease-id receipts, optional retry delay). apps/plane/src/opContracts.test.ts acks and retries pulled messages by lease id."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "io": "body",
+      "fields": [
+        "binding",
+        "className",
+        "concurrencyLimit",
+        "defaultRetention.errorRetention",
+        "defaultRetention.successRetention",
+        "limitsSteps",
+        "name",
+        "scriptName"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createWorkflowInput in apps/plane/src/admin/services/workflows.ts. apps/plane/src/services.e2e.test.ts creates a workflow with retention and concurrency settings, exercises If-Match/If-None-Match, and rejects an over-long retention and scriptName combined with defaultRetention."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema workflowOpsInput in apps/plane/src/admin/services/workflows.ts is a discriminated union shared with the OpenAPI registry. The approved derived parser matrix exercises the per-kind branches; apps/plane/src/adminRoutes.test.ts rejects malformed kind-specific payloads before insertion and accepts optional instanceId/params/payload/expiresAt on valid operations. apps/plane/src/services.e2e.test.ts submits a valid WF_CREATE operation and polls its result."
+    }
+  ],
+  "rootUnionFixtures": [
+    {
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "part": "body",
+      "deriveBranchFields": true,
+      "cases": [
+        {
+          "label": "create-with-object-params",
+          "value": { "kind": "WF_CREATE", "params": { "order": 42 } },
+          "outcome": "accept"
+        },
+        {
+          "label": "event-with-optional-payload",
+          "value": {
+            "kind": "WF_EVENT",
+            "instanceId": "i-1",
+            "eventType": "approval",
+            "payload": { "approved": true }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "invalid-kind",
+          "value": { "kind": "WF_NOPE", "instanceId": "i-1" },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-kind",
+          "value": { "instanceId": "i-1" },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-required-instance",
+          "value": { "kind": "WF_GET" },
+          "outcome": "reject"
+        },
+        {
+          "label": "cross-kind-field",
+          "value": { "kind": "WF_GET", "instanceId": "i-1", "params": {} },
+          "outcome": "reject"
+        }
+      ]
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/d1-ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1-ops",
+      "fields": ["channel", "id", "opId", "seq", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/ops.ts returns {id, opId: id, seq, channel: 'd1', statusUrl} with 201; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the returned op identity and polls it to completion."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "kv",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/kv.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/r2.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op id and polls results."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for enable, disable and dead-letter updates."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response and reads leased messages from the polled result."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/queues.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/opContracts.test.ts asserts the 202 op response for ack and retry submissions."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "fields": [
+        "revision",
+        "workflow.binding",
+        "workflow.class_name",
+        "workflow.cluster_id",
+        "workflow.concurrency_limit",
+        "workflow.config_etag",
+        "workflow.created_at",
+        "workflow.error_retention_ms",
+        "workflow.limits_steps",
+        "workflow.name",
+        "workflow.service_worker_id",
+        "workflow.success_retention_ms",
+        "workflow.team_id",
+        "workflow.unique_key",
+        "workflow.worker_id",
+        "workflow.workflow_id"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/workflows.ts returns the stored plane_workflows row plus the publication revision with 201 and an ETag header. apps/plane/src/services.e2e.test.ts reads config_etag from the response to drive conditional updates."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/workflows.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/services.e2e.test.ts asserts the op response for workflow instance operations."
+    }
+  ]
+}

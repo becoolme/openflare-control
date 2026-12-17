@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 1,
+  "id": "storage-lifecycle-typed",
+  "version": 1,
+  "owner": "d1",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/pg/{pgId}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/pg/{pgId}",
+      "io": "body",
+      "fields": ["endpoint", "readOnly", "tenantSlug"],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/analytics/query",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/analytics/query",
+      "io": "body",
+      "fields": ["dataset", "expiresAt", "sql", "teamId"],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results. apps/plane/src/admin/opStatusUrl.test.ts asserts the acceptance statusUrl for the returned opId."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams",
+      "io": "body",
+      "fields": ["name", "teamId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/pg",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/pg",
+      "io": "body",
+      "fields": ["endpoint", "name", "readOnly", "teamId", "tenantSlug", "token"],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/backend-tests",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/backend-tests",
+      "io": "body",
+      "fields": ["backend", "teamId", "writeTest"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "io": "body",
+      "fields": ["hostname"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+      "io": "body",
+      "fields": ["credentials.accessKeyId", "credentials.secretAccessKey", "writeTest"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/vectorize/indexes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/vectorize/indexes",
+      "io": "body",
+      "fields": ["dimensions", "metric", "name", "teamId"],
+      "owner": "vectorize",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+      "io": "body",
+      "fields": ["enabled"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The production D1 lifecycle handler in apps/plane/src/admin/services/d1.ts returns these asynchronous purge fields (including statusUrl; apps/plane/src/admin/opStatusUrl.test.ts asserts it is the unified ops URL for the returned opId); apps/plane/src/services.e2e.test.ts and apps/plane/src/d1OpSerialization.e2e.test.ts exercise D1 lifecycle and operation behavior."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/pg/{pgId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/pg/{pgId}",
+      "fields": ["deleted"],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/queues/{queueId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}",
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
+      "owner": "queues",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The production queue lifecycle handler in apps/plane/src/admin/services/queues.ts returns these asynchronous purge fields (including statusUrl; apps/plane/src/admin/opStatusUrl.test.ts asserts it is the unified ops URL for the returned opId); apps/plane/src/services.e2e.test.ts and apps/plane/src/opContracts.test.ts exercise queue lifecycle and consumer references."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}",
+      "fields": ["<root>"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}",
+      "fields": ["deleted"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/vectorize/indexes/{indexId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/vectorize/indexes/{indexId}",
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
+      "owner": "vectorize",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle. apps/plane/src/admin/opStatusUrl.test.ts asserts the purge acceptance statusUrl for the returned opId."
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/pg/{pgId}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/pg/{pgId}",
+      "fields": [
+        "pgTenant.cluster_id",
+        "pgTenant.created_at",
+        "pgTenant.credentialConfigured",
+        "pgTenant.endpoint",
+        "pgTenant.name",
+        "pgTenant.pg_id",
+        "pgTenant.read_only",
+        "pgTenant.team_id",
+        "pgTenant.tenant_slug"
+      ],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/analytics/query",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/analytics/query",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "analytics-engine",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema analyticsQueryInput in apps/plane/src/admin/services/analytics.ts is shared by the handler and OpenAPI registry; apps/plane/src/analyticsQuery.e2e.test.ts submits tenant-scoped analytics queries and polls their asynchronous results. apps/plane/src/admin/opStatusUrl.test.ts asserts the acceptance statusUrl for the returned opId."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams",
+      "fields": [
+        "stream.cluster_id",
+        "stream.created_at",
+        "stream.name",
+        "stream.stream_id",
+        "stream.team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createK2StreamInput/updateK2StreamInput in apps/plane/src/admin/services/k2.ts are shared by handlers and the OpenAPI registry; apps/plane/src/k2Streams.e2e.test.ts exercises creation, idempotency, rename, binding and deletion lifecycle."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/pg",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/pg",
+      "fields": [
+        "pgTenant.cluster_id",
+        "pgTenant.created_at",
+        "pgTenant.credentialConfigured",
+        "pgTenant.endpoint",
+        "pgTenant.name",
+        "pgTenant.pg_id",
+        "pgTenant.read_only",
+        "pgTenant.team_id",
+        "pgTenant.tenant_slug"
+      ],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/backend-tests",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/backend-tests",
+      "fields": ["opId", "prefix", "statusUrl"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+      "fields": ["opId", "queued", "statusUrl"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/vectorize/indexes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/vectorize/indexes",
+      "fields": [
+        "index.cluster_id",
+        "index.created_at",
+        "index.dimensions",
+        "index.index_id",
+        "index.metric",
+        "index.name",
+        "index.team_id"
+      ],
+      "owner": "vectorize",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema createVectorizeIndexInput in apps/plane/src/admin/services/vectorize.ts is shared by the handler and OpenAPI registry; apps/plane/src/vectorize.e2e.test.ts exercises create, idempotency, immutable dimensions/metric and deletion lifecycle."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+      "fields": ["enabled"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal."
+    }
+  ]
+}
