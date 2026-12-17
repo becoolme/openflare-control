@@ -20,7 +20,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { posix as posixPath, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // RV-R67: the YAML parser is the server workspace's pinned `yaml` dep
@@ -1000,6 +1000,73 @@ export function configContractFailures(rendered) {
         `config: of-provider.toml [assets].dir must equal of-host.toml [assets].dir (${host.assets.dir}); otherwise ASSETS routes answer 503 ASSETS_ROUTE_UNAVAILABLE`
       )
     }
+  }
+  return out
+}
+
+/// Desired-state revision fence (runtime #1153): when of-host runs in
+/// assignment mode its config parser requires `[desired].fenceFile`, and the
+/// file must live on durable writable storage. Putting it on the pod-shared
+/// delivery emptyDir or a tmpfs lets the watermark reset on restart, so a
+/// replayed older signed snapshot would be accepted again. Check the path
+/// resolves under a writable PVC-backed mount of the of-host container.
+export function desiredFenceFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const files = {}
+  for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
+    for (const [k, v] of Object.entries(d.data ?? {})) {
+      if (k.endsWith('.toml')) {
+        try {
+          files[k] = parseToml(String(v))
+        } catch {
+          // malformed toml is already reported by configContractFailures
+        }
+      }
+    }
+  }
+  const host = files['of-host.toml']
+  if (!host?.desired || host.desired.assignmentFile === undefined) return out
+  const fence = host.desired.fenceFile
+  if (typeof fence !== 'string' || fence.trim() === '' || !fence.startsWith('/')) {
+    out.push(
+      `desired: of-host.toml [desired].fenceFile must be an absolute path when assignmentFile is set (got ${JSON.stringify(fence)}) — of-host refuses to start without it`
+    )
+    return out
+  }
+  const normalizedFence = posixPath.normalize(fence)
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+  if (!dep) return out
+  const spec = dep.spec?.template?.spec ?? {}
+  const container = (spec.containers ?? []).find((c) => c?.name === 'of-host')
+  if (!container) return out
+  const resolved = resolveMount(container.volumeMounts, normalizedFence)
+  if (!resolved) {
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} is not under any of-host volumeMount — the fence could not be persisted (of-host writes atomically via tmp+rename beside the file)`
+    )
+    return out
+  }
+  if (resolved.mount?.readOnly === true) {
+    out.push(
+      `desired: of-host mounts ${resolved.volume} at ${resolved.mp} readOnly — [desired].fenceFile=${fence} needs a writable directory for tmp+rename`
+    )
+  }
+  const volume = (spec.volumes ?? []).find((v) => v.name === resolved.volume)
+  if (!volume) {
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} resolves to volume ${resolved.volume}, which the Deployment does not declare`
+    )
+  } else if (!volume.persistentVolumeClaim) {
+    const kind = volume.emptyDir !== undefined ? 'an emptyDir' : 'a non-PVC volume'
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} is on ${kind} (${resolved.volume}) — the revision fence must survive an of-host restart on persistent storage, not the pod-shared delivery emptyDir/tmpfs; use a PVC`
+    )
   }
   return out
 }
@@ -2719,6 +2786,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...podSecurityFailures(rendered),
     ...fsGroupPolicyFailures(rendered),
     ...configContractFailures(rendered),
+    ...desiredFenceFailures(rendered),
     ...kvrocksFailures(rendered),
     ...cachePurgeFailures(rendered),
     ...trafficAnalyticsFailures(rendered),
