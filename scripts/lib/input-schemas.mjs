@@ -286,7 +286,41 @@ function createResolver(models) {
     return resolveImportBinding(model, name, seen)
   }
 
-  return { resolveLocal }
+  function resolveIdentifier(identifierNode, model) {
+    const name = identifierNode.text
+    let current = identifierNode.parent
+    while (current) {
+      const statements =
+        ts.isSourceFile(current) ||
+        ts.isBlock(current) ||
+        ts.isModuleBlock(current) ||
+        ts.isCaseClause(current) ||
+        ts.isDefaultClause(current)
+          ? current.statements
+          : null
+      if (statements) {
+        for (const statement of statements) {
+          if (!ts.isVariableStatement(statement)) continue
+          for (const declaration of statement.declarationList.declarations) {
+            if (
+              ts.isIdentifier(declaration.name) &&
+              declaration.name.text === name &&
+              declaration.initializer
+            ) {
+              return {
+                model,
+                declaration: { node: declaration, initializer: declaration.initializer },
+              }
+            }
+          }
+        }
+      }
+      current = current.parent
+    }
+    return resolveLocal(model, name, new Set())
+  }
+
+  return { resolveIdentifier }
 }
 
 function zodNamespace(expression) {
@@ -311,7 +345,7 @@ function classify(node, model, resolver, seen) {
     const key = `${model.file}#${expression.text}`
     if (seen.has(key)) return { shape: 'unresolved', strict: false }
     seen.add(key)
-    const resolved = resolver.resolveLocal(model, expression.text, new Set())
+    const resolved = resolver.resolveIdentifier(expression, model)
     if (!resolved) {
       // An imported binding we could not resolve might still be a schema;
       // free variables (globals, parameters, `undefined`) are not schemas.

@@ -129,6 +129,25 @@ export const strictAliasInput = strictBase
   assert.equal(bySymbol.get('strictAliasInput')?.strict, true)
 })
 
+test('resolves aliases in their lexical scope instead of a shadowed top-level name', (t) => {
+  const directory = fixture(t, {
+    'apps/plane/src/admin/widgets.ts': `
+import { z } from 'zod'
+const helper = z.strictObject({ name: z.string() })
+export const topLevelBody = helper
+export function build() {
+  const helper = z.object({ name: z.string() })
+  const widgetInput = helper
+  return widgetInput
+}
+`,
+  })
+  const { findings } = scanInputSchemas(directory)
+  const bySymbol = new Map(findings.map((finding) => [finding.symbol, finding]))
+  assert.equal(bySymbol.get('topLevelBody')?.strict, true)
+  assert.equal(bySymbol.get('widgetInput')?.strict, false)
+})
+
 test('ignores non-schema variables whose names end in Input, Body or Patch', (t) => {
   const directory = fixture(t, {
     'apps/plane/src/admin/widgets.ts': `
