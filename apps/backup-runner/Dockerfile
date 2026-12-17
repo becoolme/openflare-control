@@ -4,11 +4,11 @@
 # upload credential; deliberately no docker socket (unlike the updater) —
 # everything it needs arrives over TCP or read-only mounts.
 
-# Pinned to an Alpine minor (not the floating node:24-alpine) because the
+# Pinned to an Alpine minor (not the floating node:26-alpine) because the
 # Alpine release decides which postgresqlNN-client packages exist: Alpine 3.25
 # dropped postgresql16, so the pg_dump major below must move together with the
 # Alpine minor, deliberately.
-ARG NODE_IMAGE=node:24-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35
+ARG NODE_IMAGE=node:26-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev

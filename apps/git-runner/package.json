@@ -15,6 +15,6 @@
     "openflare-runner-core": "workspace:*"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=26"
   }
 }
