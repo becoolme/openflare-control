@@ -33,7 +33,7 @@ const HOST_MACHINE_METRICS = ['cpu_usage_ratio', 'mem_total_bytes', 'disk_total_
 /** HTTP query values arrive as strings; convert the numeric members before
  * the zod schema so bounds (and `null` rejection) stay authoritative. The
  * conversion is wire-equivalent to coercion for every string input. */
-export function numericHostQuery(raw: Record<string, string>): Record<string, unknown> {
+export function numericHostQuery(raw: Record<string, string | undefined>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw }
   for (const key of ['from', 'to', 'step'] as const) {
     if (raw[key] !== undefined) out[key] = Number(raw[key])
