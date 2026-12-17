@@ -1,5 +1,5 @@
-# All-in-one MULTI-NODE ENROLLMENT test overlay — a second, independent
-# cell ("cell-b") inside the same compose project, provisioned at test
+# Node-enrollment TEST overlay — a second, independent cell ("cell-b")
+# inside the same all-in-one compose project, provisioned at test
 # time through the OPERATOR-FACING enrollment path rather than by any
 # in-compose bootstrap:
 #
@@ -13,7 +13,7 @@
 #     3. secret/seed materialization mirroring install-node.sh's
 #        write-once layout, staged on the host and copied into the cell-b
 #        volumes by the cell-b-init one-shot below
-#     4. docker compose … -f docker-compose.all-in-one.multinode.yml up -d
+#     4. docker compose … -f docker-compose.test.node-enrollment.yml up -d
 #
 # Nothing in this file starts with the base `compose up`: the overlay is
 # only ever passed to compose by the verifier AFTER enrollment, because
