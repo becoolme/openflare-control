@@ -146,7 +146,7 @@ async function readBoundedJson(res, maxBytes, controller) {
       total += value.byteLength
       if (total > maxBytes) {
         controller.abort()
-        reader.cancel().catch(() => {})
+        await reader.cancel().catch(() => {})
         throw new Error(`route-index response exceeds ${maxBytes} bytes`)
       }
       chunks.push(value)
