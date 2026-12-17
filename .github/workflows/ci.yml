@@ -876,7 +876,7 @@ jobs:
             -f docker-compose.all-in-one.yml \
             -f docker-compose.all-in-one.dev.yml \
             -f .github/docker-compose.build-cache.yml \
-            build plane console cell-router backup-runner of-host cell-controller of-provider of-sql
+            build plane console storage-init cell-router backup-runner of-host cell-controller of-provider of-sql
       - name: Retag the builds as the base file's prebuilt image set
         run: |
           registry="${OPENFLARE_REGISTRY:-ghcr.io/becoolme}"
@@ -892,6 +892,8 @@ jobs:
           }
           retag openflare-plane:local "$registry/openflare-plane:${OPENFLARE_IMAGE_TAG}"
           retag openflare-console:local "$registry/openflare-console:${OPENFLARE_IMAGE_TAG}"
+          # storage-init runs from the updater image before the stateful services.
+          retag openflare-updater:local "$registry/openflare-updater:${OPENFLARE_IMAGE_TAG}"
           retag openflare-cell-router:local "$registry/openflare-cell-router:${OPENFLARE_IMAGE_TAG}"
           retag openflare-backup-runner:local "$registry/openflare-backup-runner:${OPENFLARE_IMAGE_TAG}"
           retag openflare-cell-host:local "$registry/openflare-host:${OPENFLARE_IMAGE_TAG}"
