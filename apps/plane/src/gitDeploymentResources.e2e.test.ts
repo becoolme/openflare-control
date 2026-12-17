@@ -1213,6 +1213,55 @@ maybe('trusted-runner resource resolution API', () => {
     expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
   })
 
+  it('keeps the KV tombstone error ahead of the artifact missing-resource closure', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`retired-kv-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { kv: { CACHE: 'retired-cache' } },
+    })
+    expect(resolved.status).toBe(200)
+    const cache = resolved.body.data.bindings.find((binding: any) => binding.type === 'KV')
+    await transition(fixture.jobId, 'DEPLOYING')
+    expect(
+      (await api('DELETE', `/api/v1/cells/${fixture.cell}/kv/namespaces/${cache.resourceId}`))
+        .status
+    ).toBe(200)
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.message).toBe('KV namespace no longer exists')
+    expect(deployed.body.error.code).not.toBe('OF_GIT_ARTIFACT_RESOURCE_MISSING')
+  })
+
+  it('keeps the R2 tombstone error ahead of the artifact missing-resource closure', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`retired-r2-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    const bucketName = `retired-bucket-${fixture.suffix}`
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { r2: { BUCKET: bucketName } },
+    })
+    expect(resolved.status).toBe(200)
+    await transition(fixture.jobId, 'DEPLOYING')
+    expect(
+      (await api('DELETE', `/api/v1/cells/${fixture.cell}/r2/buckets/${bucketName}`)).status
+    ).toBe(200)
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.message).toBe('R2 bucket no longer exists')
+    expect(deployed.body.error.code).not.toBe('OF_GIT_ARTIFACT_RESOURCE_MISSING')
+  })
+
   it('keeps generic admission errors ahead of the artifact closure for other resource types', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')

@@ -43,13 +43,8 @@ import {
   s,
   sha256,
 } from './context.js'
-import {
-  activateVersionInTransaction,
-  createVersion,
-  versionAdmissionLockKeys,
-  versionBody,
-} from './workers.js'
-import { acquireAdvisoryXactLocks } from './workerVersionLocks.js'
+import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
+import { UndeclaredStorageBindingError } from './workerVersionCreation.js'
 import { workerVersionWire } from './workerVersionIdentifiers.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -1034,23 +1029,6 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         body.version
       )
 
-      // Keep the artifact-path missing-resource contract ahead of generic
-      // version admission for the KV/R2 families admission now validates.
-      // Other resource families keep their established post-admission error
-      // precedence. Admission acquires the same advisory keys again
-      // (harmlessly), so taking them here first preserves the lifecycle
-      // writers' lock order while the FOR SHARE probes pin the catalog rows.
-      await acquireAdvisoryXactLocks(
-        client,
-        versionAdmissionLockKeys(lockedScope.workerId, body.version),
-        deps.advisoryLockTimeoutMs
-      )
-      await assertArtifactBindingResourcesExist(
-        client,
-        lockedScope,
-        body.version.bindings.filter((binding) => binding.type === 'KV' || binding.type === 'R2')
-      )
-
       // Version admission and its worker-scoped DO-class alias writes are
       // part of the same transaction as activation/publication/job fencing.
       // A canceled or expired deployment therefore cannot leave durable
@@ -1068,6 +1046,19 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
             409,
             'versionId is already used by different version content',
             'OF_VERSION_ID_CONFLICT'
+          )
+        }
+        // Before positive admission, a resolved KV/R2 input that disappeared
+        // reached the artifact closure below and kept its stable 409. Keep
+        // that contract for the new never-declared admission failure only;
+        // tombstoned resources must keep their lifecycle 409.
+        if (error instanceof UndeclaredStorageBindingError) {
+          await assertArtifactBindingResourcesExist(
+            client,
+            lockedScope,
+            body.version.bindings.filter(
+              (binding) => binding.type === 'KV' || binding.type === 'R2'
+            )
           )
         }
         throw error

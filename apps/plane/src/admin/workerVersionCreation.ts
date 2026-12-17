@@ -75,6 +75,16 @@ export function cellCapabilityMissingError(
   )
 }
 
+/** Admission error for a KV/R2 target that is not declared in the worker's
+ * team and cell. The artifact deploy path recognizes this internal type so it
+ * can preserve its established missing-resource response without matching
+ * response text. */
+export class UndeclaredStorageBindingError extends OfControlError {
+  constructor(bindingType: 'KV' | 'R2') {
+    super(400, bindingType === 'KV' ? 'KV namespace is not declared' : 'R2 bucket is not declared')
+  }
+}
+
 const requestBodyCaptureOf = (observability: unknown): boolean =>
   !!observability &&
   typeof observability === 'object' &&
@@ -252,7 +262,7 @@ export async function createVersionInTransaction(
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
     if (retired) throw new OfControlError(409, 'KV namespace no longer exists')
-    throw new OfControlError(400, 'KV namespace is not declared')
+    throw new UndeclaredStorageBindingError('KV')
   }
 
   // R2's wire identity is normally the globally unique bucket name. Shared
@@ -278,7 +288,7 @@ export async function createVersionInTransaction(
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
     if (retired) throw new OfControlError(409, 'R2 bucket no longer exists')
-    throw new OfControlError(400, 'R2 bucket is not declared')
+    throw new UndeclaredStorageBindingError('R2')
   }
 
   for (const binding of body.bindings) {
