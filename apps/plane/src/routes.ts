@@ -366,7 +366,15 @@ export function createApp(deps: AppDeps): Hono {
     })
   }
 
-  app.get('/healthz', (c) => c.json({ ok: true }))
+  app.get('/healthz', (c) =>
+    c.json({
+      ok: true,
+      ingestWriters: {
+        metrics: deps.metrics.ingestWriterStatus(),
+        logs: deps.logstore?.ingestWriterStatus() ?? null,
+      },
+    })
+  )
 
   // Optional Prometheus exposition. The endpoint is not registered at all
   // without a token, so a stock installation cannot leak metrics by accident.

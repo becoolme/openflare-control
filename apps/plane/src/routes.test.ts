@@ -154,7 +154,15 @@ maybe('reference plane routes', () => {
   }
 
   it('healthz is open; every cell endpoint requires the bearer token', async () => {
-    expect((await app.request('/healthz')).status).toBe(200)
+    const health = await app.request('/healthz')
+    expect(health.status).toBe(200)
+    expect(await health.json()).toMatchObject({
+      ok: true,
+      ingestWriters: {
+        metrics: { maxPending: 16, pending: expect.any(Number), active: expect.any(Number) },
+        logs: null,
+      },
+    })
     for (const path of ['of/desired', 'of/render-inputs', 'of/d1-ops', 'of/cell-ops']) {
       const res = await app.request(`/api/internal/clusters/${cluster}/${path}`)
       expect(res.status).toBe(401)

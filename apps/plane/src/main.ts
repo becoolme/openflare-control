@@ -1120,19 +1120,27 @@ const logsMaintainMs = Number(process.env.PLANE_LOGS_MAINTAIN_MS ?? 300_000)
 if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
   throw new Error('PLANE_LOGS_MAINTAIN_MS must be an integer >= 1000')
 }
+let logsMaintaining = false
 const logsMaintainTimer = setInterval(() => {
-  try {
-    const report = logstore.maintain()
-    if (report.currentDayOverCap) {
-      console.warn(
-        `[openflare-plane] current log day exceeds PLANE_LOGS_MAX_BYTES and is kept: ${JSON.stringify(report)}`
-      )
-    } else if (report.deletedFiles) {
-      console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
-    }
-  } catch (error) {
-    console.error('[openflare-plane] logstore maintenance failed:', error)
-  }
+  if (logsMaintaining) return
+  logsMaintaining = true
+  void logstore
+    .maintain()
+    .then((report) => {
+      if (report.currentDayOverCap) {
+        console.warn(
+          `[openflare-plane] current log day exceeds PLANE_LOGS_MAX_BYTES and is kept: ${JSON.stringify(report)}`
+        )
+      } else if (report.deletedFiles) {
+        console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
+      }
+    })
+    .catch((error) => {
+      console.error('[openflare-plane] logstore maintenance failed:', error)
+    })
+    .finally(() => {
+      logsMaintaining = false
+    })
 }, logsMaintainMs)
 logsMaintainTimer.unref()
 
@@ -1460,8 +1468,8 @@ const shutdown = async (signal: string): Promise<void> => {
   clearInterval(logsMaintainTimer)
   await errorExporter.stop()
   await pool.end()
-  metrics.close()
-  logstore.close()
+  await metrics.closeAsync()
+  await logstore.closeAsync()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

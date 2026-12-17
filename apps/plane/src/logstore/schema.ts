@@ -1,10 +1,10 @@
 export const SCHEMA_VERSION = 1
 
 export const PRAGMAS = [
+  'pragma busy_timeout = 5000',
   'pragma auto_vacuum = INCREMENTAL',
   'pragma journal_mode = WAL',
   'pragma synchronous = NORMAL',
-  'pragma busy_timeout = 5000',
 ]
 
 /** One SQLite database per UTC day. `trigger` is quoted because it is a SQL

@@ -356,7 +356,7 @@ maybe('member api keys e2e', () => {
         meta: null,
         fields: { [field]: 'x' },
       }) as never
-    logstore.writeBatch(cell, 'boot-obs', [
+    logstore.writeBatchInline(cell, 'boot-obs', [
       write(teamA, 'alpha', 'inv-obs-a', 'obsFieldA'),
       write(teamB, 'beta', 'inv-obs-b', 'obsFieldB'),
     ])

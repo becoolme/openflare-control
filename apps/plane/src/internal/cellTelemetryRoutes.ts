@@ -151,7 +151,7 @@ export function registerCellTelemetryRoutes(
             `[openflare-plane] log ingest from ${cellId} dropped ${parsed.malformed.length} malformed records: ${JSON.stringify(reasons)}`
           )
         }
-        const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
+        const written = await deps.logstore.writeBatch(cellId, bootId, parsed.records)
         // The batch is committed. Live-tail fanout and fast-drain enrichment
         // are best-effort post-commit work: a secondary failure must not turn
         // a stored ingest into a failed push the cell retries forever.

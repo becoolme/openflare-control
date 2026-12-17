@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { describe, expect, it, vi } from 'vitest'
@@ -6,7 +10,7 @@ import { MAX_REPORT_AGE_MS, MAX_REPORT_FUTURE_SKEW_MS } from './cellReportScope.
 import type { CellReport } from './cellReport.js'
 import type { AppDeps } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { TailHub, testLogStore } from './logstore/index.js'
+import { dayForTs, LogStore, TailHub, testLogStore } from './logstore/index.js'
 
 const CELL = 'cell-a'
 const OWNED_D1 = '0123456789abcdefghijklmnop'
@@ -584,9 +588,9 @@ describe('cell telemetry metrics report validation', () => {
 })
 
 describe('cell log ingest accounting and post-commit failures', () => {
-  function logsHarness(options: { fastDrainQueryFails?: boolean } = {}) {
+  function logsHarness(options: { fastDrainQueryFails?: boolean; logstore?: LogStore } = {}) {
     const app = new Hono()
-    const logstore = testLogStore()
+    const logstore = options.logstore ?? testLogStore()
     const tailHub = new TailHub()
     const knownWorkers = new Set(['team-a:api'])
     const query = vi.fn(async (text: string, values: unknown[] = []) => {
@@ -698,6 +702,59 @@ describe('cell log ingest accounting and post-commit failures', () => {
       expect(warn.mock.calls.some((call) => String(call[0]).includes('fast-drain'))).toBe(true)
     } finally {
       warn.mockRestore()
+    }
+  })
+
+  it('keeps a cheap request responsive while a large log ingest is stalled in SQLite', async () => {
+    const startedMs = Date.now()
+    const dir = mkdtempSync(join(tmpdir(), 'plane-logs-nonblocking-'))
+    const logstore = new LogStore(dir, { clientIpMode: 'full', retentionDays: 7, maxBytes: 0 })
+    const h = logsHarness({ logstore })
+    const blocker = new DatabaseSync(join(dir, `${dayForTs(startedMs)}.db`))
+    blocker.exec('begin immediate')
+    const releaseBlocker = () => {
+      try {
+        blocker.exec('rollback')
+      } catch {
+        // already rolled back
+      }
+      try {
+        blocker.close()
+      } catch {
+        // already closed
+      }
+    }
+    try {
+      const records = Array.from({ length: 500 }, (_, i) => ({
+        ...logRecord(i + 1),
+        tsMs: startedMs,
+      }))
+      let ingestSettled = false
+      const ingest = push(h.app, records).finally(() => {
+        ingestSettled = true
+      })
+      const deadline = Date.now() + 2_000
+      while (logstore.ingestWriterStatus().active === 0) {
+        if (Date.now() > deadline) throw new Error('log ingest did not reach the writer worker')
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      // An invalid metrics report is a cheap real API request: authentication
+      // and schema validation complete before any PostgreSQL or SQLite work.
+      const cheap = await h.app.request(`/api/internal/clusters/${CELL}/of/metrics`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      expect(cheap.status).toBe(400)
+      expect(ingestSettled).toBe(false)
+      releaseBlocker()
+      const res = await ingest
+      expect(res.status).toBe(200)
+      expect(res.body.data).toMatchObject({ accepted: 500, dropped: 0 })
+    } finally {
+      releaseBlocker()
+      await logstore.closeAsync()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

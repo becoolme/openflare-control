@@ -2,7 +2,20 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { percentile } from '../cellReport.js'
+import {
+  IngestWriterClient,
+  idleIngestWriterStatus,
+  siblingWorkerUrl,
+  type IngestWriterStatus,
+} from '../ingestWriter.js'
 import { PRAGMAS, SCHEMA } from './schema.js'
+import {
+  canonicalLabels,
+  prepareMetricsWriteStatements,
+  writeMetricsPoints,
+  type MetricsWriteCoreResult,
+  type MetricsWriteStatements,
+} from './writeCore.js'
 import type {
   Agg,
   BucketName,
@@ -23,7 +36,6 @@ const H = 60 * MIN
 const D = 24 * H
 const RAW_STEP = MIN
 const FIVE_MIN = 5 * MIN
-const OVERFLOW = '_overflow'
 /** Most slots one read returns: a year of 1h slots fits. */
 export const MAX_SLOTS = 10_000
 const LABEL_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -37,7 +49,7 @@ export interface BucketHandle {
   opts: BucketOptions
   now: () => number
   log: (msg: string, extra?: object) => void
-  /** Keep the cached series count and rows in step after maintenance deletes series. */
+  /** Keep the cached series rows in step after maintenance deletes series. */
   seriesDeleted: (rows: Array<{ id: number; metric: string }>) => void
 }
 
@@ -91,43 +103,15 @@ interface Bucket {
   name: BucketName
   db: DatabaseSync
   opts: BucketOptions
-  seriesCount: number
+  cacheGeneration: number
   /** Every series by metric, loaded on first read and then updated
    * incrementally by write/delete paths, so a query never scans the series
    * table again after warmup. */
   seriesByMetric: Map<string, SeriesRow[]> | null
   lastWarnMs: number
-  stmts: {
-    dedupe: StatementSync
-    findSeries: StatementSync
-    touchSeries: StatementSync
-    insertSeries: StatementSync
-    addCounter: StatementSync
-    setGauge: StatementSync
-    getMeta: StatementSync
-    markDirty: StatementSync
-  }
+  stmts: MetricsWriteStatements
   /** Statements whose SQL depends on the shape of a query (metric count, match keys). */
   dynamic: Map<string, StatementSync>
-}
-
-function canonical(labels: Record<string, string>): string {
-  const sorted: Record<string, string> = {}
-  for (const key of Object.keys(labels).sort()) sorted[key] = labels[key] as string
-  return JSON.stringify(sorted)
-}
-
-function foldedOverflowLabels(
-  labels: Record<string, string>,
-  opts: BucketOptions
-): Record<string, string> {
-  const folded: Record<string, string> = {}
-  for (const key of opts.overflowKeepLabels ?? []) {
-    const value = labels[key]
-    if (value !== undefined) folded[key] = value
-  }
-  folded[opts.overflowLabel] = OVERFLOW
-  return folded
 }
 
 function labelPath(key: string): string {
@@ -147,17 +131,29 @@ function tierFor(from: number, to: number, now: number, retention: Retention): T
   return TIERS[Math.max(bySpan, byAge)] as Tier
 }
 
+/** Largest metrics-ingest write queue retained in the plane process.
+ * Overflow fails the report with a retryable 503 rather than buffering
+ * unbounded report payloads in memory while SQLite is busy. */
+export const METRICS_INGEST_WRITER_QUEUE_MAX = 16
+
 export class MetricsStore {
+  private writer: IngestWriterClient | null = null
+  private readonly ingestQueueMax: number | undefined
   private readonly buckets = new Map<BucketName, Bucket>()
   private readonly now: () => number
   private readonly log: (msg: string, extra?: object) => void
 
   constructor(
     private readonly dir: string,
-    opts: { now?: () => number; log?: (msg: string, extra?: object) => void } = {}
+    opts: {
+      now?: () => number
+      log?: (msg: string, extra?: object) => void
+      ingestQueueMax?: number
+    } = {}
   ) {
     this.now = opts.now ?? Date.now
     this.log = opts.log ?? ((msg, extra) => console.warn(msg, extra ?? ''))
+    this.ingestQueueMax = opts.ingestQueueMax
   }
 
   registerBucket(name: BucketName, opts: BucketOptions): void {
@@ -166,113 +162,95 @@ export class MetricsStore {
     const db = new DatabaseSync(join(this.dir, `${name}.db`))
     for (const pragma of PRAGMAS) db.exec(pragma)
     db.exec(SCHEMA)
-    const { n } = db.prepare('select count(*) as n from series').get() as { n: number }
     this.buckets.set(name, {
       name,
       db,
       opts,
-      seriesCount: n,
+      cacheGeneration: 0,
       seriesByMetric: null,
       lastWarnMs: Number.NEGATIVE_INFINITY,
-      stmts: {
-        dedupe: db.prepare('insert into ingested (key, ts) values (?, ?) on conflict do nothing'),
-        findSeries: db.prepare('select id from series where metric = ? and labels = ?'),
-        touchSeries: db.prepare(
-          'update series set last_seen_ms = max(last_seen_ms, ?) where id = ?'
-        ),
-        insertSeries: db.prepare(
-          'insert into series (metric, kind, labels, last_seen_ms) values (?, ?, ?, ?) returning id'
-        ),
-        addCounter: db.prepare(
-          `insert into samples_raw (series_id, ts, value) values (?, ?, ?)
-           on conflict (series_id, ts) do update set value = value + excluded.value`
-        ),
-        setGauge: db.prepare(
-          `insert into samples_raw (series_id, ts, value) values (?, ?, ?)
-           on conflict (series_id, ts) do update set value = excluded.value`
-        ),
-        getMeta: db.prepare('select value from meta where key = ?'),
-        markDirty: db.prepare(
-          `insert into meta (key, value) values (?, ?)
-           on conflict (key) do update
-           set value = min(cast(value as integer), cast(excluded.value as integer))`
-        ),
-      },
+      stmts: prepareMetricsWriteStatements(db),
       dynamic: new Map(),
     })
   }
 
   write(bucket: BucketName, points: Point[], opts: { dedupeKey?: string } = {}): WriteResult {
     const b = this.bucket(bucket)
-    const { db, stmts } = b
-    let written = 0
-    let overflowed = 0
-    let created = 0
-    const createdSeries: SeriesRow[] = []
-    // Samples older than raw retention can never be re-rolled (their window's
-    // raw may be gone), so they do not count as late data.
-    const rollable = this.now() - b.opts.retention.rawHours * H
-    let minTs = Number.POSITIVE_INFINITY
-    db.exec('begin immediate')
+    const result = writeMetricsPoints(
+      { db: b.db, opts: b.opts, now: this.now, stmts: b.stmts },
+      points,
+      opts
+    )
+    return this.completeWrite(bucket, result)
+  }
+
+  /**
+   * Cell-report ingest write through the dedicated writer worker. The promise
+   * resolves only after the worker confirms the chunk transaction committed;
+   * the store then merges the created-series metadata into the read-side cache.
+   */
+  async writeAsync(
+    bucket: BucketName,
+    points: Point[],
+    opts: { dedupeKey?: string } = {}
+  ): Promise<WriteResult> {
+    const b = this.bucket(bucket)
+    const generation = b.cacheGeneration
+    let result: MetricsWriteCoreResult
     try {
-      if (opts.dedupeKey !== undefined) {
-        const { changes } = stmts.dedupe.run(opts.dedupeKey, this.now())
-        if (Number(changes) === 0) {
-          db.exec('rollback')
-          return { written: 0, deduped: true, overflowed: 0 }
-        }
-      }
-      for (const point of points) {
-        let pointLabels = point.labels
-        let labels = canonical(pointLabels)
-        let found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
-        if (!found && b.seriesCount + created >= b.opts.maxSeries) {
-          pointLabels = foldedOverflowLabels(point.labels, b.opts)
-          labels = canonical(pointLabels)
-          found = stmts.findSeries.get(point.metric, labels) as { id: number } | undefined
-          overflowed++
-        }
-        let id: number
-        if (found) {
-          id = found.id
-          stmts.touchSeries.run(point.ts, id)
-        } else {
-          id = (
-            stmts.insertSeries.get(point.metric, point.kind, labels, point.ts) as { id: number }
-          ).id
-          created++
-          createdSeries.push({
-            id,
-            metric: point.metric,
-            kind: point.kind,
-            labels: { ...pointLabels },
-          })
-        }
-        const insert = point.kind === 'counter' ? stmts.addCounter : stmts.setGauge
-        insert.run(id, point.ts, point.value)
-        written++
-        if (point.ts >= rollable && point.ts < minTs) minTs = point.ts
-      }
-      // A sample behind the 5m watermark lands in an already-rolled window:
-      // leave a marker so maintenance recomputes from there. The 1h tier needs
-      // no marker here: rewriting a 5m window below `rolled_1h` marks it.
-      if (minTs < this.watermark(b, 'rolled_5m')) {
-        stmts.markDirty.run('dirty_5m_min', String(minTs))
-      }
-      db.exec('commit')
-    } catch (err) {
-      db.exec('rollback')
-      throw err
+      result = await this.ingestWriter().call<MetricsWriteCoreResult>('write', {
+        bucket,
+        bucketOpts: b.opts,
+        points,
+        dedupeKey: opts.dedupeKey,
+        nowMs: this.now(),
+      })
+    } catch (error) {
+      // A worker can die after committing but before answering. The retry is
+      // dedupe-safe, while the read-side cache cannot learn what landed, so
+      // force the next query to reload the authoritative series table.
+      b.seriesByMetric = null
+      b.cacheGeneration++
+      throw error
     }
-    b.seriesCount += created
-    if (createdSeries.length > 0 && b.seriesByMetric) {
-      for (const row of createdSeries) {
+    const mergeCreated = b.cacheGeneration === generation
+    if (!mergeCreated) b.seriesByMetric = null
+    return this.completeWrite(bucket, result, mergeCreated)
+  }
+
+  ingestWriterStatus(): IngestWriterStatus {
+    return (
+      this.writer?.status() ??
+      idleIngestWriterStatus(this.ingestQueueMax ?? METRICS_INGEST_WRITER_QUEUE_MAX)
+    )
+  }
+
+  private ingestWriter(): IngestWriterClient {
+    if (!this.writer) {
+      this.writer = new IngestWriterClient({
+        name: 'metrics',
+        workerUrl: siblingWorkerUrl(import.meta.url, 'writeWorker'),
+        workerData: { dir: this.dir },
+        maxPending: this.ingestQueueMax ?? METRICS_INGEST_WRITER_QUEUE_MAX,
+      })
+    }
+    return this.writer
+  }
+
+  private completeWrite(
+    bucket: BucketName,
+    result: MetricsWriteCoreResult,
+    mergeCreated = true
+  ): WriteResult {
+    const b = this.bucket(bucket)
+    if (mergeCreated && result.createdSeries.length > 0 && b.seriesByMetric) {
+      for (const row of result.createdSeries) {
         const list = b.seriesByMetric.get(row.metric) ?? []
         list.push(row)
         b.seriesByMetric.set(row.metric, list)
       }
     }
-    if (overflowed > 0) {
+    if (result.overflowed > 0) {
       const now = this.now()
       if (now - b.lastWarnMs >= MIN) {
         b.lastWarnMs = now
@@ -280,11 +258,11 @@ export class MetricsStore {
           bucket,
           maxSeries: b.opts.maxSeries,
           overflowLabel: b.opts.overflowLabel,
-          overflowed,
+          overflowed: result.overflowed,
         })
       }
     }
-    return { written, deduped: false, overflowed }
+    return { written: result.written, deduped: result.deduped, overflowed: result.overflowed }
   }
 
   /** The step `query` / `histogramQuantiles` will actually use: the requested
@@ -359,7 +337,7 @@ export class MetricsStore {
       const labels = s.labels
       const picked: Record<string, string> = {}
       for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
-      const key = `${s.metric}\u0000${canonical(picked)}`
+      const key = `${s.metric}\u0000${canonicalLabels(picked)}`
       let group = groups.get(key)
       if (!group) {
         group = { metric: s.metric, labels: picked, merged: new Map() }
@@ -432,7 +410,7 @@ export class MetricsStore {
         const labels = labelsOf.get(s.id) ?? {}
         const picked: Record<string, string> = {}
         for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
-        const key = groupBy.length ? canonical(picked) : ''
+        const key = groupBy.length ? canonicalLabels(picked) : ''
         if (!groups.has(key)) groups.set(key, picked)
         groupOf.set(s.id, key)
       }
@@ -550,7 +528,7 @@ export class MetricsStore {
       }
       const { changes } = this.stmt(b, `delete from series where ${where}`).run(...params)
       b.db.exec('commit')
-      b.seriesCount -= Number(changes)
+      b.cacheGeneration++
       this.removeCachedSeries(b, deletedRows)
       return Number(changes)
     } catch (err) {
@@ -573,7 +551,7 @@ export class MetricsStore {
       now: this.now,
       log: this.log,
       seriesDeleted: (rows) => {
-        b.seriesCount -= rows.length
+        b.cacheGeneration++
         this.removeCachedSeries(b, rows)
       },
     }
@@ -582,6 +560,13 @@ export class MetricsStore {
   close(): void {
     for (const b of this.buckets.values()) b.db.close()
     this.buckets.clear()
+    this.writer?.close()
+  }
+
+  async closeAsync(): Promise<void> {
+    for (const b of this.buckets.values()) b.db.close()
+    this.buckets.clear()
+    await this.writer?.closeAsync()
   }
 
   private bucket(name: BucketName): Bucket {
