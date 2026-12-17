@@ -130,6 +130,29 @@ maybe('management API edges', () => {
     expect((await call(app, 'GET', `/api/v1/cells/absent-${suffix}`)).status).toBe(404)
   })
 
+  it('rejects a duplicate team create without mutating the existing team', async () => {
+    const duplicate = `team-dup-${suffix}`
+    const first = await call(app, 'POST', '/api/v1/teams', {
+      teamId: duplicate,
+      name: 'Original team',
+      plan: 'Pro',
+    })
+    expect(first.status).toBe(201)
+
+    const conflict = await call(app, 'POST', '/api/v1/teams', {
+      teamId: duplicate,
+      name: 'Overwritten team',
+      plan: 'Enterprise',
+    })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('OF_TEAM_EXISTS')
+
+    const readback = await call(app, 'GET', `/api/v1/teams/${duplicate}`)
+    expect(readback.status).toBe(200)
+    expect(readback.body.data.team.name).toBe('Original team')
+    expect(readback.body.data.team.plan).toBe('Pro')
+  })
+
   it('rejects resource creates for missing teams and malformed resource ids', async () => {
     expect((await call(app, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     const ghost = `ghost-${suffix}`

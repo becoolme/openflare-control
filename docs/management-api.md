@@ -566,6 +566,10 @@ full design and as-built record.
 | GET/POST         | `/api/v1/teams`          | list/create teams (default quota row)           |
 | GET/PATCH/DELETE | `/api/v1/teams/{teamId}` | read/update plan+quotas; delete only when empty |
 
+Team creation is strict: a duplicate `teamId` returns 409 `OF_TEAM_EXISTS` and
+leaves the existing team unchanged. Use PATCH to update its name, plan or
+quotas.
+
 Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
 thresholds for reporting and notifications and never reject a request.
 `workersMax` is a hard limit on the team's Worker catalog across cells
