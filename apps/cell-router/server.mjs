@@ -23,6 +23,7 @@ function createPoller(token) {
     token,
     intervalMs: config.pollIntervalMs,
     fetchTimeoutMs: config.fetchTimeoutMs,
+    maxResponseBytes: config.maxRouteIndexBytes,
   })
 }
 

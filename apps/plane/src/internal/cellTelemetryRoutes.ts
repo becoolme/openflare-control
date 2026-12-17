@@ -338,6 +338,17 @@ export function registerCellTelemetryRoutes(
           `Invalid traffic report: bucket ${tooFarAhead.bucketStartMs} is in the future`
         )
       }
+      if (report.securityEvents?.length) {
+        // Only accept samples for resources assigned to this authenticated cell.
+        await deps.pool.query(
+          `
+          insert into plane_security_events(team_id,sample)
+          select s->>'team',s from jsonb_array_elements($1::jsonb) s
+          where exists(select 1 from plane_workers w where w.team_id=s->>'team' and w.id=s->>'resource' and w.cluster_id=$2)
+          or exists(select 1 from plane_containers a where a.team_id=s->>'team' and a.container_id=s->>'resource' and a.cluster_id=$2 and a.deleted_at is null)`,
+          [JSON.stringify(report.securityEvents), cellId]
+        )
+      }
       const stored = await ingestTraffic(deps.pool, cellId, report)
       return c.json({ data: stored })
     } catch (error) {

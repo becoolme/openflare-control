@@ -141,7 +141,7 @@ const tokenSchema = z
     (token) => token.helper !== 'password' || token.length === undefined || token.length >= 16,
     'password tokens must be at least 16 characters'
   )
-type CatalogToken = z.infer<typeof tokenSchema>
+export type CatalogToken = z.infer<typeof tokenSchema>
 
 const envEntrySchema = z.looseObject({ name: z.string(), value: z.string() })
 const recipeSchema = z
@@ -648,6 +648,39 @@ function generateJwt(token: CatalogToken): string {
 
 const GENERATED_TOKEN = /__OPENFLARE_GENERATED_\d+__/g
 
+function generatedTokenReferences(token: CatalogToken): string[] {
+  const { token: _name, ...definition } = token
+  return JSON.stringify(definition).match(GENERATED_TOKEN) ?? []
+}
+
+function tokenReferenceClosureIndex(
+  tokens: readonly CatalogToken[]
+): (name: string) => ReadonlySet<string> {
+  const direct = new Map(
+    tokens.map((token) => [token.token, generatedTokenReferences(token)] as const)
+  )
+  const cache = new Map<string, ReadonlySet<string>>()
+  const visit = (current: string, path: ReadonlySet<string>): ReadonlySet<string> => {
+    if (path.has(current)) return new Set()
+    const out = new Set<string>()
+    const nextPath = new Set(path)
+    nextPath.add(current)
+    for (const dependency of direct.get(current) ?? []) {
+      out.add(dependency)
+      if (!direct.has(dependency)) continue
+      for (const transitive of visit(dependency, nextPath)) out.add(transitive)
+    }
+    return out
+  }
+  return (name) => {
+    const cached = cache.get(name)
+    if (cached) return cached
+    const closure = visit(name, new Set())
+    cache.set(name, closure)
+    return closure
+  }
+}
+
 /**
  * A JWT signed with a key that is readable in the operator catalog could be
  * forged for every deployment of the template. A catalog-supplied signing
@@ -685,6 +718,33 @@ function substituteTokens(value: unknown, replacements: ReadonlyMap<string, stri
     )
   }
   return value
+}
+
+/** Generate a fresh value for a self-contained catalog token during stack
+ * rotation. Tokens whose definition references other generated values cannot
+ * be regenerated from the token alone; the rotation API requires an explicit
+ * replacement for those rather than signing or rendering with a public
+ * placeholder. */
+export function regenerateCatalogTokenValue(token: CatalogToken): string {
+  if (token.helper === 'domain' || token.helper === 'serviceHost')
+    throw new OfControlError(
+      409,
+      `Shared value helper '${token.helper}' cannot be rotated`,
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  if (generatedTokenReferences(token).length > 0)
+    throw new OfControlError(
+      409,
+      'This shared value is derived from other generated values; provide an explicit replacement value',
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  return generateTokenValue(token, new Map(), () => {
+    throw new OfControlError(
+      409,
+      `Shared value helper '${token.helper}' cannot be rotated`,
+      'OF_STACK_VALUE_NOT_ROTATABLE'
+    )
+  })
 }
 
 function generateTokenValue(
@@ -762,10 +822,25 @@ export interface ExpandedCatalogTemplate {
   readonly managedDomains: readonly { readonly hostname: string; readonly portName: string }[]
 }
 
+export interface CatalogSharedValueRef {
+  /** Stable token name inside the catalog template; never the generated value. */
+  readonly token: string
+  readonly kind: 'env' | 'secret'
+  readonly key: string
+  /**
+   * Materialized entry with non-shared tokens substituted and every shared
+   * stack token left in place. Rendering it with replacement values
+   * reconstructs the complete entry, including values embedded in connection
+   * strings.
+   */
+  readonly template: string
+}
+
 export interface ExpandedCatalogService {
   readonly key: string
   readonly primary: boolean
   readonly dependsOn: readonly string[]
+  readonly sharedValueRefs: readonly CatalogSharedValueRef[]
   readonly expanded: ExpandedCatalogTemplate
 }
 
@@ -820,8 +895,8 @@ interface RecipeExpansionContext {
   readonly serviceHost?: (token: CatalogToken) => string
   /** Entry names the caller may not override. */
   readonly lockedKeys: ReadonlySet<string>
-  /** Sensitive tokens declared outside the recipe that still mark generated secrets. */
-  readonly sharedSensitiveTokens: readonly CatalogToken[]
+  /** Stack-level tokens whose generated value is shared across services. */
+  readonly sharedTokens: readonly CatalogToken[]
 }
 
 /**
@@ -834,7 +909,9 @@ interface RecipeExpansionContext {
 function expandRecipe(
   recipe: CatalogRecipe,
   ctx: RecipeExpansionContext
-): Pick<ExpandedCatalogTemplate, 'body' | 'generatedSecrets' | 'managedDomains'> {
+): Pick<ExpandedCatalogTemplate, 'body' | 'generatedSecrets' | 'managedDomains'> & {
+  sharedValueRefs: CatalogSharedValueRef[]
+} {
   const requestIndexByPort = new Map(
     recipe.domainRequests.map((request, index) => [request.portName, index] as const)
   )
@@ -922,6 +999,57 @@ function expandRecipe(
     domainRequests: { requestedHost: string; portName: string }[]
   }
 
+  const sharedTokenNames = new Set(ctx.sharedTokens.map((token) => token.token))
+  const tokenReferenceClosure = tokenReferenceClosureIndex([...generatedTokens.values()])
+  const sharedValueRefs = ctx.sharedTokens.flatMap((shared) => {
+    const generated = replacements.get(shared.token)
+    if (generated === undefined) return []
+    const dependentTokens = [...generatedTokens.keys()].filter(
+      (name) => name !== shared.token && tokenReferenceClosure(name).has(shared.token)
+    )
+    const renderTemplate = (raw: string, preserveTokens: readonly string[] = []) => {
+      const preserve = new Set([...sharedTokenNames, ...preserveTokens])
+      let out = raw
+      for (const [name, replacement] of replacements)
+        if (!preserve.has(name)) out = out.replaceAll(name, replacement)
+      return out
+    }
+    const refs: CatalogSharedValueRef[] = []
+    const collect = (
+      kind: 'env' | 'secret',
+      rawEntries: readonly { name: string; value: string }[],
+      materializedEntries: readonly { name: string; value: string }[]
+    ) => {
+      rawEntries.forEach((entry, index) => {
+        const direct = entry.value.includes(shared.token)
+        const derivedTokens = dependentTokens.filter((name) => entry.value.includes(name))
+        if (!direct && derivedTokens.length === 0) return
+        const materializedValue = materializedEntries[index]?.value
+        if (materializedValue === undefined) return
+        if (direct) {
+          if (!materializedValue.includes(generated)) return
+        } else {
+          const derivedReplacement = replacements.get(derivedTokens[0]!)
+          if (
+            derivedReplacement === undefined ||
+            derivedReplacement === '' ||
+            !materializedValue.includes(derivedReplacement)
+          )
+            return
+        }
+        refs.push({
+          token: shared.token,
+          kind,
+          key: entry.name,
+          template: renderTemplate(entry.value, derivedTokens),
+        })
+      })
+    }
+    collect('env', recipe.env, materialized.env)
+    collect('secret', recipe.secrets, materialized.secrets)
+    return refs
+  })
+
   const overrides = ctx.values
   const configurable = new Set([
     ...materialized.env.map((entry) => entry.name),
@@ -989,7 +1117,7 @@ function expandRecipe(
   assertDistinctHosts(domains, managedDomains)
 
   const sensitiveTokens = [
-    ...ctx.sharedSensitiveTokens,
+    ...ctx.sharedTokens.filter((token) => token.sensitive),
     ...recipe.tokens.filter((token) => token.sensitive),
   ]
   const generatedSecretNames = new Set(
@@ -1022,6 +1150,7 @@ function expandRecipe(
     },
     generatedSecrets,
     managedDomains,
+    sharedValueRefs,
   }
 }
 
@@ -1108,7 +1237,7 @@ export function expandCatalogTemplate(
     seed: new Map(),
     seedTokens: new Map(),
     lockedKeys: new Set(),
-    sharedSensitiveTokens: [],
+    sharedTokens: [],
   })
   return {
     body: expanded.body,
@@ -1142,12 +1271,17 @@ export function lockedCatalogKeys(stack: CatalogStack, serviceKey: string): Set<
     ...stack.tokens,
     ...service.recipe.tokens.filter((token) => token.helper === 'serviceHost'),
   ].map((token) => token.token)
+  const referenceClosure = tokenReferenceClosureIndex([...stack.tokens, ...service.recipe.tokens])
+  const derivedTokens = service.recipe.tokens
+    .filter((token) => lockingTokens.some((locking) => referenceClosure(token.token).has(locking)))
+    .map((token) => token.token)
+  const referenceTokens = [...lockingTokens, ...derivedTokens]
   const locked = new Set<string>()
   const recipe = service.recipe
   for (const entry of [...recipe.env, ...recipe.secrets])
-    if (lockingTokens.some((token) => entry.value.includes(token))) locked.add(entry.name)
+    if (referenceTokens.some((token) => entry.value.includes(token))) locked.add(entry.name)
   for (const setting of recipe.settings)
-    if (lockingTokens.some((token) => setting.value.includes(token))) locked.add(setting.key)
+    if (referenceTokens.some((token) => setting.value.includes(token))) locked.add(setting.key)
   return locked
 }
 
@@ -1253,7 +1387,7 @@ export function expandCatalogStack(
     )
     seedTokens.set(token.token, token)
   }
-  const sharedSensitiveTokens = stack.tokens.filter((token) => token.sensitive)
+  const sharedTokens = stack.tokens.filter((token) => token.helper !== 'serviceHost')
   const project = input.project ?? input.name
   const environment = input.environment ?? DEFAULT_STACK_ENVIRONMENT
 
@@ -1281,12 +1415,13 @@ export function expandCatalogStack(
       seedTokens,
       serviceHost,
       lockedKeys: lockedCatalogKeys(stack, service.key),
-      sharedSensitiveTokens,
+      sharedTokens,
     })
     return {
       key: service.key,
       primary,
       dependsOn: [...service.dependsOn],
+      sharedValueRefs: expanded.sharedValueRefs,
       expanded: {
         body: expanded.body,
         templateId: primary ? `catalog:${template.id}` : `catalog:${template.id}:${service.key}`,

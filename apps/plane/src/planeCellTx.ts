@@ -3,6 +3,8 @@
  * the advisory transaction helpers shared by management mutations and the
  * git-runner artifact deployment path.
  */
+import { projectEdgePolicy } from './edgeProjection.js'
+import type { EdgePolicy } from './admin/edgeSecurity.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
@@ -95,6 +97,39 @@ class PlaneCellTx {
 
   async applyD1Writer(input: PlaneCellApplyD1WriterInput): Promise<boolean> {
     return planeCellApplyD1Writer(this.client, this.clusterId, input)
+  }
+
+  async edgePolicies(
+    workers: readonly OfCellWorkerView[],
+    standalone?: OfStandaloneState
+  ): Promise<Map<string, unknown>> {
+    // Use exactly the same routes as this publication. A retained migration
+    // source can still have hostnames after canonical placement moves.
+    const resources = new Map<string, Set<string>>()
+    const add = (team: string, id: string) => {
+      const ids = resources.get(team) ?? new Set<string>()
+      ids.add(id)
+      resources.set(team, ids)
+    }
+    for (const worker of workers) add(worker.teamId, worker.workerId)
+    for (const app of standalone?.containers ?? [])
+      if (app.routes.length) add(app.tenantId, app.containerId)
+    const result = new Map<string, unknown>()
+    if (!resources.size) return result
+    const teams = await this.rows(
+      `select e.team_id,e.policy,c.capabilities from plane_edge_security e
+       join plane_cells c on c.cluster_id=$1 where e.team_id=any($2::text[])`,
+      [this.clusterId, [...resources.keys()]]
+    )
+    for (const row of teams) {
+      const team = String(row.team_id)
+      const projected = projectEdgePolicy(row.policy as EdgePolicy, resources.get(team)!)
+      if (!projected) continue
+      if ((row.capabilities as OfCellCapabilities | null)?.edgeSecurity !== true)
+        throw new OfControlError(409, 'Cell lacks capability: edgeSecurity')
+      result.set(team, projected)
+    }
+    return result
   }
 
   async flagshipApps(): Promise<readonly { tenantId: string; appId: string; config: string }[]> {

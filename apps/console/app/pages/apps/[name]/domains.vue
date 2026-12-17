@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import CloudflareDnsResult from '~/components/CloudflareDnsResult.vue'
 import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
 import {
@@ -14,6 +15,7 @@ import {
   tlsStateView,
   type DomainConnectOffer,
 } from '~/utils/hostnames'
+const { t } = useI18n()
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
@@ -210,6 +212,7 @@ async function remove() {
             </td>
             <td class="mono sm dim">→ {{ d.portName }}</td>
             <td style="text-align: right; white-space: nowrap">
+              <NuxtLink v-if="container" class="lnk sm" :to="standalonePath(container, '/security')+'&amp;host='+encodeURIComponent(d.hostname)">{{ t('nav.Security') }}</NuxtLink>
               <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname || dns.states.get(d.hostname)?.phase === 'checking'" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
               <UiButton variant="secondary" size="sm" style="margin-left: 6px" @click="removing = d.hostname">Remove</UiButton>
             </td>

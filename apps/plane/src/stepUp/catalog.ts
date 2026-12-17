@@ -424,6 +424,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CONTAINER}/secrets/:key`],
     ],
     [
+      'containers.stack.shared_value.rotate',
+      'high',
+      'Rotate a generated value shared by a container stack',
+      [`POST ${TEAM}/container-stacks/:stackId/shared-values/:valueId/rotate`],
+    ],
+    [
       'secrets_store.secret.set',
       'high',
       'Set a secrets-store secret',
@@ -434,6 +440,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Delete a secrets-store secret',
       [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
+    ],
+    [
+      'security.policy.update',
+      'high',
+      'Change edge security rules',
+      ['PUT /api/v1/teams/:teamId/edge-security'],
     ],
     [
       'cloudflare.create',

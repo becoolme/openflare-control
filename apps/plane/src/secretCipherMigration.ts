@@ -188,6 +188,22 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_container_stack_value_refs',
+    primaryKey: ['value_id', 'container_id', 'kind', 'key'],
+    columns: [
+      {
+        column: 'template_sealed',
+        context: (row) =>
+          secretContexts.containerStackValueTemplate(
+            value(row, 'value_id'),
+            value(row, 'container_id'),
+            value(row, 'kind'),
+            value(row, 'key')
+          ),
+      },
+    ],
+  },
+  {
     table: 'plane_cloudflare_tokens',
     primaryKey: ['team_id', 'id'],
     columns: [

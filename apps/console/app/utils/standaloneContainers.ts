@@ -901,6 +901,15 @@ export interface EnvironmentGraphNode {
   name: string
   status?: string | null
   hostnames?: string[]
+  /** Multi-service catalog/compose membership on planes that support stacks. */
+  stack?: {
+    id: string
+    sourceKind: 'catalog' | 'compose' | string
+    source: string
+    serviceKey: string
+    primary: boolean
+    dependsOn: string[]
+  } | null
 }
 
 export interface EnvironmentGraph {

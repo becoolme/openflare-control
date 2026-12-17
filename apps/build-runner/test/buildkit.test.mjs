@@ -32,6 +32,7 @@ import {
   parseBuildMetadataDigest,
   parseRootlessImageConfig,
   readEffectiveDockerfile,
+  resetBuildKitRuntimeWarningForTests,
   REGISTRY_CA_TARGET,
   validateBuildKitImage,
   validateRegistryCaFile,
@@ -1390,6 +1391,100 @@ test('runsc is detected and applied when the host offers it', async () => {
     assert.ok(run.args.includes('--runtime=runsc'))
     assert.ok(run.args.includes('--security-opt=seccomp=unconfined'))
     assert.equal(run.args.join('\n').includes('apparmor=unconfined'), false)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('BUILD_RUNNER_RUNTIME=runsc refuses to start a build daemon when dockerd lacks runsc', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'info') {
+      return processResult({ stdout: '{"runc":{"path":"runc"}}\n' })
+    }
+    return undefined
+  })
+  try {
+    await assert.rejects(
+      () =>
+        executor(processes, { runtime: 'runsc' }).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED') &&
+        /BUILD_RUNNER_RUNTIME=runsc requires .*runsc/.test(error.message)
+    )
+    const startedDaemon = processes.calls.some(
+      (call) => call.command === 'docker' && call.args[0] === 'run'
+    )
+    assert.equal(startedDaemon, false, 'no BuildKit daemon may start without runsc')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('BUILD_RUNNER_RUNTIME=auto warns once and runs the runc argument set without runsc', async () => {
+  resetBuildKitRuntimeWarningForTests()
+  const first = await fixture()
+  const second = await fixture()
+  /** @type {string[]} */
+  const warnings = []
+  const logger = {
+    info: () => {},
+    warn: (/** @type {string} */ message) => warnings.push(message),
+    error: () => {},
+  }
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'info') {
+      return processResult({ stdout: '{"runc":{"path":"runc"}}\n' })
+    }
+    return undefined
+  })
+  try {
+    await executor(processes, { runtime: 'auto', logger }).execute(
+      executeInput({ processes, workspace: first.workspace })
+    )
+    // A second executor instance in the same process must not repeat the
+    // fallback warning.
+    await executor(processes, { runtime: 'auto', logger }).execute(
+      executeInput({ processes, workspace: second.workspace })
+    )
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /no runsc runtime/)
+    assert.match(warnings[0], /falling back to runc/)
+    const run = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes(`--name=${CONTAINER}`)
+    )
+    assert.ok(run)
+    assert.equal(run.args.includes('--runtime=runsc'), false)
+    assert.ok(run.args.includes('--security-opt=apparmor=unconfined'))
+    assert.ok(run.args.includes('--security-opt=systempaths=unconfined'))
+  } finally {
+    resetBuildKitRuntimeWarningForTests()
+    await first.cleanup()
+    await second.cleanup()
+  }
+})
+
+test('BUILD_RUNNER_RUNTIME=runc is explicit and never probes dockerd', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes, { runtime: 'runc' }).execute(executeInput({ processes, workspace }))
+    const info = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'info'
+    )
+    assert.equal(info, undefined)
+    const run = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes(`--name=${CONTAINER}`)
+    )
+    assert.ok(run)
+    assert.equal(run.args.includes('--runtime=runsc'), false)
+    assert.ok(run.args.includes('--security-opt=apparmor=unconfined'))
   } finally {
     await cleanup()
   }

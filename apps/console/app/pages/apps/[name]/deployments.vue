@@ -83,7 +83,9 @@ async function loadMemberRole() {
   }
 }
 watch(
-  [teamId, () => auth.principal.value, () => auth.legacyBasicAuth.value],
+  // A session refresh can replace the principal object during a retry.
+  // Only restart the lookup when the identity or team actually changes.
+  [teamId, () => auth.principal.value?.kind, () => auth.principal.value?.login, () => auth.legacyBasicAuth.value],
   () => void loadMemberRole(),
   { immediate: true }
 )

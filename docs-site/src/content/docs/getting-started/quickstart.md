@@ -148,7 +148,7 @@ In the console:
 2. Choose a source: start from the Hello World template or connect a GitHub repository, then deploy it and wait for the publication to show as applied (`APPLIED` in the Deployments list).
 3. To deploy your own code instead, open the worker's **Files** tab to edit the deployed modules and use **Save & deploy**, or use **Deploy** on the worker page to add modules with the deploy dialog. See [The console](/guides/console/#deploy-dialog).
 
-A fresh install has no team until one exists. Running the hello script in step 4 creates one. Otherwise create one through the API with the admin token (see [Management API](/guides/management-api/)) before using **Create worker**.
+A fresh install has no team until one exists. Running the hello script in step 4 creates one. Otherwise open **Workers** and choose **Create team**; the new team is selected automatically, and **Create worker** can then use it.
 
 For wrangler-style projects, bindings and variables, continue with [Deploy a worker](/guides/deploy-a-worker/) and [Bindings](/guides/bindings/).
 

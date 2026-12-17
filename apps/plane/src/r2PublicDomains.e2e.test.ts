@@ -140,6 +140,38 @@ maybe('R2 public bucket domain ownership', () => {
     await pool.end()
   })
 
+  it('targets the public R2 worker with the bucket name in the security catalog', async () => {
+    const bucket = 'protected-' + suffix
+    expect((await createBucket(teamA, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', base + '/r2/buckets/' + bucket + '/public-access', { enabled: true }))
+        .status
+    ).toBe(200)
+    const path = '/api/v1/teams/' + teamA + '/edge-security'
+    const target = (await call('GET', path)).body.data.resources.find((x: any) => x.name === bucket)
+    expect(target).toMatchObject({ kind: 'R2' })
+    await pool.query(
+      `update plane_cells set capabilities=capabilities||'{"edgeSecurity":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    const rule = {
+      id: 'files',
+      name: 'Public assets',
+      resource: target.id,
+      host: '',
+      port: '',
+      action: 'log',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 1,
+      groups: [],
+    }
+    expect((await call('PUT', path, { revision: 0, rules: [rule], lists: [] })).status).toBe(200)
+    expect((await call('PUT', path, { revision: 1, rules: [], lists: [] })).status).toBe(200)
+  })
+
   it('rejects reserved platform labels before writing a domain or claim', async () => {
     const bucket = `guard-${suffix}`
     expect((await createBucket(teamA, bucket)).status).toBe(201)

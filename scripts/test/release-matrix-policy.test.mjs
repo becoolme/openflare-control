@@ -21,6 +21,7 @@ const load = () =>
 const NPM_PUBLISH_WORKFLOW_PIN =
   'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178'
 const commands = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n')
+const stepWithCommand = (job, command) => (job.steps ?? []).find((s) => s.run === command)
 const needs = (job) => [job.needs ?? []].flat()
 function mandatory(job, label, allowedIf) {
   assert.ok(job, `${label} missing`)
@@ -35,6 +36,11 @@ function checkPolicy(workflows) {
   assert.ok(
     commands(ci.jobs.quality).includes('pnpm check:contract-matrix'),
     'daily schema/catalog/structure checks required'
+  )
+  mandatory(ci.jobs.control, 'control contract job')
+  mandatory(
+    stepWithCommand(ci.jobs.control, 'pnpm check:contract-wire-replay'),
+    'contract wire replay step'
   )
   for (const job of Object.values(ci.jobs)) {
     assert.notEqual(
@@ -445,6 +451,23 @@ for (const [name, mutate, message] of [
       )
     },
     /daily schema\/catalog\/structure checks required/,
+  ],
+  [
+    'wire replay removed',
+    (w) => {
+      w.ci.jobs.control.steps = w.ci.jobs.control.steps.filter(
+        (s) => s.run !== 'pnpm check:contract-wire-replay'
+      )
+    },
+    /contract wire replay step missing/,
+  ],
+  [
+    'wire replay made advisory',
+    (w) => {
+      stepWithCommand(w.ci.jobs.control, 'pnpm check:contract-wire-replay')['continue-on-error'] =
+        true
+    },
+    /contract wire replay step must block failures/,
   ],
   [
     'container metrics lane removed',

@@ -579,11 +579,13 @@ const requiredTokens = [
   },
   {
     file: '.github/workflows/release-images.yml',
-    why: 'the direct-compose release bundle is stamped from build-time digests and its exact hash is bound into the signed digest record before signing',
+    why: 'the direct-compose release bundle and stable installer assets are hashed and bound into the signed digest record before signing',
     tokens: [
       'scripts/release/stamp-compose-digests.mjs',
       'openflare-compose.tar.gz',
       'compose-sha256',
+      'scripts/release/bind-installer-assets.mjs',
+      '--digests dist/release-assets/image-digests.txt',
     ],
   },
   {
