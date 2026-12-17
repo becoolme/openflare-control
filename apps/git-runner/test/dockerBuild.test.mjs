@@ -948,7 +948,17 @@ test('bridge egress uses a verified policy holder namespace while the default ne
     false,
     'the holder executes no shell or repository input'
   )
-  assert.equal(holder.includes('--env=GITHUB_TOKEN'), false)
+  const serializedHolder = holder.join('\n')
+  for (const forbidden of [
+    '--privileged',
+    '--mount',
+    '--volume',
+    'docker.sock',
+    '--network=host',
+    '--env=GITHUB_TOKEN',
+  ]) {
+    assert.equal(serializedHolder.includes(forbidden), false, `holder argv contains ${forbidden}`)
+  }
   assert.deepEqual(dockerNetworkRulesExecArguments(spec), [
     'exec',
     '-i',
