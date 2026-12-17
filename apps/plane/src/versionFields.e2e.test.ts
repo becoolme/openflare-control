@@ -1173,11 +1173,16 @@ maybe('version-scoped fields', () => {
     expect(latest.body.data.version.versionId).not.toBe(version)
     expect(await signedBucket(latest.body.data.revision)).toBe(replacement.bucket_id)
     const legacyName = 'old-' + target
+    const legacyPhysicalId = 'of-' + sha256(legacyName).slice(0, 26)
     await pool.query(
       'insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id) values($1,$2,$3,$3)',
-      [legacyName, 'of-' + sha256(legacyName).slice(0, 26), target]
+      [legacyName, legacyPhysicalId, target]
     )
+    const legacyByPhysicalId = await deploy(legacyPhysicalId)
+    expect(legacyByPhysicalId.status).toBe(400)
+    expect(legacyByPhysicalId.body.error.message).toBe('R2 bucket is not declared')
     const legacy = await deploy(legacyName)
+    expect(legacy.status).toBe(201)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
   })
   it('rejects missing and foreign KV/R2 binding targets at version creation', async () => {
@@ -1541,6 +1546,12 @@ maybe('version-scoped fields', () => {
       'insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title) values($1,$2,$3,$4,$5)',
       [legacyId, 'ofkv_' + legacyId, owner, target, 'legacy-storage']
     )
+    const legacyByPhysicalId = await call('POST', path + 'shop/deploy-source', {
+      bindings: [{ name: 'KV', type: 'KV', resourceId: 'ofkv_' + legacyId }],
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(legacyByPhysicalId.status).toBe(400)
+    expect(legacyByPhysicalId.body.error.message).toBe('KV namespace is not declared')
     const legacy = await call('POST', path + 'shop/deploy-source', {
       bindings: [{ name: 'KV', type: 'KV', resourceId: legacyId }],
       modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],

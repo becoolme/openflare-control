@@ -1361,7 +1361,9 @@ Legacy rows return `shared_storage: false`. Existing versions keep their
 original addresses, and the compatibility identity is narrower than the
 shared-storage one: a legacy KV binding is valid only by its logical
 `namespace_id`, and a legacy R2 binding only by its `bucket_name` — their
-physical ids are not catalog aliases. A name-based R2 binding or a logical
+physical ids are not catalog aliases. Legacy rows are not tombstoned when
+deleted, so a later deploy to one takes the same 400 never-declared path
+rather than the shared-storage 409. A name-based R2 binding or a logical
 KV binding can contain different data from the management browser. Inspect
 both stores before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
