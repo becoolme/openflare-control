@@ -5,8 +5,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { bucketDefaults } from './metrics/config.js'
 import { MetricsStore } from './metrics/store.js'
+import {
+  writeMetricsPoints,
+  type MetricsWriteCoreResult,
+  type MetricsWriteStatements,
+} from './metrics/writeCore.js'
 import { dayForTs, LogStore } from './logstore/index.js'
 import type { LogWriteRecord } from './logstore/types.js'
+import type { BucketOptions, Point } from './metrics/types.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -286,6 +292,62 @@ describe('embedded ingest writers', () => {
       ])
       expect(bucket.seriesByMetric?.get('requests')).toBe(cached)
       expect(bucket.seriesByMetric?.get('requests')).toHaveLength(2)
+    } finally {
+      await store.closeAsync()
+      await removeStoreDir(dir)
+    }
+  })
+
+  it('does not duplicate a series when a read warms the cache before the write response', async () => {
+    const nowMs = Date.now()
+    const { dir, store } = metricsFixture({ now: () => nowMs })
+    interface BucketInternals {
+      db: DatabaseSync
+      opts: BucketOptions
+      stmts: MetricsWriteStatements
+      seriesByMetric: Map<string, Array<{ id: number }>> | null
+    }
+    const internals = store as unknown as {
+      writer: {
+        call<T>(type: string, payload: unknown): Promise<T>
+        close(): void
+        closeAsync(): Promise<void>
+      } | null
+      buckets: Map<string, BucketInternals>
+    }
+    const bucket = internals.buckets.get('worker')!
+    try {
+      // Commit through the write core, then run a read before answering the
+      // writeAsync call. That is the post-commit/pre-response interleaving a
+      // real worker can expose on the request-serving thread.
+      internals.writer = {
+        async call<T>(_type: string, payload: unknown): Promise<T> {
+          const write = payload as { points: Point[]; dedupeKey?: string; nowMs: number }
+          const result: MetricsWriteCoreResult = writeMetricsPoints(
+            { db: bucket.db, opts: bucket.opts, now: () => write.nowMs, stmts: bucket.stmts },
+            write.points,
+            { dedupeKey: write.dedupeKey }
+          )
+          store.query('worker', { metric: 'requests', from: nowMs - 1_000, to: nowMs + 1_000 })
+          return result as T
+        },
+        close() {},
+        async closeAsync() {},
+      }
+      await store.writeAsync(
+        'worker',
+        [
+          {
+            metric: 'requests',
+            kind: 'counter',
+            labels: { cell: 'cell-a' },
+            ts: nowMs,
+            value: 1,
+          },
+        ],
+        { dedupeKey: 'cache-race' }
+      )
+      expect(bucket.seriesByMetric?.get('requests')).toHaveLength(1)
     } finally {
       await store.closeAsync()
       await removeStoreDir(dir)

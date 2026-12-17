@@ -246,7 +246,10 @@ export class MetricsStore {
     if (mergeCreated && result.createdSeries.length > 0 && b.seriesByMetric) {
       for (const row of result.createdSeries) {
         const list = b.seriesByMetric.get(row.metric) ?? []
-        list.push(row)
+        // A query can warm the cache after the worker commits but before its
+        // response is delivered here. The row is already authoritative then;
+        // appending it again would double-count every sample in that series.
+        if (!list.some((existing) => existing.id === row.id)) list.push(row)
         b.seriesByMetric.set(row.metric, list)
       }
     }
