@@ -20,8 +20,12 @@ export const SOURCE_PATH = join(REPO_ROOT, 'packages', 'app-build', 'src', 'base
 
 const ENTRY = /'([^']+)':(\s*)'(sha256:[0-9a-f]{64})'/g
 
-/** Parse the `<image>:<tag>` -> digest map out of the TypeScript source. */
+/**
+ * Parse the `<image>:<tag>` -> digest map out of the TypeScript source.
+ * @returns {Record<string, string>}
+ */
 export function parseBaseImageSource(text) {
+  /** @type {Record<string, string>} */
   const entries = {}
   for (const match of text.matchAll(ENTRY)) entries[match[1]] = match[3]
   return entries
@@ -34,6 +38,15 @@ export function updateBaseImageSource(text, updates) {
   )
 }
 
+/**
+ * Resolve each base image's current registry digest and compare it with the map.
+ * @param {{
+ *   entries?: Record<string, string>,
+ *   fetchImpl?: typeof fetch,
+ *   concurrency?: number,
+ *   timeoutMs?: number,
+ * }} [options]
+ */
 export async function checkBaseImages({
   entries = parseBaseImageSource(readFileSync(SOURCE_PATH, 'utf8')),
   fetchImpl = fetch,
