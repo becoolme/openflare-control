@@ -282,6 +282,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/edge-security': authUnavailable,
+  'PUT /api/v1/teams/:teamId/edge-security': authUnavailable,
   'GET /api/v1/teams/:teamId/cloudflare-tokens': authUnavailable,
   'POST /api/v1/teams/:teamId/cloudflare-tokens': authUnavailable,
   'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': authUnavailable,

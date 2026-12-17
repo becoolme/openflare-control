@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "edge-security",
+  "version": 1,
+  "owner": "edge-security",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/edge-security",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/edge-security",
+      "fields": [
+        "revision",
+        "rules",
+        "lists",
+        "lists[].entries[]",
+        "lists[].id",
+        "lists[].name",
+        "rules[].action",
+        "rules[].burst",
+        "rules[].enabled",
+        "rules[].groups[]",
+        "rules[].groups[][].field",
+        "rules[].groups[][].name",
+        "rules[].groups[][].op",
+        "rules[].groups[][].value",
+        "rules[].host",
+        "rules[].id",
+        "rules[].name",
+        "rules[].period",
+        "rules[].port",
+        "rules[].rate",
+        "rules[].resource",
+        "rules[].simulate"
+      ],
+      "owner": "edge-security",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts verifies revision fencing, scope checks, capability gating and signed policy publication. Runtime of-host/src/edge_security.rs covers matching and token buckets.",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/teams/{teamId}/edge-security",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/edge-security",
+      "fields": [
+        "revision",
+        "rules",
+        "lists",
+        "resources",
+        "events",
+        "events[].action",
+        "events[].asn",
+        "events[].country",
+        "events[].host",
+        "events[].resource",
+        "events[].rule",
+        "events[].simulate",
+        "events[].team",
+        "events[].time",
+        "lists[].entries[]",
+        "lists[].id",
+        "lists[].name",
+        "resources[].cell",
+        "resources[].hosts[]",
+        "resources[].id",
+        "resources[].kind",
+        "resources[].name",
+        "resources[].ports[]",
+        "rules[].action",
+        "rules[].burst",
+        "rules[].enabled",
+        "rules[].groups[]",
+        "rules[].groups[][].field",
+        "rules[].groups[][].name",
+        "rules[].groups[][].op",
+        "rules[].groups[][].value",
+        "rules[].host",
+        "rules[].id",
+        "rules[].name",
+        "rules[].period",
+        "rules[].port",
+        "rules[].rate",
+        "rules[].resource",
+        "rules[].simulate"
+      ],
+      "owner": "edge-security",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts verifies revision fencing, scope checks, capability gating and signed policy publication. Runtime of-host/src/edge_security.rs covers matching and token buckets."
+    },
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/edge-security",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/edge-security",
+      "fields": ["revision"],
+      "owner": "edge-security",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts verifies revision fencing, scope checks, capability gating and signed policy publication. Runtime of-host/src/edge_security.rs covers matching and token buckets."
+    }
+  ]
+}

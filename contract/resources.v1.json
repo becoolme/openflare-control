@@ -767,6 +767,18 @@
       "runtimeSchemas": []
     },
     {
+      "id": "edge-security",
+      "owner": "edge-security",
+      "api": [
+        "GET /api/v1/teams/{teamId}/edge-security",
+        "PUT /api/v1/teams/{teamId}/edge-security"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "cloudflare-tokens",
       "owner": "cloudflare-tokens",
       "api": [
@@ -1182,6 +1194,7 @@
       "users": ["users"],
       "tls-verification": ["workers", "containers"],
       "hostname-preemption": ["workers", "containers"],
+      "edge-security": ["edge-security"],
       "cloudflare-dns": ["cloudflare-tokens", "workers", "containers", "r2"],
       "domain-connect": ["workers", "containers"],
       "worker-binding-sizes": ["workers"],

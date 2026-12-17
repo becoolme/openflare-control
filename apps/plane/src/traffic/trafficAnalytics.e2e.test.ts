@@ -196,6 +196,38 @@ maybe('traffic analytics e2e', () => {
     await pool.end()
   })
 
+  it('isolates HTTP security samples by authenticated cell and team', async () => {
+    const sample = {
+      team,
+      resource: workerId,
+      host: hostname,
+      rule: 'edge',
+      time: Date.now(),
+      country: 'CA',
+      asn: 123,
+      action: 'block',
+      simulate: true,
+    }
+    const report = {
+      schemaVersion: 1,
+      cellId: cell,
+      generatedAtMs: Date.now(),
+      windows: [],
+      securityEvents: [sample, { ...sample, team: teamB }],
+    }
+    const res = await call(
+      'POST',
+      '/api/internal/clusters/' + cell + '/of/traffic',
+      report,
+      cellHeaders
+    )
+    expect(res.status).toBe(200)
+    for (const target of [team, teamB]) {
+      const result = await call('GET', '/api/v1/teams/' + target + '/edge-security')
+      expect(result.body?.data).toMatchObject({ events: target === team ? [sample] : [] })
+    }
+  })
+
   it('collects a snapshot idempotently and does not store paths until opted in', async () => {
     const start = minute(-120_000)
     expect((await ingest([windowSnapshot(start)])).status).toBe(200)

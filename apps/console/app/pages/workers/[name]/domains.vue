@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
 /** Domains tab: worker hostname management (managed + custom hostnames). */
+import { workerPath } from '~/utils/workerPath'
 import { paramText } from '~/utils/routeParam'
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
 import type { DomainConnectOffer } from '~/utils/hostnames'
@@ -166,6 +167,7 @@ async function copyHostname(host: string) {
     <WorkerHostnames
       v-model:draft="newHostname"
       :hostnames="hostnames"
+      :security-path="worker ? workerPath(worker, '/security') : undefined"
       :default-hostname="detail?.defaultHostname ?? null"
       :domain-connect="domainConnect"
       :dns-states="dns.states"

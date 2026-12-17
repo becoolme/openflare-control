@@ -88,12 +88,14 @@ export async function publicationCoversDesired(
     const deletions = await tx.pendingDoTombstones(now)
     const flagshipApps = await tx.flagshipApps()
     const standalone = await tx.standaloneState?.(now)
+    const edgePolicies = await tx.edgePolicies?.(view, standalone)
     const built = buildComputeDesiredPayload({
       cellId: tx.cellId,
       revision: previous.revision,
       workers: view,
       deletions,
       flagshipApps,
+      edgePolicies,
       ...(standalone ? { standalone } : {}),
     })
     if (built.excluded.length > 0) return false
@@ -214,6 +216,7 @@ export async function signAndRecordCellPublication(
   // evicted tenants are filtered out per iteration. Throws 409 when the cell
   // lacks the capability — the publication is refused, never trimmed.
   const standaloneAll = await tx.standaloneState?.(args.now)
+  const edgePolicies = await tx.edgePolicies?.(view, standaloneAll)
   // Eviction rows live outside the rebuild loop so each iteration's
   // rebuild doesn't lose them (build only sees remaining workers).
   const evictedExcluded: { workerId: string; reason: string }[] = []
@@ -231,6 +234,7 @@ export async function signAndRecordCellPublication(
       workers: view.filter((w) => w.teamId !== tenantId),
       deletions,
       flagshipApps,
+      edgePolicies,
       ...(standalone ? { standalone } : {}),
     })
     try {
@@ -259,6 +263,7 @@ export async function signAndRecordCellPublication(
       workers: view,
       deletions,
       flagshipApps,
+      edgePolicies,
       ...(standalone ? { standalone } : {}),
     })
     excluded.length = 0
