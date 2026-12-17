@@ -515,6 +515,12 @@ Air-gap and mirror operators can stage verification offline:
   it must live under the config root so the updater container sees it at the
   same absolute path.
 
+Updater release downloads validate every redirect before requesting the
+target. A mirror must serve the assets directly or redirect only within the
+exact mirror host; non-HTTPS and cross-host redirect targets are refused.
+Canonical GitHub release URLs may cross only to GitHub's release-asset CDN
+hosts.
+
 ### Test and fixture posture
 
 `scripts/test/multiarch-release.test.mjs` covers the per-platform evidence
