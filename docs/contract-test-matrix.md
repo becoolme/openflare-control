@@ -211,23 +211,23 @@ on a selected branch/tag, without publication. See
 
 ## Runtime convergence regression verification
 
-The runtime source changes isolate tenant render-input fingerprints and refresh
+The pinned Runtime source isolates tenant render-input fingerprints and refreshes
 render inputs before desired-state reconciliation. The host regression suite
 checks that another tenant's vars/secrets do not rekey an unchanged tenant.
 A planted cross-tenant fingerprint mutation must fail that regression.
 
-The fixed control pin uses renamed crates. For a source-built integration stack,
-archive the exact OPENFLARE_CONTRACT_REV into a fresh build directory, apply
-contract/runtime-patches/render-input-isolation.patch with git apply, and supply
-the pinned workerd binary as required by the existing dev compose overlay.
-The adjacent JSON records the base revision and patch SHA-256. Keep the source
-checkout and the extracted build context distinct.
+For a source-built integration stack, archive the exact OPENFLARE_CONTRACT_REV
+into a fresh build directory and supply the pinned workerd binary as required
+by the existing dev compose overlay. Do not apply local Runtime source patches:
+the pinned revision already contains the render-input isolation fix. Keep the
+source checkout and the extracted build context distinct.
 
-Set OPENFLARE_RUNTIME_PATCH_SHA256 to that patch digest and
-OPENFLARE_IMAGE_PROVENANCE to the inspected image identities when running
+Leave OPENFLARE_RUNTIME_PATCH_SHA256 unset for pinned-revision verification and
+set OPENFLARE_IMAGE_PROVENANCE to the inspected image identities when running
 the binding/integrated probes. Both reports record these alongside the SUT
-revision and harness digest. A source-only regression pass does not establish
-a rebuilt-image result.
+revision and harness digest; the patch provenance must be null for an unmodified
+pinned Runtime. A source-only regression pass does not establish a rebuilt-image
+result.
 
 ## First-batch acceptance and decisions
 
