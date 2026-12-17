@@ -589,6 +589,9 @@ services:
       - openflare_updater_token
     # The service runs as node (uid 1000); the socket group is added for the
     # Docker API, and fixed state group 10002 for the config root/checkout.
+    # OF_DOCKER_SOCKET_GID is recorded from the socket by the installer and,
+    # when missing, by the updater/reconcile before an upgrade recreates
+    # services; 999 only covers ad-hoc compose runs without an env file.
     group_add: ['${OF_DOCKER_SOCKET_GID:-999}', '10002']
     volumes:
       # Docker-in-Docker compose control. The API is fixed-purpose; do not
