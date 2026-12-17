@@ -273,6 +273,24 @@ describe('app pull request previews panel', () => {
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
   })
 
+  it('renders a preview hostname as plain text when its URL is not http(s)', async () => {
+    respond([preview(7, 'ACTIVE', { url: 'javascript:alert(1)' })])
+    const panel = await open()
+
+    const row = panel.get('tr[data-preview="7"]')
+    expect(row.find('a').exists()).toBe(false)
+    expect(row.text()).toContain('pr-7--shop.preview.test')
+  })
+
+  it('allows an http preview URL for local installs', async () => {
+    respond([preview(7, 'ACTIVE', { url: 'http://pr-7--shop.preview.local/' })])
+    const panel = await open()
+
+    expect(panel.get('tr[data-preview="7"] a').attributes('href')).toBe(
+      'http://pr-7--shop.preview.local/'
+    )
+  })
+
   it('approves the exact head SHA, copies a share link and deletes after confirmation', async () => {
     respond([preview(7, 'ACTIVE'), preview(9, 'AWAITING_APPROVAL', { isFork: true })])
     const panel = await open()

@@ -104,6 +104,7 @@ if (
   errors.push('negative control failed: secret-file removal was not detected')
 }
 
+/** @type {Array<[string, string[]]>} */
 const testCommands = [
   ['node', ['--test', 'scripts/test/all-in-one-reconcile.test.mjs']],
   ['node', ['--test', 'scripts/test/all-in-one-compose.test.mjs']],

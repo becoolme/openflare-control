@@ -258,7 +258,7 @@ if [ -d "$CONFIG_ROOT/secrets" ]; then
   find "$CONFIG_ROOT/secrets" -type f -exec chgrp 10002 {} +
   # Compose bind-mounts these files with host ownership intact and the plane
   # container runs as uid/gid 1000. The installer has the same ownership rule.
-  for plane_secret in database_url git_runner_token github_app_private_key github_webhook_secret; do
+  for plane_secret in database_url postgres_password git_runner_token github_app_private_key github_webhook_secret; do
     if [ -f "$CONFIG_ROOT/secrets/$plane_secret" ]; then
       chown 1000:10002 "$CONFIG_ROOT/secrets/$plane_secret" \
         || die "unable to give secrets/$plane_secret to the plane container user"

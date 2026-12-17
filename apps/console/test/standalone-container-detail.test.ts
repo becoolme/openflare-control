@@ -53,6 +53,7 @@ const buildSettingsPending = ref(false)
 const buildSettingsError = ref<Error | null>(null)
 const refreshBuildSettings = vi.fn()
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
+let standaloneApiPath = ref(PATH)
 
 function mockHidden(hidden: boolean) {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
@@ -208,6 +209,7 @@ beforeEach(() => {
   buildSettingsError.value = null
   refreshBuildSettings.mockReset()
   current = planeContainer()
+  standaloneApiPath = ref(PATH)
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -231,7 +233,7 @@ beforeEach(() => {
     useRoute: () => ({ params: { name: 'pg' }, query: { team: 'team-1' } }),
     useStandaloneContainer: () => ({
       detail: computed(() => ({ container: current })),
-      apiPath: ref(PATH),
+      apiPath: standaloneApiPath,
       teamId: ref('team-1'),
       refresh,
     }),
@@ -1248,6 +1250,87 @@ describe('standalone container domains', () => {
     const txt = w.get('[data-verification="api.example.com"]')
     expect(txt.text()).toContain('manual records below remain available')
     expect(txt.text()).toContain('tok-123')
+  })
+
+  it('cancels Domain Connect detection when the app path changes', async () => {
+    const otherPath = '/api/v1/cells/cell-1/teams/team-1/containers/worker'
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    const pendingDomains = [
+      {
+        hostname: 'one.example.com',
+        portName: 'http',
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification: { name: '_openflare.one.example.com', value: 'tok-shared' },
+      },
+      {
+        hostname: 'two.example.com',
+        portName: 'http',
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification: { name: '_openflare.two.example.com', value: 'tok-two' },
+      },
+    ]
+    let finishFirstDetection!: (offer: unknown) => void
+    let firstDetectionPending = true
+    api.mockImplementation((path: string) => {
+      if (path === `${PATH}/domains`) return Promise.resolve({ domains: pendingDomains })
+      if (path === `${otherPath}/domains`) {
+        return Promise.resolve({ domains: [pendingDomains[0]] })
+      }
+      if (path === `${PATH}/domains/one.example.com/domain-connect`) {
+        if (firstDetectionPending) {
+          firstDetectionPending = false
+          return new Promise((resolve) => {
+            finishFirstDetection = resolve
+          })
+        }
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      if (path === `${PATH}/domains/two.example.com/domain-connect`) {
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      if (path === `${otherPath}/domains/one.example.com/domain-connect`) {
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    const firstConnect = `${PATH}/domains/one.example.com/domain-connect`
+    const secondConnect = `${PATH}/domains/two.example.com/domain-connect`
+    expect(api).toHaveBeenCalledWith(firstConnect)
+    expect(api).not.toHaveBeenCalledWith(secondConnect)
+
+    standaloneApiPath.value = otherPath
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${otherPath}/domains`)
+    expect(api).toHaveBeenCalledWith(`${otherPath}/domains/one.example.com/domain-connect`)
+    expect(w.get('[data-verification="one.example.com"]').text()).toContain(
+      'does not offer one-click setup'
+    )
+
+    finishFirstDetection({
+      supported: true,
+      providerName: 'Provider DNS',
+      applyUrl: 'https://connect.provider.test/apply?domain=example.com',
+    })
+    await flushPromises()
+    expect(w.find('a.dc-link').exists()).toBe(false)
+    expect(w.get('[data-verification="one.example.com"]').text()).toContain(
+      'does not offer one-click setup'
+    )
+    expect(api).not.toHaveBeenCalledWith(secondConnect)
+
+    standaloneApiPath.value = PATH
+    await flushPromises()
+    expect(api.mock.calls.filter(([path]) => path === firstConnect)).toHaveLength(2)
   })
 
   it('shows the manual fallback note when Domain Connect is unavailable', async () => {

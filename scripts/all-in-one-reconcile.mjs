@@ -10,7 +10,9 @@
 // Docker socket and recorded (see ensureDockerSocketGid). Secrets are never
 // rotated and OPENFLARE_IMAGE_TAG is never replaced here — the updater owns
 // that pin and this script fail-closes if it does not match the target passed
-// by the updater.
+// by the updater. A derived secret file missing from an older install
+// (postgres_password) may be materialized from its existing source env value;
+// an existing file is never rewritten.
 
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -979,7 +981,67 @@ export function ensureRequiredLayout(input) {
   validateSecretFile(join(input.configRoot, 'secrets', 'cloudflare_dns_api_token'))
 }
 
+// The backup-runner consumes the Postgres password as a file-backed compose
+// secret. Older installations upgrading through the updater predate that
+// file, so materialize it from the already-required POSTGRES_PASSWORD when it
+// is absent. An existing file is never rewritten or rotated: identical
+// content is accepted, anything else fails closed. The installer, manual
+// setup script and CI lanes write the same bytes deliberately. This is done
+// in the target release's reconcile hook rather than a new updater manifest
+// requirement, so an older updater still completes the upgrade automatically.
+export function ensurePostgresPasswordSecret(input, values) {
+  const password = envValue(values, 'POSTGRES_PASSWORD')
+  if (!password) {
+    fail('E_RECONCILE_ENV', 'POSTGRES_PASSWORD is required before materializing postgres_password')
+  }
+  const path = join(input.configRoot, 'secrets', 'postgres_password')
+  let info
+  try {
+    info = lstatSync(path)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      fail(
+        'E_RECONCILE_FILE',
+        `unable to inspect postgres_password secret file ${path}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    writeFileAtomic(path, password, 0o600)
+    return { path, created: true }
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    fail('E_RECONCILE_FILE', `postgres_password secret path is not a regular file: ${path}`)
+  }
+  let current
+  try {
+    current = readFileSync(path, 'utf8')
+  } catch (error) {
+    fail(
+      'E_RECONCILE_FILE',
+      `unable to read postgres_password secret file ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  if (current.trim() === '') {
+    fail('E_RECONCILE_FILE', `postgres_password secret file is empty: ${path}`)
+  }
+  if (current !== password && current.trim() !== password) {
+    fail(
+      'E_SECRET_ROTATION',
+      `${path} already exists and differs from POSTGRES_PASSWORD; automatic secret rotation is not supported`
+    )
+  }
+  // storage-init hands secrets to the fixed state group (0640) so the
+  // unprivileged backup-runner can read this file; accept that mode only.
+  if (!hasStateGroupReadableMode(info, info.mode & 0o777)) {
+    fail(
+      'E_RECONCILE_FILE',
+      `postgres_password secret file must be mode 0600 (or 0640 with the fixed state group), not group/other-readable: ${path}`
+    )
+  }
+  return { path, created: false }
+}
+
 function controlledComposeEnvironment({ envFile, configRoot, profiles, baseEnv = process.env }) {
+  /** @type {NodeJS.ProcessEnv} */
   const env = {}
   for (const key of ['PATH', 'HOME', 'COMPOSE_PROJECT_NAME']) {
     if (typeof baseEnv[key] === 'string') env[key] = baseEnv[key]
@@ -1031,6 +1093,7 @@ export function validateComposeConfiguration({ repo, input, secrets, spawnImpl =
   }
 
   const rendered = result.stdout ?? ''
+  /** @type {Array<[RegExp, string]>} */
   const forbidden = [
     [/<cloudflare-ip-range>|REPLACE_ME|\.invalid/, 'an unresolved placeholder'],
     [/--providers\.docker/, 'the legacy Traefik Docker provider'],
@@ -1161,7 +1224,7 @@ export function writeFileAtomic(path, content, mode = 0o644, { owner = null } = 
       'E_RECONCILE_WRITE',
       `atomic write failed for ${path}: ${error instanceof Error ? error.message : String(error)}`
     )
-    wrapped.atomicPublished = renamed
+    Object.assign(wrapped, { atomicPublished: renamed })
     throw wrapped
   }
 }
@@ -1533,6 +1596,10 @@ export function runReconcile(options = {}) {
   })
   if (socketGroup.written) {
     log(`reconcile: recorded ${DOCKER_SOCKET_GID_ENV}=${socketGroup.gid} from the Docker socket`)
+  }
+  const postgresPasswordSecret = ensurePostgresPasswordSecret(input, values)
+  if (postgresPasswordSecret.created) {
+    log('reconcile: materialized missing postgres_password secret file')
   }
 
   const rendered = renderTraefikConfigurations({ repo, input })

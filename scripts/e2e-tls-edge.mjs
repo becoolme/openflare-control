@@ -93,7 +93,13 @@ const serviceStateSummary = (state) =>
 function curlEdge(
   host,
   path,
-  { headers = [], cacert = issuanceRootPath, method, data, withHeaders = false } = {}
+  {
+    headers = [],
+    cacert = issuanceRootPath,
+    method = undefined,
+    data = undefined,
+    withHeaders = false,
+  } = {}
 ) {
   const marker = '__OPENFLARE_CURL_STATUS__:'
   const args = [

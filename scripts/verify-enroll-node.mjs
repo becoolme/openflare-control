@@ -127,7 +127,9 @@ export async function verifyEnrollNode({ api, plane, adminToken, localCell, name
     // `key = ` behind. Parse the way the cell binaries will.
     assert.doesNotThrow(() => parseToml(rendered), `${file}: rendered config is not valid TOML`)
   }
-  const { scaleToZero } = parseToml(readFileSync(join(outDir, 'of-host.toml'), 'utf8'))
+  const { scaleToZero } = /** @type {any} */ (
+    parseToml(readFileSync(join(outDir, 'of-host.toml'), 'utf8'))
+  )
   assert.equal(typeof scaleToZero?.enabled, 'boolean', 'of-host scaleToZero.enabled must be a bool')
   assert.ok(Number.isInteger(scaleToZero.idleMs), 'of-host scaleToZero.idleMs must be an integer')
   // Cell identity lands only in the templates that carry it: of-sql.toml is

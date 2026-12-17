@@ -236,20 +236,20 @@ if (process.env.E2E_GITHUB_APP_IMPORT_EXPECTED === '1') {
 
 // Console gate: anonymous → 401; the admin signs in (the plane verifies the
 // console password) and the session cookie proxies through.
-let r = await fetch(`${CONSOLE}/api/v1/cells`)
-assert.equal(r.status, 401, 'console must require auth')
-r = await fetch(`${CONSOLE}/api/v1/auth/sign-in`, {
+let response = await fetch(`${CONSOLE}/api/v1/cells`)
+assert.equal(response.status, 401, 'console must require auth')
+response = await fetch(`${CONSOLE}/api/v1/auth/sign-in`, {
   method: 'POST',
   headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
   body: JSON.stringify({ login: 'admin', password: CONSOLE_PW }),
 })
-assert.equal(r.status, 201, 'console admin sign-in must succeed')
-const consoleSession = r.headers.getSetCookie()[0].split(';')[0]
-r = await fetch(`${CONSOLE}/api/v1/cells`, { headers: { cookie: consoleSession } })
-assert.equal(r.status, 200, 'console session must proxy to the admin API')
+assert.equal(response.status, 201, 'console admin sign-in must succeed')
+const consoleSession = response.headers.getSetCookie()[0].split(';')[0]
+response = await fetch(`${CONSOLE}/api/v1/cells`, { headers: { cookie: consoleSession } })
+assert.equal(response.status, 200, 'console session must proxy to the admin API')
 
 // The bootstrapped cell is registered.
-r = await api('GET', `/api/v1/cells/${CELL}`)
+let r = await api('GET', `/api/v1/cells/${CELL}`)
 assert.equal(r.status, 200, `cell ${CELL} missing`)
 assert.equal(r.body.data.cellId, CELL)
 

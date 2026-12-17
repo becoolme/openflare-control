@@ -10,6 +10,7 @@ export async function verifySharedSecret({ api, waitFor, ingress, cell, team, na
     assert.ok([200, 201].includes(r.status), JSON.stringify(r.body?.error))
     return r.body.data
   }
+  /** @type {{ name: string, local: string, path: string, host: string, versionId?: string }[]} */
   const readers = []
   for (const suffix of ['a', 'b']) {
     const worker = name + '-' + suffix
