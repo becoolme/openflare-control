@@ -1206,6 +1206,14 @@
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
           "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "truncated",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
         }
       ]
     },

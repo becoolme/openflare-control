@@ -52,6 +52,104 @@ For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
 (`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
 see [mcp.md](mcp.md).
 
+## Pagination
+
+Every `GET /api/v1/...` operation has one pagination decision in
+`apps/plane/src/openapi/pagination.ts`; documented operations publish it in
+OpenAPI as `x-openflare-pagination`:
+
+- **Cursor or page continuation** — when a collection can plausibly exceed one
+  page. Follow `nextCursor` (or `nextPage`) until it is `null`; do not infer
+  completeness from a short page.
+- **Capped** — a fixed row limit with an explicit truncation signal. The response
+  carries `truncated: true` when more matching rows exist (or, for legacy fixed
+  caps below, the documented cap and no signal). Consumers must check
+  `truncated`, not only the array length.
+- **Complete** — every matching row is returned. This is only for collections
+  inherently bounded by resource quotas, team grants or configuration limits.
+- **Single / stream** — the operation returns one resource, aggregate, opaque
+  download, capability view or an event stream rather than a finite collection.
+
+**Rule for new list endpoints.** Choose cursor pagination once a collection can
+plausibly exceed a page. If a hard cap is genuinely required, document the cap
+here and return a truncation signal (`truncated: true` and/or a continuation
+cursor); never return a silently truncated list. A new GET operation without a
+decision in `pagination.ts` fails the OpenAPI generation/check and the surface
+audit, just like a route that is neither in the OpenAPI document nor explicitly
+excluded.
+
+### Cursor and page pagination
+
+| Endpoint                                                                                                                                                                                                  | Request parameters                                    | Default / max                         | Continuation                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/audit-events`                                                                                                                                                                                | `limit`, `cursor`                                     | 100 / 1000                            | `data.nextCursor` (event id; `null` at end). `format=csv\|json` streams an export of every match up to 1,000,000 rows. |
+| `GET /api/v1/observability/logs`                                                                                                                                                                          | `before` or `after`, `limit`                          | 100 / 1000                            | `data.hasMore`, `data.nextCursor`                                                                                      |
+| `GET /api/v1/observability/invocations`                                                                                                                                                                   | `cursor`, `limit`                                     | 100 / 1000                            | `data.hasMore`, `data.nextCursor`                                                                                      |
+| `GET /api/v1/observability/operations`                                                                                                                                                                    | `before`, `limit`                                     | 100 / 500                             | `data.hasMore`, `data.nextCursor` (`<createdMicros>:<uuid>`)                                                           |
+| `GET /api/v1/cells/{cell}/logs`                                                                                                                                                                           | `before` or `afterId`, `limit`                        | 100 / 1000 (clamped)                  | `data.hasMore`, `data.nextCursor`                                                                                      |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/logs`                                                                                                                                               | same as cell logs (owner pinned to the Worker)        | 100 / 1000                            | `data.hasMore`, `data.nextCursor`                                                                                      |
+| `GET /api/v1/cells/{cell}/teams/{team}/containers/{name}/logs`                                                                                                                                            | same as cell logs                                     | 100 / 1000                            | `data.hasMore`, `data.nextCursor`                                                                                      |
+| `GET /api/v1/cells/{cell}/publications`                                                                                                                                                                   | `limit`, `before`                                     | 50 / 200 (clamped)                    | `data.nextCursor` (revision)                                                                                           |
+| `GET /api/v1/cells/{cell}/hostnames/external`                                                                                                                                                             | `limit` (1–500), `cursor`                             | all rows when unpaged; 500 when paged | `data.nextCursor` when paged                                                                                           |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy/jobs`                                                                                                                                    | `limit` (1–100), `before`, filters `commit`, `status` | 20 / 100                              | `data.nextCursor` (deployment id)                                                                                      |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/durable-object-classes/migrations`                                                                                                                  | `before`                                              | 50 / 50                               | `data.nextCursor` (migration id)                                                                                       |
+| `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                          | `limit` (1–1000), `cursor`, `filter`                  | 100 / 1000                            | `data.nextCursor` (stable `(created_at desc, id desc)` cursor; `null` at end)                                          |
+| `GET /api/v1/git-deploy/available-installations`, `GET /api/v1/git-deploy/installations/{installationId}/catalog`, and the two team-scoped `.../containers/git-deploy/installations[/.../catalog]` routes | `page`                                                | page 1; 100 rows per page             | `data.nextPage` (`null` at end)                                                                                        |
+
+### Capped collections with a truncation signal
+
+| Endpoint                                                                                                                                                                                                                                                                                                | Cap                                                                                       | Signal                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------ |
+| `GET /api/v1/cells/{cell}/cell-ops`, `GET /api/v1/cells/{cell}/d1-ops`                                                                                                                                                                                                                                  | 200 rows, oldest first                                                                    | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/kv/namespaces/{namespaceId}/ops`, `GET /api/v1/cells/{cell}/r2/buckets/{bucketName}/ops`, `GET /api/v1/cells/{cell}/d1/databases/{databaseId}/ops`, `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/workflows/{workflow}/ops`, `GET /api/v1/cells/{cell}/analytics/ops` | 100 rows, newest first                                                                    | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/d1/databases/{databaseId}/promotions`, `GET /api/v1/cells/{cell}/teams/{team}/browser-run/runs`, `GET /api/v1/cells/{cell}/teams/{team}/containers/{name}/exec`                                                                                                               | 50 rows, newest first                                                                     | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/teams/{team}/cache/purges`                                                                                                                                                                                                                                                    | 20 rows, newest first                                                                     | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/workflows/{workflow}/instances`                                                                                                                                                                                                                   | 100 rows, newest first                                                                    | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/versions`                                                                                                                                                                                                                                         | 100 newest versions, plus the active version when outside that window                     | `data.truncated`         |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}`                                                                                                                                                                                                                                                  | embedded `versions` capped at 50 newest, plus the active version when outside that window | `data.versionsTruncated` |
+| `GET /api/v1/backups/volumes`                                                                                                                                                                                                                                                                           | 2000 volumes and, independently, 2000 orphan archives                                     | `data.truncated`         |
+| `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                                                                                                                        | cursor paginated (see above)                                                              | `data.nextCursor`        |
+| `GET /api/v1/backups/volumes/{volumeId}/restores`                                                                                                                                                                                                                                                       | 100 rows, newest first                                                                    | `data.truncated`         |
+
+### Existing fixed caps without a truncation signal
+
+These older endpoints have fixed caps but no `truncated`/continuation marker yet;
+callers must treat a result at the cap as potentially incomplete. They are
+registered as `capped` with `signal: "unreported"` in the pagination registry and
+are candidates for cursor pagination or a truncation marker:
+
+- 200 rows: `GET /api/v1/api-keys`, `GET /api/v1/auth/member-api-keys`,
+  `GET /api/v1/invites`, `GET /api/v1/backups`.
+- 500 rows: `GET /api/v1/member-api-keys`,
+  `GET /api/v1/cells/{cell}/git-deploy/bindings`.
+- 100 rows: `GET /api/v1/auth/sessions`, `GET /api/v1/backup-destinations`,
+  `GET /api/v1/cells/{cell}/teams/{team}/containers/{name}/deployments`.
+- 200 rows: `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy/previews`,
+  `GET /api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/previews`,
+  `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/version-previews`.
+- 50 rows: notification delivery histories
+  (`GET /api/v1/notifications/channels/{channelId}/deliveries` and the team-scoped
+  sibling).
+- 10000 applied rows: `GET /api/v1/cells/{cell}/d1/databases/{databaseId}/migrations`;
+  `GET .../migrations/status` caps applied at 10000 and pending/failed at 50 each.
+- Caller-selected limits: `GET .../d1/databases/{databaseId}/insights` (`limit`
+  default 50, max 100) and `GET /api/v1/teams/{team}/analytics` (`top` max 50).
+- Embedded legacy caps: container declaration history 20 rows on
+  `GET /api/v1/cells/{cell}/containers/{className}`; git deployment job events
+  500 rows on `GET .../git-deploy/jobs/{jobId}`; invocation logs 1000 rows on
+  `GET /api/v1/observability/invocations/{id}`; edge-security event sample 200
+  rows on `GET /api/v1/teams/{team}/edge-security`.
+
+### Complete and unbounded collections
+
+Resource lists whose cardinality is bounded by team quotas, resource limits or
+configuration (for example cells, teams, workers, KV namespaces, queues, D1
+databases, R2 buckets, worker hostnames, vars/secrets key lists, workflow
+declarations, route catalogs and worker API-token inventories) return every matching row
+without a `limit` or cursor. Adding a new collection of this kind requires a
+`complete` decision with a reason; it must be revisited if its cardinality stops
+being bounded.
+
 ## OpenAPI document
 
 [`docs/openapi.json`](openapi.json) is an OpenAPI 3.1 description of every

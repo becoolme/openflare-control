@@ -120,9 +120,11 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
          from plane_cell_ops
         where cell_id=$1 and kind='AE_QUERY'
           and ($2::text is null or resource_key like 'ae/' || $2 || '/%')
-        order by seq desc limit 100`,
+        order by seq desc limit 101`,
       [c.req.param('cellId'), team]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
+    return c.json({ data: { ops: page.map(mapOp), truncated } })
   })
 }

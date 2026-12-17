@@ -220,9 +220,10 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
     description:
-      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.',
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.',
     response: z.looseObject({
       volumes: z.array(BackupableVolume),
+      truncated: z.boolean(),
       readiness: z.looseObject({
         encryption: z.boolean(),
         destinations: z.array(z.looseObject({ id: z.string(), name: z.string() })),
@@ -279,7 +280,9 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/backups/volumes/:volumeId/restores': {
     summary: 'List staged restores of a container volume',
-    response: z.looseObject({ restores: z.array(VolumeRestore) }),
+    description:
+      'Newest first, at most 100 rows. `truncated` is true when older staged restores exist.',
+    response: z.looseObject({ restores: z.array(VolumeRestore), truncated: z.boolean() }),
   },
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': {
     summary: 'Get one staged container volume restore',

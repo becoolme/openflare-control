@@ -127,10 +127,11 @@ export const workersContracts: Record<string, OperationContract> = {
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
     description:
-      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.',
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The embedded version list is capped at 50 newest rows (plus the active version when outside that window); `versionsTruncated` is true when the cap hid rows. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.',
     response: z.looseObject({
       worker: Worker,
       versions: z.array(WorkerVersionState),
+      versionsTruncated: z.boolean(),
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
       varsRevision: z.number().int().nonnegative(),
       secretKeys: z.array(z.string()),
@@ -191,8 +192,8 @@ export const workersContracts: Record<string, OperationContract> = {
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
     description:
-      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
-    response: z.looseObject({ versions: z.array(WorkerVersionState) }),
+      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The list is capped at the 100 newest versions (plus the active version when it falls outside that window); `truncated` is true when the cap hid older versions.',
+    response: z.looseObject({ versions: z.array(WorkerVersionState), truncated: z.boolean() }),
   },
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
@@ -890,8 +891,9 @@ export const workersContracts: Record<string, OperationContract> = {
     }),
     description:
       'Logical instance ids observed in successful operations, newest first (at most 100); ' +
-      '`status` filters to one instance status.',
+      '`status` filters to one instance status; `truncated` is true when older instances exist.',
     response: z.looseObject({
+      truncated: z.boolean(),
       instances: z.array(
         z.looseObject({
           id: z.string(),
@@ -903,7 +905,8 @@ export const workersContracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/workflows/:workflowName/ops`]: {
     summary: 'List operations of one workflow',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/workflows/:name/instances': {
     summary: 'List workflow instances reported on a cell',

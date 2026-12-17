@@ -409,10 +409,19 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
     const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
-    const versions = await deps.store.listVersions(id, {
-      limit: 50,
+    const versionLimit = 50
+    // Fetch two rows beyond the embedded page so one sentinel and an active
+    // version appended outside the window can both be accounted for.
+    const loadedVersions = await deps.store.listVersions(id, {
+      limit: versionLimit + 2,
       alwaysIncludeVersionId: activeVersionId,
     })
+    const versions = [...loadedVersions.slice(0, versionLimit)]
+    if (activeVersionId && !versions.some((version) => version.versionId === activeVersionId)) {
+      const active = loadedVersions.find((version) => version.versionId === activeVersionId)
+      if (active) versions.push(active)
+    }
+    const versionsTruncated = loadedVersions.length > versions.length
     const activeVersion = activeVersionId
       ? await deps.store.getVersionByVersionId(id, activeVersionId)
       : null
@@ -431,6 +440,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       data: {
         worker: mapWorker(worker),
         versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
+        versionsTruncated,
         vars,
         varsRevision: Number(worker.vars_revision ?? 0),
         activeCompatibility: activeVersion

@@ -3570,7 +3570,8 @@
             "execs[].result.stdoutTruncated",
             "execs[].startedAt",
             "execs[].status",
-            "execs[].timeoutMs"
+            "execs[].timeoutMs",
+            "truncated"
           ],
           "owner": "containers",
           "basis": {
@@ -9417,7 +9418,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "analytics-engine",
           "basis": {
@@ -9612,7 +9614,8 @@
             "runs[].result.sha256",
             "runs[].runner",
             "runs[].status",
-            "scope"
+            "scope",
+            "truncated"
           ],
           "owner": "browser",
           "basis": {
@@ -9644,7 +9647,8 @@
             "purges[].result",
             "purges[].seq",
             "purges[].status",
-            "purges[].workerId"
+            "purges[].workerId",
+            "truncated"
           ],
           "owner": "cache",
           "basis": {
@@ -9828,7 +9832,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "cells",
           "basis": {
@@ -10338,7 +10343,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "d1",
           "basis": {
@@ -10413,7 +10419,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "d1",
           "basis": {
@@ -10440,7 +10447,8 @@
             "writer.addr",
             "writer.epoch",
             "writer.lsn",
-            "writer.updatedAt"
+            "writer.updatedAt",
+            "truncated"
           ],
           "owner": "d1",
           "basis": {
@@ -11605,7 +11613,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "kv",
           "basis": {
@@ -11981,7 +11990,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "r2",
           "basis": {
@@ -12336,19 +12346,21 @@
             "varsRevision",
             "versions[].isActive",
             "versions[].keepVars",
-            "versions[].rowId"
+            "versions[].rowId",
+            "versionsTruncated"
           ],
           "owner": "workers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire and returns the worker vars revision; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows."
+          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire, returns the worker vars revision and reports versionsTruncated when the embedded list hides older versions; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
           "fields": [
+            "truncated",
             "versions[].isActive",
             "versions[].keepVars",
             "versions[].rowId"
@@ -12769,7 +12781,8 @@
           "fields": [
             "instances[].id",
             "instances[].lastSeen",
-            "instances[].status"
+            "instances[].status",
+            "truncated"
           ],
           "owner": "workflows",
           "basis": {
@@ -12792,7 +12805,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "owner": "workflows",
           "basis": {
@@ -18906,7 +18920,8 @@
             "volumes[].templateId",
             "volumes[].usedBytes",
             "volumes[].usedBytesAt",
-            "volumes[].volumeId"
+            "volumes[].volumeId",
+            "truncated"
           ],
           "owner": "backups",
           "basis": {
@@ -19098,7 +19113,8 @@
             "restores[].teamId",
             "restores[].validation",
             "restores[].volumeId",
-            "restores[].volumeName"
+            "restores[].volumeName",
+            "truncated"
           ],
           "owner": "backups",
           "basis": {

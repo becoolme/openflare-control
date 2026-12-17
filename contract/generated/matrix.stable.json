@@ -10326,7 +10326,8 @@
             "execs[].result.stdoutTruncated",
             "execs[].startedAt",
             "execs[].status",
-            "execs[].timeoutMs"
+            "execs[].timeoutMs",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
@@ -16189,7 +16190,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/analytics/ops",
@@ -16368,7 +16370,8 @@
             "runs[].result.sha256",
             "runs[].runner",
             "runs[].status",
-            "scope"
+            "scope",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
@@ -16416,7 +16419,8 @@
             "purges[].result",
             "purges[].seq",
             "purges[].status",
-            "purges[].workerId"
+            "purges[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
@@ -16584,7 +16588,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/cell-ops",
@@ -17125,7 +17130,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/d1-ops",
@@ -17200,7 +17206,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
@@ -17227,7 +17234,8 @@
             "writer.addr",
             "writer.epoch",
             "writer.lsn",
-            "writer.updatedAt"
+            "writer.updatedAt",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
@@ -18361,7 +18369,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
@@ -18755,7 +18764,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
@@ -19156,12 +19166,13 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire and returns the worker vars revision; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows.",
+          "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire, returns the worker vars revision and reports versionsTruncated when the embedded list hides older versions; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive, while apps/plane/src/workerVars.e2e.test.ts reads varsRevision increments and keepVars on detail rows.",
           "fields": [
             "varsRevision",
             "versions[].isActive",
             "versions[].keepVars",
-            "versions[].rowId"
+            "versions[].rowId",
+            "versionsTruncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
@@ -19174,6 +19185,7 @@
           },
           "evidence": "Production response mapping in apps/plane/src/admin/workers.ts annotates every version row through workerVersionWire, including the immutable keepVars merge policy; apps/plane/src/versionFields.e2e.test.ts asserts exactly one listed row is active and rowId matches the legacy id alias, and apps/plane/src/workerVars.e2e.test.ts reads keepVars versions through the detail list.",
           "fields": [
+            "truncated",
             "versions[].isActive",
             "versions[].keepVars",
             "versions[].rowId"
@@ -19569,7 +19581,8 @@
           "fields": [
             "instances[].id",
             "instances[].lastSeen",
-            "instances[].status"
+            "instances[].status",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
@@ -19592,7 +19605,8 @@
             "ops[].result",
             "ops[].seq",
             "ops[].status",
-            "ops[].workerId"
+            "ops[].workerId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
@@ -25662,7 +25676,8 @@
             "volumes[].templateId",
             "volumes[].usedBytes",
             "volumes[].usedBytesAt",
-            "volumes[].volumeId"
+            "volumes[].volumeId",
+            "truncated"
           ],
           "method": "GET",
           "operation": "backups.volumes.list",
@@ -25854,7 +25869,8 @@
             "restores[].teamId",
             "restores[].validation",
             "restores[].volumeId",
-            "restores[].volumeName"
+            "restores[].volumeName",
+            "truncated"
           ],
           "method": "GET",
           "operation": "backups.volumes.restores.list",

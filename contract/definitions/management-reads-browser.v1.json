@@ -58,7 +58,8 @@
         "runs[].result.sha256",
         "runs[].runner",
         "runs[].status",
-        "scope"
+        "scope",
+        "truncated"
       ],
       "owner": "browser",
       "basis": {

@@ -57,7 +57,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "kv",
       "basis": {

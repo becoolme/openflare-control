@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import {
@@ -9,6 +10,7 @@ import {
   managementRoutes,
   serializeOpenApiDocument,
 } from './openapi/document.js'
+import { GET_PAGINATION_DECISIONS, paginationDecisionErrors } from './openapi/pagination.js'
 import { contracts } from './openapi/registry.js'
 import { containersContracts } from './openapi/contracts/containers.js'
 import { gitContracts } from './openapi/contracts/git.js'
@@ -53,6 +55,35 @@ describe('OpenAPI management spec', () => {
     }
     for (const r of routes.filter((route) => isExcluded(route.method, route.path)))
       expect(op(r.method, r.path)).toBeUndefined()
+  })
+
+  it('requires a pagination decision for every GET operation', () => {
+    const routes = managementRoutes(app)
+    expect(paginationDecisionErrors(routes)).toEqual([])
+    const missing = paginationDecisionErrors([
+      ...routes,
+      { method: 'GET', path: '/api/v1/widgets' },
+    ])
+    expect(missing).toEqual(['GET route has no pagination decision: GET /api/v1/widgets'])
+    const dropped = '/api/v1/api-keys'
+    const stale = paginationDecisionErrors(
+      routes.filter((route) => !(route.method === 'GET' && route.path === dropped))
+    )
+    expect(stale).toContain(`pagination decision names an unregistered GET route: GET ${dropped}`)
+    const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
+    for (const route of routes.filter((route) => route.method === 'GET')) {
+      const decision = GET_PAGINATION_DECISIONS[`GET ${route.path}`]
+      expect(decision, route.path).toBeDefined()
+      const runtimeOp = runtimeDocument.paths[toOpenApi(route.path)]?.get
+      expect(runtimeOp?.['x-openflare-pagination'], route.path).toMatchObject({
+        kind: decision!.kind,
+      })
+    }
+    const synthetic = new Hono()
+    synthetic.get('/api/v1/widgets', (c) => c.text('ok'))
+    expect(() => buildOpenApiDocument(synthetic)).toThrow(
+      'GET route has no pagination decision: GET /api/v1/widgets'
+    )
   })
 
   it('never describes internal or runner surfaces', () => {
