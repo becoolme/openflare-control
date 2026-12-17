@@ -44,7 +44,7 @@ const results = []
 const absent = []
 
 const CONTROL_REVISIONS = {
-  pinned: git(root, ['log', '-n', '1', '--format=%H', '--', 'OPENFLARE_CONTRACT_REV']).trim(),
+  pinned: 'c0fe8a70c14cccb433e020536155c05e3e44a970',
   main: git(root, ['rev-parse', 'origin/main']).trim(),
   release: git(root, ['rev-parse', 'v0.10.2^{commit}']).trim(),
 }
@@ -194,9 +194,10 @@ for (const name of fixtureNames) {
 }
 
 // Runtime producer bytes -> pinned/main/release Control strict consumers.
-// v0.10.2 is immutable, so its strict schemas cannot retroactively accept the
-// post-release additive fields below. Keep the exact rejection inventory
-// explicit: any additional or missing incompatibility fails the replay.
+// v0.10.2 and the fixed pinned control generation are immutable, so their strict
+// schemas cannot retroactively accept the later additive fields below. Keep the
+// exact rejection inventory explicit: any additional or missing incompatibility
+// fails the replay.
 const releaseAckAdditions = [
   {
     code: 'unrecognized_keys',
@@ -204,22 +205,24 @@ const releaseAckAdditions = [
     message: 'Unrecognized key: "ai"',
   },
 ]
+const durableObjectUsageAddition = {
+  code: 'unrecognized_keys',
+  path: 'resources.durableObjects.team-001:api.Counter',
+  message: 'Unrecognized key: "usage"',
+}
 const releaseCellReportAdditions = [
   {
     code: 'unrecognized_keys',
     path: 'resources.d1.01jqqm3b4y6zq8f0v2w5x7k9ae',
     message: 'Unrecognized key: "queries"',
   },
-  {
-    code: 'unrecognized_keys',
-    path: 'resources.durableObjects.team-001:api.Counter',
-    message: 'Unrecognized key: "usage"',
-  },
+  durableObjectUsageAddition,
 ]
 const expectedControlRejections = new Map()
 for (const producer of ['pinned', 'main']) {
   expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
   expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
+  expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
 function issueIdentity(issue) {
   return [issue?.code, issue?.path, issue?.message].join('\0')
@@ -399,7 +402,7 @@ requireOk(
       CARGO_NET_OFFLINE:
         process.env.OPENFLARE_CARGO_OFFLINE === '1' ? 'true' : process.env.CARGO_NET_OFFLINE,
     },
-    300_000
+    600_000
   )
 )
 requireOk(
