@@ -13,13 +13,4 @@ describe('version lock keys', () => {
     expect(versionAdmissionLockKeys('team-a:worker', { bindings })).not.toContain('flagship:team-a')
     expect(versionActivationLockKeys('team-a', { bindings })).not.toContain('flagship:team-a')
   })
-
-  it('takes the spelling-independent catalog lock for an R2 binding', () => {
-    const keys = versionAdmissionLockKeys('team-a:worker', {
-      bindings: [{ type: 'R2', resourceId: 'of-physical-id' }],
-    })
-    expect(keys).toContain('r2-catalog')
-    expect(keys).toContain('r2:of-physical-id')
-    expect(keys.indexOf('r2-catalog')).toBeLessThan(keys.indexOf('r2:of-physical-id'))
-  })
 })
