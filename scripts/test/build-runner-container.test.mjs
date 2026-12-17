@@ -170,6 +170,7 @@ test('build-runner runtime import graph resolves every workspace module', () => 
     assert.deepEqual(missing, [])
     for (const expected of [
       'node_modules/openflare-runner-core/src/index.mjs',
+      'node_modules/openflare-runner-core/src/networkPolicy.mjs',
       'node_modules/openflare-runner-core/src/redaction.mjs',
       'node_modules/openflare-runner-core/src/stageLogs.mjs',
       'node_modules/openflare-runner-core/src/supervision.mjs',

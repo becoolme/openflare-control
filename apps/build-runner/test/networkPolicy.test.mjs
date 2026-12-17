@@ -415,6 +415,15 @@ test('the ruleset readback check validates canonical content and accept ordering
     false,
     'a bare non-host CIDR address must not satisfy the range readback'
   )
+  const conditionalMetadataDrop = readback.replace(
+    'ip daddr { 100.100.100.200, 169.254.169.254, 169.254.170.2 } drop',
+    'ip daddr { 100.100.100.200, 169.254.169.254, 169.254.170.2 } tcp dport 80 drop'
+  )
+  assert.equal(
+    verifyEgressRuleset(conditionalMetadataDrop, expectations),
+    false,
+    'a port-narrowed metadata drop must not satisfy the full metadata deny'
+  )
   const restricted = readback.replace(
     '\n\t\taccept\n',
     '\n\t\ttcp dport 80 accept\n\t\ttcp dport 443 accept\n'

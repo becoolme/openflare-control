@@ -5,13 +5,13 @@ import { RunnerError } from './errors.mjs'
  * Shared build-network egress policy (docs/image-build-pipeline.md §5.3 and
  * docs/build-cache.md §7.2).
  *
- * The runner gives every build a dedicated Docker bridge and starts BuildKit
- * on it. A small trusted holder container then joins the daemon's network
- * namespace and the runner installs an nftables output chain there before the
- * first build call. The chain allows established traffic and DNS only through
- * the configured public resolvers, drops every non-public destination
- * (including the bridge gateway and operator-declared platform ranges) and
- * accepts the remaining globally routable destinations.
+ * The runner gives every build a dedicated Docker bridge and a small trusted
+ * holder container, then installs an nftables output chain in that network
+ * namespace before the first untrusted build workload can use it. The chain
+ * allows established traffic and DNS only through the configured public
+ * resolvers, drops every non-public destination (including the bridge gateway
+ * and operator-declared platform ranges) and accepts the remaining globally
+ * routable destinations, optionally narrowed to fixed public TCP ports.
  *
  * Destination rules run after name resolution because they match packet
  * addresses, not names. A public name that resolves to a denied address is
@@ -1073,11 +1073,9 @@ export function verifyEgressRuleset(stdout, expectations = {}) {
     ...CLOUD_METADATA_ADDRESSES.v4.map((entry) => [entry, 'ip']),
     ...CLOUD_METADATA_ADDRESSES.v6.map((entry) => [entry, 'ip6']),
   ]) {
+    const unconditionalDrop = new RegExp(`^${family} daddr (?:\\{[^}]+\\}|\\S+) drop$`)
     const index = rules.findIndex(
-      (line) =>
-        line.startsWith(`${family} daddr`) &&
-        line.endsWith(' drop') &&
-        readbackIncludesToken(line, address)
+      (line) => unconditionalDrop.test(line) && readbackIncludesToken(line, address)
     )
     if (index === -1) return false
   }
