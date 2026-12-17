@@ -75,18 +75,20 @@ OpenAPI as `x-openflare-pagination`:
 
 The management API and the console are designed for a listing scope — a cell,
 a team, the system for operator-global lists, or a single owning resource such
-as a Worker, database or queue — of **up to 2,000 rows**. Complete (full-return)
-list endpoints and console pages that fetch the full list and filter, sort or
-paginate in the browser are supported only within that envelope. At the low
-hundreds of rows this is the preferred pattern because browser-side filtering
-is instant and costs milliseconds; a page that returns multi-megabyte JSON or
-renders thousands of DOM rows is outside the supported envelope.
+as a Worker, database or queue — of **up to 2,000 rows**, with a full-return
+response expected to stay within **5 MiB of encoded JSON**. Complete
+(full-return) list endpoints and console pages that fetch the full list and
+filter, sort or paginate in the browser are supported only within that
+envelope. At the low hundreds of rows this is the preferred pattern because
+browser-side filtering is instant and costs milliseconds; a page that returns
+larger JSON or renders thousands of DOM rows is outside the supported envelope.
 
-Above 2,000 rows in one listing scope, server-side pagination is required:
-the endpoint must use cursor or page continuation (or a documented cap with an
-explicit truncation signal), and the console must page, filter and sort
-server-side. New endpoints and console pages must not rely on full-return beyond
-the envelope.
+Above 2,000 rows or 5 MiB in one listing scope, server-side pagination is
+required: the endpoint must use cursor or page continuation (or a documented cap
+with an explicit truncation signal), and the console must page, filter and sort
+server-side. Existing complete endpoints that can cross the envelope must move
+to continuation before deployments of that size are supported. New endpoints
+and console pages must not rely on full-return beyond the envelope.
 
 Some collections are inherently unbounded even when their current table is
 small — logs, audit events, operations, invocations, deployment and build
@@ -94,12 +96,13 @@ history, and notification deliveries. They must be cursor-paginated from the
 first release, regardless of the envelope.
 
 **Rule for new list endpoints.** Full-return (`complete`) is acceptable only
-inside the scale envelope above (at most 2,000 rows per listing scope) and only
-for a collection bounded by quotas, grants or configuration. Any inherently
-unbounded collection (logs, audit events, operations and the other examples
-above) must use cursor pagination from birth; this restates the new-endpoint
-rule from [#2069](https://github.com/becoolme/openflare-control/issues/2069)
-as contract text. Choose cursor pagination once a collection can plausibly
+inside the scale envelope above (at most 2,000 rows and 5 MiB of JSON per
+listing scope) and only for a collection bounded by quotas, grants or
+configuration. Any inherently unbounded collection (logs, audit events,
+operations and the other examples above) must use cursor pagination from birth;
+this restates the new-endpoint rule from
+[#2069](https://github.com/becoolme/openflare-control/issues/2069) as contract
+text. Choose cursor pagination once a collection can plausibly
 exceed the envelope or one page. If a hard cap is genuinely required, document
 the cap here and return a truncation signal (`truncated: true` and/or a
 continuation cursor); never return a silently truncated list. A new GET
@@ -178,9 +181,9 @@ vars/secrets key lists, workflow declarations, route catalogs and worker
 API-token inventories) return every matching row without a `limit` or cursor.
 Adding a new collection of this kind requires a `complete` decision with a
 reason; it must be revisited if its cardinality stops being bounded or can
-exceed 2,000 rows in one listing scope, at which point it must move to cursor
-pagination. Inherently unbounded collections never qualify as `complete`; see
-the scale envelope above.
+exceed 2,000 rows or 5 MiB in one listing scope, at which point it must move to
+cursor pagination. Inherently unbounded collections never qualify as `complete`;
+see the scale envelope above.
 
 ## OpenAPI document
 
