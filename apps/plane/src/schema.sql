@@ -5599,6 +5599,12 @@ create table if not exists plane_render_inputs_dirty (
   cell_id text primary key,
   version bigint not null
 );
+-- The watermark triggers look up migration history by container or deployment
+-- (including done/rolled-back rows the partial active unique index omits).
+create index if not exists plane_container_migrations_container
+  on plane_container_migrations(container_id);
+create index if not exists plane_container_migrations_deployment
+  on plane_container_migrations(deployment_id);
 
 create or replace function plane_render_inputs_mark(p_cell text) returns void
 language plpgsql as $$
