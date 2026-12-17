@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   APP_BASE_IMAGE_DIGESTS,
+  GO_BASE_IMAGE_VERSIONS,
+  NODE_BASE_IMAGE_VERSIONS,
+  PYTHON_BASE_IMAGE_VERSIONS,
   planAppBuild,
   renderAppDockerfile,
   type AppBuildDetection,
@@ -79,13 +82,13 @@ describe('generated Dockerfile invariants', () => {
   )
 
   it('has a pinned digest for every supported runtime version', () => {
-    for (const version of ['16', '18', '20', '22', '24', '26'])
+    for (const version of NODE_BASE_IMAGE_VERSIONS)
       expect(APP_BASE_IMAGE_DIGESTS[`node:${version}-bookworm-slim`]).toMatch(
         /^sha256:[0-9a-f]{64}$/
       )
-    for (const version of ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14'])
+    for (const version of PYTHON_BASE_IMAGE_VERSIONS)
       expect(APP_BASE_IMAGE_DIGESTS[`python:${version}-slim`]).toMatch(/^sha256:[0-9a-f]{64}$/)
-    for (const version of ['1.19', '1.20', '1.21', '1.22', '1.23', '1.24', '1.25'])
+    for (const version of GO_BASE_IMAGE_VERSIONS)
       expect(APP_BASE_IMAGE_DIGESTS[`golang:${version}-bookworm`]).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect(APP_BASE_IMAGE_DIGESTS['nginxinc/nginx-unprivileged:1.27-alpine']).toMatch(
       /^sha256:[0-9a-f]{64}$/
