@@ -399,6 +399,7 @@ test(
       const executor = new DockerBuildExecutor({
         processRunner,
         image: helperImage,
+        runnerId: 'runner-network-policy-test',
         networkImage: helperImage,
         dnsServers: [publicIp],
         denyCidrs: ['203.0.113.0/24'],
