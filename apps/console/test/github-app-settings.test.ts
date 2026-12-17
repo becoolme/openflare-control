@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import GitHubAppSettings from '~/components/GitHubAppSettings.vue'
 import Badge from '~/components/ui/Badge.vue'
@@ -8,6 +8,17 @@ import Dialog from '~/components/ui/Dialog.vue'
 import Select from '~/components/ui/Select.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
 import type { GitHubAppInfo } from '~/composables/useConsoleApi'
+
+const startInstall = vi.hoisted(() => vi.fn())
+
+vi.mock('~/composables/useConsoleApi', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return { ...actual, apiStartGitHubAppInstall: startInstall }
+})
+
+beforeEach(() => {
+  startInstall.mockReset()
+})
 
 vi.stubGlobal('ref', ref)
 vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
@@ -97,5 +108,52 @@ describe('GitHub App settings card', () => {
       'github-connect-appid-error'
     )
     expect(wrapper.emitted('refresh')).toBeUndefined()
+  })
+
+  it('does not navigate when the install URL is not https on github.com', async () => {
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined)
+    try {
+      for (const url of [
+        'javascript:alert(1)',
+        'http://github.com/apps/openflare-console/installations/new',
+        'https://evil.example/apps/openflare-console/installations/new',
+        'https://github.com.evil.example/apps/openflare-console/installations/new',
+        'https://user@github.com/apps/openflare-console/installations/new',
+        '//github.com/apps/openflare-console/installations/new',
+      ]) {
+        startInstall.mockResolvedValueOnce({ url })
+        const wrapper = mountApp()
+        await wrapper
+          .findAll('button')
+          .find((button) => button.text() === 'Install')!
+          .trigger('click')
+        await flushPromises()
+
+        expect(assign, url).not.toHaveBeenCalled()
+        expect(wrapper.text()).toContain('GitHub App install could not start')
+        wrapper.unmount()
+      }
+    } finally {
+      assign.mockRestore()
+    }
+  })
+
+  it('navigates to an https github.com install URL', async () => {
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined)
+    try {
+      const url = 'https://github.com/apps/openflare-console/installations/new?state=abc'
+      startInstall.mockResolvedValueOnce({ url })
+      const wrapper = mountApp()
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Install')!
+        .trigger('click')
+      await flushPromises()
+
+      expect(assign).toHaveBeenCalledWith(url)
+      wrapper.unmount()
+    } finally {
+      assign.mockRestore()
+    }
   })
 })
