@@ -93,6 +93,14 @@ export interface AppBuildSettings {
   readonly buildArgs?: Readonly<Record<string, string>> | null
 }
 
+/** One base image pinned to an immutable registry digest. */
+export interface AppBaseImagePin {
+  /** Normalized `repository:tag` reference without a digest. */
+  readonly image: string
+  /** Registry manifest-list digest (`sha256:<64 hex>`). */
+  readonly digest: string
+}
+
 export interface AppBuildPlan {
   readonly strategy: AppBuildStrategy
   readonly strategyVersion: string
@@ -109,6 +117,11 @@ export interface AppBuildPlan {
   readonly detection: AppBuildDetection | null
   readonly evidence: readonly string[]
   readonly port: number | null
+  /**
+   * Base images pinned into a generated Dockerfile. Empty for the `dockerfile`
+   * strategy, whose image references are owned by the repository.
+   */
+  readonly baseImages: readonly AppBaseImagePin[]
 }
 
 export const APP_BUILD_ERROR_CODES = [
@@ -140,4 +153,6 @@ export interface RenderedAppDockerfile {
   readonly framework: AppFramework
   readonly port: number
   readonly outputMode: AppOutputMode
+  /** Base images pinned into the rendered Dockerfile, in first-use order. */
+  readonly baseImages: readonly AppBaseImagePin[]
 }

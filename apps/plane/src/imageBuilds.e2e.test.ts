@@ -3632,6 +3632,12 @@ maybe('internal image-build runner queue e2e', () => {
       manifestFiles: ['package.json', 'pnpm-lock.yaml'],
       hasPublicDir: false,
     }
+    const baseImages = [
+      {
+        image: 'node:22-bookworm-slim',
+        digest: 'sha256:' + 'a'.repeat(64),
+      },
+    ]
     const reported = await runnerCall(
       'POST',
       `/api/internal/image-builds/jobs/${job.buildId}/state`,
@@ -3642,6 +3648,7 @@ maybe('internal image-build runner queue e2e', () => {
         resolvedStrategy: 'generated',
         detection,
         effectiveDockerfile: dockerfile,
+        baseImages,
       }
     )
     expect(reported.status).toBe(200)
@@ -3653,11 +3660,12 @@ maybe('internal image-build runner queue e2e', () => {
       framework: 'next',
       templateId: 'next@1',
       detection: { framework: 'next', templateId: 'next@1', port: 3000 },
+      baseImages,
     })
 
     const stored = await pool.query(
       `select strategy, strategy_version, strategy_preference, framework, template_id,
-              detection, effective_dockerfile
+              detection, effective_dockerfile, base_images
          from plane_image_builds where build_id=$1`,
       [job.buildId]
     )
@@ -3667,6 +3675,7 @@ maybe('internal image-build runner queue e2e', () => {
       strategy_preference: 'generated',
       framework: 'next',
       template_id: 'next@1',
+      base_images: baseImages,
     })
     expect(stored.rows[0].detection).toMatchObject({
       framework: 'next',
@@ -3689,6 +3698,7 @@ maybe('internal image-build runner queue e2e', () => {
       framework: 'next',
       templateId: 'next@1',
       evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      baseImages,
       detection: { framework: 'next', port: 3000 },
     })
 

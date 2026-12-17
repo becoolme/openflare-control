@@ -50,6 +50,13 @@ export const appBuildOverridesSchema = z
     'Framework and command overrides for a generated build. Empty means detected. Validated with the openflare-app-build validateOverrides rules.'
   )
 
+export const appBuildBaseImageSchema = z
+  .object({
+    image: z.string().min(1).max(512),
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  })
+  .strict()
+
 export const appBuildDetectionSchema = z.looseObject({
   framework: framework.nullable(),
   confidence: z.enum(['high', 'low']),
@@ -80,6 +87,7 @@ export const appBuildPlanSchema = z.looseObject({
   detection: appBuildDetectionSchema.nullable(),
   evidence: z.array(z.string()),
   port: z.number().int().nullable(),
+  baseImages: z.array(appBuildBaseImageSchema),
 })
 
 export const appBuildPlanResultSchema = z.looseObject({

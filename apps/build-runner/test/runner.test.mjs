@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { APP_BUILD_STRATEGY_VERSION } from 'openflare-app-build'
+import { APP_BASE_IMAGE_DIGESTS, APP_BUILD_STRATEGY_VERSION } from 'openflare-app-build'
 import { IMAGE_BUILD_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
 import { BuildCacheSlotManager } from '../lib/cacheSlots.mjs'
@@ -534,7 +534,10 @@ test('generated builds write a private Dockerfile and report template evidence',
   assert.equal(observed.input.dockerfile?.filename, 'Dockerfile')
   assert.ok(observed.generated)
   assert.match(observed.generated.dockerfile, /# syntax=docker\/dockerfile:1/)
-  assert.match(observed.generated.dockerfile, /FROM node:22-bookworm-slim AS deps/)
+  assert.match(
+    observed.generated.dockerfile,
+    /FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS deps/
+  )
   assert.match(observed.generated.dockerignore, /node_modules/)
 
   const resolution = plane.transitions[0].patch
@@ -547,6 +550,12 @@ test('generated builds write a private Dockerfile and report template evidence',
     )
   )
   assert.equal(resolution.effectiveDockerfile, observed.generated.dockerfile)
+  assert.deepEqual(resolution.baseImages, [
+    {
+      image: 'node:22-bookworm-slim',
+      digest: APP_BASE_IMAGE_DIGESTS['node:22-bookworm-slim'],
+    },
+  ])
   assert.equal(plane.completions[0].completion.digest, `sha256:${'2'.repeat(64)}`)
   assert.match(String(plane.stageLogs[0].data.stdout), /strategy generated nuxt@1/)
 

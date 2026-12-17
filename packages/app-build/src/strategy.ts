@@ -90,6 +90,7 @@ export async function planAppBuild(
         detection: null,
         evidence: dockerfileEvidence,
         port: null,
+        baseImages: [],
       },
     }
   }
@@ -129,6 +130,7 @@ export async function planAppBuild(
       detection,
       evidence: detection.evidence,
       port: rendered.port,
+      baseImages: rendered.baseImages,
     },
   }
 }

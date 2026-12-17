@@ -2987,6 +2987,7 @@ create table if not exists plane_image_builds (
   effective_dockerfile text check (
     effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
   ),
+  base_images jsonb not null default '[]'::jsonb,
   source_kind text not null check (source_kind in ('upload','github')),
   source_ref text not null check (source_ref ~ '^[0-9a-f]{64}$'),
   source_commit text check (source_commit is null or source_commit ~ '^[0-9a-f]{40}$'),
@@ -3063,6 +3064,7 @@ alter table plane_image_builds add column if not exists strategy_preference text
 alter table plane_image_builds add column if not exists framework text;
 alter table plane_image_builds add column if not exists template_id text;
 alter table plane_image_builds add column if not exists detection jsonb;
+alter table plane_image_builds add column if not exists base_images jsonb not null default '[]'::jsonb;
 alter table plane_image_builds add column if not exists build_overrides jsonb not null default '{}'::jsonb;
 -- Cache policy recorded on the job at enqueue (build-cache design §12/§15
 -- step 2). Kept `off` until the per-owner worker exists; the claim sends the
@@ -3118,6 +3120,14 @@ begin
       check (
         detection is null
         or (jsonb_typeof(detection)='object' and octet_length(detection::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_base_images_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_base_images_check
+      check (
+        jsonb_typeof(base_images)='array' and octet_length(base_images::text) <= 16384
       );
   end if;
   if not exists (

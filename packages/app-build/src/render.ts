@@ -1,5 +1,18 @@
 import {
+  GO_BASE_IMAGE_DEFAULT_VERSION,
+  NODE_BASE_IMAGE_DEFAULT_VERSION,
+  PYTHON_BASE_IMAGE_DEFAULT_VERSION,
+  goBaseImageReference,
+  goRuntimeBaseImageReference,
+  nginxRuntimeBaseImageReference,
+  nodeBaseImageReference,
+  pinnedBaseImageReference,
+  pythonBaseImageReference,
+  resolveBaseImagePin,
+} from './baseImages.js'
+import {
   APP_BUILD_TEMPLATE_VERSION,
+  type AppBaseImagePin,
   type AppBuildDetection,
   type AppBuildOverrides,
   type AppFramework,
@@ -22,9 +35,9 @@ const DEFAULT_PORTS: Record<AppFramework, number> = {
   static: 8080,
 }
 
-const DEFAULT_NODE_VERSION = '22'
-const DEFAULT_PYTHON_VERSION = '3.12'
-const DEFAULT_GO_VERSION = '1.22'
+const DEFAULT_NODE_VERSION = NODE_BASE_IMAGE_DEFAULT_VERSION
+const DEFAULT_PYTHON_VERSION = PYTHON_BASE_IMAGE_DEFAULT_VERSION
+const DEFAULT_GO_VERSION = GO_BASE_IMAGE_DEFAULT_VERSION
 const DEFAULT_OUTPUT_DIRS: Record<AppFramework, string> = {
   nuxt: '.output',
   next: '.next',
@@ -53,6 +66,7 @@ interface RenderState {
   readonly manifestFiles: readonly string[]
   readonly hasPublicDir: boolean
   readonly buildArgs: Readonly<Record<string, string>>
+  readonly pinnedBaseImage: (image: string) => string
 }
 
 function lines(values: readonly string[]): string {
@@ -101,12 +115,12 @@ function runtimePackageManagerSetup(state: RenderState): string[] {
   return state.start && /\b(?:pnpm|yarn)\b/.test(state.start) ? packageManagerSetup(state) : []
 }
 
-function nodeBase(version: string): string {
-  return `node:${version}-bookworm-slim`
+function nodeBase(state: RenderState): string {
+  return state.pinnedBaseImage(nodeBaseImageReference(state.runtimeVersion))
 }
 
 function nodeInstallStages(state: RenderState, withProductionPrune: boolean): string[] {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   return [
     `FROM ${base} AS deps`,
     ...argLines(state.buildArgs),
@@ -126,7 +140,7 @@ function nodeInstallStages(state: RenderState, withProductionPrune: boolean): st
 }
 
 function nuxtDockerfile(state: RenderState): string {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   return lines([
     '# syntax=docker/dockerfile:1',
     '',
@@ -145,7 +159,7 @@ function nuxtDockerfile(state: RenderState): string {
 }
 
 function nextDockerfile(state: RenderState): string {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   const output = state.outputDir
   if (state.outputMode === 'standalone') {
     return lines([
@@ -185,7 +199,7 @@ function nextDockerfile(state: RenderState): string {
 }
 
 function sveltekitDockerfile(state: RenderState): string {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   return lines([
     '# syntax=docker/dockerfile:1',
     '',
@@ -206,7 +220,7 @@ function sveltekitDockerfile(state: RenderState): string {
 }
 
 function astroNodeDockerfile(state: RenderState): string {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   return lines([
     '# syntax=docker/dockerfile:1',
     '',
@@ -227,7 +241,7 @@ function astroNodeDockerfile(state: RenderState): string {
 }
 
 function nodeServerDockerfile(state: RenderState): string {
-  const base = nodeBase(state.runtimeVersion)
+  const base = nodeBase(state)
   return lines([
     '# syntax=docker/dockerfile:1',
     '',
@@ -248,7 +262,7 @@ function nodeServerDockerfile(state: RenderState): string {
 
 function nginxRuntime(state: RenderState, copySource: string, fromBuild: boolean): string[] {
   return [
-    'FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime',
+    `FROM ${state.pinnedBaseImage(nginxRuntimeBaseImageReference())} AS runtime`,
     `ENV PORT=${state.port}`,
     fromBuild
       ? `COPY --from=build ${copySource} /usr/share/nginx/html/`
@@ -285,7 +299,7 @@ function staticDockerfile(state: RenderState): string {
 }
 
 function pythonDockerfile(state: RenderState): string {
-  const base = `python:${state.runtimeVersion}-slim`
+  const base = state.pinnedBaseImage(pythonBaseImageReference(state.runtimeVersion))
   const hasRequirements = state.manifestFiles.includes('requirements.txt')
   const hasPyproject = state.manifestFiles.includes('pyproject.toml')
   return lines([
@@ -323,7 +337,7 @@ function goDockerfile(state: RenderState): string {
   return lines([
     '# syntax=docker/dockerfile:1',
     '',
-    `FROM golang:${state.runtimeVersion}-bookworm AS build`,
+    `FROM ${state.pinnedBaseImage(goBaseImageReference(state.runtimeVersion))} AS build`,
     ...argLines(state.buildArgs),
     'ENV CGO_ENABLED=0',
     'WORKDIR /src',
@@ -332,7 +346,7 @@ function goDockerfile(state: RenderState): string {
     'COPY . .',
     `RUN ${state.build ?? 'go build -trimpath -ldflags="-s -w" -o /out/app .'}`,
     '',
-    'FROM debian:bookworm-slim AS runtime',
+    `FROM ${state.pinnedBaseImage(goRuntimeBaseImageReference())} AS runtime`,
     'ENV HOST=0.0.0.0',
     `ENV PORT=${state.port}`,
     'WORKDIR /app',
@@ -376,6 +390,13 @@ export function renderAppDockerfile(
     )
   }
 
+  const baseImages: AppBaseImagePin[] = []
+  const pinnedBaseImage = (image: string) => {
+    const pin = resolveBaseImagePin(image)
+    if (!baseImages.some((entry) => entry.image === pin.image)) baseImages.push(pin)
+    return pinnedBaseImageReference(pin)
+  }
+
   const state: RenderState = {
     framework,
     outputMode: detection.outputMode ?? 'node',
@@ -390,6 +411,7 @@ export function renderAppDockerfile(
     manifestFiles: detection.manifestFiles,
     hasPublicDir: detection.hasPublicDir,
     buildArgs,
+    pinnedBaseImage,
   }
 
   let dockerfile: string
@@ -410,5 +432,6 @@ export function renderAppDockerfile(
     framework,
     port: state.port,
     outputMode: state.outputMode,
+    baseImages,
   }
 }

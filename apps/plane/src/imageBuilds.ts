@@ -13,6 +13,7 @@ import {
   DOCKERFILE_STRATEGY_VERSION,
   SUPPORTED_FRAMEWORKS,
   SUPPORTED_PACKAGE_MANAGERS,
+  type AppBaseImagePin,
   type AppBuildDetection,
   type AppBuildOverrides,
   type AppBuildStrategy,
@@ -76,6 +77,9 @@ export const IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES = 512
 export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
 /** Byte cap for the stored detection JSON (evidence included). */
 export const IMAGE_BUILD_DETECTION_BYTES = 16 * 1024
+/** Byte cap for the stored generated base-image digest pins. */
+export const IMAGE_BUILD_BASE_IMAGES_BYTES = 16 * 1024
+export const IMAGE_BUILD_MAX_BASE_IMAGES = 32
 export const IMAGE_BUILD_MAX_EVIDENCE_ENTRIES = 32
 export const IMAGE_BUILD_MAX_EVIDENCE_BYTES = 512
 
@@ -119,6 +123,72 @@ export function normalizeEffectiveDockerfile(value: string): string {
 
 function detectionInvalid(message: string): OfControlError {
   return new OfControlError(400, message, 'OF_BUILD_DETECTION_INVALID')
+}
+
+function baseImagesInvalid(message: string): OfControlError {
+  return new OfControlError(400, message, 'OF_BUILD_BASE_IMAGES_INVALID')
+}
+
+const BASE_IMAGE_NAME =
+  /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/
+const BASE_IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/
+
+/**
+ * Canonicalize the runner-reported generated base-image pins. Each entry is a
+ * `repository:tag` plus a sha256 digest; unknown keys are dropped and the
+ * serialized array is bounded before it reaches the JSONB column check.
+ */
+export function normalizeImageBuildBaseImages(value: unknown): AppBaseImagePin[] | null {
+  if (value === null || value === undefined) return null
+  if (!Array.isArray(value)) {
+    throw baseImagesInvalid('baseImages must be an array')
+  }
+  if (value.length > IMAGE_BUILD_MAX_BASE_IMAGES) {
+    throw new OfControlError(
+      413,
+      `baseImages exceeds the ${IMAGE_BUILD_MAX_BASE_IMAGES}-entry limit`,
+      'OF_BUILD_BASE_IMAGES_TOO_LARGE'
+    )
+  }
+  const seen = new Set()
+  const normalized = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw baseImagesInvalid('baseImages entry is invalid')
+    }
+    const image = (entry as { image?: unknown }).image
+    const digest = (entry as { digest?: unknown }).digest
+    if (
+      typeof image !== 'string' ||
+      image.length > 512 ||
+      image.includes('\0') ||
+      !BASE_IMAGE_NAME.test(image)
+    ) {
+      throw baseImagesInvalid('baseImages image is invalid')
+    }
+    if (typeof digest !== 'string' || !BASE_IMAGE_DIGEST.test(digest)) {
+      throw baseImagesInvalid('baseImages digest is invalid')
+    }
+    if (seen.has(image)) {
+      throw baseImagesInvalid(`duplicate baseImages entry: ${image}`)
+    }
+    seen.add(image)
+    normalized.push({ image, digest })
+  }
+  let encoded
+  try {
+    encoded = JSON.stringify(normalized)
+  } catch {
+    throw baseImagesInvalid('baseImages must be JSON-serializable')
+  }
+  if (Buffer.byteLength(encoded, 'utf8') > IMAGE_BUILD_BASE_IMAGES_BYTES) {
+    throw new OfControlError(
+      413,
+      `baseImages exceeds the ${IMAGE_BUILD_BASE_IMAGES_BYTES}-byte limit`,
+      'OF_BUILD_BASE_IMAGES_TOO_LARGE'
+    )
+  }
+  return normalized
 }
 
 // Validated here rather than left to the column check, so a malformed runner
@@ -488,6 +558,7 @@ export interface ImageBuildClaim {
   templateId: string | null
   detection: AppBuildDetection | null
   effectiveDockerfile: string | null
+  baseImages: AppBaseImagePin[]
   overrides: AppBuildOverrides
   context: {
     sha256: string
@@ -531,6 +602,7 @@ export interface ImageBuildAttemptView {
   framework: string | null
   templateId: string | null
   detection: AppBuildDetection | null
+  baseImages: AppBaseImagePin[]
 }
 
 function validCredentialText(value: unknown, maxBytes: number): value is string {
@@ -1111,6 +1183,7 @@ export async function attemptView(client: PoolClient, row: SqlRow): Promise<Imag
     framework: nullableText(row.framework),
     templateId: nullableText(row.template_id),
     detection: (row.detection as AppBuildDetection | null) ?? null,
+    baseImages: Array.isArray(row.base_images) ? (row.base_images as AppBaseImagePin[]) : [],
   }
 }
 
@@ -1430,6 +1503,9 @@ export async function claimNextImageBuild(
         templateId: nullableText(claimed.template_id),
         detection: (claimed.detection as AppBuildDetection | null) ?? null,
         effectiveDockerfile: nullableText(claimed.effective_dockerfile),
+        baseImages: Array.isArray(claimed.base_images)
+          ? (claimed.base_images as AppBaseImagePin[])
+          : [],
         overrides: (claimed.build_overrides as AppBuildOverrides | null) ?? {},
         context: {
           sha256: text(claimed.source_ref),
@@ -1525,6 +1601,8 @@ export interface ImageBuildStateInput extends ImageBuildMutationInput {
   detection?: AppBuildDetection | null
   /** The exact Dockerfile bytes the builder used, capped at 256 KiB. */
   effectiveDockerfile?: string | null
+  /** Base images pinned into a generated Dockerfile. */
+  baseImages?: AppBaseImagePin[] | null
 }
 
 export async function transitionImageBuildState(
@@ -1594,6 +1672,7 @@ export async function transitionImageBuildState(
       input.effectiveDockerfile == null
         ? null
         : normalizeEffectiveDockerfile(input.effectiveDockerfile)
+    const baseImages = normalizeImageBuildBaseImages(input.baseImages)
     const resolvedVersion = resolvedStrategy
       ? imageBuildStrategyVersionForResolved(resolvedStrategy)
       : null
@@ -1607,6 +1686,7 @@ export async function transitionImageBuildState(
               template_id=coalesce($7::text, template_id),
               detection=coalesce($8::jsonb, detection),
               effective_dockerfile=coalesce($9::text, effective_dockerfile),
+              base_images=coalesce($10::jsonb, base_images),
               updated_at=now()
         where build_id=$1
         returning *`,
@@ -1620,6 +1700,7 @@ export async function transitionImageBuildState(
         templateId,
         detectionJson,
         effectiveDockerfile,
+        baseImages === null ? null : JSON.stringify(baseImages),
       ]
     )
     const metadata = {
@@ -1633,6 +1714,7 @@ export async function transitionImageBuildState(
       ...(effectiveDockerfile != null
         ? { effectiveDockerfileBytes: Buffer.byteLength(effectiveDockerfile, 'utf8') }
         : {}),
+      ...(baseImages != null ? { baseImageCount: baseImages.length } : {}),
     }
     assertEventMetadataSize(metadata)
     await insertBuildEvent(client, buildId, {

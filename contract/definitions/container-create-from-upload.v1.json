@@ -43,6 +43,8 @@
         "build.detection.start",
         "build.detection.templateId",
         "build.dockerfilePath",
+        "build.baseImages[].digest",
+        "build.baseImages[].image",
         "build.evidence[]",
         "build.expiresAt",
         "build.framework",

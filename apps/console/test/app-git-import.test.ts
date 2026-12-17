@@ -52,6 +52,7 @@ function dockerfilePreview(): GitDetectionPreview {
         detection: null,
         evidence: ['Dockerfile found at ./Dockerfile'],
         port: null,
+        baseImages: [],
       },
     },
     dockerfilePresent: true,
@@ -76,6 +77,12 @@ function generatedPreview(): GitDetectionPreview {
         detection: FRAMEWORK_DETECTION,
         evidence: FRAMEWORK_DETECTION.evidence,
         port: 3000,
+        baseImages: [
+          {
+            image: 'node:22-bookworm-slim',
+            digest: 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          },
+        ],
       },
     },
     dockerfilePresent: false,

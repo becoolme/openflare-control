@@ -89,7 +89,10 @@ test('a pinned generated strategy renders a template even when a Dockerfile exis
     assert.equal(plan.templateId, 'nuxt@1')
     assert.equal(plan.detection?.framework, 'nuxt')
     assert.ok(plan.evidence.includes('package.json depends on nuxt@^3.14.0'))
-    assert.ok(plan.dockerfile?.includes('FROM node:22-bookworm-slim AS deps'))
+    assert.match(plan.dockerfile ?? '', /FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS deps/)
+    assert.equal(plan.baseImages.length, 1)
+    assert.equal(plan.baseImages[0].image, 'node:22-bookworm-slim')
+    assert.match(plan.baseImages[0].digest, /^sha256:[0-9a-f]{64}$/)
     assert.equal(plan.effectiveDockerfile, plan.dockerfile)
   } finally {
     await cleanup()

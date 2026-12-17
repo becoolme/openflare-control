@@ -117,6 +117,7 @@ import {
 import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
 import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
+  appBuildBaseImageSchema,
   appBuildDetectionSchema,
   appBuildFrameworkSchema,
   appBuildOverridesSchema,
@@ -1514,6 +1515,11 @@ export const ContainerBuildSummary = named(
     evidence: z
       .array(z.string())
       .describe('Detection evidence strings; empty until the runner reports detection.'),
+    baseImages: z
+      .array(appBuildBaseImageSchema)
+      .describe(
+        'Base images pinned to registry digests in the generated Dockerfile; empty for dockerfile builds.'
+      ),
     overrides: appBuildOverridesSchema.describe(
       'Validated app-build overrides stored at enqueue (empty object when none were supplied).'
     ),

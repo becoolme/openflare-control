@@ -96,6 +96,23 @@ test('template-manifest dispatch is restricted to the main branch', () => {
   checkManifestsWorkflow(loadWorkflow())
 })
 
+test('app base-image digest check stays main-only with the same safeguards', () => {
+  const doc = loadWorkflow()
+  const job = doc.jobs['app-base-images']
+  assert.ok(job, 'app-base-images job missing')
+  assert.equal(job.if, MAIN_GUARD)
+  assert.deepEqual(job.permissions, { contents: 'read', issues: 'write' })
+  const steps = stepsOf(job)
+  const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'))
+  assert.equal(checkout?.with?.['persist-credentials'], false)
+  assert.ok(
+    steps.some((step) =>
+      String(step.run ?? '').includes('node scripts/app-build/check-base-images.mjs --json')
+    ),
+    'app base-image digest check step missing'
+  )
+})
+
 for (const [name, mutate, message] of [
   [
     'main guard removed',

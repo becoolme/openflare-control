@@ -7,6 +7,7 @@
  * packed upload or a checked-out build context.
  */
 export * from './types.js'
+export * from './baseImages.js'
 export * from './files.js'
 export * from './detect.js'
 export * from './render.js'
