@@ -130,6 +130,25 @@ function checkPolicy(workflows) {
   }
   for (const step of real.steps.filter((s) => s.name?.startsWith('Real ')))
     mandatory(step, step.name)
+  const buildNetwork = matrix.jobs['e2e-build-network']
+  mandatory(buildNetwork, 'real build-network matrix')
+  for (const [name, flag, command] of [
+    [
+      'Real build-network egress matrix',
+      'OF_BUILD_NETWORK_INTEGRATION',
+      'pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs',
+    ],
+    [
+      'Real git-build network egress matrix',
+      'OF_GIT_BUILD_NETWORK_INTEGRATION',
+      'pnpm --filter openflare-git-runner exec node --test test/networkPolicy.integration.test.mjs',
+    ],
+  ]) {
+    const step = buildNetwork.steps.find((s) => s.name === name)
+    mandatory(step, name)
+    assert.equal(step.env?.[flag], '1', `${name} must enable its real Docker gate`)
+    assert.equal(step.run, command, `${name} must run the production network-policy integration`)
+  }
   assert.ok(
     real.steps.some((s) => s.name === 'Verify the exact Runtime source pin'),
     'release must verify Runtime identity'

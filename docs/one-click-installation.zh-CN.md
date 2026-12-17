@@ -851,6 +851,8 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
+`bridge` egress 还有三个高级网络策略 key。它们是持久化/容器 key 本身，不是 installer 输入，也没有独立 flag：`GIT_RUNNER_DNS_SERVERS`（逗号分隔的公网 DNS resolver IP，默认一组固定公网 DNS）、`GIT_RUNNER_DENY_CIDRS`（逗号分隔、额外拒绝的 platform CIDR，默认空）和 `GIT_RUNNER_NETWORK_IMAGE`（显式可信 network-policy holder 镜像，默认复用正在运行的 git-runner 镜像）。如需非默认值，在 `.env` 写这些精确 key 并重建 `git-runner`；`--reconfigure` 会保留非空值。resolver 必须是公网 IP，CIDR 必须是有效掩码形式（非网络地址会按掩码规范化）；无效值会让 runner 启动 fail closed。显式 holder 镜像是可信代码边界，建议使用 digest pin，且必须提供 `/bin/sleep` 与可在 `PATH` 中解析的 `nft`；缺失时 build 在运行仓库命令前 fail closed。
+
 #### Containers（opt-in）输入 → 持久化 key
 
 `--enable-containers` 打开 Container 模板（每租户 OCI 容器）。关闭时（默认）`.env` 不写入下表任何 key，`COMPOSE_PROFILES` 与 compose 模型和未启用前逐字节一致。启用后 installer 在 `COMPOSE_PROFILES` 追加 `containers`，并对每次 compose 调用叠加 `docker-compose.all-in-one.containers.yml`（updater/reconcile 读 `OPENFLARE_ENABLE_CONTAINERS` 做同样的事）。
@@ -1488,7 +1490,7 @@ installCommand: pnpm install --frozen-lockfile   # 可选
 buildCommand: pnpm build                          # 可选
 ```
 
-install/build command 在不可信 build container 内执行。默认 egress 是 `internal`——**零外部出口**（§16.9），需要访问 npm registry 的 install command 会失败。逃生门是 operator 侧显式配置 `OPENFLARE_GIT_BUILDER_EGRESS=bridge`（持久化 key `GIT_BUILDER_EGRESS`，见 §10.2）：build 容器获得普通 bridge 出站，但 repo 中的恶意代码随之获得无 allowlist 的互联网访问，repo write access 等价于在出网环境中执行代码；不要把 `bridge` 当默认或无风险行为。
+install/build command 在不可信 build container 内执行。默认 egress 是 `internal`——**零外部出口**（§16.9），需要访问 npm registry 的 install command 会失败。逃生门是 operator 侧显式配置 `OPENFLARE_GIT_BUILDER_EGRESS=bridge`（持久化 key `GIT_BUILDER_EGRESS`，见 §10.2）：runner 先在 per-job bridge 上启动可信 network-policy holder、安装并读回校验 nftables default-drop policy，build 容器随后加入 holder 的 network namespace，而不是直接使用未过滤 bridge。该 policy 只允许公网 TCP 80/443 与固定公网 DNS，拒绝 link-local/cloud metadata、bridge gateway、RFC1918/CGNAT/ULA 以及 operator 追加的 platform CIDR；它不提供按域名 allowlist，repo 中的恶意代码仍能访问公网 80/443 服务，repo write access 仍等价于在出网环境中执行代码。不要把 `bridge` 当默认或无风险行为。
 
 worker 代码仍以 `wrangler.toml` / `wrangler.json` 为输入。需要 monorepo 时，`rootDirectory` 指向具体 worker 目录；第一版不做自动 workspace 探测。
 
@@ -1534,7 +1536,7 @@ artifact 至少包含：
 - 使用 per-job isolated Docker network，不加入 compose 的 backend/default service network；
 - 设置 CPU、memory、pids、timeout、输出字节限制；唯一可写 workspace 是 per-job tmpfs volume，其字节与 inode 上限分别来自 `GIT_BUILDER_WORKSPACE_LIMIT_BYTES`（默认 2 GiB）和 `GIT_BUILDER_WORKSPACE_LIMIT_ENTRIES`（默认 250000）。tmpfs 在内核层记账，即使 build 打开文件后 unlink 并继续写入，占用也不能绕过限额，也不再依赖 build 期间的目录采样；artifact 在复制回宿主机前还会按 logical/allocated 两者较大值重新测量，防止 sparse 输出在宿主机上超预算展开，并要求目标文件系统在复制后仍保留至少一个 workspace budget 的空闲字节与 inode 安全余量。tmpfs 是 memory-backed，写入的字节计入 build 容器的 memory cgroup，因此 build 容器的 `--memory` 上限为 `GIT_BUILDER_MEMORY`（只给 build 进程）加上 workspace、`/tmp`（128 MiB）与 `/dev/shm`（64 MiB）的大小：workspace 写满时得到的是 tmpfs 的 ENOSPC，而不是 OOM kill；该预算同时要求宿主机有足够的 memory/swap headroom，而不是普通 runner disk 空间；被 SIGKILL（退出码 137）的 build 会在错误里提示提高 `GIT_BUILDER_MEMORY`；build 脚本还会设置不可提升的单文件 `RLIMIT_FSIZE` 硬上限作为纵深防御；
 - 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（root）在复制输入前用 `lchown`（不跟随 symlink）把本次 job 的 repo checkout 交给该 uid，`HOME=/tmp` 是 128 MiB、mode 1777 的 tmpfs，`/dev/shm` 固定为 64 MiB。`0:0` 只作为显式、不推荐的逃生门；
-- 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`（普通 bridge 出口，无按域名 allowlist）；
+- 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`：此时 build 容器加入已验证 nftables policy 的 holder namespace，只能访问公网 TCP 80/443 和固定公网 DNS；metadata、link-local、host gateway、RFC1918/CGNAT/ULA 与 operator 追加 platform CIDR 均被拒绝，且没有按域名 allowlist；
 - 结束后强制删除，workspace 清理或短期保留用于 debugging。
 
 必须明确安全假设：repository write access 等价于在 builder 中执行代码。隔离的目标是保护控制面、secrets 和其他 worker，不是阻止 repo 作者构建恶意 worker。
@@ -1596,7 +1598,7 @@ openflare-git-builder   # ephemeral build image
 - runner 无发布端口，只加入私有 `gitdeploy` network 轮询 plane；它不监听公共 HTTP API。runner 是 gitdeploy 中唯一挂载 `/var/run/docker.sock` 的服务。updater 是另一个独立、显式 opt-in 的高权限服务；二者不是同一个信任域，也不因启用 gitdeploy 自动启用 updater。
 - installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。这些目录只是可信 runner 的输入/输出暂存区，绝不再以可写形式进入 untrusted build container。
 - runner 为每个 job 创建独立 Docker network、容器和带字节/inode 限额的 tmpfs workspace volume。build 容器不挂载宿主路径；可信 runner 用 `docker cp` 把 checkout 复制进 volume，untrusted build 结束后先让只读 scanner 持有同一 volume、强删 build 容器以终止后台写入，再测量并复制 artifact 回宿主机。容器环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
-- `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
+- `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时启用；它不是普通未过滤 bridge，而是 trusted holder + nftables default-drop policy，允许公网 TCP 80/443 与固定公网 DNS，拒绝 metadata/link-local、host gateway、RFC1918/CGNAT/ULA 和 operator 追加 platform CIDR。当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
 - 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `dbd8df01db143e5320ed2aa613bf51cc7012886e`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。

@@ -1520,6 +1520,17 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
     'git-runner service is wired behind the gitdeploy profile'
   )
   assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
+  for (const [key, expansion] of [
+    ['GIT_RUNNER_DNS_SERVERS', '${GIT_RUNNER_DNS_SERVERS:-}'],
+    ['GIT_RUNNER_DENY_CIDRS', '${GIT_RUNNER_DENY_CIDRS:-}'],
+    ['GIT_RUNNER_NETWORK_IMAGE', '${GIT_RUNNER_NETWORK_IMAGE:-}'],
+  ]) {
+    assert.equal(
+      source.services['git-runner'].environment?.[key],
+      expansion,
+      `git-runner must receive optional ${key} with empty meaning defaults`
+    )
+  }
   assert.equal(
     source.services['git-builder'],
     undefined,

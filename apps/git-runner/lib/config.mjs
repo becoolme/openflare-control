@@ -1,7 +1,12 @@
 import { hostname, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { envSecret } from './secrets.mjs'
-import { hasControlCharacters } from 'openflare-runner-core'
+import {
+  hasControlCharacters,
+  parseDenyCidrs,
+  parseDnsServers,
+  validateNetworkImage,
+} from 'openflare-runner-core'
 import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   DEFAULT_WORKSPACE_LIMIT_ENTRIES,
@@ -32,6 +37,9 @@ export const DEFAULT_BUILD_USER = '1000:1000'
  * @property {number} cloneTimeoutMs
  * @property {string} builderImage
  * @property {string} dockerBinary
+ * @property {string | null} networkImage explicit network-policy holder image, or null to use the runner image
+ * @property {string[]} dnsServers pinned public DNS resolvers for bridged builds
+ * @property {string[]} denyCidrs additional platform CIDRs denied for bridged builds
  * @property {string} ofBinary
  * @property {number} artifactVerifyTimeoutMs
  * @property {string | null} workerBaseDomain
@@ -269,6 +277,12 @@ export function loadConfig(env = process.env) {
   if (egress !== 'internal' && egress !== 'bridge') {
     throw new Error('GIT_BUILDER_EGRESS must be internal or bridge')
   }
+  const dnsServersInput = env.GIT_RUNNER_DNS_SERVERS === '' ? undefined : env.GIT_RUNNER_DNS_SERVERS
+  const denyCidrsInput = env.GIT_RUNNER_DENY_CIDRS === '' ? undefined : env.GIT_RUNNER_DENY_CIDRS
+  const networkImageInput =
+    env.GIT_RUNNER_NETWORK_IMAGE === undefined || env.GIT_RUNNER_NETWORK_IMAGE === ''
+      ? null
+      : env.GIT_RUNNER_NETWORK_IMAGE
 
   const cpus = env.GIT_BUILDER_CPUS ?? '1'
   if (!/^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/.test(cpus) || Number(cpus) > 16) {
@@ -368,6 +382,12 @@ export function loadConfig(env = process.env) {
     ),
     builderImage: validateBuilderImage(printable(builderImage, 'GIT_BUILDER_IMAGE')),
     dockerBinary: printable(env.DOCKER_BINARY ?? 'docker', 'DOCKER_BINARY'),
+    // The network holder is the runner's own image by default so it carries
+    // the pinned nftables userspace. An operator can name an explicit trusted image
+    // instead; resolution fails closed when the runner cannot prove one.
+    networkImage: networkImageInput === null ? null : validateNetworkImage(networkImageInput),
+    dnsServers: parseDnsServers(dnsServersInput, 'GIT_RUNNER_DNS_SERVERS'),
+    denyCidrs: parseDenyCidrs(denyCidrsInput),
     // Trusted `of` binary used for artifact verification. This is the
     // runner-operator-pinned verifier identity; builder-supplied executables
     // are never consulted.

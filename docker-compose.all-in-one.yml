@@ -343,6 +343,11 @@ services:
       GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.18.1}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
+      # Empty values mean the runner defaults: public DNS resolvers, no extra
+      # denied platform CIDRs, and the running git-runner image as the holder.
+      GIT_RUNNER_DNS_SERVERS: ${GIT_RUNNER_DNS_SERVERS:-}
+      GIT_RUNNER_DENY_CIDRS: ${GIT_RUNNER_DENY_CIDRS:-}
+      GIT_RUNNER_NETWORK_IMAGE: ${GIT_RUNNER_NETWORK_IMAGE:-}
       GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
       GIT_BUILDER_MEMORY: ${GIT_BUILDER_MEMORY:-512m}
       GIT_BUILDER_PIDS_LIMIT: ${GIT_BUILDER_PIDS_LIMIT:-128}
