@@ -7,6 +7,14 @@
 // contents. It is idempotent and covers both fresh installs and upgrades
 // from releases whose files/volumes were root-owned.
 //
+// Unprivileged services may still be running (a later `compose up` reruns
+// this one-shot) and can create, remove or swap entries while it walks.
+// Therefore entries that vanish mid-walk are skipped, and ownership/modes are
+// only ever changed through a descriptor opened with O_NOFOLLOW, so a path
+// swapped for a symlink is never followed. On Linux every child is opened
+// through its parent's descriptor (/proc/self/fd/N/name), so replacing an
+// intermediate directory with a symlink cannot redirect the walk either.
+//
 // Fixed ids (mirrored by docker-compose.all-in-one.yml and the installer):
 //   state group   10002  shared config-root/checkout group (backup/updater)
 //   updater uid   1000   node user in the updater image (also plane/runner)
@@ -16,8 +24,19 @@
 //   runner uid    1000   node user in the git-runner image
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, lchownSync, lstatSync, readdirSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fchmodSync,
+  fchownSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+} from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const STATE_GID = 10002
 export const UPDATER_UID = 1000
@@ -35,6 +54,11 @@ const ASSETS_DIR = process.env.OPENFLARE_STORAGE_INIT_ASSETS ?? '/assets'
 const BUNDLES_DIR = process.env.OPENFLARE_STORAGE_INIT_BUNDLES ?? '/bundles'
 const EDGE_DIR = process.env.OPENFLARE_STORAGE_INIT_EDGE ?? '/edge'
 
+const { O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY } = fsConstants
+// Linux exposes open descriptors as directories that resolve to the opened
+// inode itself, independent of the path it was opened by.
+const PROC_FD = existsSync('/proc/self/fd') ? '/proc/self/fd' : null
+
 function bestEffort(operation, label) {
   try {
     operation()
@@ -50,6 +74,12 @@ function bestEffort(operation, label) {
   return true
 }
 
+/** ENOENT/ENOTDIR: the entry (or a parent) was removed or replaced by a
+ *  concurrent writer after it was listed. Any other error stays fatal. */
+function vanished(error) {
+  return error?.code === 'ENOENT' || error?.code === 'ENOTDIR'
+}
+
 function withGroupBits(mode, { write = true } = {}) {
   const ownerRead = mode & 0o400 ? 0o040 : 0
   const ownerWrite = mode & 0o200 ? 0o020 : 0
@@ -58,20 +88,141 @@ function withGroupBits(mode, { write = true } = {}) {
   return (mode & ~0o070) | group
 }
 
-function readPathInfo(path) {
-  const info = lstatSync(path)
-  return { info, mode: info.mode & 0o7777, uid: info.uid, gid: info.gid }
+/** Open `path` without following a symlink in its final component and
+ *  confirm it is a `kind` ('directory' | 'file'). Returns { fd, info } or
+ *  null when the entry is a symlink (ELOOP), vanished, or has another type.
+ *  O_NONBLOCK keeps a FIFO swapped in after the type check from blocking. */
+export function openEntry(path, kind) {
+  let fd
+  try {
+    fd = openSync(
+      path,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (kind === 'directory' ? O_DIRECTORY : 0)
+    )
+  } catch (error) {
+    // ENXIO: a socket swapped in after the type check.
+    if (error?.code === 'ELOOP' || error?.code === 'ENXIO' || vanished(error)) return null
+    // Path-based chmod/chown only needed ownership, not read access. A file
+    // root cannot open (root-squashed or Docker Desktop mounts) is reported
+    // like a refused chown; an unreadable directory stays fatal as before.
+    if (kind === 'file' && (error?.code === 'EACCES' || error?.code === 'EPERM')) {
+      console.warn(`[storage-init] open ${path}: ${error.message}`)
+      return null
+    }
+    throw error
+  }
+  let info
+  try {
+    info = fstatSync(fd)
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+  if (kind === 'directory' ? !info.isDirectory() : !info.isFile()) {
+    closeSync(fd)
+    return null
+  }
+  return { fd, info }
 }
 
-function walkTree(root, visit) {
-  const rootInfo = lstatSync(root)
-  visit(root, rootInfo, '')
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return
-  for (const entry of readdirSync(root)) {
-    const path = join(root, entry)
-    const info = lstatSync(path)
-    visit(path, info, relative(root, path))
-    if (info.isDirectory() && !info.isSymbolicLink()) walkTree(path, visit)
+/** Apply { uid?, gid?, mode? } computed from the descriptor's own fstat. */
+function applyPlan({ fd, info }, plan, label) {
+  if (!plan) return
+  if (plan.uid !== undefined || plan.gid !== undefined) {
+    bestEffort(() => fchownSync(fd, plan.uid ?? info.uid, plan.gid ?? info.gid), `chown ${label}`)
+  }
+  if (plan.mode !== undefined) {
+    bestEffort(() => fchmodSync(fd, plan.mode), `chmod ${label}`)
+  }
+}
+
+/** Adjust one entry; returns false when it was skipped. */
+function adjustEntry(path, kind, planFor, label = path) {
+  const opened = openEntry(path, kind)
+  if (!opened) return false
+  try {
+    applyPlan(opened, planFor(opened.info), label)
+  } finally {
+    closeSync(opened.fd)
+  }
+  return true
+}
+
+function childPath(directory, label, name) {
+  return PROC_FD ? `${PROC_FD}/${directory.fd}/${name}` : join(label, name)
+}
+
+/** Type of a listed child: 'directory', 'file', or null for symlinks,
+ *  special files and entries that vanished after being listed. */
+function childKind(path) {
+  let info
+  try {
+    info = lstatSync(path)
+  } catch (error) {
+    if (vanished(error)) return null
+    throw error
+  }
+  if (info.isSymbolicLink()) return null
+  if (info.isDirectory()) return 'directory'
+  if (info.isFile()) return 'file'
+  return null
+}
+
+function walkOpenedDirectory(directory, label, relativePath, plans, descend) {
+  try {
+    applyPlan(directory, plans.directory?.(directory.info, relativePath), label)
+    let names
+    try {
+      names = readdirSync(PROC_FD ? `${PROC_FD}/${directory.fd}` : label)
+    } catch (error) {
+      if (vanished(error)) return
+      throw error
+    }
+    for (const name of names) {
+      const path = childPath(directory, label, name)
+      const childLabel = join(label, name)
+      const childRelative = relativePath ? `${relativePath}/${name}` : name
+      const kind = childKind(path)
+      if (kind === 'file') {
+        adjustEntry(path, 'file', (info) => plans.file?.(info, childRelative), childLabel)
+      } else if (kind === 'directory' && descend) {
+        const child = openEntry(path, 'directory')
+        if (child) walkOpenedDirectory(child, childLabel, childRelative, plans, descend)
+      }
+    }
+  } finally {
+    closeSync(directory.fd)
+  }
+}
+
+/** Walk `root` without following symlinks, applying plans.directory /
+ *  plans.file (info, relativePath) => { uid?, gid?, mode? } | null to every
+ *  real directory and regular file. Symlinks and special files are never
+ *  touched. With descend=false only the root and its direct regular files are
+ *  visited. Returns false when the root is not a real directory (or vanished). */
+export function walkTree(root, plans, { descend = true } = {}) {
+  const directory = openEntry(root, 'directory')
+  if (!directory) return false
+  walkOpenedDirectory(directory, root, '', plans, descend)
+  return true
+}
+
+/** Open root/parts... with every component opened through its parent's
+ *  descriptor, so no component, intermediate or final, follows a symlink. */
+function openBeneath(root, parts, kind) {
+  if (!PROC_FD) return openEntry(join(root, ...parts), kind)
+  let directory = openEntry(root, 'directory')
+  try {
+    for (const part of parts.slice(0, -1)) {
+      if (!directory) return null
+      const next = openEntry(`${PROC_FD}/${directory.fd}/${part}`, 'directory')
+      closeSync(directory.fd)
+      directory = next
+    }
+    if (!directory) return null
+    return openEntry(`${PROC_FD}/${directory.fd}/${parts.at(-1)}`, kind)
+  } finally {
+    if (directory) closeSync(directory.fd)
   }
 }
 
@@ -79,124 +230,93 @@ function normalizeConfigRoot() {
   if (!existsSync(CONFIG_ROOT)) {
     throw new Error(`config root ${CONFIG_ROOT} is not mounted`)
   }
-  const root = readPathInfo(CONFIG_ROOT)
-  if (root.info.isSymbolicLink() || !root.info.isDirectory()) {
-    throw new Error(`config root ${CONFIG_ROOT} is not a real directory`)
-  }
-  bestEffort(() => lchownSync(CONFIG_ROOT, root.uid, STATE_GID), `chgrp ${CONFIG_ROOT}`)
-  bestEffort(() => chmodSync(CONFIG_ROOT, 0o770), `chmod ${CONFIG_ROOT}`)
-
-  for (const entry of readdirSync(CONFIG_ROOT)) {
-    const path = join(CONFIG_ROOT, entry)
-    const inspected = readPathInfo(path)
-    if (inspected.info.isSymbolicLink()) continue
-    if (inspected.info.isDirectory()) {
-      const secretTree = entry === 'secrets' || entry === 'acme-ca'
-      walkTree(path, (itemPath, item) => {
-        if (item.isSymbolicLink()) return
-        bestEffort(() => lchownSync(itemPath, item.uid, STATE_GID), `chgrp ${itemPath}`)
-        const mode = item.mode & 0o7777
-        if (item.isDirectory()) {
-          // secrets/acme-ca are read-only for the state group; the rest of the
-          // config tree (rendered config and operator reconcile state) may be
-          // updated by the unprivileged updater.
-          const desired = secretTree
-            ? (mode & 0o700) | 0o050 | (mode & 0o005)
-            : (mode & 0o700) | 0o070 | (mode & 0o005)
-          bestEffort(() => chmodSync(itemPath, desired), `chmod ${itemPath}`)
-        } else if (item.isFile()) {
-          bestEffort(
-            () => chmodSync(itemPath, withGroupBits(mode, { write: false })),
-            `chmod ${itemPath}`
-          )
-        }
-      })
-      continue
-    }
-    if (inspected.info.isFile()) {
-      bestEffort(() => lchownSync(path, inspected.uid, STATE_GID), `chgrp ${path}`)
-      bestEffort(
-        () => chmodSync(path, withGroupBits(inspected.mode, { write: false })),
-        `chmod ${path}`
-      )
-    }
-  }
+  const notReal = () => new Error(`config root ${CONFIG_ROOT} is not a real directory`)
+  const rootInfo = lstatSync(CONFIG_ROOT)
+  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) throw notReal()
+  const walked = walkTree(CONFIG_ROOT, {
+    directory: (info, relativePath) => {
+      if (relativePath === '') return { gid: STATE_GID, mode: 0o770 }
+      const mode = info.mode & 0o7777
+      // secrets/acme-ca are read-only for the state group; the rest of the
+      // config tree (rendered config and operator reconcile state) may be
+      // updated by the unprivileged updater.
+      const top = relativePath.split('/')[0]
+      const secretTree = top === 'secrets' || top === 'acme-ca'
+      return {
+        gid: STATE_GID,
+        mode: secretTree
+          ? (mode & 0o700) | 0o050 | (mode & 0o005)
+          : (mode & 0o700) | 0o070 | (mode & 0o005),
+      }
+    },
+    file: (info) => ({ gid: STATE_GID, mode: withGroupBits(info.mode & 0o7777, { write: false }) }),
+  })
+  if (!walked) throw notReal()
 }
 
 function normalizeUpdaterState() {
   if (!existsSync(UPDATER_STATE_DIR)) return
-  walkTree(UPDATER_STATE_DIR, (path, info) => {
-    if (info.isSymbolicLink()) return
-    bestEffort(() => lchownSync(path, UPDATER_UID, STATE_GID), `chown ${path}`)
-    const mode = info.mode & 0o7777
-    bestEffort(() => chmodSync(path, mode | (info.isDirectory() ? 0o700 : 0o600)), `chmod ${path}`)
+  const plan = (bits) => (info) => ({
+    uid: UPDATER_UID,
+    gid: STATE_GID,
+    mode: (info.mode & 0o7777) | bits,
   })
+  walkTree(UPDATER_STATE_DIR, { directory: plan(0o700), file: plan(0o600) })
 }
 
 function normalizeBackupVolume() {
   if (!existsSync(BACKUP_DIR)) return
-  const root = readPathInfo(BACKUP_DIR)
-  if (root.info.isSymbolicLink() || !root.info.isDirectory()) return
-  walkTree(BACKUP_DIR, (path, info) => {
-    if (info.isSymbolicLink()) return
-    // Keep each file's existing group (notably the plane-readable artifact
-    // group 1000); only transfer ownership to the backup-runner uid.
-    bestEffort(() => lchownSync(path, BACKUP_UID, info.gid), `chown ${path}`)
-  })
-  bestEffort(
-    () => chmodSync(BACKUP_DIR, (root.mode & ~0o022) | 0o700 | 0o055),
-    `chmod ${BACKUP_DIR}`
-  )
+  // Keep each file's existing group (notably the plane-readable artifact
+  // group 1000); only transfer ownership to the backup-runner uid.
+  const plan = () => ({ uid: BACKUP_UID })
+  if (!walkTree(BACKUP_DIR, { directory: plan, file: plan })) return
+  adjustEntry(BACKUP_DIR, 'directory', (info) => ({
+    mode: (info.mode & 0o7777 & ~0o022) | 0o700 | 0o055,
+  }))
 }
 
 function normalizePlaneStore(root) {
   if (!existsSync(root)) return
-  const rootInfo = lstatSync(root)
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return
-  walkTree(root, (path, info) => {
-    if (info.isSymbolicLink()) return
-    // The plane runs as uid 1000 and writes these stores; a volume first
-    // created by this helper must still be writable by that user.
-    bestEffort(() => lchownSync(path, PLANE_UID, STATE_GID), `chown ${path}`)
-    const mode = info.mode & 0o7777
-    if (info.isDirectory()) {
-      // Setgid lets the plane's future subdirectories/files inherit the state
-      // group; group read+traverse makes them archivable by backup-runner.
-      const desired = (mode & 0o700) | 0o050 | 0o2000 | (mode & 0o005)
-      bestEffort(() => chmodSync(path, desired), `chmod ${path}`)
-    } else if (info.isFile()) {
-      bestEffort(() => chmodSync(path, withGroupBits(mode, { write: false })), `chmod ${path}`)
-    }
+  // The plane runs as uid 1000 and writes these stores; a volume first
+  // created by this helper must still be writable by that user.
+  walkTree(root, {
+    // Setgid lets the plane's future subdirectories/files inherit the state
+    // group; group read+traverse makes them archivable by backup-runner.
+    directory: (info) => {
+      const mode = info.mode & 0o7777
+      return {
+        uid: PLANE_UID,
+        gid: STATE_GID,
+        mode: (mode & 0o700) | 0o050 | 0o2000 | (mode & 0o005),
+      }
+    },
+    file: (info) => ({
+      uid: PLANE_UID,
+      gid: STATE_GID,
+      mode: withGroupBits(info.mode & 0o7777, { write: false }),
+    }),
   })
 }
 
 function normalizeEdgeSecrets() {
   if (!existsSync(EDGE_DIR)) return
-  const root = readPathInfo(EDGE_DIR)
-  if (root.info.isSymbolicLink() || !root.info.isDirectory()) return
-  bestEffort(() => lchownSync(EDGE_DIR, 0, EDGE_TOKEN_GID), `chgrp ${EDGE_DIR}`)
-  bestEffort(() => chmodSync(EDGE_DIR, 0o750), `chmod ${EDGE_DIR}`)
-  for (const entry of readdirSync(EDGE_DIR)) {
-    const path = join(EDGE_DIR, entry)
-    const inspected = readPathInfo(path)
-    if (inspected.info.isSymbolicLink() || !inspected.info.isFile()) continue
-    bestEffort(() => lchownSync(path, 0, EDGE_TOKEN_GID), `chgrp ${path}`)
-    bestEffort(() => chmodSync(path, 0o640), `chmod ${path}`)
-  }
+  walkTree(
+    EDGE_DIR,
+    {
+      directory: () => ({ uid: 0, gid: EDGE_TOKEN_GID, mode: 0o750 }),
+      file: () => ({ uid: 0, gid: EDGE_TOKEN_GID, mode: 0o640 }),
+    },
+    { descend: false }
+  )
 }
 
 function normalizeWorkspace() {
   if (!existsSync(WORKSPACE_DIR)) return
-  const root = readPathInfo(WORKSPACE_DIR)
-  if (root.info.isSymbolicLink() || !root.info.isDirectory()) return
-  walkTree(WORKSPACE_DIR, (path, info) => {
-    if (info.isSymbolicLink()) return
-    // The runner enforces a private 0700 root owned by its uid (1000). Old
-    // installs left root-owned trees behind; hand them to the runner user.
-    bestEffort(() => lchownSync(path, RUNNER_UID, RUNNER_UID), `chown ${path}`)
-    const mode = info.mode & 0o7777
-    const desired = info.isDirectory() ? 0o700 : (mode & 0o700) | 0o600
-    bestEffort(() => chmodSync(path, desired), `chmod ${path}`)
+  // The runner enforces a private 0700 root owned by its uid (1000). Old
+  // installs left root-owned trees behind; hand them to the runner user.
+  walkTree(WORKSPACE_DIR, {
+    directory: () => ({ uid: RUNNER_UID, gid: RUNNER_UID, mode: 0o700 }),
+    file: (info) => ({ uid: RUNNER_UID, gid: RUNNER_UID, mode: (info.mode & 0o700) | 0o600 }),
   })
 }
 
@@ -213,48 +333,39 @@ function normalizeRelativePath(root, relativePath, expectedKind) {
   if (!path.startsWith(`${resolve(root)}${sep}`)) {
     throw new Error(`refusing checkout path outside root: ${relativePath}`)
   }
-  let info
+  // Symlinks, missing paths and type mismatches are skipped.
+  const opened = openBeneath(root, normalized.split('/'), expectedKind)
+  if (!opened) return
   try {
-    info = lstatSync(path)
-  } catch {
-    return
+    const mode = opened.info.mode & 0o7777
+    applyPlan(
+      opened,
+      {
+        gid: STATE_GID,
+        mode: withGroupBits(mode, { write: true }) | (expectedKind === 'directory' ? 0o010 : 0),
+      },
+      path
+    )
+  } finally {
+    closeSync(opened.fd)
   }
-  if (info.isSymbolicLink()) return
-  if (expectedKind === 'directory' ? !info.isDirectory() : !info.isFile()) return
-  bestEffort(() => lchownSync(path, info.uid, STATE_GID), `chgrp ${path}`)
-  const mode = info.mode & 0o7777
-  const desired = withGroupBits(mode, { write: true }) | (expectedKind === 'directory' ? 0o010 : 0)
-  bestEffort(() => chmodSync(path, desired), `chmod ${path}`)
 }
 
 function normalizeCheckout() {
   if (!existsSync(CHECKOUT_DIR)) return
-  const root = readPathInfo(CHECKOUT_DIR)
-  if (root.info.isSymbolicLink() || !root.info.isDirectory()) return
-  bestEffort(() => lchownSync(CHECKOUT_DIR, root.uid, STATE_GID), `chgrp ${CHECKOUT_DIR}`)
-  bestEffort(
-    () => chmodSync(CHECKOUT_DIR, withGroupBits(root.mode, { write: true }) | 0o010),
-    `chmod ${CHECKOUT_DIR}`
-  )
+  const rootAdjusted = adjustEntry(CHECKOUT_DIR, 'directory', (info) => ({
+    gid: STATE_GID,
+    mode: withGroupBits(info.mode & 0o7777, { write: true }) | 0o010,
+  }))
+  if (!rootAdjusted) return
 
+  const gitPlan = (extra) => (info) => ({
+    gid: STATE_GID,
+    mode: withGroupBits(info.mode & 0o7777, { write: true }) | extra,
+  })
   const dotGit = join(CHECKOUT_DIR, '.git')
   if (existsSync(dotGit)) {
-    const gitInfo = lstatSync(dotGit)
-    if (!gitInfo.isSymbolicLink() && gitInfo.isDirectory()) {
-      walkTree(dotGit, (path, info) => {
-        if (info.isSymbolicLink()) return
-        bestEffort(() => lchownSync(path, info.uid, STATE_GID), `chgrp ${path}`)
-        const mode = info.mode & 0o7777
-        bestEffort(
-          () =>
-            chmodSync(
-              path,
-              withGroupBits(mode, { write: true }) | (info.isDirectory() ? 0o010 : 0)
-            ),
-          `chmod ${path}`
-        )
-      })
-    }
+    walkTree(dotGit, { directory: gitPlan(0o010), file: gitPlan(0) })
   }
 
   let tracked = ''
@@ -285,12 +396,19 @@ function normalizeCheckout() {
   }
 }
 
-normalizeConfigRoot()
-normalizeUpdaterState()
-normalizeBackupVolume()
-normalizePlaneStore(ASSETS_DIR)
-normalizePlaneStore(BUNDLES_DIR)
-normalizeEdgeSecrets()
-normalizeWorkspace()
-normalizeCheckout()
-console.log('[storage-init] runtime storage permissions normalized')
+function main() {
+  normalizeConfigRoot()
+  normalizeUpdaterState()
+  normalizeBackupVolume()
+  normalizePlaneStore(ASSETS_DIR)
+  normalizePlaneStore(BUNDLES_DIR)
+  normalizeEdgeSecrets()
+  normalizeWorkspace()
+  normalizeCheckout()
+  console.log('[storage-init] runtime storage permissions normalized')
+}
+
+// Importable by tests without touching the configured mount points.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main()
+}
