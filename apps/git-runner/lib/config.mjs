@@ -1,4 +1,4 @@
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { envSecret } from './secrets.mjs'
 import { hasControlCharacters } from 'openflare-runner-core'
@@ -91,15 +91,6 @@ function integerInRange(value, name, fallback, min, max) {
     throw new Error(`${name} must be between ${min} and ${max}`)
   }
   return parsed
-}
-
-/** @returns {string} */
-function defaultRunnerId() {
-  const host = hostname()
-    .toLowerCase()
-    .replace(/[^a-z0-9_.:-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return `git-runner-${host || 'local'}-${process.pid}`.slice(0, 128)
 }
 
 /** @param {string} value */
@@ -245,7 +236,12 @@ export function loadConfig(env = process.env) {
   }
   if (bearerToken.length < 32) throw new Error(`${bearerTokenName} must be at least 32 characters`)
 
-  const runnerId = env.GIT_RUNNER_ID ?? defaultRunnerId()
+  const runnerId = env.GIT_RUNNER_ID
+  if (runnerId === undefined || runnerId === '') {
+    throw new Error(
+      'GIT_RUNNER_ID is required and must be stable across runner restarts and container recreation'
+    )
+  }
   if (!validRunnerId(runnerId)) throw new Error('GIT_RUNNER_ID has an invalid shape')
 
   const githubAppId = env.GITHUB_APP_ID ?? ''

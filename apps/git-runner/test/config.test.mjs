@@ -11,6 +11,7 @@ import { testToken } from './helpers.mjs'
 function baseEnv(overrides = {}) {
   return {
     GIT_RUNNER_TOKEN: testToken,
+    GIT_RUNNER_ID: 'runner-test',
     GITHUB_APP_ID: '12345',
     GITHUB_APP_PRIVATE_KEY: 'pem-placeholder',
     GIT_BUILDER_IMAGE: 'openflare-git-builder:test',
@@ -56,6 +57,26 @@ test('secret files fail closed when unreadable or empty', async () => {
     )
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('runner identity is required explicitly and keeps its validated shape', () => {
+  assert.equal(loadConfig(baseEnv()).runnerId, 'runner-test')
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_ID: 'runner:colo-1_a' })).runnerId,
+    'runner:colo-1_a'
+  )
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_ID: 'a'.repeat(128) })).runnerId, 'a'.repeat(128))
+
+  const missing = { ...baseEnv(), GIT_RUNNER_ID: undefined }
+  assert.throws(() => loadConfig(missing), /GIT_RUNNER_ID is required.*stable/)
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_ID: '' })), /GIT_RUNNER_ID is required/)
+  for (const runnerId of ['-runner', 'runner name', 'runner/name', 'a'.repeat(129)]) {
+    assert.throws(
+      () => loadConfig(baseEnv({ GIT_RUNNER_ID: runnerId })),
+      /GIT_RUNNER_ID has an invalid shape/,
+      `runner id ${runnerId} must be rejected`
+    )
   }
 })
 
