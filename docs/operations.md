@@ -6,7 +6,7 @@
 log and metrics ingest writer state, pending/active queue depth, crash count
 and rejected-overflow count so a stuck or restarting writer is visible without
 access to plane internals. Each writer keeps at most 16 ingest write requests
-queued; overload fails the ingest with a retryable `OF_RESOURCE_BUSY` 503
+in flight or queued; overload fails the ingest with a retryable `OF_RESOURCE_BUSY` 503
 rather than buffering unbounded report payloads. Everything under
 `/api/internal/clusters/<cellId>/*` requires `Authorization: Bearer
 <cell-token>` — a per-cell credential issued (and rotated) by the admin-only

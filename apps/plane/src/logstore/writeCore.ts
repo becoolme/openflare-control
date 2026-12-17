@@ -15,7 +15,7 @@ const MAX_FUTURE_SKEW_MS = DAY_MS
  */
 export const MAX_LOG_DAYS_PER_BATCH = 8
 /**
- * Most day databases held open at once. The least-recently-used handle is
+ * Most day databases one connection cache holds open at once. The least-recently-used handle is
  * closed (its file stays on disk and reopens on next use) when a new day
  * would exceed the cap, so the open-handle count is bounded no matter how
  * many distinct days are touched over time.

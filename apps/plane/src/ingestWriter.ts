@@ -39,8 +39,9 @@ const MAX_RESTART_MS = 1_000
 
 /**
  * Small RPC owner for one SQLite writer worker. Calls are posted in order and
- * the worker executes one at a time; `maxPending` bounds both the promises in
- * this process and the payload bytes waiting in the worker's message queue.
+ * the worker executes one at a time; `maxPending` bounds the promises waiting
+ * in this process and therefore, because ingest callers bound their own batch
+ * sizes, the payload memory waiting in the worker's message queue.
  * A worker crash rejects every in-flight call (SQLite transaction atomicity
  * makes the retried write idempotent) and the worker is restarted in the
  * background. A caller waiting on the response still receives exactly the same
