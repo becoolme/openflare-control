@@ -126,8 +126,8 @@ const AUDIT_ID_SAMPLE_LIMIT = 8
 function summarizeIds(ids: string[]) {
   return {
     count: ids.length,
-    ids: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
-    omittedIds: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
+    sampleIds: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
+    omittedCount: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
   }
 }
 

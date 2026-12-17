@@ -175,14 +175,14 @@ describe('edge policy audit details', () => {
     expect(details).toEqual({
       revision: 3,
       rules: {
-        added: { count: 1, ids: ['add'], omittedIds: 0 },
-        removed: { count: 1, ids: ['remove'], omittedIds: 0 },
-        updated: { count: 1, ids: ['keep'], omittedIds: 0 },
+        added: { count: 1, sampleIds: ['add'], omittedCount: 0 },
+        removed: { count: 1, sampleIds: ['remove'], omittedCount: 0 },
+        updated: { count: 1, sampleIds: ['keep'], omittedCount: 0 },
       },
       lists: {
-        added: { count: 1, ids: ['list-add'], omittedIds: 0 },
-        removed: { count: 1, ids: ['list-remove'], omittedIds: 0 },
-        updated: { count: 1, ids: ['list-keep'], omittedIds: 0 },
+        added: { count: 1, sampleIds: ['list-add'], omittedCount: 0 },
+        removed: { count: 1, sampleIds: ['list-remove'], omittedCount: 0 },
+        updated: { count: 1, sampleIds: ['list-keep'], omittedCount: 0 },
       },
     })
   })
@@ -227,40 +227,40 @@ describe('edge policy audit details', () => {
     expect(details).toMatchObject({
       revision: 2,
       rules: {
-        added: { count: 92, omittedIds: 84 },
-        removed: { count: 92, omittedIds: 84 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 92, omittedCount: 84 },
+        removed: { count: 92, omittedCount: 84 },
+        updated: { count: 8, omittedCount: 0 },
       },
       lists: {
-        added: { count: 24, omittedIds: 16 },
-        removed: { count: 24, omittedIds: 16 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 24, omittedCount: 16 },
+        removed: { count: 24, omittedCount: 16 },
+        updated: { count: 8, omittedCount: 0 },
       },
     })
-    type Summary = { count: number; ids: string[]; omittedIds: number }
+    type Summary = { count: number; sampleIds: string[]; omittedCount: number }
     const typed = details as {
       rules: Record<'added' | 'removed' | 'updated', Summary>
       lists: Record<'added' | 'removed' | 'updated', Summary>
     }
-    expect(typed.rules.added.ids).toHaveLength(8)
-    expect(typed.rules.removed.ids).toHaveLength(8)
-    expect(typed.rules.updated.ids).toHaveLength(8)
-    expect(typed.lists.added.ids).toHaveLength(8)
-    expect(typed.rules.added.ids[0]).toBe(longId('newr_', 8))
+    expect(typed.rules.added.sampleIds).toHaveLength(8)
+    expect(typed.rules.removed.sampleIds).toHaveLength(8)
+    expect(typed.rules.updated.sampleIds).toHaveLength(8)
+    expect(typed.lists.added.sampleIds).toHaveLength(8)
+    expect(typed.rules.added.sampleIds[0]).toBe(longId('newr_', 8))
 
     const sanitized = sanitizeDetails(details)
     expect(sanitized).not.toEqual({ truncated: true })
     expect(sanitized).toMatchObject({
       revision: 2,
       rules: {
-        added: { count: 92, omittedIds: 84 },
-        removed: { count: 92, omittedIds: 84 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 92, omittedCount: 84 },
+        removed: { count: 92, omittedCount: 84 },
+        updated: { count: 8, omittedCount: 0 },
       },
       lists: {
-        added: { count: 24, omittedIds: 16 },
-        removed: { count: 24, omittedIds: 16 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 24, omittedCount: 16 },
+        removed: { count: 24, omittedCount: 16 },
+        updated: { count: 8, omittedCount: 0 },
       },
     })
     const serialized = JSON.stringify(sanitized)

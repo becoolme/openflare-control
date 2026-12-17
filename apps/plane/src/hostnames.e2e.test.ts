@@ -958,22 +958,22 @@ maybe('hostname API correctness', () => {
     expect(details).toMatchObject({
       revision: 2,
       rules: {
-        added: { count: 92, omittedIds: 84 },
-        removed: { count: 92, omittedIds: 84 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 92, omittedCount: 84 },
+        removed: { count: 92, omittedCount: 84 },
+        updated: { count: 8, omittedCount: 0 },
       },
       lists: {
-        added: { count: 24, omittedIds: 16 },
-        removed: { count: 24, omittedIds: 16 },
-        updated: { count: 8, omittedIds: 0 },
+        added: { count: 24, omittedCount: 16 },
+        removed: { count: 24, omittedCount: 16 },
+        updated: { count: 8, omittedCount: 0 },
       },
     })
     expect(details.truncated).toBeUndefined()
-    expect(details.rules.added.ids).toHaveLength(8)
-    expect(details.rules.removed.ids).toHaveLength(8)
-    expect(details.rules.updated.ids).toHaveLength(8)
-    expect(details.lists.added.ids).toHaveLength(8)
-    expect(details.rules.added.ids.every((id: string) => id.length === 64)).toBe(true)
+    expect(details.rules.added.sampleIds).toHaveLength(8)
+    expect(details.rules.removed.sampleIds).toHaveLength(8)
+    expect(details.rules.updated.sampleIds).toHaveLength(8)
+    expect(details.lists.added.sampleIds).toHaveLength(8)
+    expect(details.rules.added.sampleIds.every((id: string) => id.length === 64)).toBe(true)
     const serialized = JSON.stringify(details)
     expect(serialized).not.toContain(network)
     expect(serialized).not.toContain('2001:db8')
