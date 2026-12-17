@@ -12,6 +12,7 @@ import {
 import { useCopy as moduleUseCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
+import { safeHttpUrl } from '~/utils/safeHttpUrl'
 
 /* Pull request previews for one project: a Worker with a git binding or a
  * git-bound standalone app. The panel is resource-agnostic: the wrapper picks
@@ -662,10 +663,14 @@ const label = (status: string) => {
               <div v-if="p.statusReason" class="sm">{{ p.statusReason }}</div></td
             ><td class="mono sm">
               <template v-if="isApp">
-                <a v-if="p.hostname" :href="p.url" target="_blank" rel="noopener">{{
-                  p.hostname
-                }}</a>
-                <span v-else>—</span>
+                <a
+                  v-if="p.hostname && safeHttpUrl(p.url, { allow: ['https:', 'http:'] })"
+                  :href="safeHttpUrl(p.url, { allow: ['https:', 'http:'] }) ?? undefined"
+                  target="_blank"
+                  rel="noopener"
+                  >{{ p.hostname }}</a
+                >
+                <span v-else>{{ p.hostname || '—' }}</span>
               </template>
               <template v-else>{{ p.hostname }}</template>
             </td>

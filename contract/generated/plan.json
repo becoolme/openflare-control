@@ -11550,6 +11550,7 @@
           "path": "/api/v1/cells/{cellId}/metrics",
           "io": "query",
           "fields": [
+            "teamId",
             "windowMs",
             "workerId"
           ],
@@ -11557,7 +11558,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+          "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document. apps/plane/src/stats.e2e.test.ts exercises teamId filtering and recycled-team lower bounds."
         },
         {
           "operation": "GET /api/v1/metrics/alerts",
@@ -64792,6 +64793,117 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/metrics",
+      "operationPart": "query",
+      "path": "teamId",
+      "derivedField": {
+        "path": "teamId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "teamId": "valid",
+        "windowMs": "valid",
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/metrics",
+      "operationPart": "query",
+      "path": "teamId",
+      "derivedField": {
+        "path": "teamId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "teamId": "valid",
+        "windowMs": "valid",
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_metrics.query.teamId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/metrics",
+      "operationPart": "query",
+      "path": "teamId",
+      "derivedField": {
+        "path": "teamId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "teamId": "valid",
+        "windowMs": "valid",
+        "workerId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_cells_cellId_metrics.query.windowMs.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -64811,6 +64923,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -64852,6 +64965,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -64892,6 +65006,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -64930,6 +65045,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -64968,6 +65084,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65010,6 +65127,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65052,6 +65170,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65094,6 +65213,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65135,6 +65255,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65176,6 +65297,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65215,6 +65337,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },
@@ -65254,6 +65377,7 @@
         }
       },
       "base": {
+        "teamId": "valid",
         "windowMs": "valid",
         "workerId": "valid"
       },

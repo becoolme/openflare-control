@@ -48,6 +48,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ENABLE_UPDATER OPENFLARE_UPDATE_CHANNEL OPENFLARE_ENABLE_GIT_DEPLOY
   OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL
   OPENFLARE_ENABLE_CONTAINERS OF_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_RUNTIME
+  OPENFLARE_ENABLE_BUILDS BUILD_RUNNER_RUNTIME
   OF_CONTAINER_ALLOW_RUNC_DEV OF_DOCKER_SOCKET_GID
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS OF_STANDALONE_RUNTIME
   OF_STANDALONE_RUNTIME_FALLBACK
@@ -63,6 +64,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
   GIT_RUNNER_ID GIT_RUNNER_COMMIT_STATUS
   GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+  GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DENY_CIDRS
   OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
@@ -91,6 +93,7 @@ INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST=(
   OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL GIT_RUNNER_ID GIT_RUNNER_COMMIT_STATUS
   GIT_RUNNER_WORKSPACE_ROOT GIT_RUNNER_VERIFY_PROBE
   GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+  GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DENY_CIDRS
   OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
   OPENFLARE_GIT_RUNNER_TOKEN_SOURCE GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
@@ -315,6 +318,13 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_REGISTRY OPENFLARE_REGISTRY
   reconfigure_load_env_key OPENFLARE_UPDATER_URL OPENFLARE_UPDATER_URL
   reconfigure_load_env_key OPENFLARE_ENABLE_CONTAINERS OPENFLARE_ENABLE_CONTAINERS
+  reconfigure_load_env_key OPENFLARE_ENABLE_BUILDS OPENFLARE_ENABLE_BUILDS
+  if ! input_is_explicit OPENFLARE_ENABLE_BUILDS && \
+     ! dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_ENABLE_BUILDS && \
+     dotenv_get "$OPENFLARE_ENV_FILE" COMPOSE_PROFILES && \
+     [[ ",$DOTENV_VALUE," == *",builds,"* ]]; then
+    OPENFLARE_ENABLE_BUILDS=1
+  fi
   reconfigure_load_env_key OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_INTERCEPTOR_IMAGE
   reconfigure_load_env_key OPENFLARE_CONTAINER_RUNTIME OF_CONTAINER_RUNTIME
   reconfigure_load_env_key OPENFLARE_CONTAINER_ALLOW_RUNC_DEV OF_CONTAINER_ALLOW_RUNC_DEV
@@ -363,6 +373,9 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_MEMORY GIT_BUILDER_MEMORY
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
+  reconfigure_load_env_key GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_NETWORK_IMAGE
+  reconfigure_load_env_key GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DNS_SERVERS
+  reconfigure_load_env_key GIT_RUNNER_DENY_CIDRS GIT_RUNNER_DENY_CIDRS
   reconfigure_load_env_key OPENFLARE_GIT_VERIFY_PROBE GIT_RUNNER_VERIFY_PROBE
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO_IDLE_MS OPENFLARE_SCALE_TO_ZERO_IDLE_MS
@@ -539,6 +552,9 @@ legacy_migration_import_inputs() {
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_MEMORY GIT_BUILDER_MEMORY
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
+  legacy_migration_import_input GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_NETWORK_IMAGE
+  legacy_migration_import_input GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DNS_SERVERS
+  legacy_migration_import_input GIT_RUNNER_DENY_CIDRS GIT_RUNNER_DENY_CIDRS
   legacy_migration_import_input PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
 }
 
@@ -840,6 +856,9 @@ installer_generated_secret_profiles_active() {
         ;;
       containers)
         [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] && return 0
+        ;;
+      builds)
+        [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] && return 0
         ;;
     esac
   done
@@ -1182,6 +1201,9 @@ render_env_content() {
   if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
     profiles+=',containers'
   fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    profiles+=',builds'
+  fi
 
   content+='# Managed by openflare-installer. Do not commit.'$'\n'
   content+="OPENFLARE_IMAGE_TAG=$OPENFLARE_VERSION"$'\n'
@@ -1226,6 +1248,14 @@ render_env_content() {
     *) die_input 'E_ENV_RENDER' "OPENFLARE_TRUST_MODE must be single-owner or shared, got $OPENFLARE_TRUST_MODE" ;;
   esac
   content+="OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}"$'\n'
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    content+='OPENFLARE_ENABLE_BUILDS=1'$'\n'
+    if [[ ${OPENFLARE_TRUST_MODE:-single-owner} == shared ]]; then
+      content+='BUILD_RUNNER_RUNTIME=runsc'$'\n'
+    else
+      content+='BUILD_RUNNER_RUNTIME=auto'$'\n'
+    fi
+  fi
   # Containers keys exist only when enabled: the default env stays unchanged.
   # OPENFLARE_ENABLE_CONTAINERS=1 also tells the updater and reconcile hook to
   # layer docker-compose.all-in-one.containers.yml on every compose call.
@@ -1391,6 +1421,24 @@ render_env_content() {
     content+="GIT_BUILDER_MEMORY=$OPENFLARE_GIT_BUILDER_MEMORY"$'\n'
     content+="GIT_BUILDER_PIDS_LIMIT=$OPENFLARE_GIT_BUILDER_PIDS_LIMIT"$'\n'
     content+="GIT_BUILDER_TIMEOUT_MS=$OPENFLARE_GIT_BUILDER_TIMEOUT_MS"$'\n'
+    # Optional advanced network-policy settings are operator-managed env keys
+    # rather than installer prompts. Carry forward only deliberate non-empty
+    # values; blank means the runner defaults.
+    for key in GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DENY_CIDRS; do
+      value=${!key:-}
+      if [[ -n $value ]]; then
+        # This file is also sourced by bash in disaster-recovery flows. Keep
+        # the operator-managed value inert even when it contains whitespace or
+        # shell metacharacters. A single quote cannot be represented safely in
+        # that form, and a control character cannot survive as one dotenv line;
+        # both are rejected instead of rewritten.
+        [[ $value != *"'"* ]] || \
+          die_input 'E_ENV_RENDER' "$key must not contain a single quote"
+        [[ $value != *[[:cntrl:]]* ]] || \
+          die_input 'E_ENV_RENDER' "$key must not contain control characters"
+        content+="$key='$value'"$'\n'
+      fi
+    done
     content+="GIT_RUNNER_VERIFY_PROBE=$OPENFLARE_GIT_VERIFY_PROBE"$'\n'
   fi
 
@@ -1437,6 +1485,9 @@ validate_rendered_env_or_die() {
       GIT_RUNNER_ID GIT_RUNNER_COMMIT_STATUS
       GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
     )
+  fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    required_keys+=(OPENFLARE_ENABLE_BUILDS BUILD_RUNNER_RUNTIME)
   fi
 
   for key in "${required_keys[@]}"; do

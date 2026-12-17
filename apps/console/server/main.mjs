@@ -31,6 +31,7 @@ import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { runPreUpgradeBackup as runPreUpgradeBackupRequest } from './preUpgradeBackup.mjs'
 import { createBearerTokenMatcher } from './adminToken.mjs'
 import { createStaticFiles } from './staticFiles.mjs'
 import {
@@ -317,50 +318,7 @@ const updaterOptedIn =
     : /^(1|true|yes|on)$/i.test(updaterEnableFlag) || updaterProfiles.includes('update')
 const updaterConfigured = Boolean(updateProxy) && updaterOptedIn
 
-/**
- * Pre-upgrade backup orchestration. The official update path snapshots the
- * control plane before the updater touches anything: enqueue through the
- * plane's backup queue, poll the job row, fail closed if the backup cannot
- * be produced. A failed backup aborts the upgrade with an honest error —
- * upgrading without a restore point is the operator's explicit decision,
- * never a silent default. Operators calling the updater API directly bypass
- * this by construction; the guarantee covers the console path.
- */
-const runPreUpgradeBackup = async () => {
-  const headers = {
-    authorization: `Bearer ${adminToken}`,
-    'content-type': 'application/json',
-  }
-  const enqueue = await fetch(`${planeUrl}/api/v1/backups`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ kind: 'pre-upgrade' }),
-  })
-  if (!enqueue.ok) {
-    const text = await enqueue.text().catch(() => '')
-    return {
-      ok: false,
-      error: `backup enqueue failed: HTTP ${enqueue.status} ${text.slice(0, 200)}`,
-    }
-  }
-  const { data } = await readBoundedResponseJson(enqueue, 1024 * 1024, 'backup enqueue response')
-  const deadline = Date.now() + 8 * 60_000
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 2000))
-    const status = await fetch(`${planeUrl}/api/v1/backups/${encodeURIComponent(data.id)}`, {
-      headers,
-    })
-    if (!status.ok) continue
-    const job = (await readBoundedResponseJson(status, 64 * 1024, 'backup status response'))?.data
-      ?.backup
-    if (!job) continue
-    if (job.status === 'done') return { ok: true, job }
-    if (job.status === 'failed') {
-      return { ok: false, error: `pre-upgrade backup failed: ${job.error ?? 'unknown error'}` }
-    }
-  }
-  return { ok: false, error: 'pre-upgrade backup timed out after 8 minutes' }
-}
+const runPreUpgradeBackup = () => runPreUpgradeBackupRequest({ planeUrl, adminToken })
 
 /**
  * Ask the plane to enforce the step-up policy of an updater mutation before

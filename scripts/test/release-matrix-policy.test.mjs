@@ -21,6 +21,7 @@ const load = () =>
 const NPM_PUBLISH_WORKFLOW_PIN =
   'becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178'
 const commands = (job) => (job.steps ?? []).map((s) => s.run ?? '').join('\n')
+const stepWithCommand = (job, command) => (job.steps ?? []).find((s) => s.run === command)
 const needs = (job) => [job.needs ?? []].flat()
 function mandatory(job, label, allowedIf) {
   assert.ok(job, `${label} missing`)
@@ -35,6 +36,11 @@ function checkPolicy(workflows) {
   assert.ok(
     commands(ci.jobs.quality).includes('pnpm check:contract-matrix'),
     'daily schema/catalog/structure checks required'
+  )
+  mandatory(ci.jobs.control, 'control contract job')
+  mandatory(
+    stepWithCommand(ci.jobs.control, 'pnpm check:contract-wire-replay'),
+    'contract wire replay step'
   )
   for (const job of Object.values(ci.jobs)) {
     assert.notEqual(
@@ -124,6 +130,25 @@ function checkPolicy(workflows) {
   }
   for (const step of real.steps.filter((s) => s.name?.startsWith('Real ')))
     mandatory(step, step.name)
+  const buildNetwork = matrix.jobs['e2e-build-network']
+  mandatory(buildNetwork, 'real build-network matrix')
+  for (const [name, flag, command] of [
+    [
+      'Real build-network egress matrix',
+      'OF_BUILD_NETWORK_INTEGRATION',
+      'pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs',
+    ],
+    [
+      'Real git-build network egress matrix',
+      'OF_GIT_BUILD_NETWORK_INTEGRATION',
+      'pnpm --filter openflare-git-runner exec node --test test/networkPolicy.integration.test.mjs',
+    ],
+  ]) {
+    const step = buildNetwork.steps.find((s) => s.name === name)
+    mandatory(step, name)
+    assert.equal(step.env?.[flag], '1', `${name} must enable its real Docker gate`)
+    assert.equal(step.run, command, `${name} must run the production network-policy integration`)
+  }
   assert.ok(
     real.steps.some((s) => s.name === 'Verify the exact Runtime source pin'),
     'release must verify Runtime identity'
@@ -445,6 +470,23 @@ for (const [name, mutate, message] of [
       )
     },
     /daily schema\/catalog\/structure checks required/,
+  ],
+  [
+    'wire replay removed',
+    (w) => {
+      w.ci.jobs.control.steps = w.ci.jobs.control.steps.filter(
+        (s) => s.run !== 'pnpm check:contract-wire-replay'
+      )
+    },
+    /contract wire replay step missing/,
+  ],
+  [
+    'wire replay made advisory',
+    (w) => {
+      stepWithCommand(w.ci.jobs.control, 'pnpm check:contract-wire-replay')['continue-on-error'] =
+        true
+    },
+    /contract wire replay step must block failures/,
   ],
   [
     'container metrics lane removed',

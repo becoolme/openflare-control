@@ -92,6 +92,8 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--disable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=0` | boolean | n/a | Turns push deploy off. |
 | `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `0` | Opt-in Container template support (needs gVisor `runsc` registered with dockerd). Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
 | `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. |
+| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | `0` | Enables the `builds` profile (first-party image-build registry and build-runner) and renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. The build-specific secrets and registry settings remain explicit env-file inputs. |
+| `--disable-builds` | `OPENFLARE_ENABLE_BUILDS=0` | boolean | n/a | Turns image builds off and removes the `builds` profile. |
 | `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | `0` | Opt-in long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
 | `--disable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0` | boolean | n/a | Turns Standalone containers off. |
 | `--trust-mode MODE` | `OPENFLARE_TRUST_MODE` | `single-owner` or `shared` | `single-owner` | `shared` keeps Standalone containers fail-closed on gVisor with enforced disk quotas. |
@@ -103,7 +105,7 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--container-allow-runc-dev` | `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1` | boolean | `0` | Dev only: permit `runc` (no sandbox) for Containers. |
 | none | `OPENFLARE_UPDATE_CHANNEL` | `stable` or `rc` | `stable` | Update-discovery channel written to the env file for the in-console updater. Environment only. |
 
-The installer translates these into the `COMPOSE_PROFILES` value in the env file: always `tls`, plus `update`, `gitdeploy` and `containers` when enabled.
+The installer translates these into the `COMPOSE_PROFILES` value in the env file: always `tls`, plus `update`, `gitdeploy`, `containers` and `builds` when enabled.
 
 ## GitHub push deploy inputs
 
@@ -199,7 +201,7 @@ After a run, `<config-root>/.env` contains the resolved options under these name
 | `--console-host` | `OPENFLARE_CONSOLE_HOST` and `CONSOLE_HOST` |
 | `--api-host` | `OPENFLARE_API_HOST` and `PLANE_API_HOST` |
 | `--acme-email` | `OPENFLARE_ACME_EMAIL` and `OF_TLS_EMAIL` |
-| `--enable-updater`, `--enable-git-deploy` | `OPENFLARE_ENABLE_UPDATER`, `OPENFLARE_ENABLE_GIT_DEPLOY` and `COMPOSE_PROFILES` |
+| `--enable-updater`, `--enable-git-deploy`, `--enable-builds` | `OPENFLARE_ENABLE_UPDATER`, `OPENFLARE_ENABLE_GIT_DEPLOY`, `OPENFLARE_ENABLE_BUILDS`, `BUILD_RUNNER_RUNTIME` and `COMPOSE_PROFILES` |
 | `--git-builder-*` | `GIT_BUILDER_*` |
 | `--git-verify-probe` | `GIT_RUNNER_VERIFY_PROBE` |
 

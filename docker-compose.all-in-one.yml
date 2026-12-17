@@ -343,6 +343,11 @@ services:
       GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.18.1}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
+      # Empty values mean the runner defaults: public DNS resolvers, no extra
+      # denied platform CIDRs, and the running git-runner image as the holder.
+      GIT_RUNNER_DNS_SERVERS: ${GIT_RUNNER_DNS_SERVERS:-}
+      GIT_RUNNER_DENY_CIDRS: ${GIT_RUNNER_DENY_CIDRS:-}
+      GIT_RUNNER_NETWORK_IMAGE: ${GIT_RUNNER_NETWORK_IMAGE:-}
       GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
       GIT_BUILDER_MEMORY: ${GIT_BUILDER_MEMORY:-512m}
       GIT_BUILDER_PIDS_LIMIT: ${GIT_BUILDER_PIDS_LIMIT:-128}
@@ -536,6 +541,10 @@ services:
       BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
       BUILD_RUNNER_PLANE_URL: http://plane:8787
       BUILD_RUNNER_ID: ${BUILD_RUNNER_ID:-all-in-one-builds}
+      # BuildKit daemon runtime policy: runsc requires gVisor and fails closed,
+      # auto prefers runsc and warns once before falling back to runc, runc is
+      # an explicit no-sandbox choice. Shared trust mode must use runsc.
+      BUILD_RUNNER_RUNTIME: ${BUILD_RUNNER_RUNTIME:-auto}
       # Same absolute paths inside and outside the container: cache-mode
       # BuildKit workers bind-mount their state directory, and paths in
       # that bind are interpreted by the host daemon. A custom host source

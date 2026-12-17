@@ -113,7 +113,7 @@ reset_tracked_input_marks() {
     OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL \
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
-    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
+    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_BUILDS \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT \
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS \
@@ -156,6 +156,7 @@ set_valid_inputs() {
   OPENFLARE_REGISTRY=ghcr.io/becoolme
   OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_BUILDS=0
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
@@ -187,6 +188,9 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
@@ -236,7 +240,9 @@ set_valid_inputs() {
 test_cli_precedence() {
   test_begin 'CLI flags override environment values'
   OPENFLARE_BASE_DOMAIN=env.example
+  GIT_RUNNER_DNS_SERVERS=8.8.8.8
   installer_init_defaults
+  assert_eq '' "$GIT_RUNNER_DNS_SERVERS" 'persisted network keys are not implicit installer environment inputs' || return 1
   installer_parse_args \
     --base-domain flag.example --api-host api.flag.example --create-dns --dry-run \
     --acme-ca-certificates /run/secrets/a.pem,/run/secrets/b.pem \
@@ -1209,6 +1215,7 @@ test_containers_disable_guard() {
   printf '%s
 ' 'OPENFLARE_ENABLE_CONTAINERS=1' >"$OPENFLARE_ENV_FILE"
   OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_BUILDS=0
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
 
   if (
@@ -1542,6 +1549,98 @@ test_install_summary_reports_standalone_public_tcp() {
   out=$(print_install_summary)
   if printf '%s\n' "$out" | grep -Fq 'Public TCP'; then
     test_fail "summary mentions public TCP while Standalone is disabled: $out"
+    return 1
+  fi
+  set_valid_inputs
+}
+
+test_builds_runtime_inputs_env_and_compose() {
+  test_begin 'builds runtime policy is rendered from trust mode and passed to compose'
+  installer_init_defaults
+  installer_parse_args --trust-mode shared --enable-builds --
+  assert_eq 1 "$OPENFLARE_ENABLE_BUILDS" 'enable-builds flag parsing' || return 1
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'trust-mode flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS:-0}" 'enable-builds marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --disable-builds --
+  assert_eq 0 "$OPENFLARE_ENABLE_BUILDS" 'disable-builds flag parsing' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths builds-runtime
+  OPENFLARE_ENABLE_BUILDS=yes
+  expect_failure_with 'OPENFLARE_ENABLE_BUILDS' validate_input_configuration || return 1
+
+  # Shared trust mode requires fail-closed gVisor builds.
+  set_valid_inputs
+  use_isolated_install_paths builds-shared
+  OPENFLARE_ENABLE_BUILDS=1
+  OPENFLARE_TRUST_MODE=shared
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OPENFLARE_ENABLE_BUILDS=1' || return 1
+  assert_content_line "$content" 'BUILD_RUNNER_RUNTIME=runsc' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,builds' || return 1
+
+  # Single-owner keeps today's probe-and-warn behavior as the default.
+  set_valid_inputs
+  use_isolated_install_paths builds-single
+  OPENFLARE_ENABLE_BUILDS=1
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'BUILD_RUNNER_RUNTIME=auto' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,builds' || return 1
+
+  # Disabled builds leaves the env byte-shape free of these keys.
+  OPENFLARE_ENABLE_BUILDS=0
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_BUILDS|BUILD_RUNNER_RUNTIME)='; then
+    test_fail 'builds runtime keys rendered while builds is disabled'
+    return 1
+  fi
+  if printf '%s\n' "$content" | grep -Fq 'COMPOSE_PROFILES=tls,builds'; then
+    test_fail 'builds profile rendered while builds is disabled'
+    return 1
+  fi
+
+  # Reconfigure preserves a manually enabled builds profile and derives the
+  # runtime from the stored trust mode.
+  printf '%s\n' 'OPENFLARE_ENABLE_CONTAINERS=0' >"$OPENFLARE_ENV_FILE"
+  printf '%s\n' 'COMPOSE_PROFILES=tls,gitdeploy,builds' >>"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths builds-single
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq 1 "$OPENFLARE_ENABLE_BUILDS" 'reconfigure keeps manual builds profile' || return 1
+
+  local log="$TEST_TMP/builds-compose.log"
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/builds-compose.log"; echo >>"$TEST_TMP/builds-compose.log"; }
+    OPENFLARE_ENABLE_BUILDS=1
+    compose_command config
+  ) || { test_fail 'compose_command failed with builds enabled'; return 1; }
+  grep -Fq -- '--profile builds' "$log" || {
+    test_fail "builds profile was not passed to compose: $(cat "$log")"
+    return 1
+  }
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/builds-compose.log"; echo >>"$TEST_TMP/builds-compose.log"; }
+    OPENFLARE_ENABLE_BUILDS=0
+    compose_command config
+  ) || { test_fail 'compose_command failed with builds disabled'; return 1; }
+  if grep -Fq -- '--profile builds' "$log"; then
+    test_fail "disabled builds profile was passed to compose: $(cat "$log")"
     return 1
   fi
   set_valid_inputs
@@ -2802,6 +2901,9 @@ GIT_BUILDER_CPUS=2
 GIT_BUILDER_MEMORY=1g
 GIT_BUILDER_PIDS_LIMIT=256
 GIT_BUILDER_TIMEOUT_MS=900000
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
 OPENFLARE_CONFIG_ROOT=/var/lib/openflare
 OPENFLARE_ENV_FILE=/var/lib/openflare/.env
 OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=/var/lib/openflare/secrets/github_app_private_key
@@ -2836,6 +2938,9 @@ EOF
   assert_eq 1g "$OPENFLARE_GIT_BUILDER_MEMORY" 'legacy builder memory imported' || return 1
   assert_eq 256 "$OPENFLARE_GIT_BUILDER_PIDS_LIMIT" 'legacy builder pids limit imported' || return 1
   assert_eq 900000 "$OPENFLARE_GIT_BUILDER_TIMEOUT_MS" 'legacy builder timeout imported' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$GIT_RUNNER_NETWORK_IMAGE" 'legacy network holder image imported' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'legacy network DNS servers imported' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'legacy network deny CIDRs imported' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
   assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
   if ! cmp -s "$legacy_before" "$legacy_env"; then
@@ -3242,14 +3347,35 @@ test_gitdeploy_env_and_secret_files() {
   assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
   assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
 
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
+EOF
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   reconfigure_load_existing_nonsecrets
   assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
   assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
   assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$GIT_RUNNER_NETWORK_IMAGE" 'reconfigure preserves network holder image' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'reconfigure preserves network DNS servers' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'reconfigure preserves network deny CIDRs' || return 1
   validate_input_configuration
+  local reconfigured_env
+  reconfigured_env=$(render_env_content)
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_NETWORK_IMAGE='ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DENY_CIDRS='203.0.113.0/24,2001:db8:42::/48'" || return 1
+  GIT_RUNNER_DNS_SERVERS=$'1.1.1.1\nGIT_BUILDER_EGRESS=bridge'
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain control characters' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS="1.1.1.1'8.8.8.8"
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain a single quote' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'
   write_github_secret_files
   cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
     test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
@@ -3343,6 +3469,9 @@ test_acme_ca_pem_copy_pipeline() {
 test_acme_ca_pem_managed_reference_reconfigure() {
   test_begin 'reconfigure reloads installer-managed CA container references without operator input'
   set_valid_inputs
+  # Real (non-dry-run) env writes: keep them off the shared default config
+  # root, which earlier cases in the same shard may leave in any state.
+  use_isolated_install_paths acme-ca-reconfigure
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem="$TEST_TMP/reconfigure-ca.pem"
@@ -8127,8 +8256,10 @@ test_doctor_reports_standalone_public_tcp() {
 
 test_doctor_reports_builds_profile() {
   test_begin 'doctor validates the builds profile registry settings and expects its services'
-  # Healthy builds profile: settings present, secret/TLS files non-empty.
+  # Healthy builds profile: settings present, secret/TLS files non-empty,
+  # and dockerd provides runsc.
   doctor_test_fixture doctor-builds
+  DOCTOR_TEST_RUNTIMES='{"runc":{},"runsc":{}}'
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
   rm -f "$OPENFLARE_ENV_FILE.bak"
   DOCTOR_TEST_PS+=$'\nbuild-registry|oa-build-registry-1|running|Up 2 hours (healthy)'
@@ -8154,10 +8285,38 @@ EOF_BUILDS
   assert_eq 0 "$DOCTOR_TEST_RC" "builds doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  builds +registry host registry\.example\.com: token, credential secret and TLS material present \(team quota 1073741824 bytes\)' || return 1
   doctor_test_expect_line '^PASS  runner-plane +build-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  builds-runtime +dockerd provides runsc' || return 1
   if grep -Fq 'registry-credential-secret-for-doctor-test' "$DOCTOR_TEST_OUT" || grep -Fq 'registry-tls-key-for-doctor-test' "$DOCTOR_TEST_OUT"; then
     test_fail "doctor printed a builds secret: $(cat "$DOCTOR_TEST_OUT")"
     return 1
   fi
+
+  # Single-owner without runsc warns but does not fail doctor.
+  DOCTOR_TEST_RUNTIMES='{"runc":{}}'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "builds single-owner missing runsc exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  builds-runtime +dockerd has no runsc runtime' || return 1
+
+  # Shared trust mode without runsc fails closed.
+  printf 'OPENFLARE_TRUST_MODE=shared\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds shared missing runsc exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires the gVisor runsc runtime for image builds, but dockerd has no runsc runtime' || return 1
+
+  # Shared trust mode also requires the explicit runsc setting even when
+  # dockerd offers runsc, so a later runtime removal cannot silently fall back.
+  DOCTOR_TEST_RUNTIMES='{"runc":{},"runsc":{}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds shared auto runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires BUILD_RUNNER_RUNTIME=runsc for image builds \(got auto\)' || return 1
+
+  # An invalid runtime value fails even when dockerd provides runsc.
+  sed -i.bak -e 's/^OPENFLARE_TRUST_MODE=.*/OPENFLARE_TRUST_MODE=single-owner/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'BUILD_RUNNER_RUNTIME=kata\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds invalid runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +BUILD_RUNNER_RUNTIME must be runsc, auto or runc \(got kata\)' || return 1
 
   # Builds profile on but the required settings missing: every gap fails.
   doctor_test_fixture doctor-builds-missing
@@ -10944,6 +11103,7 @@ INSTALLER_TESTS=(
   test_release_generated_secret_overrides_builtin_length
   test_release_generated_secrets_fail_closed
   test_containers_inputs_env_and_compose
+  test_builds_runtime_inputs_env_and_compose
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched
   test_trust_switch_confirmation_and_noop_derivation

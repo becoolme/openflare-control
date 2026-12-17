@@ -128,10 +128,11 @@ The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
 upgrade. After a successful upgrade, the installation is pinned to the target
 tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
-it verifies the published sha256 and the signed sigstore bundle with the
-pinned cosign verifier, then atomically renames the verified bytes over the
-host file through a dedicated mount. Releases that publish no CLI asset (rc
-releases do not) are skipped.
+it verifies the published sha256, requires the binary to match the
+`# ofctl-sha256:` binding in that tag's signed digest evidence, and verifies
+the signed sigstore bundle with the pinned cosign verifier, then atomically
+renames the verified bytes over the host file through a dedicated mount.
+Releases that publish no CLI asset (rc releases do not) are skipped.
 
 If replacement fails, the platform upgrade still succeeds and the reason is
 written to the job log. `ofctl --version` then reports the old embedded tag,
