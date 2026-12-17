@@ -178,6 +178,7 @@ export const en = {
   'edge.remove': 'Remove',
   'edge.confirm': 'Confirm removal',
   'edge.published': 'Policy published',
+  'edge.publishedNamed': 'Policy published: {name}',
   'edge.empty': 'No entries',
   'crumbs.security': 'security',
   'nav.Security': 'Security',
@@ -1529,6 +1530,16 @@ export const en = {
   'envVars.secretUpdated': 'secret {key} updated',
   'envVars.varsSavedCount': '{count} vars saved',
   'envVars.secretsSavedCount': '{count} secrets saved',
+
+  'workerVariables.runtimeTitle': 'Runtime variables',
+  'workerVariables.runtimeDescription': 'Available to the worker as env at runtime.',
+  'workerVariables.deployOverwriteNotice':
+    'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
+  'workerVariables.buildTitle': 'Build variables',
+  'workerVariables.buildPointer': 'Git-triggered builds use separate build variables and secrets.',
+  'workerVariables.openBuildSettings': 'Open build settings',
+  'workerVariables.localBuildNote':
+    'Local of deploy builds use the local shell environment. Build variables apply only to Git-triggered builds.',
 
   'hyperdriveConnection.hide': 'Hide',
   'hyperdriveConnection.error.userinfoEncoding':

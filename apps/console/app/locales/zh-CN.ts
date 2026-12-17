@@ -175,6 +175,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'edge.remove': '删除',
   'edge.confirm': '确认删除',
   'edge.published': '策略已发布',
+  'edge.publishedNamed': '策略已发布：{name}',
   'edge.empty': '暂无记录',
   'crumbs.security': '安全',
   'nav.Security': '安全',
@@ -1479,6 +1480,16 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'envVars.secretUpdated': '密钥 {key} 已更新',
   'envVars.varsSavedCount': '已保存 {count} 个变量',
   'envVars.secretsSavedCount': '已保存 {count} 个密钥',
+
+  'workerVariables.runtimeTitle': '运行时变量',
+  'workerVariables.runtimeDescription': '在运行时作为 env 提供给 Worker。',
+  'workerVariables.deployOverwriteNotice':
+    '下一次 CLI 部署会用项目配置中的 vars 替换普通变量（keep_vars 不生效）；密钥会保留。',
+  'workerVariables.buildTitle': '构建变量',
+  'workerVariables.buildPointer': 'Git 触发的构建使用单独的构建变量和密钥。',
+  'workerVariables.openBuildSettings': '打开构建设置',
+  'workerVariables.localBuildNote':
+    '本地 of deploy 构建使用本地 shell 环境。构建变量仅适用于 Git 触发的构建。',
 
   'hyperdriveConnection.hide': '隐藏',
   'hyperdriveConnection.error.userinfoEncoding':

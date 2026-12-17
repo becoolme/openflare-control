@@ -95,11 +95,13 @@ Templates are production images, not development servers:
 (framework, install/build/start commands, output directory, port and runtime
 version) before rendering. The output is deterministic for a given input.
 
-Every external `FROM` reference is pinned as `image:tag@sha256:<digest>` from
-the maintained digest map in `src/baseImages.ts`, and the rendered plan
-returns those `baseImages` pins so the build runner can record them on the
-build. A runtime version without a pinned digest is rejected as an invalid
-override instead of silently rendering a mutable tag.
+Every external `FROM` reference for a supported runtime is pinned as
+`image:tag@sha256:<digest>` from the maintained digest map in
+`src/baseImages.ts`, and the rendered plan returns those `baseImages` pins so
+the build runner can record them on the build. A `runtimeVersion` override
+outside that map keeps building from its tag for compatibility and is omitted
+from `baseImages`; use a supported runtime version when a reproducible pinned
+build is required.
 
 ## Tests
 

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { edgeInput } from './admin/edgeSecurity.js'
+import {
+  AUDIT_ID_SAMPLE_LIMIT,
+  AUDIT_MOVED_RULES_MAX,
+  edgeInput,
+  edgePolicyAuditChanges,
+  edgePolicyAuditDetails,
+} from './admin/edgeSecurity.js'
+import { sanitizeDetails } from './audit.js'
 import { projectEdgePolicy } from './edgeProjection.js'
 
 const match = { field: 'list', name: '', value: 'office', op: 'not' }
@@ -141,10 +148,232 @@ describe('edge policy validation', () => {
   })
 })
 
+describe('edge policy audit details', () => {
+  const longId = (prefix: string, index: number) => {
+    const serial = String(index).padStart(3, '0')
+    return `${prefix}${serial}${'_'.repeat(64 - prefix.length - serial.length)}`
+  }
+
+  it('keeps every ID for small mixed changes', () => {
+    const details = edgePolicyAuditDetails(
+      3,
+      {
+        rules: [
+          { id: 'keep', value: 1 },
+          { id: 'remove', value: 1 },
+        ],
+        lists: [
+          { id: 'list-keep', entries: ['192.0.2.0/24'] },
+          { id: 'list-remove', entries: ['192.0.2.0/24'] },
+        ],
+      },
+      {
+        rules: [
+          { id: 'keep', value: 2 },
+          { id: 'add', value: 1 },
+        ],
+        lists: [
+          { id: 'list-keep', entries: ['2001:db8::/32'] },
+          { id: 'list-add', entries: ['192.0.2.0/24'] },
+        ],
+      }
+    )
+    expect(details).toEqual({
+      revision: 3,
+      rules: {
+        added: { count: 1, sampleIds: ['add'], omittedCount: 0 },
+        removed: { count: 1, sampleIds: ['remove'], omittedCount: 0 },
+        updated: { count: 1, sampleIds: ['keep'], omittedCount: 0 },
+        orderChanged: false,
+        moved: [],
+        movedTotal: 0,
+      },
+      lists: {
+        added: { count: 1, sampleIds: ['list-add'], omittedCount: 0 },
+        removed: { count: 1, sampleIds: ['list-remove'], omittedCount: 0 },
+        updated: { count: 1, sampleIds: ['list-keep'], omittedCount: 0 },
+      },
+    })
+  })
+
+  it('preserves the revision and exact counts at maximum size without raw match data', () => {
+    const network = '192.0.2.0/24'
+    const path = '/sensitive-path'
+    const beforeRules = Array.from({ length: 100 }, (_, i) => ({
+      id: longId('rule_', i),
+      marker: i,
+      groups:
+        i === 0
+          ? [
+              [
+                { field: 'ip', op: 'is', name: '', value: network },
+                { field: 'path', op: 'is', name: '', value: path },
+              ],
+            ]
+          : [],
+    }))
+    const afterRules = [
+      ...beforeRules.slice(0, 8).map((r) => ({ ...r, marker: `changed-${r.marker}` })),
+      ...Array.from({ length: 92 }, (_, i) => ({ id: longId('newr_', i + 8), marker: i + 8 })),
+    ]
+    const beforeLists = Array.from({ length: 32 }, (_, i) => ({
+      id: longId('list_', i),
+      entries: [network],
+    }))
+    const afterLists = [
+      ...beforeLists.slice(0, 8).map((l) => ({ ...l, entries: ['2001:db8::/32'] })),
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: longId('newl_', i + 8),
+        entries: [network],
+      })),
+    ]
+
+    const details = edgePolicyAuditDetails(
+      2,
+      { rules: beforeRules, lists: beforeLists },
+      { rules: afterRules, lists: afterLists }
+    )
+    expect(details).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedCount: 86 },
+        removed: { count: 92, omittedCount: 86 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+      lists: {
+        added: { count: 24, omittedCount: 18 },
+        removed: { count: 24, omittedCount: 18 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+    })
+    type Summary = { count: number; sampleIds: string[]; omittedCount: number }
+    const typed = details as {
+      rules: Record<'added' | 'removed' | 'updated', Summary>
+      lists: Record<'added' | 'removed' | 'updated', Summary>
+    }
+    expect(typed.rules.added.sampleIds).toHaveLength(AUDIT_ID_SAMPLE_LIMIT)
+    expect(typed.rules.removed.sampleIds).toHaveLength(AUDIT_ID_SAMPLE_LIMIT)
+    expect(typed.rules.updated.sampleIds).toHaveLength(AUDIT_ID_SAMPLE_LIMIT)
+    expect(typed.lists.added.sampleIds).toHaveLength(AUDIT_ID_SAMPLE_LIMIT)
+    expect(typed.rules.added.sampleIds[0]).toBe(longId('newr_', 8))
+
+    const sanitized = sanitizeDetails(details)
+    expect(sanitized).not.toEqual({ truncated: true })
+    expect(sanitized).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedCount: 86 },
+        removed: { count: 92, omittedCount: 86 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+      lists: {
+        added: { count: 24, omittedCount: 18 },
+        removed: { count: 24, omittedCount: 18 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+    })
+    const serialized = JSON.stringify(sanitized)
+    expect(serialized.length).toBeLessThanOrEqual(4096)
+    expect(serialized).not.toContain(network)
+    expect(serialized).not.toContain('2001:db8')
+    expect(serialized).not.toContain(path)
+  })
+
+  it('fits the details cap with full samples and moved rules at maximum size', () => {
+    const rules = Array.from({ length: 100 }, (_, i) => ({ id: longId('rule_', i), marker: i }))
+    const lists = Array.from({ length: 32 }, (_, i) => ({ id: longId('list_', i), marker: i }))
+    // Keep 90 rules (10 of them updated) in reverse order, drop 10 and add 10;
+    // replace a third of the lists the same way.
+    const kept = rules
+      .slice(0, 90)
+      .map((r, i) => (i < 10 ? { ...r, marker: `changed-${i}` } : r))
+      .reverse()
+    const afterRules = [
+      ...kept,
+      ...Array.from({ length: 10 }, (_, i) => ({ id: longId('newr_', i) })),
+    ]
+    const afterLists = [
+      ...lists.slice(0, 22).map((l, i) => (i < 10 ? { ...l, marker: `changed-${i}` } : l)),
+      ...Array.from({ length: 10 }, (_, i) => ({ id: longId('newl_', i) })),
+    ]
+    const details = edgePolicyAuditDetails(
+      7,
+      { rules, lists },
+      { rules: afterRules, lists: afterLists }
+    ) as {
+      rules: { moved: unknown[]; movedTotal: number; orderChanged: boolean }
+    }
+    expect(details.rules.orderChanged).toBe(true)
+    expect(details.rules.moved).toHaveLength(AUDIT_MOVED_RULES_MAX)
+    expect(details.rules.movedTotal).toBeGreaterThan(AUDIT_MOVED_RULES_MAX)
+    const sanitized = sanitizeDetails(details)
+    expect(sanitized).toEqual(details)
+    expect(JSON.stringify(sanitized).length).toBeLessThanOrEqual(4096)
+  })
+})
+
 it('publishes log-only events without the enforcement simulation flag', () => {
   const policy = edgeInput.parse({ ...body, rules: [{ ...rule, action: 'log', simulate: true }] })
   expect(projectEdgePolicy(policy, new Set(['a']))?.rules[0]).toMatchObject({
     action: 'log',
     simulate: false,
+  })
+})
+
+describe('edge policy audit changes', () => {
+  const row = (id: string) => ({ id })
+  it('distinguishes a real reorder from insertions, removals and identical writes', () => {
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('a'), row('b')])).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('b'), row('a')])).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: true,
+      moved: [
+        { id: 'b', from: 1, to: 0 },
+        { id: 'a', from: 0, to: 1 },
+      ],
+      movedTotal: 2,
+    })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('x'), row('a'), row('b')])).toEqual({
+      added: ['x'],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edgePolicyAuditChanges([row('x'), row('a'), row('b')], [row('a'), row('b')])).toEqual({
+      added: [],
+      removed: ['x'],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edgePolicyAuditChanges([row('a'), row('b')], [row('x'), row('b'), row('a')])).toEqual({
+      added: ['x'],
+      removed: [],
+      updated: [],
+      orderChanged: true,
+      moved: [{ id: 'a', from: 0, to: 2 }],
+      movedTotal: 1,
+    })
+  })
+  it('bounds moved rule entries while reporting the total', () => {
+    const before = Array.from({ length: AUDIT_MOVED_RULES_MAX + 5 }, (_, index) => row(`r${index}`))
+    const after = [...before.slice(1), before[0]!]
+    const changes = edgePolicyAuditChanges(before, after)
+    expect(changes.orderChanged).toBe(true)
+    expect(changes.moved).toHaveLength(AUDIT_MOVED_RULES_MAX)
+    expect(changes.movedTotal).toBe(before.length)
+    expect(Object.keys(changes.moved[0]!)).toEqual(['id', 'from', 'to'])
   })
 })

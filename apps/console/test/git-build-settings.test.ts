@@ -15,9 +15,9 @@ type Call = {
   body?: GitBuildVariable[]
 }
 
-function mountSettings() {
+function mountSettings(expand = false) {
   return mount(GitBuildSettings, {
-    props: { cell: 'cell-1', team: 'team-1', worker: 'api' },
+    props: { cell: 'cell-1', team: 'team-1', worker: 'api', expand },
     global: { components: { UiButton, GitBuildVariables }, stubs: { UiIcon: true } },
   })
 }
@@ -77,6 +77,40 @@ describe('GitBuildSettings 412 recovery', () => {
     expect(wrapper.find('[data-test="git-build-conflict"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Saved for new builds')
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('opens and loads when the settings hash link asks for build variables', async () => {
+    api.mockResolvedValue({ revision: 'rev-1', variables: [] })
+    const wrapper = mountSettings()
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(false)
+
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(wrapper.element, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    })
+    await wrapper.setProps({ expand: true })
+    await flushPromises()
+
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(true)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(api).toHaveBeenCalledWith(PATH, {})
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  })
+
+  it('opens on initial mount when the settings URL already targets build variables', async () => {
+    api.mockResolvedValue({ revision: 'rev-1', variables: [] })
+    const wrapper = mountSettings(true)
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(wrapper.element, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    })
+    await flushPromises()
+
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(true)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
   it('drops the revision token when the post-412 refresh fails, so Save cannot dead-loop', async () => {

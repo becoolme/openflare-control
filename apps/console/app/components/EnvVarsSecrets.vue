@@ -24,11 +24,20 @@ const props = withDefaults(
     fileSecrets?: boolean
     fileSecretKeys?: string[]
     varsHint?: string
+    title?: string
+    varsNotice?: string
   }>(),
-  { fileSecrets: false, fileSecretKeys: () => [], varsHint: undefined }
+  {
+    fileSecrets: false,
+    fileSecretKeys: () => [],
+    varsHint: undefined,
+    title: undefined,
+    varsNotice: undefined,
+  }
 )
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
+const titleText = computed(() => props.title ?? t('envVars.title'))
 const varsHintText = computed(() => props.varsHint ?? t('envVars.defaultHint'))
 const { activeCell } = useCellSelection()
 const action = useAction()
@@ -368,7 +377,7 @@ async function copyEnv() {
   <ConfigPublication v-if="publication" v-bind="publication" />
   <section class="card" style="padding: 0">
     <div class="card-h">
-      <span class="sec-t">{{ t('envVars.title') }}</span>
+      <span class="sec-t">{{ titleText }}</span>
       <span class="mono dim" style="font-size: 12px">{{ vars.length }}</span>
       <span class="muted" style="font-size: 12px">{{ varsHintText }}</span>
       <div class="card-h-acts">
@@ -379,6 +388,9 @@ async function copyEnv() {
           ><UiIcon name="upload" :size="12" />{{ t('envVars.pasteEnv') }}</UiButton
         >
       </div>
+    </div>
+    <div v-if="varsNotice" class="vars-notice">
+      <UiBanner tone="warn" icon="warn">{{ varsNotice }}</UiBanner>
     </div>
     <table v-if="vars.length" class="tbl">
       <tbody>
@@ -717,6 +729,9 @@ async function copyEnv() {
 </template>
 
 <style scoped>
+.vars-notice {
+  padding: 10px 16px 0;
+}
 .kv-add {
   display: grid;
   grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto;
