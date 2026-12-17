@@ -486,6 +486,7 @@ export interface OfCellTx {
     status: string
     result: unknown
     error: string | null
+    bookmark?: string | null
   }): Promise<{ databaseId: string; kind: string; payload: unknown } | null>
   /** Monotonic writer update for a D1 database. Returns false for an older or
    * equal epoch, so a late ACK can never roll a newer promotion back. */

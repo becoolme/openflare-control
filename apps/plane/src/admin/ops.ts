@@ -16,6 +16,7 @@ import {
 } from './context.js'
 import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from './apiKeys.js'
 import { assertNoPendingD1Work, withD1OpTransaction } from './services/d1Ops.js'
+import { d1SessionConstraint } from '../d1Session.js'
 
 const expires = opExpiresAt
 
@@ -95,7 +96,7 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
 async function findOp(deps: AdminDeps, cell: string, id: string) {
   const [d1] = await rows(
     deps,
-    `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
+    `select id, seq, database_id, kind, status, result, error, bookmark, expires_at, created_at, delivered_at
        from plane_d1_ops where cell_id=$1 and id=$2`,
     [cell, id]
   )
@@ -123,6 +124,9 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/d1-ops', async (c) => {
     const cell = c.req.param('cellId')
     const body = parse(d1OpsInput, await readJson(c))
+    if (body.kind === 'EXECUTE' && body.payload.session !== undefined) {
+      parse(d1SessionConstraint, body.payload.session)
+    }
     const id = randomUUID()
     // Same serialization as the dedicated per-resource endpoints: the row
     // lock plus the pending-work assertion run in one transaction, so an
@@ -163,7 +167,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const status = c.req.query('status')
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
+      `select id, seq, database_id, kind, status, result, error, bookmark, expires_at, created_at, delivered_at
          from plane_d1_ops where cell_id=$1 and ($2::text is null or (case
            when status='PENDING' and delivered_at is null and expires_at is not null
              and expires_at <= now() then 'EXPIRED' else status end)=$2)

@@ -2001,6 +2001,13 @@ export const Op = named(
     status: z.string(),
     result: z.unknown(),
     error: z.string().nullable(),
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Signed D1 session bookmark reported for a DONE D1 EXECUTE operation. Pass it as `session` on a later query to pin that read to at least this commit.'
+      ),
   }),
   'An asynchronous cell or D1 operation. Poll until `status` is terminal.'
 )
@@ -2559,6 +2566,18 @@ export const OperationRecord = named(
     createdAt: z.string(),
   }),
   'One asynchronous cell or D1 operation row as listed by the per-resource operation history endpoints.'
+)
+
+export const D1OperationRecord = named(
+  'D1OperationRecord',
+  OperationRecord.extend({
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Signed D1 session bookmark returned by a DONE D1 EXECUTE operation.'),
+  }),
+  'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
 export const Cell = named(
@@ -3904,7 +3923,12 @@ export const contracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
-    description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. ' +
+      '`session` optionally pins the statement to a D1 session: `first-primary`, ' +
+      '`first-unconstrained`, or a bookmark reported by an earlier DONE query op. ' +
+      'A query carrying a bookmark sees at least that commit (read-your-writes within the session). ' +
+      'The terminal op row reports the new signed `bookmark` when the cell supplies it.',
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
@@ -6220,7 +6244,7 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'List D1 channel operations of a cell',
     query: z.object({ status: opStatusQuery }),
     description: '`status` filters to one operation status; at most 200 rows, oldest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    response: z.looseObject({ ops: z.array(D1OperationRecord) }),
   },
   'GET /api/v1/cells/:cellId/cell-ops': {
     summary: 'List cell channel operations of a cell',
@@ -6520,6 +6544,7 @@ export const contracts: Record<string, OperationContract> = {
           status: z.string(),
           result: z.unknown(),
           error: z.string().nullable(),
+          bookmark: z.string().nullable().optional(),
           expiresAt: timestamp,
           createdAt: z.string(),
           payload: z.looseObject({}).nullable().optional(),
@@ -6549,8 +6574,8 @@ export const contracts: Record<string, OperationContract> = {
           appliedAt: z.string(),
         })
       ),
-      pending: z.array(OperationRecord),
-      failed: z.array(OperationRecord),
+      pending: z.array(D1OperationRecord),
+      failed: z.array(D1OperationRecord),
     }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/workers': {
