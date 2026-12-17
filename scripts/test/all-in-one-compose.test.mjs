@@ -43,6 +43,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
 const containersComposeFile = join(root, 'docker-compose.all-in-one.containers.yml')
 const standaloneComposeFile = join(root, 'docker-compose.all-in-one.standalone-containers.yml')
+const devComposeFile = join(root, 'docker-compose.all-in-one.dev.yml')
 
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
 const skipCompose = !hasCompose && 'docker compose unavailable'
@@ -1176,6 +1177,179 @@ test(
       model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS,
       'console,api,hooks'
     )
+  }
+)
+
+test('every service drops all capabilities and forbids privilege escalation', () => {
+  // Services that deliberately cannot carry no-new-privileges, with the reason.
+  // The base file has no exceptions; overlay-only production services and the
+  // dev fixture are checked here so a new service cannot silently skip the
+  // hardening anchor.
+  const NO_NEW_PRIVILEGES_EXCEPTIONS = {
+    'of-container-gateway':
+      'the gateway binary relies on a file capability (NET_BIND_SERVICE) in the image',
+
+    'of-container-agent':
+      'the unprivileged supervisor gets NET_ADMIN from iptables/nft file capabilities in the image',
+    'of-container-runner':
+      'the unprivileged runner gets NET_ADMIN from iptables/nft file capabilities in the image',
+  }
+  const base = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  const anchor = base['x-hardened']
+  assert.deepEqual(anchor?.cap_drop, ['ALL'], 'x-hardened anchor must drop ALL capabilities')
+  assert.ok(
+    (anchor?.security_opt ?? []).some((option) =>
+      String(option).replace(/\s+/g, '').toLowerCase().startsWith('no-new-privileges:')
+    ),
+    'x-hardened anchor must set no-new-privileges'
+  )
+  const serviceSources = Object.entries(base.services).map(([name, service]) => ({
+    name,
+    service,
+    source: 'docker-compose.all-in-one.yml',
+  }))
+  const known = new Set(Object.keys(base.services))
+  for (const file of [containersComposeFile, standaloneComposeFile, devComposeFile]) {
+    const overlay = parseYaml(readFileSync(file, 'utf8'), { merge: true })
+    for (const [name, service] of Object.entries(overlay.services ?? {})) {
+      if (known.has(name)) continue
+      serviceSources.push({ name, service, source: file })
+    }
+    for (const name of Object.keys(overlay.services ?? {})) known.add(name)
+  }
+  for (const name of Object.keys(NO_NEW_PRIVILEGES_EXCEPTIONS)) {
+    assert.ok(
+      NO_NEW_PRIVILEGES_EXCEPTIONS[name].trim().length > 0,
+      `${name} no-new-privileges exception needs a reason`
+    )
+    assert.ok(
+      serviceSources.some((entry) => entry.name === name),
+      `${name} exception references a missing service`
+    )
+  }
+  const failures = []
+  for (const { name, service, source } of serviceSources) {
+    const capDrop = Array.isArray(service.cap_drop)
+      ? service.cap_drop
+      : service.cap_drop === 'ALL'
+        ? ['ALL']
+        : []
+    if (!capDrop.includes('ALL')) failures.push(`${source}:${name}: cap_drop must include ALL`)
+    const securityOpt = Array.isArray(service.security_opt)
+      ? service.security_opt
+      : service.security_opt
+        ? [service.security_opt]
+        : []
+    const noNewPrivileges = securityOpt.some(
+      (option) => String(option).replace(/\s+/g, '').toLowerCase() === 'no-new-privileges:true'
+    )
+    if (!noNewPrivileges && !NO_NEW_PRIVILEGES_EXCEPTIONS[name]) {
+      failures.push(`${source}:${name}: missing no-new-privileges:true`)
+    }
+  }
+  assert.deepEqual(failures, [])
+})
+
+test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  // Stateless process roots must set read_only plus a bounded /tmp tmpfs.
+  // Services that intentionally keep a writable rootfs are listed with why;
+  // a new service must join one of the two lists.
+  const stateless = [
+    'build-registry',
+    'build-registry-upstream',
+    'build-runner',
+    'cell-controller',
+    'cell-router',
+    'git-runner',
+    'of-host',
+    'of-provider',
+    'of-sql',
+    'of-sql-follower',
+    'plane-loopback',
+    'redis',
+    'silo',
+    'traefik',
+    'worker-dns',
+  ]
+  const writableRootfs = {
+    'cell-init': 'one-shot root bootstrap writes the shared volumes at container start',
+    postgres: 'upstream image initializes /run/postgresql and the data directory',
+    'silo-init': 'one-shot mc client writes its configuration home',
+    updater: 'creates host-path alias symlinks on the container root filesystem',
+  }
+  // Compose (non-swarm) materializes environment-sourced secrets by copying
+  // them into the container filesystem, which a read-only rootfs rejects.
+  for (const name of ['backup-runner', 'console', 'plane', 'tls-materializer']) {
+    writableRootfs[name] = 'receives environment-sourced compose secrets'
+  }
+  const known = new Set([...stateless, ...Object.keys(writableRootfs)])
+  assert.deepEqual(
+    Object.keys(source.services)
+      .filter((name) => !known.has(name))
+      .sort(),
+    [],
+    'classify each compose service as stateless or document why its rootfs is writable'
+  )
+  for (const [name, reason] of Object.entries(writableRootfs)) {
+    const service = source.services[name]
+    assert.ok(service, `${name} writable-rootfs entry references a missing service`)
+    assert.ok(reason.trim().length > 0, `${name} writable-rootfs entry needs a reason`)
+    assert.notEqual(service.read_only, true, `${name} is listed writable but sets read_only`)
+  }
+  for (const name of stateless) {
+    const service = source.services[name]
+    assert.ok(service, `${name} service missing`)
+    assert.equal(service.read_only, true, `${name} must set read_only: true`)
+    const tmpfs = Array.isArray(service.tmpfs)
+      ? service.tmpfs
+      : service.tmpfs
+        ? [service.tmpfs]
+        : []
+    assert.ok(
+      tmpfs.some(
+        (entry) => /^\/tmp:/.test(String(entry)) && /(^|,)size=\d+[kmg]?($|,)/i.test(String(entry))
+      ),
+      `${name} must mount a bounded /tmp tmpfs`
+    )
+  }
+})
+
+test(
+  'rendered compose model keeps cap_drop and no-new-privileges on every profile service',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ gitDeploy: true, builds: true })
+    const { model } = renderCompose(fixture.envFile, ['tls', 'update', 'gitdeploy', 'builds'])
+    for (const [name, service] of Object.entries(model.services)) {
+      assert.deepEqual(service.cap_drop, ['ALL'], `${name} cap_drop`)
+      assert.ok(
+        (service.security_opt ?? []).some((option) =>
+          String(option).startsWith('no-new-privileges:')
+        ),
+        `${name} missing no-new-privileges`
+      )
+    }
+    // Without swarm, Compose copies environment/content-sourced secrets into
+    // the container filesystem and refuses to start a read_only service that
+    // consumes one; only file-backed secrets can reach a read-only rootfs.
+    for (const [name, service] of Object.entries(model.services)) {
+      if (service.read_only !== true) continue
+      const copied = (service.secrets ?? [])
+        .map((entry) => (typeof entry === 'string' ? entry : entry.source))
+        .filter((secret) => {
+          const definition = model.secrets?.[secret] ?? {}
+          return definition.environment !== undefined || definition.content !== undefined
+        })
+      assert.deepEqual(copied, [], `${name} is read_only but consumes copied secrets`)
+    }
+    const stateless = ['cell-router', 'git-runner', 'build-runner', 'traefik']
+    for (const name of stateless) {
+      const service = model.services[name]
+      assert.ok(service, `${name} missing from rendered model`)
+      assert.equal(service.read_only, true, `${name} read_only`)
+      assert.ok(JSON.stringify(service.tmpfs ?? null).includes('/tmp'), `${name} /tmp tmpfs`)
+    }
   }
 )
 
