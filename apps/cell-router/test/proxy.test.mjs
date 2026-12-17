@@ -802,6 +802,30 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   await router.close()
 })
 
+test('an unwired websocket upgrade logs its cell id without exposing it', async () => {
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
+  const router = await startRouter(
+    tableWith({
+      cells: { edge: [], local: ['127.0.0.1:1'] },
+      routes: { 'unwired-ws.example.com': 'edge' },
+    }),
+    'local',
+    { logger }
+  )
+  const response = await rawUpgrade(router.port, 'unwired-ws.example.com')
+  assert.match(response, /^HTTP\/1\.1 503 Service Unavailable/)
+  assert.equal(response.split('\r\n\r\n')[1], 'cell-router: no upstream for websocket\n')
+  assert.doesNotMatch(response, /\bedge\b/)
+  assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
+  await router.close()
+})
+
 test('resolveUpstream rotates multiple endpoints and exposes the failover order', () => {
   const table = tableWith({
     cells: { rr: ['10.0.0.1:80', '10.0.0.2:80'], local: ['127.0.0.1:1'] },

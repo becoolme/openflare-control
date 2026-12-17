@@ -586,7 +586,7 @@ test('a websocket hold that runs out answers 503 with Retry-After', async () => 
   await sleep(1000)
   assert.match(state.received, /^HTTP\/1.1 503 Service Unavailable\r\n/)
   assert.match(state.received, /retry-after: 5\r\n/)
-  assert.ok(state.received.endsWith(`\r\n\r\n${GENERIC_UPSTREAM_BODY}`))
+  assert.equal(state.received.split('\r\n\r\n')[1], GENERIC_UPSTREAM_BODY)
   assert.ok(
     errors.some((line) =>
       line.includes(`websocket upstream 127.0.0.1:${port} connect failed (expired`)

@@ -131,6 +131,10 @@ function writeError(res, status, message, extraHeaders = {}) {
 
 const UPSTREAM_UNAVAILABLE = 'cell-router: upstream unavailable\n'
 
+function logUnwiredCell(logger, cellId) {
+  logger.error(`[cell-router] cell ${JSON.stringify(cellId)} has no edge endpoint`)
+}
+
 /**
  * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }} resolve
  * @param {string | string[] | undefined} hostHeader
@@ -145,7 +149,7 @@ function resolveOrError(resolve, hostHeader, res, logger) {
   }
   const resolution = resolve(host)
   if (resolution.kind === 'unwired') {
-    logger.error(`[cell-router] cell ${JSON.stringify(resolution.cellId)} has no edge endpoint`)
+    logUnwiredCell(logger, resolution.cellId)
     writeError(res, 503, UPSTREAM_UNAVAILABLE)
     return null
   }
@@ -610,6 +614,7 @@ export function createUpgradeHandler({
       }
     }
     if (resolution.kind !== 'routed' && resolution.kind !== 'fallback') {
+      if (resolution.kind === 'unwired') logUnwiredCell(logger, resolution.cellId)
       // There is no status channel in an upgrade once the socket is ours;
       // answer with a plain HTTP error and close. end(), never write() +
       // destroy(): destroy discards bytes not yet flushed to the kernel,
@@ -678,6 +683,7 @@ export function createUpgradeHandler({
           // Re-resolve on every retry, as the HTTP handler does.
           const next = resolve(host)
           if (next.kind !== 'routed' && next.kind !== 'fallback') {
+            if (next.kind === 'unwired') logUnwiredCell(logger, next.cellId)
             session.end()
             awaitingFirstConnect = false
             connectFailureAnswered = true
