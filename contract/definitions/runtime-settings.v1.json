@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "runtime-settings",
+  "version": 1,
+  "owner": "runtime-settings",
+  "operations": [
+    {
+      "id": "system.settings.get",
+      "method": "GET",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+      "input": [],
+      "evidence": ["apps/plane/src/runtimeSettings.e2e.test.ts"],
+      "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+    },
+    {
+      "id": "system.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/runtimeSettings.ts#registerRuntimeSettings",
+      "input": [],
+      "evidence": ["apps/plane/src/runtimeSettings.e2e.test.ts"],
+      "description": "Administrator runtime configuration with per-group revision checks and write-only credentials."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "system.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "io": "body",
+      "fields": ["changes.*", "group", "revision"],
+      "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "system.settings.get",
+      "method": "GET",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "groups[].id",
+        "groups[].title",
+        "groups[].revision",
+        "groups[].fields[].key",
+        "groups[].fields[].label",
+        "groups[].fields[].kind",
+        "groups[].fields[].min",
+        "groups[].fields[].max",
+        "groups[].fields[].step",
+        "groups[].fields[].options[]",
+        "groups[].fields[].configured",
+        "groups[].fields[].value"
+      ],
+      "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+    },
+    {
+      "operation": "system.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/system/settings",
+      "owner": "runtime-settings",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "groups[].id",
+        "groups[].title",
+        "groups[].revision",
+        "groups[].fields[].key",
+        "groups[].fields[].label",
+        "groups[].fields[].kind",
+        "groups[].fields[].min",
+        "groups[].fields[].max",
+        "groups[].fields[].step",
+        "groups[].fields[].options[]",
+        "groups[].fields[].configured",
+        "groups[].fields[].value"
+      ],
+      "evidence": "apps/plane/src/runtimeSettings.e2e.test.ts"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-browser",
+  "version": 1,
+  "owner": "browser",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/browser-run",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/browser-run",
+      "fields": [
+        "bindingResourceId",
+        "capabilitiesKnown",
+        "capability",
+        "cellId",
+        "engine",
+        "runnerName",
+        "support.browserSessions.note",
+        "support.browserSessions.status",
+        "support.liveSessions.note",
+        "support.liveSessions.status",
+        "support.quickActions.note",
+        "support.quickActions.status",
+        "support.runs.note",
+        "support.runs.status",
+        "totals.bindings",
+        "totals.workers",
+        "workers[].activeVersionId",
+        "workers[].bindings[].name",
+        "workers[].bindings[].resourceId",
+        "workers[].compatibilityDate",
+        "workers[].hostnames[]",
+        "workers[].name",
+        "workers[].teamId",
+        "workers[].workerId"
+      ],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/browserRun.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/browserRun.e2e.test.ts exercises the runs read after quick actions; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
+      "fields": [
+        "runs[].action",
+        "runs[].createdAt",
+        "runs[].error",
+        "runs[].expiresAt",
+        "runs[].host",
+        "runs[].id",
+        "runs[].result.artifact",
+        "runs[].result.bytes",
+        "runs[].result.contentType",
+        "runs[].result.encoding",
+        "runs[].result.sha256",
+        "runs[].runner",
+        "runs[].status",
+        "scope"
+      ],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/browserRun.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/browserRun.e2e.test.ts exercises the runs read after quick actions; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

@@ -1,0 +1,835 @@
+{
+  "schemaVersion": 1,
+  "id": "users",
+  "version": 1,
+  "owner": "users",
+  "operations": [
+    {
+      "id": "auth.profile.get",
+      "method": "GET",
+      "path": "/api/v1/auth/profile",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "users.list",
+      "method": "GET",
+      "path": "/api/v1/users",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "users.get",
+      "method": "GET",
+      "path": "/api/v1/users/{login}",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.profile.update",
+      "method": "PATCH",
+      "path": "/api/v1/auth/profile",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts", "apps/plane/src/profileEmail.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "users.update",
+      "method": "PATCH",
+      "path": "/api/v1/users/{login}",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.password.change",
+      "method": "POST",
+      "path": "/api/v1/auth/password",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "users.create",
+      "method": "POST",
+      "path": "/api/v1/users",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "users.rename",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/rename",
+      "source": "admin/users.ts#registerUsers",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/users.e2e.test.ts", "apps/plane/src/passkeys.e2e.test.ts"],
+      "description": "Console users (owner, admin, member) with passwords, their own profile, and the owner/admin users API. Request bodies are the production strict zod schemas in admin/users.ts that the OpenAPI registry imports; src/users.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "invites.list",
+      "method": "GET",
+      "path": "/api/v1/invites",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "invites.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/invites/{id}",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "invites.create",
+      "method": "POST",
+      "path": "/api/v1/invites",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "invites.inspect",
+      "method": "POST",
+      "path": "/api/v1/invites/inspect",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "invites.accept",
+      "method": "POST",
+      "path": "/api/v1/invites/accept",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "auth.invites.accept",
+      "method": "POST",
+      "path": "/api/v1/auth/invites/accept",
+      "source": "admin/invites.ts#registerInvites",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "auth.password_reset.request",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset",
+      "source": "admin/passwordResets.ts#registerPasswordResets",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "auth.password_reset.complete",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset/complete",
+      "source": "admin/passwordResets.ts#registerPasswordResets",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "users.password_reset_link",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/password-reset-link",
+      "source": "admin/passwordResets.ts#registerPasswordResets",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/invites.e2e.test.ts"],
+      "description": "Invitations and password reset links: single-use ofi_/ofr_ tokens stored as SHA-256 (admin/invites.ts, admin/passwordResets.ts, admin/accountLinks.ts). Request bodies are the production strict zod schemas the OpenAPI registry imports; src/invites.e2e.test.ts drives real HTTP requests through createApp against Postgres with a fake SMTP sender."
+    },
+    {
+      "id": "setup.status",
+      "method": "GET",
+      "path": "/api/v1/setup",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/setup.e2e.test.ts"],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+    },
+    {
+      "id": "setup.verify",
+      "method": "POST",
+      "path": "/api/v1/setup/verify",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/setup.e2e.test.ts"],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+    },
+    {
+      "id": "setup.complete",
+      "method": "POST",
+      "path": "/api/v1/setup/complete",
+      "source": "admin/setup.ts#registerSetup",
+      "input": [],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/setup.e2e.test.ts"],
+      "description": "First-run setup (admin/setup.ts): open only while OF_SETUP_TOKEN is configured, CONSOLE_AUTH_PASSWORD is not, and no owner or admin has a password; wrong tokens count against one installation-wide lock. Request bodies are the production strict zod schemas the OpenAPI registry imports; src/setup.e2e.test.ts drives real HTTP requests through createApp against its own Postgres databases."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "auth.profile.update",
+      "method": "PATCH",
+      "path": "/api/v1/auth/profile",
+      "io": "body",
+      "fields": ["currentPassword", "displayName", "email"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules; src/profileEmail.e2e.test.ts covers the email change proof (current password, legacy credential, fresh step-up), its rate limit, spent reset links and the notice to the old address."
+    },
+    {
+      "operation": "users.update",
+      "method": "PATCH",
+      "path": "/api/v1/users/{login}",
+      "io": "body",
+      "fields": ["disabled", "displayName", "email", "role"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+    },
+    {
+      "operation": "auth.password.change",
+      "method": "POST",
+      "path": "/api/v1/auth/password",
+      "io": "body",
+      "fields": ["currentPassword", "newPassword"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+    },
+    {
+      "operation": "users.create",
+      "method": "POST",
+      "path": "/api/v1/users",
+      "io": "body",
+      "fields": ["displayName", "email", "login", "password", "role"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers accepted bodies, unknown keys, weak passwords, reauth and the owner/admin role rules."
+    },
+    {
+      "operation": "users.rename",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/rename",
+      "io": "body",
+      "fields": ["login"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/users.ts (registered in the OpenAPI registry); src/users.e2e.test.ts covers self and owner/admin renames, taken, reserved and retired logins and the role rules."
+    },
+    {
+      "operation": "invites.create",
+      "method": "POST",
+      "path": "/api/v1/invites",
+      "io": "body",
+      "fields": ["email", "platformRole", "teamId", "teamRole"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "invites.inspect",
+      "method": "POST",
+      "path": "/api/v1/invites/inspect",
+      "io": "body",
+      "fields": ["token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "invites.accept",
+      "method": "POST",
+      "path": "/api/v1/invites/accept",
+      "io": "body",
+      "fields": ["displayName", "login", "password", "token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "auth.invites.accept",
+      "method": "POST",
+      "path": "/api/v1/auth/invites/accept",
+      "io": "body",
+      "fields": ["token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "auth.password_reset.request",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset",
+      "io": "body",
+      "fields": ["email"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "auth.password_reset.complete",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset/complete",
+      "io": "body",
+      "fields": ["password", "token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/invites.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "setup.complete",
+      "method": "POST",
+      "path": "/api/v1/setup/complete",
+      "io": "body",
+      "fields": ["displayName", "email", "password", "team.name", "team.teamId", "token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/setup.e2e.test.ts covers the accepted fields and the refusals."
+    },
+    {
+      "operation": "setup.verify",
+      "method": "POST",
+      "path": "/api/v1/setup/verify",
+      "io": "body",
+      "fields": ["token"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema (registered in the OpenAPI registry); src/setup.e2e.test.ts covers the accepted fields and the refusals."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "auth.profile.get",
+      "method": "GET",
+      "path": "/api/v1/auth/profile",
+      "fields": [
+        "createdAt",
+        "createdBy",
+        "disabled",
+        "disabledAt",
+        "displayName",
+        "email",
+        "hasPassword",
+        "hasSecondFactor",
+        "lastSignInAt",
+        "login",
+        "passwordUpdatedAt",
+        "role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "users.list",
+      "method": "GET",
+      "path": "/api/v1/users",
+      "fields": [
+        "users[].createdAt",
+        "users[].createdBy",
+        "users[].disabled",
+        "users[].disabledAt",
+        "users[].displayName",
+        "users[].email",
+        "users[].hasPassword",
+        "users[].hasSecondFactor",
+        "users[].lastSignInAt",
+        "users[].login",
+        "users[].passwordUpdatedAt",
+        "users[].role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "users.get",
+      "method": "GET",
+      "path": "/api/v1/users/{login}",
+      "fields": [
+        "createdAt",
+        "createdBy",
+        "disabled",
+        "disabledAt",
+        "displayName",
+        "email",
+        "hasPassword",
+        "hasSecondFactor",
+        "lastSignInAt",
+        "login",
+        "passwordUpdatedAt",
+        "role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "auth.profile.update",
+      "method": "PATCH",
+      "path": "/api/v1/auth/profile",
+      "fields": [
+        "createdAt",
+        "createdBy",
+        "disabled",
+        "disabledAt",
+        "displayName",
+        "email",
+        "hasPassword",
+        "hasSecondFactor",
+        "lastSignInAt",
+        "login",
+        "passwordUpdatedAt",
+        "role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "users.update",
+      "method": "PATCH",
+      "path": "/api/v1/users/{login}",
+      "fields": [
+        "createdAt",
+        "createdBy",
+        "disabled",
+        "disabledAt",
+        "displayName",
+        "email",
+        "hasPassword",
+        "hasSecondFactor",
+        "lastSignInAt",
+        "login",
+        "passwordUpdatedAt",
+        "role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "auth.password.change",
+      "method": "POST",
+      "path": "/api/v1/auth/password",
+      "fields": ["changed", "sessionsRevoked"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "users.create",
+      "method": "POST",
+      "path": "/api/v1/users",
+      "fields": [
+        "createdAt",
+        "createdBy",
+        "disabled",
+        "disabledAt",
+        "displayName",
+        "email",
+        "hasPassword",
+        "hasSecondFactor",
+        "lastSignInAt",
+        "login",
+        "passwordUpdatedAt",
+        "role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the returned user envelopes."
+    },
+    {
+      "operation": "users.rename",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/rename",
+      "fields": [
+        "sessionContinues",
+        "sessionsRevoked",
+        "user.createdAt",
+        "user.createdBy",
+        "user.disabled",
+        "user.disabledAt",
+        "user.displayName",
+        "user.email",
+        "user.hasPassword",
+        "user.hasSecondFactor",
+        "user.lastSignInAt",
+        "user.login",
+        "user.passwordUpdatedAt",
+        "user.role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/users.e2e.test.ts asserts the renamed user, the revoked session count and whether the caller's session continues; src/passkeys.e2e.test.ts asserts second factors survive the rename."
+    },
+    {
+      "operation": "invites.list",
+      "method": "GET",
+      "path": "/api/v1/invites",
+      "fields": [
+        "invites[].acceptedAt",
+        "invites[].acceptedBy",
+        "invites[].createdAt",
+        "invites[].createdBy",
+        "invites[].email",
+        "invites[].expiresAt",
+        "invites[].id",
+        "invites[].platformRole",
+        "invites[].revokedAt",
+        "invites[].status",
+        "invites[].teamId",
+        "invites[].teamRole"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "invites.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/invites/{id}",
+      "fields": [
+        "invite.acceptedAt",
+        "invite.acceptedBy",
+        "invite.createdAt",
+        "invite.createdBy",
+        "invite.email",
+        "invite.expiresAt",
+        "invite.id",
+        "invite.platformRole",
+        "invite.revokedAt",
+        "invite.status",
+        "invite.teamId",
+        "invite.teamRole"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "invites.create",
+      "method": "POST",
+      "path": "/api/v1/invites",
+      "fields": [
+        "emailSent",
+        "invite.acceptedAt",
+        "invite.acceptedBy",
+        "invite.createdAt",
+        "invite.createdBy",
+        "invite.email",
+        "invite.expiresAt",
+        "invite.id",
+        "invite.platformRole",
+        "invite.revokedAt",
+        "invite.status",
+        "invite.teamId",
+        "invite.teamRole",
+        "path",
+        "token",
+        "url"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "invites.inspect",
+      "method": "POST",
+      "path": "/api/v1/invites/inspect",
+      "fields": [
+        "email",
+        "existingUser",
+        "expiresAt",
+        "invitedBy",
+        "platformRole",
+        "teamId",
+        "teamName",
+        "teamRole"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "invites.accept",
+      "method": "POST",
+      "path": "/api/v1/invites/accept",
+      "fields": [
+        "user.createdAt",
+        "user.createdBy",
+        "user.disabled",
+        "user.disabledAt",
+        "user.displayName",
+        "user.email",
+        "user.hasPassword",
+        "user.hasSecondFactor",
+        "user.lastSignInAt",
+        "user.login",
+        "user.passwordUpdatedAt",
+        "user.role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "auth.invites.accept",
+      "method": "POST",
+      "path": "/api/v1/auth/invites/accept",
+      "fields": ["teamId", "teamRole"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "auth.password_reset.request",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset",
+      "fields": ["accepted", "emailDelivery"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "auth.password_reset.complete",
+      "method": "POST",
+      "path": "/api/v1/auth/password-reset/complete",
+      "fields": ["login", "sessionsRevoked"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "users.password_reset_link",
+      "method": "POST",
+      "path": "/api/v1/users/{login}/password-reset-link",
+      "fields": ["expiresAt", "login", "path", "token", "url"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/invites.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "setup.status",
+      "method": "GET",
+      "path": "/api/v1/setup",
+      "fields": ["required"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "setup.complete",
+      "method": "POST",
+      "path": "/api/v1/setup/complete",
+      "fields": [
+        "team.allowMemberContainerDeploy",
+        "team.createdAt",
+        "team.name",
+        "team.plan",
+        "team.quotas.appPreviewsMax",
+        "team.quotas.buildConcurrency",
+        "team.quotas.buildMinutesMonth",
+        "team.quotas.buildsMonth",
+        "team.quotas.cpuMsMonth",
+        "team.quotas.imageStorageBytes",
+        "team.quotas.previewsMax",
+        "team.quotas.requestsMonth",
+        "team.quotas.uploadStorageBytes",
+        "team.quotas.workersMax",
+        "team.teamId",
+        "team.workers",
+        "user.createdAt",
+        "user.createdBy",
+        "user.disabled",
+        "user.disabledAt",
+        "user.displayName",
+        "user.email",
+        "user.hasPassword",
+        "user.hasSecondFactor",
+        "user.lastSignInAt",
+        "user.login",
+        "user.passwordUpdatedAt",
+        "user.role"
+      ],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
+    },
+    {
+      "operation": "setup.verify",
+      "method": "POST",
+      "path": "/api/v1/setup/verify",
+      "fields": ["valid"],
+      "owner": "users",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response."
+    }
+  ]
+}

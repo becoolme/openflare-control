@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-workflows",
+  "version": 1,
+  "owner": "workflows",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "fields": [
+        "workflows[].binding",
+        "workflows[].class_name",
+        "workflows[].cluster_id",
+        "workflows[].concurrency_limit",
+        "workflows[].created_at",
+        "workflows[].error_retention_ms",
+        "workflows[].limits_steps",
+        "workflows[].name",
+        "workflows[].service_worker_id",
+        "workflows[].success_retention_ms",
+        "workflows[].team_id",
+        "workflows[].unique_key",
+        "workflows[].worker_id",
+        "workflows[].workflow_id"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "fields": ["instances[].id", "instances[].lastSeen", "instances[].status"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "fields": [
+        "ops[].createdAt",
+        "ops[].databaseId",
+        "ops[].error",
+        "ops[].expiresAt",
+        "ops[].id",
+        "ops[].kind",
+        "ops[].resourceKey",
+        "ops[].result",
+        "ops[].seq",
+        "ops[].status",
+        "ops[].workerId"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "fields": [
+        "className",
+        "completedInstances",
+        "erroredInstances",
+        "failedOps",
+        "instances",
+        "note",
+        "ops",
+        "pendingOps",
+        "runningInstances",
+        "sampledAt",
+        "stepMs",
+        "storageBytes",
+        "truncated",
+        "waitingInstances",
+        "windowMs",
+        "workflow"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workflows/{name}/instances",
+      "fields": [
+        "instances[].bytes",
+        "instances[].id",
+        "instances[].workerId",
+        "note",
+        "sampledAt",
+        "storageBytes",
+        "total",
+        "truncated",
+        "waiting",
+        "workflow"
+      ],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "io": "query",
+      "fields": ["status"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/services/workflows.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "io": "query",
+      "fields": ["history"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workflows/{name}/instances",
+      "io": "query",
+      "fields": ["workerId"],
+      "owner": "workflows",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}
