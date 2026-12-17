@@ -26,6 +26,7 @@ try {
   // an unsigned `ofctl` would become root-controlled code on the host. When
   // signature verification is unavailable the installed CLI stays in place.
   const sigstore = sigstoreConfigFromEnv()
+  const expectedOfctlSha256 = process.env.OPENFLARE_OFCTL_EXPECTED_SHA256 || null
   const result = await applyOfctlRefresh({
     tag,
     mountDir,
@@ -33,6 +34,7 @@ try {
     sigstore,
     template: process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE,
     execTextImpl: execText,
+    expectedOfctlSha256,
   })
   if (result.state === 'unavailable') {
     process.stdout.write(

@@ -815,6 +815,15 @@ jobs:
             exit 1
           fi
           printf '# compose-sha256: %s\n' "$compose_sha256" >> dist/release-assets/image-digests.txt
+      - name: Bind the installer asset hashes
+        if: steps.gate.outputs.stable == 'true'
+        run: |
+          # Bind the stable installer assets into the signed digest record. The
+          # updater's host CLI refresh requires ofctl to match this binding, so
+          # a signed binary from a different release tag cannot be substituted.
+          node scripts/release/bind-installer-assets.mjs \
+            --assets dist/release-assets \
+            --digests dist/release-assets/image-digests.txt
       - name: Freeze the previous-release upgrade fixture
         if: steps.gate.outputs.digests == 'true'
         env:

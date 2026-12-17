@@ -247,7 +247,8 @@ drive an installation pinned to a different release, except for `upgrade`,
 run the `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
 A successful upgrade also replaces the installed CLI with the target release's
-`ofctl` asset after verifying its published sha256 and sigstore signature with
+`ofctl` asset after verifying its published sha256, its `# ofctl-sha256:`
+binding in the tag's signed digest evidence, and its sigstore signature with
 the pinned verifier. The destination is the installer-recorded
 `OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`), replaced atomically
 through a dedicated mount. If that step fails, the upgrade still succeeds, the
