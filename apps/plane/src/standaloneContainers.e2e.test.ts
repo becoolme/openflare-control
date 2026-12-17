@@ -3879,6 +3879,14 @@ maybe('standalone containers e2e', () => {
         `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
         [bareCell]
       )
+      // A cell that hosts no member of the stack cannot address it.
+      const wrongCell = await call(
+        'POST',
+        `/api/v1/cells/${bareCell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(wrongCell.status, JSON.stringify(wrongCell.body)).toBe(404)
+
       await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
         bareCell,
         cacheService.container.containerId,
@@ -3906,6 +3914,26 @@ maybe('standalone containers e2e', () => {
           secretContexts.containerSecret(cacheService.container.containerId, 'CACHE_PASSWORD')
         )
       ).toBe(`cache-${rotatedPassword}`)
+
+      // An explicit value is written verbatim: `$` replacement patterns must
+      // not be expanded.
+      const explicitValue = "pa$$w$&rd$`x$'"
+      const explicit = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { value: explicitValue, confirm: true }
+      )
+      expect(explicit.status, JSON.stringify(explicit.body)).toBe(200)
+      const storedExplicit = await pool.query(
+        `select value from plane_container_secrets where container_id=$1 and key='CACHE_PASSWORD'`,
+        [cacheService.container.containerId]
+      )
+      expect(
+        cipher.decrypt(
+          storedExplicit.rows[0].value,
+          secretContexts.containerSecret(cacheService.container.containerId, 'CACHE_PASSWORD')
+        )
+      ).toBe(`cache-${explicitValue}`)
 
       await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
         cell,

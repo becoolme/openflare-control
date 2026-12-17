@@ -4181,8 +4181,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           order by member.service_key`,
         [stackId, team]
       )
-      if (memberRows.length === 0)
+      // The URL cell must host the stack: otherwise a stack on cell A could be
+      // rotated through /cells/B with only B's capability checked. Members may
+      // have migrated to other cells, so check every member cell as well.
+      if (memberRows.length === 0 || !memberRows.some((row) => s(row.cluster_id) === cell))
         throw new OfControlError(404, 'Container stack not found', 'OF_CONTAINER_STACK_NOT_FOUND')
+      for (const memberCell of new Set(memberRows.map((row) => s(row.cluster_id))))
+        if (memberCell !== cell) await assertCapability(lockClient, memberCell)
 
       const refRows = await rows(
         lockClient,
@@ -4237,7 +4242,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             `Stack value reference '${s(row.key)}' embeds or depends on another generated value and cannot be rotated yet`,
             'OF_STACK_VALUE_NOT_ROTATABLE'
           )
-        const rendered = template.replaceAll(token, replacement)
+        // Function replacer: a string replacement would expand `$$`, `$&`,
+        // `` $` `` and `$'`, silently changing a caller-supplied value.
+        const rendered = template.replaceAll(token, () => replacement)
         if (/__OPENFLARE_GENERATED_\d+__/.test(rendered))
           throw new OfControlError(
             409,
