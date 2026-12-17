@@ -21069,6 +21069,113 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_container_stacks_by_stackId_shared_values_by_valueId_rotate",
+        "summary": "Rotate a generated value shared by members of a container stack",
+        "description": "Uses the stack provenance recorded at catalog-stack creation, so shared values embedded inside larger env or secret values are re-rendered rather than matched as whole secrets. Every affected live container is updated and redeployed in dependency order, on whichever cell each member is currently placed. If any redeploy fails, containers already rotated by the request are restored and redeployed in reverse order. Entries embedding more than one rotatable shared value, or depending on a value derived from one, are rejected rather than partially rewritten. Secret plaintext is never included in audit details; a server-generated replacement is returned once in this response.",
+        "tags": [
+          "cells",
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stackId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "valueId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerStackSharedValueRotation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/container-templates": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_container_templates",
@@ -61448,6 +61555,16 @@
               }
             ]
           },
+          "stack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContainerStackMembership"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "secrets": {
             "type": "array",
             "items": {
@@ -61493,6 +61610,7 @@
           "hostnames",
           "publicPorts",
           "template",
+          "stack",
           "secrets",
           "runtime",
           "createdAt",
@@ -65231,6 +65349,181 @@
           "source"
         ],
         "additionalProperties": false
+      },
+      "ContainerStackMembership": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "compose"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "serviceKey": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sharedValues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "valueId": {
+                  "type": "string"
+                },
+                "helper": {
+                  "type": "string"
+                },
+                "sensitive": {
+                  "type": "boolean"
+                },
+                "references": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "env",
+                          "secret"
+                        ]
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "valueId",
+                "helper",
+                "sensitive",
+                "references"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "sourceKind",
+          "source",
+          "serviceKey",
+          "primary",
+          "dependsOn",
+          "sharedValues"
+        ],
+        "description": "Durable membership of one container in a multi-service catalog or compose stack."
+      },
+      "ContainerStackSharedValueRotation": {
+        "type": "object",
+        "properties": {
+          "stackId": {
+            "type": "string"
+          },
+          "valueId": {
+            "type": "string"
+          },
+          "generated": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string"
+          },
+          "rotated": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "cellId": {
+                  "type": "string"
+                },
+                "containerId": {
+                  "type": "string"
+                },
+                "deploymentId": {
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "references": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "env",
+                          "secret"
+                        ]
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "key"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "service",
+                "name",
+                "cellId",
+                "containerId",
+                "deploymentId",
+                "revision",
+                "references"
+              ]
+            }
+          }
+        },
+        "required": [
+          "stackId",
+          "valueId",
+          "generated",
+          "rotated"
+        ],
+        "description": "Result of rotating a generated value shared by containers in one stack."
       },
       "ContainerUpload": {
         "type": "object",

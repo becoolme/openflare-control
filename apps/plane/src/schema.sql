@@ -3948,6 +3948,65 @@ alter table plane_container_runtime add column if not exists stopped boolean not
 alter table plane_containers add column if not exists template_id text;
 alter table plane_containers add column if not exists template_major text;
 
+-- Multi-service application stacks (issue #1902). A stack is control-plane
+-- metadata only: every member remains an ordinary standalone container with
+-- its own immutable deployments, while the membership rows preserve the
+-- service key, dependency edges and primary flag from the catalog template
+-- or compose file that created the set. Stack rows reference their
+-- environment with ON DELETE CASCADE because only live containers can stay
+-- attached to an environment; once the environment is removed the grouping
+-- has no live meaning either.
+create table if not exists plane_container_stacks (
+  stack_id text primary key,
+  team_id text not null,
+  environment_id text not null references plane_project_environments(environment_id) on delete cascade,
+  source_kind text not null check (source_kind in ('catalog','compose')),
+  source text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_container_stacks_environment
+  on plane_container_stacks(environment_id);
+create table if not exists plane_container_stack_members (
+  container_id text primary key references plane_containers(container_id) on delete cascade,
+  stack_id text not null references plane_container_stacks(stack_id) on delete cascade,
+  service_key text not null,
+  primary_service boolean not null default false,
+  depends_on jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  unique(stack_id, service_key)
+);
+create index if not exists plane_container_stack_members_stack
+  on plane_container_stack_members(stack_id);
+
+-- Generated values shared by several services of one catalog stack. The
+-- value itself is never stored here. Each reference keeps the materialized
+-- entry template with the shared token still in place, sealed like a secret
+-- because it can embed other generated sensitive values. Rotating the value
+-- renders that template again in every referencing container.
+create table if not exists plane_container_stack_values (
+  value_id text primary key,
+  stack_id text not null references plane_container_stacks(stack_id) on delete cascade,
+  token text not null,
+  helper text not null,
+  sensitive boolean not null,
+  definition jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(stack_id, token)
+);
+create table if not exists plane_container_stack_value_refs (
+  value_id text not null references plane_container_stack_values(value_id) on delete cascade,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  kind text not null check (kind in ('env','secret')),
+  key text not null,
+  template_sealed text not null,
+  created_at timestamptz not null default now(),
+  primary key(value_id, container_id, kind, key)
+);
+create index if not exists plane_container_stack_value_refs_container
+  on plane_container_stack_value_refs(container_id);
+
 -- Public TCP exposures of standalone container `tcp` ports
 -- (containers-public-tcp-design §4.3). Kept apart from the deployment spec
 -- so a redeploy or rollback never moves a host port. A released row keeps

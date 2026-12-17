@@ -1779,6 +1779,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -2118,6 +2123,11 @@
           "repo": "control",
           "id": "container-secret-reveal",
           "source": "contract/definitions/container-secret-reveal.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-stack-shared-values",
+          "source": "contract/definitions/container-stack-shared-values.v1.json"
         },
         {
           "repo": "control",
@@ -2482,6 +2492,13 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.image-and-source",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-image",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-template",

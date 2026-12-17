@@ -45,6 +45,24 @@ describe('API key scope matrix', () => {
       scopes: ['teams:write'],
     })
   })
+
+  it('classifies container stack rotation as a containers write', () => {
+    expect(
+      staticScopeRequirement('POST', [
+        'api',
+        'v1',
+        'cells',
+        ':',
+        'teams',
+        ':',
+        'container-stacks',
+        ':',
+        'shared-values',
+        ':',
+        'rotate',
+      ])
+    ).toEqual({ type: 'anyOf', scopes: ['containers:write'] })
+  })
 })
 
 describe('API key last-used touch throttle', () => {

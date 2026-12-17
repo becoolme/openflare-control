@@ -643,10 +643,12 @@ describe('project detail error retry', () => {
   const api = vi.fn()
   let failGraph = true
   let failProject = false
+  let graphNodes: Record<string, unknown>[] = []
 
   beforeEach(() => {
     failGraph = true
     failProject = false
+    graphNodes = []
     api.mockReset()
     stubVueGlobals()
     stubAction()
@@ -658,7 +660,7 @@ describe('project detail error retry', () => {
     api.mockImplementation(async (url: string) => {
       if (url.includes('/graph')) {
         if (failGraph) throw new Error('graph down')
-        return { nodes: [] }
+        return { nodes: graphNodes }
       }
       if (failProject) throw new Error('project down')
       return {
@@ -693,6 +695,67 @@ describe('project detail error retry', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('graph down')
     expect(wrapper.text()).toContain('No Workers in staging.')
+  })
+
+  it('groups stack members in dependency order with an aggregate status', async () => {
+    failGraph = false
+    graphNodes = [
+      {
+        kind: 'container',
+        name: 'shop',
+        status: 'ACTIVE',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'web',
+          primary: true,
+          dependsOn: ['db', 'cache'],
+        },
+      },
+      {
+        kind: 'container',
+        name: 'shop-db',
+        status: 'ACTIVE',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'db',
+          primary: false,
+          dependsOn: [],
+        },
+      },
+      {
+        kind: 'container',
+        name: 'shop-cache',
+        status: 'BUILDING',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'cache',
+          primary: false,
+          dependsOn: [],
+        },
+      },
+      { kind: 'container', name: 'solo', status: 'ACTIVE' },
+    ]
+    const wrapper = mount(ProjectPage, { global: { stubs } })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    const group = wrapper.get('[data-stack-group]')
+    expect(group.text()).toContain('acme-demo-stack')
+    expect(group.text()).toContain('3 services')
+    expect(group.text()).toContain('BUILDING')
+    expect(wrapper.findAll('[data-stack-service]').map((row) => row.text())).toEqual([
+      expect.stringContaining('shop-cache'),
+      expect.stringContaining('shop-db'),
+      expect.stringContaining('shop'),
+    ])
+    expect(wrapper.text()).toContain('solo')
   })
 
   it('retries the project load itself', async () => {

@@ -243,6 +243,40 @@ services:
     expect(api.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
     expect(api.container.spec.env).toEqual([{ name: 'APP_ENV', value: 'production' }])
     expect(api.container.secrets).toEqual(['API_TOKEN'])
+    expect(db.container.stack).toMatchObject({
+      sourceKind: 'compose',
+      source: 'shop',
+      serviceKey: 'db',
+      primary: false,
+      dependsOn: [],
+      sharedValues: [],
+    })
+    expect(api.container.stack).toMatchObject({
+      id: db.container.stack.id,
+      sourceKind: 'compose',
+      source: 'shop',
+      serviceKey: 'api',
+      primary: false,
+      dependsOn: ['db'],
+      sharedValues: [],
+    })
+
+    const graph = await call(
+      'GET',
+      `/api/v1/teams/${team}/projects/shop/environments/production/graph`
+    )
+    expect(graph.status, JSON.stringify(graph.body)).toBe(200)
+    const graphContainers = graph.body.data.nodes.filter((node: any) => node.kind === 'container')
+    expect(graphContainers.find((node: any) => node.name === 'api')?.stack).toMatchObject({
+      id: db.container.stack.id,
+      serviceKey: 'api',
+      dependsOn: ['db'],
+    })
+    expect(graphContainers.find((node: any) => node.name === 'db')?.stack).toMatchObject({
+      id: db.container.stack.id,
+      serviceKey: 'db',
+      dependsOn: [],
+    })
 
     const secrets = await pool.query(
       `select key, value from plane_container_secrets

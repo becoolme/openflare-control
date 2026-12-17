@@ -3296,6 +3296,13 @@
     {"adapter":"derivedOperationParser","base":{"compose":"valid","environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"project","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"compose":"valid","environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"compose":"valid","environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"literalValues":[true]},"defaulted":false,"nullable":false,"optional":false,"path":"confirm","type":"literal","values":[true]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"confirm","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"literalValues":[true]},"defaulted":false,"nullable":false,"optional":false,"path":"confirm","type":"literal","values":[true]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"confirm","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"literalValues":[true]},"defaulted":false,"nullable":false,"optional":false,"path":"confirm","type":"literal","values":[true]},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"confirm","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"literalValues":[true]},"defaulted":false,"nullable":false,"optional":false,"path":"confirm","type":"literal","values":[true]},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.confirm.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"confirm","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":true,"path":"value","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"value","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":true,"path":"value","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"value","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"confirm":true,"value":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":true,"path":"value","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_container_stacks_stackId_shared_values_valueId_rotate.body.value.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate","operationPart":"body","owner":"derived-zod-surface","path":"value","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"build":"latest","cache":"0","env":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["latest","current"]},"defaulted":false,"nullable":false,"optional":true,"path":"build","type":"enum","values":["latest","current"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook","operationPart":"query","owner":"derived-zod-surface","path":"build","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"build":"latest","cache":"0","env":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["latest","current"]},"defaulted":false,"nullable":false,"optional":true,"path":"build","type":"enum","values":["latest","current"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook","operationPart":"query","owner":"derived-zod-surface","path":"build","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"build":"latest","cache":"0","env":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["latest","current"]},"defaulted":false,"nullable":false,"optional":true,"path":"build","type":"enum","values":["latest","current"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deploy_hook.query.build.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook","operationPart":"query","owner":"derived-zod-surface","path":"build","status":"supported","surface":"zod-operation-query"},
@@ -11568,6 +11575,339 @@
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
           "owner": "containers",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
+      "file": "container-stack-shared-values.v1.json",
+      "id": "container-stack-shared-values",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema rotateContainerStackSharedValueInput in apps/plane/src/admin/standaloneContainers.ts is shared by the route and OpenAPI registry. apps/plane/src/standaloneContainers.e2e.test.ts exercises the confirmed rotation through the real HTTP route.",
+          "fields": [
+            "confirm",
+            "value"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate"
+        }
+      ],
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "containers[].stack.dependsOn[]",
+            "containers[].stack.id",
+            "containers[].stack.primary",
+            "containers[].stack.serviceKey",
+            "containers[].stack.sharedValues[].helper",
+            "containers[].stack.sharedValues[].references[].key",
+            "containers[].stack.sharedValues[].references[].kind",
+            "containers[].stack.sharedValues[].sensitive",
+            "containers[].stack.sharedValues[].valueId",
+            "containers[].stack.source",
+            "containers[].stack.sourceKind"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "PATCH",
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "services[].container.stack.dependsOn[]",
+            "services[].container.stack.id",
+            "services[].container.stack.primary",
+            "services[].container.stack.serviceKey",
+            "services[].container.stack.sharedValues[].helper",
+            "services[].container.stack.sharedValues[].sensitive",
+            "services[].container.stack.sharedValues[].valueId",
+            "services[].container.stack.source",
+            "services[].container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "generated",
+            "rotated[].cellId",
+            "rotated[].containerId",
+            "rotated[].deploymentId",
+            "rotated[].name",
+            "rotated[].references[].key",
+            "rotated[].references[].kind",
+            "rotated[].revision",
+            "rotated[].service",
+            "stackId",
+            "value",
+            "valueId"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind",
+            "services[].container.stack.dependsOn[]",
+            "services[].container.stack.id",
+            "services[].container.stack.primary",
+            "services[].container.stack.serviceKey",
+            "services[].container.stack.sharedValues[].helper",
+            "services[].container.stack.sharedValues[].sensitive",
+            "services[].container.stack.sharedValues[].valueId",
+            "services[].container.stack.source",
+            "services[].container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/start"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger",
+          "owner": "containers",
+          "path": "/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger"
         }
       ],
       "schemaVersion": 1,

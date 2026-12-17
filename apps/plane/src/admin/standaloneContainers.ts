@@ -178,7 +178,10 @@ import {
   expandCatalogStack,
   expandCatalogTemplate,
   isCatalogStack,
+  regenerateCatalogTokenValue,
   listCatalogTemplates,
+  type CatalogSharedValueRef,
+  type CatalogToken,
   type CreateFromCatalogTemplateInput,
   type ExpandedCatalogTemplate,
 } from '../appCatalog.js'
@@ -284,6 +287,8 @@ export const CONTAINER_PENDING_BUILD_IMAGE = 'openflare-build-pending@sha256:' +
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newBuildId = () => 'bld_' + randomBytes(12).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
+const newStackId = () => 'cst_' + randomBytes(12).toString('hex')
+const newStackValueId = () => 'csv_' + randomBytes(12).toString('hex')
 
 const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
 
@@ -351,11 +356,36 @@ export const composeDeployInput = z
   .strict()
 export type ComposeDeployInput = z.infer<typeof composeDeployInput>
 
+/** Rotate one generated value shared by members of a deployed catalog stack.
+ * `value` is optional because catalog token metadata normally lets the plane
+ * generate a replacement of the same shape; an explicit value is the escape
+ * hatch for derived values. Plaintext is never audited; a caller-supplied
+ * value is never echoed back. */
+export const rotateContainerStackSharedValueInput = z
+  .object({
+    value: envValue.optional(),
+    confirm: z.literal(true),
+  })
+  .strict()
+export type RotateContainerStackSharedValueInput = z.infer<
+  typeof rotateContainerStackSharedValueInput
+>
+
 /** Stable natural id of one compose deploy retry family. The revision already
  * commits to the exact compose text and project/environment target; cell and
  * team scope keep the same file on another placement independent. */
 export function composeDeployIntentId(cell: string, team: string, revision: string): string {
   return 'cmpd_' + createHash('sha256').update(`${cell}\0${team}\0${revision}`).digest('hex')
+}
+
+/** Durable identity of the compose project itself, independent of one file
+ * revision or deploy retry. A corrected redeploy therefore stays in the same
+ * stack group instead of fragmenting it by immutable revision. */
+function composeStackId(cell: string, team: string, project: string, environment: string): string {
+  return (
+    'cstk_' +
+    createHash('sha256').update(`${cell}\0${team}\0${project}\0${environment}`).digest('hex')
+  )
 }
 
 const composeDeployLockKey = (cell: string, team: string, revision: string): string =>
@@ -838,6 +868,216 @@ const mapHostname = (r: Row, tlsIntervalMs?: number) => ({
   ),
 })
 
+interface CreateStackMembershipInput {
+  readonly id: string
+  readonly sourceKind: 'catalog' | 'compose'
+  readonly source: string
+  readonly serviceKey: string
+  readonly primary: boolean
+  readonly dependsOn: readonly string[]
+  readonly sharedValues: readonly {
+    readonly valueId: string
+    readonly token: string
+    readonly helper: string
+    readonly sensitive: boolean
+    readonly definition: CatalogToken
+    readonly refs: readonly Pick<CatalogSharedValueRef, 'kind' | 'key' | 'template'>[]
+  }[]
+}
+
+interface ContainerStackView {
+  readonly id: string
+  readonly sourceKind: 'catalog' | 'compose'
+  readonly source: string
+  readonly serviceKey: string
+  readonly primary: boolean
+  readonly dependsOn: readonly string[]
+  readonly sharedValues: readonly {
+    readonly valueId: string
+    readonly helper: string
+    readonly sensitive: boolean
+    readonly references: readonly { readonly kind: 'env' | 'secret'; readonly key: string }[]
+  }[]
+}
+
+/** Insert the stack row, service membership and shared-value provenance for
+ * one newly created container. The caller's create transaction owns atomicity;
+ * `ON CONFLICT` makes same-intent compose recovery idempotent without copying
+ * or rewriting any sealed template. */
+async function insertStackMembership(
+  client: PoolClient,
+  deps: Pick<AdminDeps, 'secrets'>,
+  input: CreateStackMembershipInput & {
+    readonly containerId: string
+    readonly team: string
+    readonly environmentId: string
+  }
+): Promise<void> {
+  await client.query(
+    `insert into plane_container_stacks (stack_id, team_id, environment_id, source_kind, source)
+     values ($1,$2,$3,$4,$5)
+     on conflict (stack_id) do nothing`,
+    [input.id, input.team, input.environmentId, input.sourceKind, input.source]
+  )
+  await client.query(
+    `insert into plane_container_stack_members
+       (container_id, stack_id, service_key, primary_service, depends_on)
+     values ($1,$2,$3,$4,$5::jsonb)
+     on conflict (container_id) do nothing`,
+    [input.containerId, input.id, input.serviceKey, input.primary, JSON.stringify(input.dependsOn)]
+  )
+  for (const value of input.sharedValues) {
+    if (value.refs.length === 0) continue
+    await client.query(
+      `insert into plane_container_stack_values (value_id, stack_id, token, helper, sensitive, definition)
+       values ($1,$2,$3,$4,$5,$6::jsonb)
+       on conflict (value_id) do nothing`,
+      [
+        value.valueId,
+        input.id,
+        value.token,
+        value.helper,
+        value.sensitive,
+        JSON.stringify(value.definition),
+      ]
+    )
+    for (const ref of value.refs)
+      await client.query(
+        `insert into plane_container_stack_value_refs
+           (value_id, container_id, kind, key, template_sealed)
+         values ($1,$2,$3,$4,$5)
+         on conflict do nothing`,
+        [
+          value.valueId,
+          input.containerId,
+          ref.kind,
+          ref.key,
+          deps.secrets.encrypt(
+            ref.template,
+            secretContexts.containerStackValueTemplate(
+              value.valueId,
+              input.containerId,
+              ref.kind,
+              ref.key
+            )
+          ),
+        ]
+      )
+  }
+}
+
+/** Remove grouping provenance when a live container is deleted. Containers
+ * are tombstoned rather than hard-deleted, so the membership and sealed
+ * templates would otherwise linger forever and a same-named replacement
+ * service would collide with the stack's service-key uniqueness. */
+async function deleteStackMembership(client: PoolClient, containerId: string): Promise<void> {
+  await client.query('delete from plane_container_stack_value_refs where container_id=$1', [
+    containerId,
+  ])
+  await client.query('delete from plane_container_stack_members where container_id=$1', [
+    containerId,
+  ])
+  await client.query(
+    `delete from plane_container_stack_values value
+      where not exists (
+        select 1 from plane_container_stack_value_refs ref where ref.value_id=value.value_id
+      )`
+  )
+  await client.query(
+    `delete from plane_container_stacks stack
+      where not exists (
+        select 1 from plane_container_stack_members member where member.stack_id=stack.stack_id
+      )`
+  )
+}
+
+/** A manual write or delete of a provenance-tracked entry makes that entry
+ * user-owned: future shared-value rotations must not overwrite the override.
+ * Rotation itself updates rows directly and deliberately does not call this. */
+async function removeStackValueRefs(
+  client: PoolClient,
+  containerId: string,
+  kind: 'env' | 'secret',
+  keys: readonly string[]
+): Promise<void> {
+  if (keys.length === 0) return
+  await client.query(
+    'delete from plane_container_stack_value_refs where container_id=$1 and kind=$2 and key=any($3::text[])',
+    [containerId, kind, [...keys]]
+  )
+  await client.query(
+    `delete from plane_container_stack_values value
+      where not exists (
+        select 1 from plane_container_stack_value_refs ref where ref.value_id=value.value_id
+      )`
+  )
+}
+
+async function containerStackMembershipsOf(
+  db: Db,
+  containerIds: string[]
+): Promise<Map<string, ContainerStackView>> {
+  const out = new Map<string, ContainerStackView>()
+  if (containerIds.length === 0) return out
+  const members = await rows(
+    db,
+    `select member.container_id, member.service_key, member.primary_service, member.depends_on,
+            stack.stack_id, stack.source_kind, stack.source
+       from plane_container_stack_members member
+       join plane_container_stacks stack on stack.stack_id=member.stack_id
+      where member.container_id = any($1::text[])`,
+    [containerIds]
+  )
+  if (members.length === 0) return out
+  const refs = await rows(
+    db,
+    `select ref.container_id, ref.kind, ref.key,
+            value.value_id, value.helper, value.sensitive
+       from plane_container_stack_value_refs ref
+       join plane_container_stack_values value on value.value_id=ref.value_id
+      where ref.container_id = any($1::text[])
+      order by value.value_id, ref.kind, ref.key`,
+    [containerIds]
+  )
+  const valuesByContainer = new Map<
+    string,
+    Map<string, ContainerStackView['sharedValues'][number]>
+  >()
+  for (const ref of refs) {
+    const containerId = s(ref.container_id)
+    const valueId = s(ref.value_id)
+    let byValue = valuesByContainer.get(containerId)
+    if (!byValue) valuesByContainer.set(containerId, (byValue = new Map()))
+    let value = byValue.get(valueId)
+    if (!value) {
+      value = {
+        valueId,
+        helper: s(ref.helper),
+        sensitive: ref.sensitive === true,
+        references: [],
+      }
+      byValue.set(valueId, value)
+    }
+    ;(value.references as { kind: 'env' | 'secret'; key: string }[]).push({
+      kind: s(ref.kind) as 'env' | 'secret',
+      key: s(ref.key),
+    })
+  }
+  for (const member of members) {
+    const containerId = s(member.container_id)
+    out.set(containerId, {
+      id: s(member.stack_id),
+      sourceKind: s(member.source_kind) as 'catalog' | 'compose',
+      source: s(member.source),
+      serviceKey: s(member.service_key),
+      primary: member.primary_service === true,
+      dependsOn: Array.isArray(member.depends_on) ? member.depends_on.map((x) => s(x)) : [],
+      sharedValues: [...(valuesByContainer.get(containerId)?.values() ?? [])],
+    })
+  }
+  return out
+}
+
 function mapContainer(
   r: Row,
   hostnames: Row[],
@@ -845,7 +1085,8 @@ function mapContainer(
   runtime: ContainerRuntimeView | null,
   publicPorts: Row[] = [],
   pool: OfPublicTcpCapability | null = null,
-  tlsIntervalMs?: number
+  tlsIntervalMs?: number,
+  stack: ContainerStackView | null = null
 ) {
   const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
   const spec = r.spec ? (r.spec as ContainerSpec) : null
@@ -892,6 +1133,9 @@ function mapContainer(
     hostnames: hostnames.map((host) => mapHostname(host, tlsIntervalMs)),
     publicPorts: mappedPorts,
     secrets: secrets.map((x) => s(x.key)),
+    /** Durable multi-service grouping metadata; null for pre-existing or
+     * single containers that were not created as part of a stack. */
+    stack,
     /** Runner-reported state; null until the cell first reports it. */
     runtime,
     createdAt: iso(r.created_at),
@@ -1104,6 +1348,7 @@ async function viewOf(db: Db, team: string, cell: string, name: string, tlsInter
   const secrets = await secretKeys(db, id)
   const runtime = await containerRuntimeOf(db, [id])
   const ports = await publicPortsOf(db, [id])
+  const stackMemberships = await containerStackMembershipsOf(db, [id])
   const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
   return mapContainer(
     row,
@@ -1112,7 +1357,8 @@ async function viewOf(db: Db, team: string, cell: string, name: string, tlsInter
     runtime.get(id) ?? null,
     ports.get(id) ?? [],
     pool,
-    tlsIntervalMs
+    tlsIntervalMs,
+    stackMemberships.get(id) ?? null
   )
 }
 
@@ -2029,7 +2275,7 @@ async function mutateStandaloneContainer<T>(
   const team = explicit?.team ?? c.req.param('teamId')!
   const name = explicit?.name ?? c.req.param('name')!
   const [pre] = await rows(
-    deps,
+    opts.lockClient ?? deps,
     `select container_id from plane_containers
       where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
     [team, cell, name]
@@ -2114,6 +2360,7 @@ async function deleteStandaloneContainer(
       await client.query('delete from plane_hostnames where container_id=$1', [id])
       await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
       await client.query('delete from plane_container_secrets where container_id=$1', [id])
+      await deleteStackMembership(client, id)
       const releasedPorts = await releasePublicPorts(client, id)
       const tombRevision = revision ?? 0
       await client.query(
@@ -2535,6 +2782,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       /** Explicit target for callers whose request params do not carry the
        * container name (the public deploy-hook trigger). */
       target?: { cell: string; team: string; name: string }
+      /** Caller-owned connection already holding the surrounding advisory locks. */
+      lockClient?: PoolClient
     } = {}
   ) {
     const team = opts.target?.team ?? c.req.param('teamId')!
@@ -2593,7 +2842,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         })
         return dep
       },
-      opts.target ? { target: opts.target } : {}
+      {
+        ...(opts.target ? { target: opts.target } : {}),
+        ...(opts.lockClient ? { lockClient: opts.lockClient } : {}),
+      }
     )
   }
 
@@ -2689,6 +2941,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     opts: {
       template?: ExpandedTemplate | ExpandedCatalogTemplate | null
       composeIntentId?: string
+      stack?: CreateStackMembershipInput
       /** Caller holds the team project lock and the compose deploy lock. */
       lockClient?: PoolClient
     } = {}
@@ -2800,6 +3053,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               'OF_CONTAINER_EXISTS'
             )
           }
+          if (opts.stack)
+            await insertStackMembership(client, deps, {
+              ...opts.stack,
+              containerId,
+              team,
+              environmentId: env.environmentId,
+            })
           for (const v of spec.volumes)
             await client.query(
               `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
@@ -2955,6 +3215,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       name: string
       body: CreateContainerInput
       template: ExpandedCatalogTemplate | null
+      stack?: CreateStackMembershipInput
     }[],
     label: string,
     partialCode: string
@@ -2964,8 +3225,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       result: Awaited<ReturnType<typeof createStandaloneContainer>>
     }[] = []
     try {
-      for (const { name, body, template } of planned) {
-        const result = await createStandaloneContainer(c, cell, team, body, { template })
+      for (const { name, body, template, stack } of planned) {
+        const result = await createStandaloneContainer(c, cell, team, body, {
+          template,
+          ...(stack ? { stack } : {}),
+        })
         created.push({ name, result })
       }
     } catch (error) {
@@ -3358,6 +3622,16 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
         'OF_TEMPLATE_NAME_CONFLICT'
       )
+    const templateDetail = catalogTemplateById(input.template.id)
+    const sharedTokens = new Map(
+      (templateDetail?.stack?.tokens ?? [])
+        .filter((token) => token.helper !== 'serviceHost')
+        .map((token) => [token.token, token] as const)
+    )
+    const sharedValueIds = new Map(
+      [...sharedTokens.keys()].map((token) => [token, newStackValueId()] as const)
+    )
+    const stackId = newStackId()
     const planned = stack.services.map((service) => {
       // Name the failing service; only the field path is reported, never a value.
       const parsed = createContainerInput.safeParse(service.expanded.body)
@@ -3366,10 +3640,38 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           400,
           `Invalid request: service '${service.key}': ${validationIssueDetail(parsed.error.issues[0])}`
         )
+      const refsByToken = new Map<string, CatalogSharedValueRef[]>()
+      for (const ref of service.sharedValueRefs) {
+        const existing = refsByToken.get(ref.token) ?? []
+        existing.push(ref)
+        refsByToken.set(ref.token, existing)
+      }
       return {
         name: service.expanded.body.name,
         body: parsed.data,
         template: service.expanded,
+        stack: {
+          id: stackId,
+          sourceKind: 'catalog' as const,
+          source: input.template.id,
+          serviceKey: service.key,
+          primary: service.primary,
+          dependsOn: service.dependsOn,
+          sharedValues: [...refsByToken].map(([token, refs]) => {
+            const meta = sharedTokens.get(token)
+            const valueId = sharedValueIds.get(token)
+            if (!meta || !valueId)
+              throw new Error(`catalog stack token '${token}' missing metadata`)
+            return {
+              valueId,
+              token,
+              helper: meta.helper,
+              sensitive: meta.sensitive,
+              definition: meta,
+              refs: refs.map(({ kind, key, template }) => ({ kind, key, template })),
+            }
+          }),
+        },
       }
     })
     const created = await deployContainerSet(
@@ -3608,6 +3910,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }))
     const names = planned.map(({ service }) => service.name)
     const intentId = composeDeployIntentId(cell, team, revision)
+    const stackId = composeStackId(cell, team, target.project, target.environment)
+    const membershipOf = (
+      service: (typeof planned)[number]['service']
+    ): CreateStackMembershipInput => ({
+      id: stackId,
+      sourceKind: 'compose',
+      source: target.project,
+      serviceKey: service.composeName,
+      primary: false,
+      dependsOn: service.dependsOn.map((dependency) => dependency.service),
+      sharedValues: [],
+    })
 
     // One retry family runs at a time across every plane replica. The intent
     // row commits before the first service mutation: if the plane dies after
@@ -3688,7 +4002,24 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           try {
             for (const { service, body } of planned) {
               if (adoptable.has(service.name)) {
-                const container = await viewOf(
+                let container = await viewOf(
+                  lockClient,
+                  team,
+                  cell,
+                  service.name,
+                  deps.tlsVerification?.intervalMs
+                )
+                // Same-intent progress made just before this feature was
+                // deployed can predate membership rows. Adoption is the one
+                // recovery path that can still own such a container, so fill
+                // the metadata before treating it as complete stack progress.
+                await insertStackMembership(lockClient, deps, {
+                  ...membershipOf(service),
+                  containerId: container.containerId,
+                  team,
+                  environmentId: container.environmentId,
+                })
+                container = await viewOf(
                   lockClient,
                   team,
                   cell,
@@ -3722,6 +4053,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               } else {
                 const result = await createStandaloneContainer(c, cell, team, body, {
                   composeIntentId: intentId,
+                  stack: membershipOf(service),
                   lockClient,
                 })
                 createdNames.push(service.name)
@@ -3799,6 +4131,446 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     )
   })
 
+  /** Rotate one shared generated value across every live member that still
+   * references it. Provenance templates keep the token in place, so values
+   * embedded in connection strings are reconstructed rather than found by
+   * brittle whole-secret comparison. Every affected container commits its own
+   * normal immutable redeploy in dependency order; if any step fails, already
+   * rotated containers are restored in reverse order through the same path. */
+  async function rotateStackSharedValue(
+    c: Context,
+    input: RotateContainerStackSharedValueInput
+  ): Promise<{ status: number; body: Record<string, unknown> }> {
+    const {
+      cellId: cell,
+      teamId: team,
+      stackId,
+      valueId,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      stackId: string
+      valueId: string
+    }
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+
+    return withAdvisoryLocks(deps, [projectLockKey(team)], async (lockClient) => {
+      const [valueRow] = await rows(
+        lockClient,
+        `select value.value_id, value.token, value.helper, value.sensitive, value.definition,
+                stack.source_kind, stack.source
+           from plane_container_stack_values value
+           join plane_container_stacks stack on stack.stack_id=value.stack_id
+          where value.value_id=$1 and value.stack_id=$2 and stack.team_id=$3`,
+        [valueId, stackId, team]
+      )
+      if (!valueRow)
+        throw new OfControlError(
+          404,
+          'Container stack shared value not found',
+          'OF_CONTAINER_STACK_VALUE_NOT_FOUND'
+        )
+
+      const memberRows = await rows(
+        lockClient,
+        `select c.container_id, c.name, c.cluster_id, member.service_key, member.primary_service, member.depends_on
+           from plane_container_stack_members member
+           join plane_containers c on c.container_id=member.container_id
+          where member.stack_id=$1 and c.team_id=$2 and c.deleted_at is null
+          order by member.service_key`,
+        [stackId, team]
+      )
+      // The URL cell must host the stack: otherwise a stack on cell A could be
+      // rotated through /cells/B with only B's capability checked. Members may
+      // have migrated to other cells, so check every member cell as well.
+      if (memberRows.length === 0 || !memberRows.some((row) => s(row.cluster_id) === cell))
+        throw new OfControlError(404, 'Container stack not found', 'OF_CONTAINER_STACK_NOT_FOUND')
+      for (const memberCell of new Set(memberRows.map((row) => s(row.cluster_id))))
+        if (memberCell !== cell) await assertCapability(lockClient, memberCell)
+
+      const refRows = await rows(
+        lockClient,
+        `select ref.container_id, ref.kind, ref.key, ref.template_sealed,
+                member.service_key, c.name
+           from plane_container_stack_value_refs ref
+           join plane_container_stack_members member on member.container_id=ref.container_id
+           join plane_containers c on c.container_id=ref.container_id
+          where ref.value_id=$1 and member.stack_id=$2
+            and c.team_id=$3 and c.deleted_at is null
+          order by member.service_key, ref.kind, ref.key`,
+        [valueId, stackId, team]
+      )
+      if (refRows.length === 0)
+        throw new OfControlError(
+          404,
+          'No live stack container references this shared value',
+          'OF_CONTAINER_STACK_VALUE_NOT_FOUND'
+        )
+      const stackValueTokens = (
+        await rows(lockClient, 'select token from plane_container_stack_values where stack_id=$1', [
+          stackId,
+        ])
+      ).map((row) => s(row.token))
+
+      const generated = input.value === undefined
+      const replacement =
+        input.value ?? regenerateCatalogTokenValue(valueRow.definition as CatalogToken)
+      const token = s(valueRow.token)
+      interface PreparedRef {
+        containerId: string
+        containerName: string
+        serviceKey: string
+        kind: 'env' | 'secret'
+        key: string
+        rendered: string
+      }
+      const refsByContainer = new Map<string, PreparedRef[]>()
+      for (const row of refRows) {
+        const template = deps.secrets.decrypt(
+          s(row.template_sealed),
+          secretContexts.containerStackValueTemplate(
+            valueId,
+            s(row.container_id),
+            s(row.kind),
+            s(row.key)
+          )
+        )
+        if (stackValueTokens.some((name) => name !== token && template.includes(name)))
+          throw new OfControlError(
+            409,
+            `Stack value reference '${s(row.key)}' embeds or depends on another generated value and cannot be rotated yet`,
+            'OF_STACK_VALUE_NOT_ROTATABLE'
+          )
+        // Function replacer: a string replacement would expand `$$`, `$&`,
+        // `` $` `` and `$'`, silently changing a caller-supplied value.
+        const rendered = template.replaceAll(token, () => replacement)
+        if (/__OPENFLARE_GENERATED_\d+__/.test(rendered))
+          throw new OfControlError(
+            409,
+            `Stack value reference '${s(row.key)}' embeds or depends on another generated value and cannot be rotated yet`,
+            'OF_STACK_VALUE_NOT_ROTATABLE'
+          )
+        const valid = envValue.safeParse(rendered)
+        if (!valid.success)
+          throw new OfControlError(
+            422,
+            `Rendered value for '${s(row.key)}' is invalid: ${validationIssueDetail(valid.error.issues[0])}`,
+            'OF_STACK_VALUE_INVALID'
+          )
+        const ref: PreparedRef = {
+          containerId: s(row.container_id),
+          containerName: s(row.name),
+          serviceKey: s(row.service_key),
+          kind: s(row.kind) as 'env' | 'secret',
+          key: s(row.key),
+          rendered,
+        }
+        refsByContainer.set(ref.containerId, [...(refsByContainer.get(ref.containerId) ?? []), ref])
+      }
+
+      interface Member {
+        containerId: string
+        name: string
+        cell: string
+        serviceKey: string
+        dependsOn: string[]
+      }
+      const members = memberRows.map((row) => ({
+        containerId: s(row.container_id),
+        name: s(row.name),
+        cell: s(row.cluster_id),
+        serviceKey: s(row.service_key),
+        dependsOn: Array.isArray(row.depends_on) ? row.depends_on.map((dep) => s(dep)) : [],
+      }))
+      const byService = new Map(members.map((member) => [member.serviceKey, member] as const))
+      const affectedServices = new Set(
+        refRows.map((row) => s(row.service_key)).filter((key) => byService.has(key))
+      )
+      const visitState = new Map<string, 'visiting' | 'done'>()
+      const orderedServices: string[] = []
+      const visit = (serviceKey: string) => {
+        const state = visitState.get(serviceKey)
+        if (state === 'done') return
+        if (state === 'visiting') throw new Error('container stack dependency cycle')
+        const member = byService.get(serviceKey)
+        if (!member) return
+        visitState.set(serviceKey, 'visiting')
+        for (const dependency of member.dependsOn) visit(dependency)
+        visitState.set(serviceKey, 'done')
+        if (affectedServices.has(serviceKey)) orderedServices.push(serviceKey)
+      }
+      for (const serviceKey of [...affectedServices].sort()) visit(serviceKey)
+
+      interface PriorValue {
+        kind: 'env' | 'secret'
+        key: string
+        value: string
+      }
+      interface CompletedRotation {
+        member: Member
+        refs: PreparedRef[]
+        prior: PriorValue[]
+      }
+      const completed: CompletedRotation[] = []
+      const rotated: Record<string, unknown>[] = []
+      const referenceSummary = (refs: PreparedRef[]) =>
+        refs.map((ref) => ({ kind: ref.kind, key: ref.key }))
+      const lockReference = async (client: PoolClient, ref: PreparedRef): Promise<boolean> => {
+        const [current] = await rows(
+          client,
+          `select 1 from plane_container_stack_value_refs
+            where value_id=$1 and container_id=$2 and kind=$3 and key=$4
+            for update`,
+          [valueId, ref.containerId, ref.kind, ref.key]
+        )
+        return current !== undefined
+      }
+      const referenceChanged = (ref: PreparedRef) =>
+        new OfControlError(
+          409,
+          `Stack value reference '${ref.key}' changed or was manually overridden on service '${ref.serviceKey}'`,
+          'OF_STACK_VALUE_REFERENCE_CHANGED'
+        )
+
+      const restoreCompleted = async () => {
+        const failures: { service: string; container: string; error: string }[] = []
+        for (const item of [...completed].reverse()) {
+          const skippedReferences: PreparedRef[] = []
+          try {
+            await redeploy(
+              c,
+              'SECRETS',
+              async (spec, client, row) => {
+                let nextSpec = spec
+                for (const prior of item.prior) {
+                  const ref = item.refs.find(
+                    (candidate) => candidate.kind === prior.kind && candidate.key === prior.key
+                  )
+                  if (!ref || !(await lockReference(client, ref))) {
+                    if (ref) skippedReferences.push(ref)
+                    continue
+                  }
+                  if (prior.kind === 'env') {
+                    nextSpec = {
+                      ...nextSpec,
+                      env: nextSpec.env.map((entry) =>
+                        entry.name === prior.key ? { ...entry, value: prior.value } : entry
+                      ),
+                    }
+                  } else {
+                    await client.query(
+                      'update plane_container_secrets set value=$3, updated_at=now() where container_id=$1 and key=$2',
+                      [
+                        row.container_id,
+                        prior.key,
+                        deps.secrets.encrypt(
+                          prior.value,
+                          secretContexts.containerSecret(s(row.container_id), prior.key)
+                        ),
+                      ]
+                    )
+                  }
+                }
+                return nextSpec
+              },
+              {
+                action: 'container.stack.value.rollback',
+                detail: () => ({
+                  stackId,
+                  valueId,
+                  service: item.member.serviceKey,
+                  references: referenceSummary(item.refs),
+                  ...(skippedReferences.length
+                    ? { skippedReferences: referenceSummary(skippedReferences) }
+                    : {}),
+                }),
+              },
+              {
+                target: { cell: item.member.cell, team, name: item.member.name },
+                lockClient,
+              }
+            )
+          } catch (rollbackError) {
+            console.error(
+              `[openflare-plane] stack value rollback failed for '${item.member.name}' in stack ${stackId}:`,
+              rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+            )
+            failures.push({
+              service: item.member.serviceKey,
+              container: item.member.name,
+              error:
+                rollbackError instanceof OfControlError
+                  ? (rollbackError.errorCode ?? 'OF_ERROR')
+                  : 'OF_ERROR',
+            })
+          }
+        }
+        return failures
+      }
+
+      try {
+        for (const serviceKey of orderedServices) {
+          const member = byService.get(serviceKey)!
+          const refs = refsByContainer.get(member.containerId) ?? []
+          if (refs.length === 0) continue
+          const prior: PriorValue[] = []
+          const mutation = await redeploy(
+            c,
+            'SECRETS',
+            async (spec, client, row) => {
+              let nextSpec = spec
+              for (const ref of refs) {
+                if (!(await lockReference(client, ref))) throw referenceChanged(ref)
+                if (ref.kind === 'env') {
+                  const current = nextSpec.env.find((entry) => entry.name === ref.key)
+                  if (!current) throw referenceChanged(ref)
+                  prior.push({ kind: 'env', key: ref.key, value: current.value })
+                  nextSpec = {
+                    ...nextSpec,
+                    env: nextSpec.env.map((entry) =>
+                      entry.name === ref.key ? { ...entry, value: ref.rendered } : entry
+                    ),
+                  }
+                } else {
+                  const [secret] = await rows(
+                    client,
+                    `select value from plane_container_secrets
+                      where container_id=$1 and key=$2 for update`,
+                    [row.container_id, ref.key]
+                  )
+                  if (!secret) throw referenceChanged(ref)
+                  const previous = deps.secrets.decrypt(
+                    s(secret.value),
+                    secretContexts.containerSecret(s(row.container_id), ref.key)
+                  )
+                  prior.push({ kind: 'secret', key: ref.key, value: previous })
+                  await client.query(
+                    'update plane_container_secrets set value=$3, updated_at=now() where container_id=$1 and key=$2',
+                    [
+                      row.container_id,
+                      ref.key,
+                      deps.secrets.encrypt(
+                        ref.rendered,
+                        secretContexts.containerSecret(s(row.container_id), ref.key)
+                      ),
+                    ]
+                  )
+                }
+              }
+              return nextSpec
+            },
+            {
+              action: 'container.stack.value.rotate',
+              detail: () => ({
+                stackId,
+                valueId,
+                service: member.serviceKey,
+                references: referenceSummary(refs),
+              }),
+            },
+            { target: { cell: member.cell, team, name: member.name }, lockClient }
+          )
+          completed.push({ member, refs, prior })
+          rotated.push({
+            service: member.serviceKey,
+            name: member.name,
+            cellId: member.cell,
+            containerId: member.containerId,
+            deploymentId: s(mutation.result.deployment_id),
+            revision: mutation.revision,
+            references: referenceSummary(refs),
+          })
+        }
+      } catch (error) {
+        const rollbackFailures = await restoreCompleted()
+        await recordAudit(
+          c,
+          {
+            action: 'container.stack.sharedValue.rotate',
+            teamId: team,
+            resourceKind: 'container_stack',
+            resourceId: stackId,
+            outcome: 'failed',
+            details: {
+              valueId,
+              source: s(valueRow.source),
+              sourceKind: s(valueRow.source_kind),
+              rotatedServices: completed.map((item) => item.member.serviceKey),
+              failedService:
+                orderedServices.find((serviceKey) => {
+                  const member = byService.get(serviceKey)
+                  return member && !completed.some((item) => item.member === member)
+                }) ?? null,
+              rollback: rollbackFailures.length === 0 ? 'completed' : 'failed',
+              rollbackFailures,
+              errorCode: error instanceof OfControlError ? (error.errorCode ?? null) : null,
+            },
+          },
+          lockClient
+        )
+        if (rollbackFailures.length > 0)
+          throw new OfControlError(
+            500,
+            `Stack value rotation failed and rollback could not restore ${rollbackFailures
+              .map((failure) => `'${failure.container}'`)
+              .join(', ')}`,
+            'OF_STACK_VALUE_ROTATION_PARTIAL'
+          )
+        if (error instanceof OfControlError)
+          throw new OfControlError(
+            error.status,
+            completed.length > 0
+              ? `${error.message}; previously rotated services were rolled back`
+              : error.message,
+            error.errorCode
+          )
+        throw error
+      }
+
+      await recordAudit(
+        c,
+        {
+          action: 'container.stack.sharedValue.rotate',
+          teamId: team,
+          resourceKind: 'container_stack',
+          resourceId: stackId,
+          details: {
+            valueId,
+            source: s(valueRow.source),
+            sourceKind: s(valueRow.source_kind),
+            generated,
+            rotatedServices: rotated.map((item) => s(item.service)),
+            referenceCount: refRows.length,
+          },
+        },
+        lockClient
+      )
+      return {
+        status: 200,
+        body: {
+          data: {
+            stackId,
+            valueId,
+            generated,
+            ...(generated ? { value: replacement } : {}),
+            rotated,
+          },
+        },
+      }
+    })
+  }
+
+  app.post(
+    '/api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate',
+    async (c) => {
+      const input = parse(rotateContainerStackSharedValueInput, await readJson(c))
+      const result = await rotateStackSharedValue(c, input)
+      c.header('cache-control', 'no-store')
+      return c.json(result.body, result.status as 200)
+    }
+  )
+
   // ----------------------------------------------------------------- read
   app.get(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
@@ -3814,11 +4586,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [team, cell]
     )
     const ids = list.map((r) => s(r.container_id))
-    const [hosts, runtime, publicPorts, caps] = await Promise.all([
+    const [hosts, runtime, publicPorts, caps, stackMemberships] = await Promise.all([
       hostnamesOf(deps, ids),
       containerRuntimeOf(deps, ids),
       publicPortsOf(deps, ids),
       cellCapabilities(deps, cell),
+      containerStackMembershipsOf(deps, ids),
     ])
     const pool = publicTcpCapabilityOf(caps)
     const secrets = ids.length
@@ -3838,7 +4611,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             runtime.get(s(r.container_id)) ?? null,
             publicPorts.get(s(r.container_id)) ?? [],
             pool,
-            deps.tlsVerification?.intervalMs
+            deps.tlsVerification?.intervalMs,
+            stackMemberships.get(s(r.container_id)) ?? null
           )
         ),
       },
@@ -3937,6 +4711,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       cause,
       async (spec, client, row) => {
+        if (patch.env !== undefined) {
+          const provenance = await rows(
+            client,
+            `select key from plane_container_stack_value_refs
+              where container_id=$1 and kind='env'`,
+            [row.container_id]
+          )
+          await removeStackValueRefs(
+            client,
+            s(row.container_id),
+            'env',
+            provenance.map((ref) => s(ref.key))
+          )
+        }
         if (row.template_id != null) {
           const secretNames = (await secretKeys(client, s(row.container_id))).map((x) => s(x.key))
           const migration = mysqlFamilyCredentialMigration(s(row.template_id), spec, secretNames)
@@ -4953,13 +5741,16 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await redeploy(
       c,
       'CONFIG',
-      (spec) => ({
-        ...spec,
-        env: [
-          ...spec.env.filter((e) => !keys.has(e.name)),
-          ...body.entries.map((entry) => ({ name: entry.key, value: entry.value })),
-        ],
-      }),
+      async (spec, client, row) => {
+        await removeStackValueRefs(client, s(row.container_id), 'env', [...keys])
+        return {
+          ...spec,
+          env: [
+            ...spec.env.filter((e) => !keys.has(e.name)),
+            ...body.entries.map((entry) => ({ name: entry.key, value: entry.value })),
+          ],
+        }
+      },
       { action: 'container.vars.set', detail: () => ({ keys: [...keys] }) }
     )
     return c.json({ data: { keys: [...keys], revision: mutation.revision } })
@@ -4971,10 +5762,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await redeploy(
       c,
       'CONFIG',
-      (spec) => ({
-        ...spec,
-        env: [...spec.env.filter((e) => e.name !== k), { name: k, value: body.value }],
-      }),
+      async (spec, client, row) => {
+        await removeStackValueRefs(client, s(row.container_id), 'env', [k])
+        return {
+          ...spec,
+          env: [...spec.env.filter((e) => e.name !== k), { name: k, value: body.value }],
+        }
+      },
       { action: 'container.vars.set', detail: () => ({ key: k }) }
     )
     return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
@@ -4985,7 +5779,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await redeploy(
       c,
       'CONFIG',
-      (spec) => ({ ...spec, env: spec.env.filter((e) => e.name !== k) }),
+      async (spec, client, row) => {
+        await removeStackValueRefs(client, s(row.container_id), 'env', [k])
+        return { ...spec, env: spec.env.filter((e) => e.name !== k) }
+      },
       { action: 'container.vars.delete', detail: () => ({ key: k }) }
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })
@@ -5101,6 +5898,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             ]
           )
         }
+        await removeStackValueRefs(
+          client,
+          s(row.container_id),
+          'secret',
+          body.entries.map((entry) => entry.key)
+        )
         return spec
       },
       {
@@ -5135,6 +5938,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             body.asFile === true,
           ]
         )
+        await removeStackValueRefs(client, s(row.container_id), 'secret', [k])
         return spec
       },
       { action: 'container.secrets.set', detail: () => ({ keys: [k] }) }
@@ -5153,6 +5957,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           row.container_id,
           k,
         ])
+        await removeStackValueRefs(client, s(row.container_id), 'secret', [k])
         return spec
       },
       { action: 'container.secrets.delete', detail: () => ({ keys: [k] }) }
@@ -5837,8 +6642,13 @@ extraResourceCounters.push(async (db, column, id) => {
 graphContributors.push(async (db, environmentId) => {
   const ctrs = await rows(
     db,
-    `select container_id, name, cluster_id, team_id, active_deployment_id, status
-       from plane_containers where environment_id=$1 and deleted_at is null order by name`,
+    `select c.container_id, c.name, c.cluster_id, c.team_id, c.active_deployment_id, c.status,
+            member.service_key, member.primary_service, member.depends_on,
+            stack.stack_id, stack.source_kind, stack.source
+       from plane_containers c
+       left join plane_container_stack_members member on member.container_id=c.container_id
+       left join plane_container_stacks stack on stack.stack_id=member.stack_id
+      where c.environment_id=$1 and c.deleted_at is null order by c.name`,
     [environmentId]
   )
   const workers = await rows(
@@ -5870,6 +6680,17 @@ graphContributors.push(async (db, environmentId) => {
       cellId: s(x.cluster_id),
       status: s(x.status),
       activeDeploymentId: x.active_deployment_id == null ? null : s(x.active_deployment_id),
+      stack:
+        x.stack_id == null
+          ? null
+          : {
+              id: s(x.stack_id),
+              sourceKind: s(x.source_kind),
+              source: s(x.source),
+              serviceKey: s(x.service_key),
+              primary: x.primary_service === true,
+              dependsOn: Array.isArray(x.depends_on) ? x.depends_on.map((dep) => s(dep)) : [],
+            },
     })),
     edges,
   }

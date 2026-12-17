@@ -73,6 +73,7 @@ import {
   createContainerFromGitHubInput,
   createContainerFromUploadInput,
   exposePublicPortInput,
+  rotateContainerStackSharedValueInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
 import { GIT_DEPLOYMENT_STATUSES } from '../gitDeployments.js'
@@ -1345,6 +1346,69 @@ export const ContainerWarning = named(
     'so no route reaches it until a custom domain is attached or it is recreated with `autoDomain`.'
 )
 
+export const ContainerStackMembership = named(
+  'ContainerStackMembership',
+  z.looseObject({
+    id: z.string().describe('Durable control-plane stack identifier.'),
+    sourceKind: z.enum(['catalog', 'compose']),
+    source: z
+      .string()
+      .describe(
+        'Catalog template id for catalog stacks, or compose project name for compose imports.'
+      ),
+    serviceKey: z.string().describe('Service key from the catalog template or compose file.'),
+    primary: z
+      .boolean()
+      .describe('Whether this service is the primary service of a catalog stack.'),
+    dependsOn: z.array(z.string()).describe('Service keys this service depends on.'),
+    sharedValues: z
+      .array(
+        z.looseObject({
+          valueId: z.string().describe('Stable id used by the shared-value rotation endpoint.'),
+          helper: z.string().describe('Catalog generated-value helper, for example `password`.'),
+          sensitive: z.boolean(),
+          references: z.array(
+            z.looseObject({
+              kind: z.enum(['env', 'secret']),
+              key: z.string(),
+            })
+          ),
+        })
+      )
+      .describe('Generated values this container still references; never includes plaintext.'),
+  }),
+  'Durable membership of one container in a multi-service catalog or compose stack.'
+)
+
+export const ContainerStackSharedValueRotation = named(
+  'ContainerStackSharedValueRotation',
+  z.looseObject({
+    stackId: z.string(),
+    valueId: z.string(),
+    generated: z.boolean().describe('True when the plane generated the replacement value.'),
+    value: z
+      .string()
+      .optional()
+      .describe(
+        'Server-generated replacement value, returned once. Absent for caller-supplied values.'
+      ),
+    rotated: z.array(
+      z.looseObject({
+        service: z.string(),
+        name: z.string(),
+        cellId: z
+          .string()
+          .describe('Cell the member is placed on; members that migrated cells rotate in place.'),
+        containerId: z.string(),
+        deploymentId: z.string(),
+        revision: z.number().int().nullable(),
+        references: z.array(z.looseObject({ kind: z.enum(['env', 'secret']), key: z.string() })),
+      })
+    ),
+  }),
+  'Result of rotating a generated value shared by containers in one stack.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -1378,6 +1442,9 @@ export const Container = named(
       })
       .nullable()
       .describe('Set when the container was created from a template.'),
+    stack: ContainerStackMembership.nullable().describe(
+      'Set when the container belongs to a multi-service catalog or compose stack.'
+    ),
     secrets: z.array(z.string()),
     runtime: z.looseObject({}).nullable(),
     createdAt: timestamp,
@@ -5534,6 +5601,14 @@ export const contracts: Record<string, OperationContract> = {
       issues: z.array(z.looseObject({ severity: z.enum(['error', 'warning']), code: z.string() })),
     }),
   },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate`]:
+    {
+      summary: 'Rotate a generated value shared by members of a container stack',
+      description:
+        'Uses the stack provenance recorded at catalog-stack creation, so shared values embedded inside larger env or secret values are re-rendered rather than matched as whole secrets. Every affected live container is updated and redeployed in dependency order, on whichever cell each member is currently placed. If any redeploy fails, containers already rotated by the request are restored and redeployed in reverse order. Entries embedding more than one rotatable shared value, or depending on a value derived from one, are rejected rather than partially rewritten. Secret plaintext is never included in audit details; a server-generated replacement is returned once in this response.',
+      body: rotateContainerStackSharedValueInput,
+      response: ContainerStackSharedValueRotation,
+    },
   [`POST ${C}`]: {
     summary:
       'Create a standalone container (from an image, an upload, a GitHub repository or a template)',
