@@ -1251,23 +1251,19 @@ test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () =
   // Services that intentionally keep a writable rootfs are listed with why;
   // a new service must join one of the two lists.
   const stateless = [
-    'backup-runner',
     'build-registry',
     'build-registry-upstream',
     'build-runner',
     'cell-controller',
     'cell-router',
-    'console',
     'git-runner',
     'of-host',
     'of-provider',
     'of-sql',
     'of-sql-follower',
-    'plane',
     'plane-loopback',
     'redis',
     'silo',
-    'tls-materializer',
     'traefik',
     'worker-dns',
   ]
@@ -1276,6 +1272,11 @@ test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () =
     postgres: 'upstream image initializes /run/postgresql and the data directory',
     'silo-init': 'one-shot mc client writes its configuration home',
     updater: 'creates host-path alias symlinks on the container root filesystem',
+  }
+  // Compose (non-swarm) materializes environment-sourced secrets by copying
+  // them into the container filesystem, which a read-only rootfs rejects.
+  for (const name of ['backup-runner', 'console', 'plane', 'tls-materializer']) {
+    writableRootfs[name] = 'receives environment-sourced compose secrets'
   }
   const known = new Set([...stateless, ...Object.keys(writableRootfs)])
   assert.deepEqual(
@@ -1324,7 +1325,20 @@ test(
         `${name} missing no-new-privileges`
       )
     }
-    const stateless = ['plane', 'console', 'cell-router', 'git-runner', 'build-runner', 'traefik']
+    // Without swarm, Compose copies environment/content-sourced secrets into
+    // the container filesystem and refuses to start a read_only service that
+    // consumes one; only file-backed secrets can reach a read-only rootfs.
+    for (const [name, service] of Object.entries(model.services)) {
+      if (service.read_only !== true) continue
+      const copied = (service.secrets ?? [])
+        .map((entry) => (typeof entry === 'string' ? entry : entry.source))
+        .filter((secret) => {
+          const definition = model.secrets?.[secret] ?? {}
+          return definition.environment !== undefined || definition.content !== undefined
+        })
+      assert.deepEqual(copied, [], `${name} is read_only but consumes copied secrets`)
+    }
+    const stateless = ['cell-router', 'git-runner', 'build-runner', 'traefik']
     for (const name of stateless) {
       const service = model.services[name]
       assert.ok(service, `${name} missing from rendered model`)

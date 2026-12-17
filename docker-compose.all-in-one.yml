@@ -80,7 +80,9 @@ services:
     # Stateless process root: state lives on the named volumes below. /tmp
     # holds transient build-context spools (bounded at 2g for the configurable
     # 1 GiB compressed upload ceiling; the default cap is 100 MiB).
-    read_only: true
+    # Writable rootfs: without swarm, Compose copies environment-sourced
+    # secrets into the container filesystem, which read_only rejects. /tmp
+    # stays a bounded tmpfs and the shared cap_drop/no-new-privileges apply.
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=2g
     depends_on:
@@ -242,7 +244,9 @@ services:
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.18.1}
     restart: unless-stopped
-    read_only: true
+    # Writable rootfs: without swarm, Compose copies environment-sourced
+    # secrets into the container filesystem, which read_only rejects. /tmp
+    # stays a bounded tmpfs and the shared cap_drop/no-new-privileges apply.
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=64m
     depends_on: [plane]
@@ -1108,7 +1112,9 @@ services:
     # Root runner archives plane-owned volumes and shares artifacts with the
     # plane gid (1000), so it keeps DAC_OVERRIDE plus CHOWN.
     cap_add: ['CHOWN', 'DAC_OVERRIDE']
-    read_only: true
+    # Writable rootfs: without swarm, Compose copies environment-sourced
+    # secrets into the container filesystem, which read_only rejects. /tmp
+    # stays a bounded tmpfs and the shared cap_drop/no-new-privileges apply.
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=256m
     depends_on:
@@ -1197,7 +1203,9 @@ services:
     # by a non-root operator/test uid.
     user: '0:0'
     cap_add: ['DAC_OVERRIDE']
-    read_only: true
+    # Writable rootfs: without swarm, Compose copies environment-sourced
+    # secrets into the container filesystem, which read_only rejects. /tmp
+    # stays a bounded tmpfs and the shared cap_drop/no-new-privileges apply.
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=16m
     environment:
