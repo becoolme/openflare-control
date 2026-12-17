@@ -44,6 +44,28 @@ describe('runPreUpgradeBackup', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('returns a failed backup when the enqueue response body stalls', async () => {
+    const fetchImpl = () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start() {},
+          }),
+          { status: 200 }
+        )
+      )
+    const started = Date.now()
+    const result = await runPreUpgradeBackup({
+      ...baseOptions,
+      fetchImpl,
+      enqueueTimeoutMs: 20,
+      deadlineMs: 5_000,
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/enqueue failed: timed out after 20ms/)
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
   it('cancels every non-OK poll body and keeps polling until the job is done', async () => {
     let polls = 0
     let cancelled = 0
@@ -136,6 +158,36 @@ describe('runPreUpgradeBackup', () => {
     })
     expect(polls).toBe(2)
     expect(firstSignal?.aborted).toBe(true)
+    expect(result).toMatchObject({ ok: true, job: { status: 'done' } })
+  })
+
+  it('treats a stalled poll body like a non-OK poll and keeps polling', async () => {
+    let polls = 0
+    const fetchImpl = (url: string) => {
+      if (url === `${baseOptions.planeUrl}/api/v1/backups`) {
+        return Promise.resolve(jsonResponse({ data: { id: 'backup-1' } }))
+      }
+      polls += 1
+      if (polls === 1) {
+        return Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start() {},
+            }),
+            { status: 200 }
+          )
+        )
+      }
+      return Promise.resolve(jsonResponse({ data: { backup: { status: 'done' } } }))
+    }
+    const result = await runPreUpgradeBackup({
+      ...baseOptions,
+      fetchImpl,
+      pollTimeoutMs: 10,
+      pollIntervalMs: 1,
+      deadlineMs: 5_000,
+    })
+    expect(polls).toBe(2)
     expect(result).toMatchObject({ ok: true, job: { status: 'done' } })
   })
 
