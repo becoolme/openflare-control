@@ -162,6 +162,21 @@ maybe('worker vars merge and revision', () => {
     ).toBe(true)
   })
 
+  it('drops remote-only JSON vars when keepVars is omitted', async () => {
+    const workerPath = await createWorker(`json-default-${suffix}`)
+    expect((await deploy(workerPath, `jd1-${suffix}`, { JSON_ONLY: { a: 1 } })).status).toBe(201)
+
+    const replacement = await deploy(workerPath, `jd2-${suffix}`, { TEXT_ONLY: 'x' })
+    expect(replacement.status).toBe(201)
+    expect(replacement.body.data.version.jsonVars ?? null).toBeNull()
+
+    const detail = await call('GET', workerPath)
+    const active = detail.body.data.versions.find(
+      (row: { versionId: string }) => row.versionId === `jd2-${suffix}`
+    )
+    expect(active.jsonVars ?? null).toBeNull()
+  })
+
   it('carries forward remote JSON vars and lets deploy values replace them by name', async () => {
     const workerPath = await createWorker(`json-${suffix}`)
     expect(
@@ -228,16 +243,23 @@ maybe('worker vars merge and revision', () => {
     expect((await call('PUT', `${workerPath}/vars/REMOTE`, { value: 'one' })).status).toBe(200)
     const afterWrite = await call('GET', workerPath)
     expect(afterWrite.body.data.varsRevision).toBe(1)
+    expect(
+      (await call('PUT', `${workerPath}/vars`, { entries: [{ key: 'BATCH', value: 'two' }] }))
+        .status
+    ).toBe(200)
+    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(2)
+    expect((await call('DELETE', `${workerPath}/vars/BATCH`)).status).toBe(200)
+    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(3)
 
     const deployed = await deploy(
       workerPath,
       `rv1-${suffix}`,
       { DEPLOYED: 'one' },
-      { keepVars: true, expectedVarsRevision: 1 }
+      { keepVars: true, expectedVarsRevision: 3 }
     )
     expect(deployed.status).toBe(201)
     const current = await call('GET', workerPath)
-    expect(current.body.data.varsRevision).toBe(2)
+    expect(current.body.data.varsRevision).toBe(4)
     expect(current.body.data.vars).toEqual([
       { key: 'DEPLOYED', value: 'one' },
       { key: 'REMOTE', value: 'one' },
@@ -248,12 +270,12 @@ maybe('worker vars merge and revision', () => {
       workerPath,
       `rv2-${suffix}`,
       { DEPLOYED: 'two' },
-      { keepVars: true, expectedVarsRevision: 1 }
+      { keepVars: true, expectedVarsRevision: 3 }
     )
     expect(stale.status).toBe(409)
     expect(stale.body.error.code).toBe('OF_WORKER_VARS_REVISION_CONFLICT')
     const unchanged = await call('GET', workerPath)
-    expect(unchanged.body.data.varsRevision).toBe(2)
+    expect(unchanged.body.data.varsRevision).toBe(4)
     expect(unchanged.body.data.vars).toEqual(current.body.data.vars)
     expect(unchanged.body.data.versions).toHaveLength(versionCount)
 
@@ -261,23 +283,23 @@ maybe('worker vars merge and revision', () => {
       workerPath,
       `rv3-${suffix}`,
       { DEPLOYED: 'three' },
-      { keepVars: true, expectedVarsRevision: 2 }
+      { keepVars: true, expectedVarsRevision: 4 }
     )
     expect(currentRevision.status).toBe(201)
     const afterDeploy = await call('GET', workerPath)
-    expect(afterDeploy.body.data.varsRevision).toBe(3)
+    expect(afterDeploy.body.data.varsRevision).toBe(5)
 
     expect(
       (await call('PUT', `${workerPath}/secrets/REMOTE_SECRET`, { value: 'hidden' })).status
     ).toBe(200)
-    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(3)
+    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(5)
 
     const jsonWrite = await call('POST', `${workerPath}/json-vars`, {
       baseVersionId: afterDeploy.body.data.worker.activeVersionId,
       jsonVars: { REMOTE_JSON: { value: 1 } },
     })
     expect(jsonWrite.status).toBe(201)
-    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(4)
+    expect((await call('GET', workerPath)).body.data.varsRevision).toBe(6)
   })
 
   it('validates merged env name collisions and the merged env budget at activation', async () => {
