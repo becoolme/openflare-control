@@ -349,6 +349,11 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Version admission cannot know whether an R2 binding spells the bucket
+      // name or physical id, so it serializes deletes through the shared
+      // catalog key before the per-name key (the same lexical order
+      // versionAdmissionLockKeys produces).
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2-catalog'])
       await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
       await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
       const {

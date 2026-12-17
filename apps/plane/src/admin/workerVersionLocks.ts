@@ -35,7 +35,13 @@ export function versionAdmissionLockKeys(
     if (typeof binding.resourceId === 'string') {
       if (binding.type === 'K2') keys.add(`k2-stream:${binding.resourceId}`)
       if (binding.type === 'HYPERDRIVE') keys.add(`hyperdrive:${binding.resourceId}`)
-      if (binding.type === 'R2') keys.add(`r2:${binding.resourceId}`)
+      if (binding.type === 'R2') {
+        // Shared-storage bindings may name either the bucket or its physical
+        // id. A coarse catalog key is the only spelling-independent ordering
+        // point the delete lifecycle can share with both forms.
+        keys.add('r2-catalog')
+        keys.add(`r2:${binding.resourceId}`)
+      }
       if (binding.type === 'KV') keys.add(`kv:${binding.resourceId}`)
       if (binding.type === 'D1') keys.add(`d1:${binding.resourceId}`)
       if (binding.type === 'QUEUE') keys.add(`queue:${binding.resourceId}`)

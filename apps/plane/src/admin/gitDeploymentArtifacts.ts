@@ -43,7 +43,13 @@ import {
   s,
   sha256,
 } from './context.js'
-import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
+import {
+  activateVersionInTransaction,
+  createVersion,
+  versionAdmissionLockKeys,
+  versionBody,
+} from './workers.js'
+import { acquireAdvisoryXactLocks } from './workerVersionLocks.js'
 import { workerVersionWire } from './workerVersionIdentifiers.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -1028,6 +1034,17 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         body.version
       )
 
+      // Keep the artifact-path missing-resource contract ahead of generic
+      // version admission. Admission acquires the same advisory keys again
+      // (harmlessly), so taking them here first preserves the lifecycle
+      // writers' lock order while the FOR SHARE probes pin the catalog rows.
+      await acquireAdvisoryXactLocks(
+        client,
+        versionAdmissionLockKeys(lockedScope.workerId, body.version),
+        deps.advisoryLockTimeoutMs
+      )
+      await assertArtifactBindingResourcesExist(client, lockedScope, body.version.bindings)
+
       // Version admission and its worker-scoped DO-class alias writes are
       // part of the same transaction as activation/publication/job fencing.
       // A canceled or expired deployment therefore cannot leave durable
@@ -1053,7 +1070,6 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
 
       await lockCellForUpdate(client, lockedScope.cellId)
       const tx = createPlaneCellTx(client, lockedScope.cellId)
-      await assertArtifactBindingResourcesExist(client, lockedScope, version.bindings ?? [])
       // Operator/manual deployments must not be overwritten by a stale git
       // execution. The baseline is captured in the same atomic claim update;
       // NULL is a real first-deployment baseline, so null→null is accepted.

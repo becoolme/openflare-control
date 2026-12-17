@@ -1180,6 +1180,83 @@ maybe('version-scoped fields', () => {
     const legacy = await deploy(legacyName)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
   })
+  it('rejects missing and foreign KV/R2 binding targets at version creation', async () => {
+    const target = 'refs-' + suffix
+    const root = '/api/v1/cells/' + target
+    const workerPath = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    await store.recordCellCapabilities(target, { cron: true, assets: true, kv: true, r2: true })
+
+    const ownedKv = (
+      await call('POST', root + '/kv/namespaces', { teamId: target, title: 'owned-cache' })
+    ).body.data.namespace
+    const ownedBucket = (
+      await call('POST', root + '/r2/buckets', { teamId: target, bucketName: target })
+    ).body.data.bucket
+    const deploy = (bindings: readonly Record<string, unknown>[]) =>
+      call('POST', workerPath + '/deploy-source', {
+        bindings,
+        modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+      })
+
+    // Positive controls: the catalog spellings version insertion resolves
+    // today keep deploying, including the physical-id alias of a shared R2 bucket.
+    expect(
+      (await deploy([{ name: 'KV', type: 'KV', resourceId: ownedKv.namespaceId }])).status
+    ).toBe(201)
+    expect((await deploy([{ name: 'BUCKET', type: 'R2', resourceId: target }])).status).toBe(201)
+    expect(
+      (await deploy([{ name: 'BUCKET', type: 'R2', resourceId: ownedBucket.bucket_id }])).status
+    ).toBe(201)
+
+    const missingKv = await deploy([
+      { name: 'KV', type: 'KV', resourceId: sha256('missing-kv-' + suffix).slice(0, 26) },
+    ])
+    expect(missingKv.status).toBe(400)
+    expect(missingKv.body.error.message).toBe('KV namespace is not declared')
+    const missingR2 = await deploy([
+      { name: 'BUCKET', type: 'R2', resourceId: 'missing-' + target },
+    ])
+    expect(missingR2.status).toBe(400)
+    expect(missingR2.body.error.message).toBe('R2 bucket is not declared')
+
+    const foreignTeam = 'foreign-' + target
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: foreignTeam, name: foreignTeam })).status
+    ).toBe(201)
+    const foreignKv = (
+      await call('POST', root + '/kv/namespaces', { teamId: foreignTeam, title: 'foreign-cache' })
+    ).body.data.namespace
+    const foreignBucketName = 'foreign-' + target
+    const foreignBucket = (
+      await call('POST', root + '/r2/buckets', {
+        teamId: foreignTeam,
+        bucketName: foreignBucketName,
+      })
+    ).body.data.bucket
+
+    for (const [bindings, message] of [
+      [
+        [{ name: 'KV', type: 'KV', resourceId: foreignKv.namespaceId }],
+        'KV namespace is not declared',
+      ],
+      [
+        [{ name: 'BUCKET', type: 'R2', resourceId: foreignBucketName }],
+        'R2 bucket is not declared',
+      ],
+      [
+        [{ name: 'BUCKET', type: 'R2', resourceId: foreignBucket.bucket_id }],
+        'R2 bucket is not declared',
+      ],
+    ] as const) {
+      const rejected = await deploy(bindings)
+      expect(rejected.status).toBe(400)
+      expect(rejected.body.error.message).toBe(message)
+    }
+  })
+
   it('refuses binding-carrying versions and templates on a cell with null capabilities (#911)', async () => {
     const target = 'nullcaps-' + suffix
     const owner = target

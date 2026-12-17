@@ -230,17 +230,56 @@ export async function createVersionInTransaction(
     for (const [name, value] of Object.entries(jsonVars)) effectiveJsonVars[name] = value
   }
 
-  const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
-  if (
-    kvIds.length &&
-    (
-      await qrows(
-        'select 1 from plane_retired_kv_namespaces where team_id=$1 and cluster_id=$2 and namespace_id=any($3::text[]) limit 1',
-        [owner.team_id, owner.cluster_id, kvIds]
-      )
-    ).length
-  )
-    throw new OfControlError(409, 'KV namespace no longer exists')
+  // KV bindings name the logical namespace id. New shared-storage rows are
+  // routed to their physical incarnation when the version is inserted;
+  // legacy rows (`shared_storage=false`) deliberately keep the logical id as
+  // their storage address. Both forms still must be catalog rows owned by
+  // this worker's team and cell — otherwise a typo deploys as an empty,
+  // unreachable keyspace. The advisory locks acquired above serialize this
+  // probe with the lifecycle delete route; FOR SHARE covers the same row at
+  // the database level for writers that predate those keys.
+  for (const binding of body.bindings) {
+    if (binding.type !== 'KV' || typeof binding.resourceId !== 'string') continue
+    const [namespace] = await qrows(
+      `select 1 from plane_kv_namespaces
+        where namespace_id=$1 and team_id=$2 and cluster_id=$3 for share`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (namespace) continue
+    const [retired] = await qrows(
+      `select 1 from plane_retired_kv_namespaces
+        where namespace_id=$1 and team_id=$2 and cluster_id=$3 limit 1`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (retired) throw new OfControlError(409, 'KV namespace no longer exists')
+    throw new OfControlError(400, 'KV namespace is not declared')
+  }
+
+  // R2's wire identity is normally the globally unique bucket name. Shared
+  // storage also accepts the physical bucket id because version insertion
+  // resolves both spellings to the pinned incarnation; legacy rows predate
+  // that routing and remain name-based only. A missing or foreign row is a
+  // deploy-time 400, while a tombstoned shared incarnation keeps the
+  // existing 409 so rollback/recreation semantics stay distinguishable.
+  for (const binding of body.bindings) {
+    if (binding.type !== 'R2' || typeof binding.resourceId !== 'string') continue
+    const [bucket] = await qrows(
+      `select 1 from plane_r2_buckets
+        where team_id=$2 and cluster_id=$3 and (
+          (shared_storage and (bucket_name=$1 or bucket_id=$1))
+          or ((not shared_storage) and bucket_name=$1)
+        ) for share`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (bucket) continue
+    const [retired] = await qrows(
+      `select 1 from plane_retired_r2_buckets
+        where team_id=$2 and cluster_id=$3 and (bucket_id=$1 or bucket_name=$1) limit 1`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (retired) throw new OfControlError(409, 'R2 bucket no longer exists')
+    throw new OfControlError(400, 'R2 bucket is not declared')
+  }
 
   for (const binding of body.bindings) {
     if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
