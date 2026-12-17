@@ -31,6 +31,11 @@ const loaded = ref(false)
 const loadedPath = ref('')
 const { copy } = useCopy()
 const loadError = ref<string | null>(null)
+const domainConnect = ref<Record<string, DomainConnectOffer | 'loading'>>({})
+/** Hostname → verification token the current detection was built for. */
+const domainConnectRequested = new Map<string, string>()
+/** Incremented whenever the app path changes, invalidating in-flight detection. */
+let domainConnectGeneration = 0
 async function load() {
   const path = apiPath.value
   if (!path) return
@@ -38,6 +43,9 @@ async function load() {
   if (path !== loadedPath.value) {
     loaded.value = false
     domains.value = []
+    domainConnect.value = {}
+    domainConnectRequested.clear()
+    domainConnectGeneration++
   }
   loadError.value = null
   try {
@@ -53,13 +61,13 @@ async function load() {
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
-const domainConnect = ref<Record<string, DomainConnectOffer | 'loading'>>({})
-/** Hostname → verification token the current detection was built for. */
-const domainConnectRequested = new Map<string, string>()
 async function detectDomainConnect() {
   const path = apiPath.value
   if (!path) return
+  const generation = domainConnectGeneration
+  const current = () => generation === domainConnectGeneration && path === apiPath.value
   for (const d of domains.value) {
+    if (!current()) return
     if (!d.verification?.value) continue
     if (d.kind && d.kind !== 'CUSTOM') continue
     // A refreshed challenge mints a new TXT value; the previous apply URL is
@@ -70,14 +78,19 @@ async function detectDomainConnect() {
     ) {
       continue
     }
-    domainConnectRequested.set(d.hostname, d.verification.value)
+    const verificationToken = d.verification.value
+    domainConnectRequested.set(d.hostname, verificationToken)
     domainConnect.value = { ...domainConnect.value, [d.hostname]: 'loading' }
     try {
       const offer = await consoleApi<DomainConnectOffer>(
         `${path}/domains/${encodeURIComponent(d.hostname)}/domain-connect`
       )
+      if (!current()) return
+      if (domainConnectRequested.get(d.hostname) !== verificationToken) continue
       domainConnect.value = { ...domainConnect.value, [d.hostname]: offer }
     } catch {
+      if (!current()) return
+      if (domainConnectRequested.get(d.hostname) !== verificationToken) continue
       // Detection is an optional accelerator; never let it block the manual
       // DNS instructions or retry in a loop.
       domainConnectRequested.delete(d.hostname)
