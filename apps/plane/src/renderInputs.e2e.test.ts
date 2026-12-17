@@ -116,7 +116,14 @@ maybe('render inputs worker environment batching', () => {
     const queries: string[] = []
     const original = pool.query
     pool.query = ((...args: unknown[]) => {
-      if (typeof args[0] === 'string') queries.push(args[0].replace(/\s+/g, ' ').trim())
+      const query = args[0]
+      const text =
+        typeof query === 'string'
+          ? query
+          : typeof query === 'object' && query !== null && 'text' in query
+            ? (query as { text?: unknown }).text
+            : undefined
+      if (typeof text === 'string') queries.push(text.replace(/\s+/g, ' ').trim())
       return Reflect.apply(original, pool, args)
     }) as Pool['query']
     try {
