@@ -31,6 +31,7 @@ Rules applied by the plane when it reads a secret named `<NAME>`:
 | Secret (container file) | Source on the host | Used by |
 | --- | --- | --- |
 | `database_url` | File `<config-root>/secrets/database_url` | plane |
+| `postgres_password` | File `<config-root>/secrets/postgres_password` | backup-runner |
 | `plane_admin_token` | `PLANE_ADMIN_TOKEN` in `.env` | plane, console, cell-init |
 | `plane_signing_secret` | `PLANE_SIGNING_SECRET` in `.env` | plane, cell-init |
 | `plane_secrets_key` | `PLANE_SECRETS_KEY` in `.env` | plane |
@@ -99,7 +100,7 @@ The installer's env file does not contain the bind, port, subnet or Traefik IP v
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `POSTGRES_PASSWORD` | yes | Password of the `of` database user. Must match the password inside the `database_url` secret file. |
+| `POSTGRES_PASSWORD` | yes | Password of the `of` database user. Must match the password inside the `database_url` and `postgres_password` secret files. |
 | `REDIS_PASSWORD` | yes | Password for Redis. Restricted character set, see above. |
 
 The database user is `of` and the database is `of_plane`. These names are fixed.

@@ -186,7 +186,7 @@ The installer creates the config root (`/var/lib/openflare`) with these director
 | `/var/lib/openflare/acme-ca` | `0700` |
 | The Traefik static and dynamic config directories | `0755` |
 
-It then generates any secret that is missing, using the character set `A-Z a-z 0-9 . _ ~ -`, and writes `/var/lib/openflare/.env` with mode `0600`. The generated secrets are `PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`, `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN` and the four `OF_R2_*` object-storage keys. It also writes the file-backed secrets under `secrets/`: `database_url`, `cloudflare_zone_api_token` and `cloudflare_dns_api_token` (and the GitHub files when push deploy is on).
+It then generates any secret that is missing, using the character set `A-Z a-z 0-9 . _ ~ -`, and writes `/var/lib/openflare/.env` with mode `0600`. The generated secrets are `PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`, `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN` and the four `OF_R2_*` object-storage keys. It also writes the file-backed secrets under `secrets/`: `database_url`, `postgres_password`, `cloudflare_zone_api_token` and `cloudflare_dns_api_token` (and the GitHub files when push deploy is on).
 
 Existing secrets are never rotated. If a secret file already exists with different content from what the installer would write, it stops with `E_SECRET_ROTATION`. For how containers read these values from files, see [Configuration](/docker/configuration/#secrets-as-files-_file).
 

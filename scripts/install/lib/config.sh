@@ -1553,6 +1553,30 @@ write_database_url_secret_file() {
   chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
 }
 
+# backup-runner's pg_dump credential is the same persisted POSTGRES_PASSWORD,
+# materialized as its own 0600 file so the password never enters the service
+# environment or `docker inspect`. Like database_url it is derived, never
+# independently generated, and must match on reconfigure.
+postgres_password_secret_content() {
+  [[ -n ${SECRET_POSTGRES_PASSWORD:-} ]] || \
+    die_input 'E_SECRET' 'POSTGRES_PASSWORD must be collected before rendering the postgres_password secret'
+  printf '%s' "$SECRET_POSTGRES_PASSWORD"
+}
+
+preflight_postgres_password_secret_file() {
+  secret_file_must_match_if_present \
+    "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password" \
+    "$(postgres_password_secret_content)"
+}
+
+write_postgres_password_secret_file() {
+  preflight_postgres_password_secret_file
+  write_secret_atomically \
+    "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password" \
+    "$(postgres_password_secret_content)"
+  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+}
+
 # The plane container runs as the node user (uid/gid 1000) and compose
 # bind-mounts file secrets with host ownership intact — uid/gid/mode grants
 # in the secrets long syntax are silently ignored outside swarm. Ownership
@@ -1790,6 +1814,7 @@ write_env_configuration() {
   validate_rendered_env_or_die "$content"
   preflight_cloudflare_secret_files
   preflight_database_url_secret_file
+  preflight_postgres_password_secret_file
   preflight_github_secret_files
   preflight_git_runner_token_file
 
@@ -1801,6 +1826,7 @@ write_env_configuration() {
 
   write_cloudflare_secret_files
   write_database_url_secret_file
+  write_postgres_password_secret_file
   write_github_secret_files
   write_git_runner_token_file
   write_acme_ca_certificate_files

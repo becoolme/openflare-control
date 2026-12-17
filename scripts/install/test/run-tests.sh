@@ -3252,6 +3252,38 @@ test_database_url_secret_file() {
   set_valid_inputs
 }
 
+test_postgres_password_secret_file() {
+  test_begin 'postgres_password secret file derives from persisted POSTGRES_PASSWORD and is rotation-safe'
+  set_valid_inputs
+  use_isolated_install_paths postgres-password
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  local password_file="$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+  [[ -f $password_file ]] || { test_fail 'postgres_password secret file was not written'; return 1; }
+  assert_eq 600 "$(file_mode "$password_file")" 'postgres_password file mode' || return 1
+
+  local env_password
+  env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
+  [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
+  assert_eq "$env_password" "$(cat "$password_file")" 'postgres_password derives from the persisted POSTGRES_PASSWORD' || return 1
+
+  cp "$password_file" "$TEST_TMP/postgres-password-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/postgres-password-before-repeat" "$password_file" || {
+    test_fail 'repeated postgres_password write was not idempotent'; return 1; }
+
+  SECRET_POSTGRES_PASSWORD=''
+  collect_or_generate_secrets
+  assert_eq "$env_password" "$(postgres_password_secret_content)" 'postgres_password re-derives from the persisted password' || return 1
+
+  printf '%s' 'tampered-password' >"$password_file"
+  expect_failure_with 'E_SECRET_ROTATION' write_postgres_password_secret_file || return 1
+  set_valid_inputs
+}
+
 test_gitdeploy_env_and_secret_files() {
   test_begin 'gitdeploy env mapping and external secret files are file-backed and rotation-safe'
   set_valid_inputs
@@ -11094,6 +11126,7 @@ INSTALLER_TESTS=(
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
   test_database_url_secret_file
+  test_postgres_password_secret_file
   test_gitdeploy_env_and_secret_files
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure

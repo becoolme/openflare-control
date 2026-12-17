@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ensurePostgresPasswordSecret,
   ensureRequiredLayout,
   extractReconcileConfig,
   parseDotenv,
@@ -76,6 +77,8 @@ function makeFixture({
     writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
     chmodSync(join(configRoot, 'secrets', name), 0o600)
   }
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), DB_PASSWORD, { mode: 0o600 })
+  chmodSync(join(configRoot, 'secrets', 'postgres_password'), 0o600)
 
   const lines = [
     '# fixture env',
@@ -580,6 +583,38 @@ test('missing secrets fail before rendering or publication and never create repl
   assert.match(readFileSync(fixture.envFile, 'utf8'), /^PLANE_ADMIN_TOKEN=$/m)
 })
 
+test('reconcile materializes a missing postgres_password file without rotating it', () => {
+  const fixture = makeFixture()
+  const secretPath = join(fixture.configRoot, 'secrets', 'postgres_password')
+  rmSync(secretPath)
+  const { result } = runFixture(fixture)
+  assert.ok(result, 'reconcile succeeded with POSTGRES_PASSWORD present')
+  assert.equal(readFileSync(secretPath, 'utf8'), DB_PASSWORD)
+  assert.equal(statSync(secretPath).mode & 0o777, 0o600)
+
+  // An existing matching file is accepted and stays untouched.
+  const input = { configRoot: fixture.configRoot }
+  const values = new Map([['POSTGRES_PASSWORD', DB_PASSWORD]])
+  assert.deepEqual(ensurePostgresPasswordSecret(input, values), {
+    path: secretPath,
+    created: false,
+  })
+
+  // A mismatched file fails closed rather than being overwritten.
+  writeFileSync(secretPath, 'different-password', { mode: 0o600 })
+  chmodSync(secretPath, 0o600)
+  assert.throws(
+    () => ensurePostgresPasswordSecret(input, values),
+    /E_SECRET_ROTATION|automatic secret rotation/
+  )
+  assert.equal(readFileSync(secretPath, 'utf8'), 'different-password')
+
+  // Group/other-readable files are rejected.
+  writeFileSync(secretPath, DB_PASSWORD, { mode: 0o644 })
+  chmodSync(secretPath, 0o644)
+  assert.throws(() => ensurePostgresPasswordSecret(input, values), /group\/other/)
+})
+
 // --- Optional GitHub webhook ingress lifecycle ---
 //
 // The installer renders github-webhook.yml into the dynamic directory when
@@ -946,6 +981,10 @@ function contractFixture() {
     writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
     chmodSync(join(configRoot, 'secrets', name), 0o600)
   }
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), 'postgres-password-fixture', {
+    mode: 0o600,
+  })
+  chmodSync(join(configRoot, 'secrets', 'postgres_password'), 0o600)
   const pairs = [
     ['OPENFLARE_IMAGE_TAG', TARGET],
     ['OPENFLARE_CONFIG_ROOT', configRoot],
