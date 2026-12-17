@@ -180,6 +180,7 @@ jobs:
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
       - run: pnpm check:catch-audit
+      - run: pnpm check:file-size
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck

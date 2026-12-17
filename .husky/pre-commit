@@ -1,2 +1,3 @@
 pnpm exec lint-staged
+node scripts/check-file-size.mjs --staged
 node scripts/pre-commit-build.mjs
