@@ -38,6 +38,7 @@
     "check:console-contract": "node scripts/generate-console-openapi-types.mjs --check",
     "check:config-inventory": "node scripts/check-config-inventory.mjs",
     "check:error-codes": "node scripts/check-error-codes.mjs",
+    "check:input-schemas": "node scripts/check-input-schemas.mjs",
     "templates:generate": "node scripts/templates/generate.mjs",
     "check:templates": "node scripts/templates/generate.mjs --check",
     "templates:check-manifests": "node scripts/templates/check-manifests.mjs",
