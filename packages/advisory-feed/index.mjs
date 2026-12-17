@@ -620,26 +620,56 @@ export function normalizeAdvisoryDigests(input) {
 
 const ADVISORY_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const DEFAULT_MAX_REDIRECTS = 5
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-function credentialFreeHttpsUrl(raw, base, initial) {
+function normalizeAllowedHosts(allowedHosts) {
+  if (allowedHosts === null || allowedHosts === undefined) return null
+  if (!Array.isArray(allowedHosts)) throw new Error('allowedHosts must be an array of hostnames')
+  const normalized = new Set()
+  for (const host of allowedHosts) {
+    if (typeof host !== 'string' || host.length === 0 || host.trim() !== host) {
+      throw new Error('allowedHosts entries must be non-empty hostnames')
+    }
+    normalized.add(host.toLowerCase())
+  }
+  return normalized
+}
+
+function credentialFreeHttpsUrl(
+  raw,
+  base,
+  initial,
+  { allowLoopbackHttp = false, allowedHosts = null, label = 'advisory feed' } = {}
+) {
   let url
   try {
     url = base === undefined ? new URL(raw) : new URL(raw, base)
   } catch {
-    throw new Error(
-      initial ? 'advisory feed URL is invalid' : 'advisory feed redirect target is invalid'
-    )
+    throw new Error(initial ? `${label} URL is invalid` : `${label} redirect target is invalid`)
   }
-  if (url.protocol !== 'https:') {
+  // Loopback HTTP exists only for local updater drills whose URL contract
+  // already permits it. It applies to the operator-supplied initial URL alone:
+  // redirect targets are validated with initial=false and therefore remain
+  // strictly HTTPS even when this exception is enabled.
+  const loopbackHttpInitial =
+    initial && allowLoopbackHttp && url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname)
+  if (url.protocol !== 'https:' && !loopbackHttpInitial) {
     throw new Error(
-      initial ? 'advisory feed URL must use https' : 'advisory feed redirected to a non-https URL'
+      initial ? `${label} URL must use https` : `${label} redirected to a non-https URL`
     )
   }
   if (url.username || url.password) {
     throw new Error(
       initial
-        ? 'advisory feed URL must not embed credentials'
-        : 'advisory feed redirect target must not embed credentials'
+        ? `${label} URL must not embed credentials`
+        : `${label} redirect target must not embed credentials`
+    )
+  }
+  if (allowedHosts && !allowedHosts.has(url.hostname)) {
+    throw new Error(
+      initial
+        ? `${label} URL host is not on the host allowlist`
+        : `${label} redirect target host is not on the host allowlist`
     )
   }
   return url.toString()
@@ -654,23 +684,36 @@ export async function fetchWithValidatedHttpsRedirects(
   fetchImpl,
   feedUrl,
   init = {},
-  { maxRedirects = DEFAULT_MAX_REDIRECTS } = {}
+  {
+    maxRedirects = DEFAULT_MAX_REDIRECTS,
+    allowedHosts = null,
+    allowLoopbackHttp = false,
+    label = 'advisory feed',
+  } = {}
 ) {
   if (typeof fetchImpl !== 'function') throw new Error('a fetch implementation is required')
   if (!Number.isSafeInteger(maxRedirects) || maxRedirects < 0) {
     throw new Error('maxRedirects must be a non-negative integer')
   }
-  let url = credentialFreeHttpsUrl(feedUrl, undefined, true)
+  const hostAllowlist = normalizeAllowedHosts(allowedHosts)
+  const validation = { allowLoopbackHttp, allowedHosts: hostAllowlist, label }
+  let url = credentialFreeHttpsUrl(feedUrl, undefined, true, validation)
   for (let redirects = 0; ; redirects++) {
     const response = await fetchImpl(url, { ...init, redirect: 'manual' })
     if (!ADVISORY_REDIRECT_STATUSES.has(response.status)) {
-      if (response.url) credentialFreeHttpsUrl(response.url, undefined, false)
+      // A compliant manual redirect response still carries the URL we just
+      // validated. If a non-compliant implementation followed a redirect on
+      // its own, a different final URL is visible here and must pass the same
+      // redirect-target checks before its content is trusted.
+      if (response.url && response.url !== url) {
+        credentialFreeHttpsUrl(response.url, undefined, false, validation)
+      }
       return response
     }
     await cancelResponseBody(response)
-    if (redirects >= maxRedirects) throw new Error('advisory feed exceeded the redirect limit')
+    if (redirects >= maxRedirects) throw new Error(`${label} exceeded the redirect limit`)
     const location = response.headers?.get?.('location')
-    if (!location) throw new Error('advisory feed redirect is missing a location')
-    url = credentialFreeHttpsUrl(location, url, false)
+    if (!location) throw new Error(`${label} redirect is missing a location`)
+    url = credentialFreeHttpsUrl(location, url, false, validation)
   }
 }

@@ -10,6 +10,7 @@ import {
   ReleaseSignatureError,
 } from '../lib/releaseSignatureVerification.mjs'
 import { HttpResponseTooLargeError } from '../lib/httpResponse.mjs'
+import { redirectThenSuccessFetch } from './redirectFetchHelpers.mjs'
 
 const bundleTemplate = 'https://example.invalid/{tag}/image-digests.txt'
 const cosignUrl = 'https://example.invalid/cosign'
@@ -109,4 +110,101 @@ test('acquireCosignBinary rejects an oversized streamed download without writing
     assert.ok(body.pulls() <= 8196, `pulled ${body.pulls()} chunks`)
     await assert.rejects(access(join(workDir, 'cosign')))
   })
+})
+
+test('fetchReleaseSignatureBundle refuses an http redirect before requesting its target', async () => {
+  const text = JSON.stringify({
+    mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+    messageSignature: {},
+  })
+  const redirect = redirectThenSuccessFetch({
+    location: 'http://169.254.169.254/latest/meta-data',
+    finalBody: text,
+  })
+
+  await assert.rejects(
+    fetchReleaseSignatureBundle('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: bundleTemplate,
+    }),
+    /non-https/
+  )
+
+  assert.deepEqual(redirect.calls, [
+    {
+      url: 'https://example.invalid/v1.2.3/image-digests.txt.sigstore.json',
+      redirect: 'manual',
+    },
+  ])
+})
+
+test('fetchReleaseSignatureBundle bounds redirect chains before the sixth target', async () => {
+  const text = JSON.stringify({
+    mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+    messageSignature: {},
+  })
+  const redirect = redirectThenSuccessFetch({
+    location: '/redirect-next',
+    finalBody: text,
+    hops: 7,
+  })
+
+  await assert.rejects(
+    fetchReleaseSignatureBundle('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: bundleTemplate,
+    }),
+    /redirect limit/
+  )
+
+  assert.equal(redirect.calls.length, 6)
+  assert.ok(redirect.calls.every((call) => call.redirect === 'manual'))
+})
+
+test('acquireCosignBinary refuses an http redirect before requesting its target', async () => {
+  const binary = Buffer.from('#!/bin/sh\n# fixture cosign\n')
+  const sha256 = createHash('sha256').update(binary).digest('hex')
+  const redirect = redirectThenSuccessFetch({
+    location: 'http://169.254.169.254/latest/meta-data',
+    finalBody: binary,
+  })
+
+  await withWorkDir(async (workDir) => {
+    await assert.rejects(
+      acquireCosignBinary({
+        workDir,
+        fetchImpl: redirect.fetchImpl,
+        url: cosignUrl,
+        sha256,
+      }),
+      /non-https/
+    )
+  })
+
+  assert.deepEqual(redirect.calls, [{ url: cosignUrl, redirect: 'manual' }])
+})
+
+test('acquireCosignBinary bounds redirect chains before the sixth target', async () => {
+  const binary = Buffer.from('#!/bin/sh\n# fixture cosign\n')
+  const sha256 = createHash('sha256').update(binary).digest('hex')
+  const redirect = redirectThenSuccessFetch({
+    location: '/redirect-next',
+    finalBody: binary,
+    hops: 7,
+  })
+
+  await withWorkDir(async (workDir) => {
+    await assert.rejects(
+      acquireCosignBinary({
+        workDir,
+        fetchImpl: redirect.fetchImpl,
+        url: cosignUrl,
+        sha256,
+      }),
+      /redirect limit/
+    )
+  })
+
+  assert.equal(redirect.calls.length, 6)
+  assert.ok(redirect.calls.every((call) => call.redirect === 'manual'))
 })

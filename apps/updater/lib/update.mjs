@@ -157,6 +157,23 @@ function helperConfigMountDirs(configRoot, envFile) {
   return selected
 }
 
+function helperSigstoreFileMounts(sigstore) {
+  const files = []
+  for (const [name, file] of [
+    ['OPENFLARE_COSIGN_BIN', sigstore.cosignBin],
+    ['OPENFLARE_SIGSTORE_TRUSTED_ROOT', sigstore.trustedRoot],
+  ]) {
+    if (!file) continue
+    if (/[:\n\r\0]/.test(file)) {
+      throw new Error(
+        `${name} must not contain colons or control characters when it is mounted into the ofctl helper`
+      )
+    }
+    if (!files.includes(file)) files.push(file)
+  }
+  return files
+}
+
 /** The host CLI to replace after a successful upgrade. Only an absolute path
  *  ending in the expected asset name is accepted: the value becomes a Docker
  *  bind-mount source and a write target, so a relative or arbitrary path is
@@ -2051,9 +2068,11 @@ export async function performUpdate(job, store, config) {
           `${ofctl.directory}:/run/openflare-ofctl`,
         ]
         // Air-gap operator configuration (pre-staged verifier or trusted root)
-        // must be visible at the same path the updater uses.
-        for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
-          helperArgs.push('-v', `${mountDir}:${mountDir}:ro`)
+        // must be visible at the same path the updater uses. Mount exactly
+        // those files — never the whole config root, which also carries
+        // secrets and deployment state the fixed-operation helper does not need.
+        for (const mountFile of helperSigstoreFileMounts(sigstore)) {
+          helperArgs.push('-v', `${mountFile}:${mountFile}:ro`)
         }
         helperArgs.push(
           '-e',

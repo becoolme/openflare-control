@@ -10,6 +10,7 @@ import {
   ofctlAssetUrl,
   parseOfctlSha256Asset,
 } from '../lib/ofctlRefresh.mjs'
+import { redirectThenSuccessFetch } from './redirectFetchHelpers.mjs'
 
 const TEMPLATE = 'https://example.invalid/{tag}/image-digests.txt'
 
@@ -52,8 +53,10 @@ function releaseFetch({
   digestBundle = BUNDLE,
 } = {}) {
   const urls = []
-  const fetchImpl = async (url) => {
+  const requests = []
+  const fetchImpl = async (url, init = {}) => {
     urls.push(String(url))
+    requests.push({ url: String(url), redirect: init.redirect })
     const text = String(url)
     if (text.endsWith('/ofctl.sha256')) {
       return new Response(sha256Asset ?? `${sha256(asset)}  ofctl\n`)
@@ -69,7 +72,7 @@ function releaseFetch({
     }
     return new Response('not found', { status: 404 })
   }
-  return { fetchImpl, urls }
+  return { fetchImpl, urls, requests }
 }
 
 async function withMount(run) {
@@ -89,7 +92,7 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
     const destination = join(mountDir, 'ofctl')
     await writeFile(destination, 'old cli\n', { mode: 0o755 })
     const cosign = await writeCosign(dir)
-    const { fetchImpl, urls } = releaseFetch({ asset })
+    const { fetchImpl, urls, requests } = releaseFetch({ asset })
     const verifiedArtifacts = []
     const execTextImpl = async (cmd, args) => {
       assert.match(cmd, /\/cosign$/)
@@ -123,6 +126,11 @@ test('verified ofctl asset atomically replaces the installed CLI', async () => {
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/ofctl.sigstore.json')))
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/image-digests.txt')))
     assert.ok(urls.some((url) => url.endsWith('/v1.2.3/image-digests.txt.sigstore.json')))
+    assert.ok(requests.length > 0)
+    assert.ok(
+      requests.every((request) => request.redirect === 'manual'),
+      'every release download validates redirects explicitly'
+    )
   })
 })
 
@@ -386,4 +394,105 @@ test('ofctl asset URLs stay in the release asset family', () => {
   )
   assert.throws(() => ofctlAssetUrl('not-a-release', 'ofctl', { template: TEMPLATE }))
   assert.throws(() => ofctlAssetUrl('v1.2.3', '../ofctl', { template: TEMPLATE }))
+})
+
+test('an http redirect for the ofctl asset is refused before the target is requested', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    const original = 'old cli\n'
+    await writeFile(destination, original, { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const base = releaseFetch({ asset })
+    const redirect = redirectThenSuccessFetch({
+      location: 'http://169.254.169.254/latest/meta-data',
+      finalBody: asset,
+    })
+    let redirectedAsset = false
+    const fetchImpl = async (url, init) => {
+      if (!redirectedAsset && String(url).endsWith('/ofctl')) {
+        redirectedAsset = true
+        return redirect.fetchImpl(url, init)
+      }
+      return base.fetchImpl(url, init)
+    }
+
+    await assert.rejects(
+      applyOfctlRefresh({
+        tag: 'v1.2.3',
+        mountDir,
+        fetchImpl,
+        expectedOfctlSha256: sha256(asset),
+        execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
+        template: TEMPLATE,
+        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+      }),
+      (error) => {
+        assert.equal(error.code, 'OFCTL_ASSET_UNAVAILABLE')
+        assert.match(error.message, /non-https/)
+        return true
+      }
+    )
+
+    assert.deepEqual(redirect.calls, [
+      { url: 'https://example.invalid/v1.2.3/ofctl', redirect: 'manual' },
+    ])
+    assert.equal(await readFile(destination, 'utf8'), original)
+  })
+})
+
+test('an ofctl asset redirect chain is bounded before the sixth target', async () => {
+  const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
+  await withMount(async (dir) => {
+    const mountDir = join(dir, 'bin')
+    await mkdir(mountDir, { recursive: true, mode: 0o755 })
+    const destination = join(mountDir, 'ofctl')
+    const original = 'old cli\n'
+    await writeFile(destination, original, { mode: 0o755 })
+    const cosign = await writeCosign(dir)
+    const base = releaseFetch({ asset })
+    const calls = []
+    const fetchImpl = async (url, init = {}) => {
+      const text = String(url)
+      const mode = init.redirect ?? 'follow'
+      if (text.endsWith('/ofctl')) {
+        calls.push({ url: text, redirect: mode })
+        if (mode === 'follow') {
+          for (let hop = 0; hop < 7; hop++) {
+            calls.push({
+              url: `https://example.invalid/v1.2.3/ofctl-hop`,
+              redirect: mode,
+              simulated: true,
+            })
+          }
+          return new Response(asset)
+        }
+        return new Response(null, { status: 302, headers: { location: 'ofctl-hop' } })
+      }
+      if (text.endsWith('/ofctl-hop')) {
+        calls.push({ url: text, redirect: mode })
+        return new Response(null, { status: 302, headers: { location: 'ofctl-hop' } })
+      }
+      return base.fetchImpl(url, init)
+    }
+
+    await assert.rejects(
+      applyOfctlRefresh({
+        tag: 'v1.2.3',
+        mountDir,
+        fetchImpl,
+        expectedOfctlSha256: sha256(asset),
+        execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
+        template: TEMPLATE,
+        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+      }),
+      /redirect limit/
+    )
+
+    assert.equal(calls.length, 6)
+    assert.ok(calls.every((call) => call.redirect === 'manual'))
+    assert.equal(await readFile(destination, 'utf8'), original)
+  })
 })

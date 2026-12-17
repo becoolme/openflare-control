@@ -794,7 +794,11 @@ test('a target-only first-party service unknown to the static pull inventory is 
 test('performUpdate uses the external env file, validates requirements, reconciles, then self-refreshes', async () => {
   const deployment = await makeDeployment()
   const { repo, configRoot, envFile } = deployment
-  const { job: finished, mock, state } = await runUpdate(deployment)
+  const fixtureCosign = await sharedFixtureCosign()
+  const trustedRoot = join(configRoot, 'sigstore-trusted-root.json')
+  await writeFile(trustedRoot, '{"fixture":true}\n', { mode: 0o600 })
+  const sigstore = { ...fixtureCosign, trustedRoot }
+  const { job: finished, mock, state } = await runUpdate(deployment, 'v0.8.0', { sigstore })
   const { calls } = mock
 
   assert.equal(finished.status, 'SUCCEEDED')
@@ -1107,7 +1111,21 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     ofctlVolumes.includes('/usr/local/bin:/run/openflare-ofctl'),
     'the default install directory is mounted for exactly this replacement'
   )
-  assert.ok(ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`))
+  assert.ok(
+    !ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`),
+    'the ofctl helper never receives the whole config root'
+  )
+  for (const file of [sigstore.cosignBin, trustedRoot]) {
+    assert.ok(
+      ofctlVolumes.includes(`${file}:${file}:ro`),
+      `the ofctl helper mounts only the configured sigstore file ${file}`
+    )
+  }
+  assert.equal(
+    ofctlVolumes.length,
+    3,
+    'the CLI directory plus the two configured sigstore files are the only mounts'
+  )
   const ofctlEnv = (name) =>
     ofctlHelper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_TARGET'), 'v0.8.0')
@@ -1140,6 +1158,45 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
   }
+})
+
+test('the ofctl helper mounts nothing from the config root when the verifier is downloaded', async () => {
+  const deployment = await makeDeployment()
+  const fixtureCosign = await sharedFixtureCosign()
+  const cosignBytes = await readFile(fixtureCosign.binPath)
+  const cosignUrl = 'https://mirror.example.test/cosign'
+  const releaseFetch = releaseDigestFixtureFetch('v0.8.0')
+  const fetchImpl = async (url) => {
+    if (String(url) === cosignUrl) return new Response(cosignBytes)
+    return releaseFetch(url)
+  }
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    fetchImpl,
+    sigstore: {
+      allowUnsignedReleaseAssets: false,
+      trustedRoot: null,
+      cosignBin: null,
+      cosignUrl,
+      cosignSha256: fixtureCosign.cosignSha256,
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const ofctlHelper = mock.calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+  )
+  assert.ok(ofctlHelper, 'expected a one-shot ofctl refresh helper')
+  const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
+    arg === '-v' ? [ofctlHelper.args[index + 1]] : []
+  )
+  assert.deepEqual(ofctlVolumes, ['/usr/local/bin:/run/openflare-ofctl'])
+  assert.ok(
+    !ofctlVolumes.some((mount) => mount.includes(deployment.configRoot)),
+    'no config-root file or directory is mounted without a pre-staged sigstore path'
+  )
 })
 
 test('an ofctl replacement failure is logged without failing the successful upgrade', async () => {
