@@ -49,12 +49,47 @@ const record = z.object({ type: z.string(), name: z.string(), content: z.string(
 const envelope = z.object({
   success: z.literal(true),
   result: z.unknown(),
-  result_info: z.object({ total_pages: z.number().int().nonnegative().optional() }).optional(),
+  result_info: z
+    .object({
+      total_pages: z.number().int().nonnegative().optional(),
+      total_count: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
 })
 const root = 'https://api.cloudflare.com/client/v4/zones'
 const maxTokens = 10
+const maxProviderBytes = 1024 * 1024
 type Token = { id: string; token: string }
 type Match = Token & { zoneId: string; domain: string }
+
+// Read provider bodies with a byte cap before JSON parsing so an oversized
+// response cannot force the whole payload into memory.
+async function providerJson(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get('content-length') ?? '')
+  if (Number.isFinite(declared) && declared > maxProviderBytes) {
+    await response.body?.cancel().catch(() => {})
+    throw new Error('Cloudflare response too large')
+  }
+  if (!response.body) throw new Error('Cloudflare response empty')
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxProviderBytes) {
+        await reader.cancel().catch(() => {})
+        throw new Error('Cloudflare response too large')
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
 
 // Keep provider bodies, headers and challenge values out of errors and audit.
 async function request(
@@ -71,17 +106,42 @@ async function request(
     ...(body ? { body: JSON.stringify(body) } : {}),
   })
   if (!response.ok) throw new Error('Cloudflare request failed')
-  return envelope.parse(await response.json())
+  return envelope.parse(await providerJson(response))
 }
-async function zones(key: Token, signal: AbortSignal) {
-  const list: z.infer<typeof zone>[] = []
-  for (let page = 1; page <= 100; page++) {
-    const data = await request(key, '?status=active&per_page=50&page=' + page, signal)
-    const batch = z.array(zone).parse(data.result)
-    list.push(...batch.filter((z) => z.status === 'active'))
-    if (page >= (data.result_info?.total_pages ?? 1)) return list
+
+// Candidate zone names for a hostname, longest first. A zone can be the
+// hostname itself or any parent domain with at least two labels.
+function zoneCandidates(hostname: string): string[] {
+  const labels = hostname.toLowerCase().split('.')
+  const candidates: string[] = []
+  for (let i = 0; i < labels.length - 1; i++) candidates.push(labels.slice(i).join('.'))
+  return candidates
+}
+
+async function matchingZones(key: Token, hostname: string, signal: AbortSignal) {
+  for (const name of zoneCandidates(hostname)) {
+    const data = await request(
+      key,
+      '?name=' + encodeURIComponent(name) + '&status=active&per_page=50',
+      signal
+    )
+    const found = z
+      .array(zone)
+      .parse(data.result)
+      .filter((z) => z.status === 'active' && z.name.toLowerCase() === name)
+    if (found.length) return found
   }
-  throw new Error('Incomplete zone list')
+  return []
+}
+
+async function validateToken(key: Token, signal: AbortSignal): Promise<number> {
+  const data = await request(key, '?status=active&per_page=1', signal)
+  const batch = z
+    .array(zone)
+    .parse(data.result)
+    .filter((z) => z.status === 'active')
+  if (!batch.length) throw new Error('No zones')
+  return data.result_info?.total_count ?? batch.length
 }
 
 export function registerCloudflareDns(app: Hono, deps: AdminDeps) {
@@ -107,10 +167,19 @@ export function registerCloudflareDns(app: Hono, deps: AdminDeps) {
     const input = parse(cloudflareTokenInput, await readJson(c))
     if (input.name === input.token)
       throw new OfControlError(400, 'Use a separate name for the token')
+    // Refuse a duplicate name or a full team before making a provider call.
+    await withAdvisoryLocks(deps, ['cloudflare:' + team], async (client) => {
+      const existing = await rows(
+        client,
+        'select name from plane_cloudflare_tokens where team_id=$1',
+        [team]
+      )
+      if (existing.length >= maxTokens || existing.some((t) => t.name === input.name))
+        throw new OfControlError(409, 'Token name already used or team limit reached')
+    })
     let count: number
     try {
-      count = (await zones({ id, token: input.token }, AbortSignal.timeout(8000))).length
-      if (!count) throw new Error('No zones')
+      count = await validateToken({ id, token: input.token }, AbortSignal.timeout(8000))
     } catch {
       await recordAudit(c, { ...event, action: 'cloudflare.zone.list', outcome: 'failed' })
       throw new OfControlError(
@@ -208,9 +277,7 @@ export async function configureCloudflareDns(
           String(row.sealed),
           secretContexts.cloudflareToken(team, id)
         )
-        const candidates = (await zones({ id, token }, signal)).filter(
-          (z) => hostname === z.name || hostname.endsWith('.' + z.name)
-        )
+        const candidates = await matchingZones({ id, token }, hostname, signal)
         await log(id, 'zone.list', { matched: candidates.length })
         for (const z of candidates) matches.push({ id, token, zoneId: z.id, domain: z.name })
       } catch {
