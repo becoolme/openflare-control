@@ -176,6 +176,32 @@ test('forwardHeaders strips hop-by-hop and connection nominees, appends xff', ()
   assert.equal(out.host, 'a.example.com')
 })
 
+test('forwardHeaders never strips trusted headers nominated by connection', () => {
+  const out = forwardHeaders(
+    {
+      host: 'a.example.com',
+      connection:
+        'host, x-forwarded-for, x-forwarded-proto, x-forwarded-host, x-real-ip, cf-connecting-ip, x-openflare-trace, x-custom-hop',
+      'x-forwarded-for': '1.1.1.1',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'a.example.com',
+      'x-real-ip': '198.51.100.9',
+      'cf-connecting-ip': '203.0.113.4',
+      'x-openflare-trace': 'trace-id',
+      'x-custom-hop': 'secret',
+    },
+    '2.2.2.2'
+  )
+  assert.equal(out.host, 'a.example.com')
+  assert.equal(out['x-forwarded-for'], '1.1.1.1, 2.2.2.2')
+  assert.equal(out['x-forwarded-proto'], 'https')
+  assert.equal(out['x-forwarded-host'], 'a.example.com')
+  assert.equal(out['x-real-ip'], '198.51.100.9')
+  assert.equal(out['cf-connecting-ip'], '203.0.113.4')
+  assert.equal(out['x-openflare-trace'], 'trace-id')
+  assert.equal(out['x-custom-hop'], undefined)
+})
+
 test('parseRouteIndex validates strictly and skips unchanged versions', () => {
   const wire = {
     data: {
@@ -622,6 +648,43 @@ test('proxies HTTP preserving host and appending xff', async () => {
   assert.equal(echo.url, '/some/path?q=1')
   assert.match(echo.xff, /^203\.0\.113\.7, /)
   await router.close()
+})
+
+test('trusted headers survive connection nomination through the proxy', async () => {
+  const seen = []
+  const upstream = await startUpstream((req, res) => {
+    seen.push({
+      host: req.headers.host,
+      realIp: req.headers['x-real-ip'] ?? null,
+      proto: req.headers['x-forwarded-proto'] ?? null,
+    })
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${upstream.port}`] },
+      routes: { 'trusted.example.com': 'local' },
+    })
+  )
+  try {
+    const res = await rawGet(router.port, '/', 'trusted.example.com', {
+      connection: 'host, x-real-ip, x-forwarded-proto',
+      'x-real-ip': '198.51.100.9',
+      'x-forwarded-proto': 'https',
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(seen, [
+      {
+        host: 'trusted.example.com',
+        realIp: '198.51.100.9',
+        proto: 'https',
+      },
+    ])
+  } finally {
+    await router.close()
+    await upstream.close()
+  }
 })
 
 test('unknown host falls back to the fallback cell', async () => {
@@ -1266,6 +1329,52 @@ test('a malformed request target is refused before routing and never crashes the
   } finally {
     await router.close()
     await upstream.close()
+  }
+})
+
+test('non-origin-form request targets are refused before routing or tunneling', async () => {
+  const hits = []
+  const upstream = net.createServer((socket) => {
+    hits.push('connection')
+    socket.once('data', (chunk) => {
+      hits.push(chunk.toString('latin1'))
+      if (chunk.toString('latin1').includes('upgrade: websocket')) {
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+        )
+        return
+      }
+      socket.end('HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok')
+    })
+  })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstream.unref()
+  const table = tableWith({
+    cells: { local: [`127.0.0.1:${upstream.address().port}`] },
+    routes: { 'pr-1--app.preview.test': 'local', 'app.preview.test': 'local' },
+  })
+  table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
+  const router = await startRouter(table)
+  try {
+    for (const host of ['pr-1--app.preview.test', 'app.preview.test']) {
+      for (const target of ['http://a.example/', '//a.example/']) {
+        const response = await rawHttp(
+          router.port,
+          `GET ${target} HTTP/1.1\r\nhost: ${host}\r\nconnection: close\r\n\r\n`
+        )
+        assert.match(response, /^HTTP\/1\.1 400 /)
+        assert.match(response, /malformed request target/)
+
+        const upgrade = await rawUpgrade(router.port, host, target)
+        assert.match(upgrade, /^HTTP\/1\.1 400 /)
+        assert.match(upgrade, /malformed request target/)
+      }
+    }
+    assert.deepEqual(hits, [])
+  } finally {
+    await router.close()
+    upstream.closeAllConnections?.()
+    await new Promise((r) => upstream.close(() => r()))
   }
 })
 

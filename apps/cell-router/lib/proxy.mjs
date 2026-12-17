@@ -42,22 +42,40 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ])
 
+const PROTECTED_HEADERS = new Set([
+  'host',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-forwarded-host',
+  'x-real-ip',
+  'cf-connecting-ip',
+])
+
+function isProtectedHeader(name) {
+  return PROTECTED_HEADERS.has(name) || name.startsWith('x-openflare-')
+}
+
 /** Base only used to give origin-form request targets a parseable absolute
  *  form; nothing derived from it reaches a response or an upstream. */
 const REQUEST_TARGET_BASE = 'http://preview.invalid'
 
 /**
- * Parse a client request target (origin-form, absolute-form or `*`) without
- * ever throwing. A target such as `//[` is syntactically impossible, and an
- * exception raised while parsing it would escape the server's request
- * callback, where Node has no error channel: the process would exit and take
- * every tenant down with it. Callers answer `null` with a 400.
+ * Parse a client request target without ever throwing. Only origin-form is
+ * accepted; absolute-form and network-path references must never be forwarded
+ * because routing is derived from the Host header. An exception raised while
+ * parsing would escape the server's request callback, where Node has no error
+ * channel: the process would exit and take every tenant down with it. Callers
+ * answer `null` with a 400.
  * @param {string | undefined} rawUrl
  * @returns {URL | null}
  */
 function parseRequestTarget(rawUrl) {
+  const target = rawUrl ?? '/'
+  if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) {
+    return null
+  }
   try {
-    return new URL(rawUrl ?? '/', REQUEST_TARGET_BASE)
+    return new URL(target, REQUEST_TARGET_BASE)
   } catch {
     return null
   }
@@ -80,7 +98,7 @@ export function forwardHeaders(incoming, extraXff) {
   /** @type {Record<string, string | string[]>} */
   const out = {}
   for (const [name, value] of Object.entries(incoming)) {
-    if (HOP_BY_HOP.has(name) || nominated.has(name)) continue
+    if (HOP_BY_HOP.has(name) || (nominated.has(name) && !isProtectedHeader(name))) continue
     out[name] = value
   }
   if (extraXff) {
