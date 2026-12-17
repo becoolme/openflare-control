@@ -1237,6 +1237,7 @@ export type ContainerStackSharedValueRotation = {
   rotated: Array<{
     service: string
     name: string
+    cellId: string
     containerId: string
     deploymentId: string
     revision: number | null

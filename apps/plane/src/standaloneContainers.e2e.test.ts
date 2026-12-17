@@ -3857,6 +3857,63 @@ maybe('standalone containers e2e', () => {
       await deleteAll(name)
     })
 
+    it('rotates a member that migrated to another cell in place', async () => {
+      const name = 'ct-stack-xcell'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const services = created.body.data.services as any[]
+      const cacheService = services.find((service) => service.key === 'cache')!
+      const dbService = services.find((service) => service.key === 'db')!
+      const stackId = created.body.data.container.stack.id as string
+      const shared = dbService.container.stack.sharedValues.find((value: any) =>
+        value.references.some((ref: any) => ref.key === 'POSTGRES_PASSWORD')
+      )
+
+      // A completed cross-cell migration keeps the container identity and its
+      // stack membership on the target cell. Rotation must still reach the
+      // member there instead of silently splitting the shared value.
+      await pool.query(
+        `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+        [bareCell]
+      )
+      await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
+        bareCell,
+        cacheService.container.containerId,
+      ])
+
+      const rotated = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+      expect(rotated.body.data.rotated.map((item: any) => [item.service, item.cellId])).toEqual([
+        ['cache', bareCell],
+        ['db', cell],
+        ['web', cell],
+      ])
+      const rotatedPassword = rotated.body.data.value as string
+      const stored = await pool.query(
+        `select value from plane_container_secrets where container_id=$1 and key='CACHE_PASSWORD'`,
+        [cacheService.container.containerId]
+      )
+      expect(
+        cipher.decrypt(
+          stored.rows[0].value,
+          secretContexts.containerSecret(cacheService.container.containerId, 'CACHE_PASSWORD')
+        )
+      ).toBe(`cache-${rotatedPassword}`)
+
+      await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
+        cell,
+        cacheService.container.containerId,
+      ])
+      await deleteAll(name)
+    })
+
     it('rejects rotation when one entry embeds multiple shared values', async () => {
       const bundle = JSON.parse(await readFile(stackFixtureFile, 'utf8'))
       const template = bundle.templates[0]

@@ -11507,7 +11507,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "containers[].stack.dependsOn[]",
             "containers[].stack.id",
@@ -11530,7 +11530,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11553,7 +11553,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11576,7 +11576,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "services[].container.stack.dependsOn[]",
             "services[].container.stack.id",
@@ -11597,9 +11597,10 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "generated",
+            "rotated[].cellId",
             "rotated[].containerId",
             "rotated[].deploymentId",
             "rotated[].name",
@@ -11620,7 +11621,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11652,7 +11653,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11675,7 +11676,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11698,7 +11699,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11721,7 +11722,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11744,7 +11745,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11767,7 +11768,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",
@@ -11790,7 +11791,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion.",
           "fields": [
             "container.stack.dependsOn[]",
             "container.stack.id",

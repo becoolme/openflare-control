@@ -45700,6 +45700,13 @@
           "defaulted": false
         },
         {
+          "path": "rotated[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "rotated[].containerId",
           "type": "string",
           "optional": false,

@@ -4174,12 +4174,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
       const memberRows = await rows(
         lockClient,
-        `select c.container_id, c.name, member.service_key, member.primary_service, member.depends_on
+        `select c.container_id, c.name, c.cluster_id, member.service_key, member.primary_service, member.depends_on
            from plane_container_stack_members member
            join plane_containers c on c.container_id=member.container_id
-          where member.stack_id=$1 and c.team_id=$2 and c.cluster_id=$3 and c.deleted_at is null
+          where member.stack_id=$1 and c.team_id=$2 and c.deleted_at is null
           order by member.service_key`,
-        [stackId, team, cell]
+        [stackId, team]
       )
       if (memberRows.length === 0)
         throw new OfControlError(404, 'Container stack not found', 'OF_CONTAINER_STACK_NOT_FOUND')
@@ -4192,9 +4192,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
            join plane_container_stack_members member on member.container_id=ref.container_id
            join plane_containers c on c.container_id=ref.container_id
           where ref.value_id=$1 and member.stack_id=$2
-            and c.team_id=$3 and c.cluster_id=$4 and c.deleted_at is null
+            and c.team_id=$3 and c.deleted_at is null
           order by member.service_key, ref.kind, ref.key`,
-        [valueId, stackId, team, cell]
+        [valueId, stackId, team]
       )
       if (refRows.length === 0)
         throw new OfControlError(
@@ -4265,12 +4265,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       interface Member {
         containerId: string
         name: string
+        cell: string
         serviceKey: string
         dependsOn: string[]
       }
       const members = memberRows.map((row) => ({
         containerId: s(row.container_id),
         name: s(row.name),
+        cell: s(row.cluster_id),
         serviceKey: s(row.service_key),
         dependsOn: Array.isArray(row.depends_on) ? row.depends_on.map((dep) => s(dep)) : [],
       }))
@@ -4378,7 +4380,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                 }),
               },
               {
-                target: { cell, team, name: item.member.name },
+                target: { cell: item.member.cell, team, name: item.member.name },
                 lockClient,
               }
             )
@@ -4456,12 +4458,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                 references: referenceSummary(refs),
               }),
             },
-            { target: { cell, team, name: member.name }, lockClient }
+            { target: { cell: member.cell, team, name: member.name }, lockClient }
           )
           completed.push({ member, refs, prior })
           rotated.push({
             service: member.serviceKey,
             name: member.name,
+            cellId: member.cell,
             containerId: member.containerId,
             deploymentId: s(mutation.result.deployment_id),
             revision: mutation.revision,
