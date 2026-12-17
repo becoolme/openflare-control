@@ -95,7 +95,7 @@ export function createPinnedRequest({
       headers['content-length'] = String(length)
     }
 
-    const timeout = createHttpTimeout(timeoutMs)
+    const timeout = createHttpTimeout(timeoutMs, init.signal)
     const socketIdleTimeoutMs = Math.min(timeoutMs, socketIdleTimeoutMaxMs)
 
     const request = new Promise((resolve, reject) => {

@@ -11,6 +11,7 @@ import { GiteaProvider, GitLabProvider } from './lib/providers/forge.mjs'
 import { GitHubProvider } from './lib/providers/github.mjs'
 import { GitProviderRegistry } from './lib/providers/index.mjs'
 import { GitRunnerService } from './lib/runner.mjs'
+import { sweepStaleGitBuildResources } from './lib/staleDockerSweep.mjs'
 const redactor = new Redactor()
 const fallbackLogger = createConsoleLogger(redactor)
 
@@ -61,6 +62,7 @@ try {
     dockerBinary: config.dockerBinary,
     image: config.builderImage,
     resources: config.build,
+    runnerId: config.runnerId,
     redactor,
   })
   const workspaceManager = new WorkspaceManager({ rootDir: config.workspaceRoot })
@@ -71,44 +73,11 @@ try {
   // not fatal, because pre-attempt cleanup still reconciles per-job leftovers
   // before building.
   try {
-    const containers = await processRunner.run(config.dockerBinary, [
-      'ps',
-      '-aq',
-      '--filter',
-      'label=openflare.component=git-build',
-    ])
-    for (const id of containers.stdout
-      .split('\n')
-      .map((v) => v.trim())
-      .filter(Boolean)) {
-      await processRunner.run(config.dockerBinary, ['rm', '--force', id]).catch(() => {})
-    }
-    const networks = await processRunner.run(config.dockerBinary, [
-      'network',
-      'ls',
-      '-q',
-      '--filter',
-      'label=openflare.component=git-build',
-    ])
-    for (const id of networks.stdout
-      .split('\n')
-      .map((v) => v.trim())
-      .filter(Boolean)) {
-      await processRunner.run(config.dockerBinary, ['network', 'rm', id]).catch(() => {})
-    }
-    const volumes = await processRunner.run(config.dockerBinary, [
-      'volume',
-      'ls',
-      '-q',
-      '--filter',
-      'label=openflare.component=git-build',
-    ])
-    for (const id of volumes.stdout
-      .split('\n')
-      .map((v) => v.trim())
-      .filter(Boolean)) {
-      await processRunner.run(config.dockerBinary, ['volume', 'rm', '--force', id]).catch(() => {})
-    }
+    await sweepStaleGitBuildResources({
+      processRunner,
+      dockerBinary: config.dockerBinary,
+      runnerId: config.runnerId,
+    })
   } catch (error) {
     console.error('[openflare-git-runner] stale docker resource sweep failed (non-fatal):', error)
   }

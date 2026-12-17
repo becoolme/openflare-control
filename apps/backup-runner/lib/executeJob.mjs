@@ -46,6 +46,20 @@ export async function executeBackupJob({
     job,
     onLeaseLost: () => cancellation.abort(backupLeaseLostError(job.id)),
   })
+  const reportFailure = async (error) => {
+    const message = scrubUrlCredentials(
+      error instanceof Error ? error.message : String(error)
+    ).slice(0, 2000)
+    logger.error(`[backup-runner] job ${job.id} failed: ${message}`)
+    await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
+      outcome: 'failed',
+      error: message,
+    }).catch((reportError) => {
+      logger.error(
+        `[backup-runner] job ${job.id}: failure report itself failed: ${reportError.message}`
+      )
+    })
+  }
   try {
     let doneReport = null
     try {
@@ -78,7 +92,24 @@ export async function executeBackupJob({
         // closed when it cannot be completed, so a changed or unconfirmed
         // destination is skipped or aborted rather than used as fetched.
         const stillEnabled = (destination) => destinationStillEnabledImpl(api, destination)
-        const throttledContinue = (destination) => throttledDestinationCheckImpl(api, destination)
+        const throttledContinue = (destination) => {
+          const check = throttledDestinationCheckImpl(api, destination)
+          return async () => {
+            if (cancellation.signal.aborted) return false
+            /** @type {(() => void) | null} */
+            let onAbort = null
+            const aborted = new Promise((resolve) => {
+              onAbort = () => resolve(false)
+              cancellation.signal.addEventListener('abort', onAbort, { once: true })
+            })
+            try {
+              const verdict = await Promise.race([Promise.resolve().then(check), aborted])
+              return cancellation.signal.aborted ? false : verdict
+            } finally {
+              if (onAbort) cancellation.signal.removeEventListener('abort', onAbort)
+            }
+          }
+        }
         uploads = await Promise.all(
           destinations.map(async (dest) => {
             // The key this attempt is about to write. Set before the upload
@@ -112,7 +143,7 @@ export async function executeBackupJob({
                 s3Target,
                 `${config.backupDir}/${artifact.file}`,
                 artifact.file,
-                { shouldContinue: throttledContinue(dest) }
+                { shouldContinue: throttledContinue(dest), signal: cancellation.signal }
               )
               attemptedKey = uploaded.key
               // The checksum sidecar travels with the offsite copy as a
@@ -128,7 +159,8 @@ export async function executeBackupJob({
               await uploadToS3Impl(
                 s3Target,
                 `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
-                checksumSidecarName(artifact.file)
+                checksumSidecarName(artifact.file),
+                { signal: cancellation.signal }
               )
               logger.log(
                 `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
@@ -178,6 +210,7 @@ export async function executeBackupJob({
           })
         )
       } catch (error) {
+        if (cancellation.signal.aborted) throw cancellation.signal.reason
         // The destination LIST failing is not a backup failure — the artifact
         // exists locally. Report zero uploads and let the log carry the why.
         logger.error(
@@ -186,18 +219,12 @@ export async function executeBackupJob({
       }
       doneReport = { artifact, uploads }
     } catch (error) {
-      const message = scrubUrlCredentials(
-        error instanceof Error ? error.message : String(error)
-      ).slice(0, 2000)
-      logger.error(`[backup-runner] job ${job.id} failed: ${message}`)
-      await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
-        outcome: 'failed',
-        error: message,
-      }).catch((reportError) => {
-        logger.error(
-          `[backup-runner] job ${job.id}: failure report itself failed: ${reportError.message}`
-        )
-      })
+      await reportFailure(error)
+    }
+
+    if (doneReport && cancellation.signal.aborted) {
+      doneReport = null
+      await reportFailure(cancellation.signal.reason)
     }
 
     if (doneReport) {

@@ -7,6 +7,7 @@ import {
   DEFAULT_WORKSPACE_LIMIT_ENTRIES,
 } from './workspaceBudget.mjs'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
+import { validRunnerId } from './runnerId.mjs'
 
 /** Unprivileged identity for untrusted builds (the builder image's `node` user). */
 export const DEFAULT_BUILD_USER = '1000:1000'
@@ -100,11 +101,6 @@ function defaultRunnerId() {
     .replace(/[^a-z0-9_.:-]+/g, '-')
     .replace(/^-+|-+$/g, '')
   return `git-runner-${host || 'local'}-${process.pid}`.slice(0, 128)
-}
-
-/** @param {string} value */
-function validRunnerId(value) {
-  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
 }
 
 /** @param {string} value @param {string} name */

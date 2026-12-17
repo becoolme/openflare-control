@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
-import { clearResponseTimeout, fetchWithTimeout } from './fetchWithTimeout.mjs'
+import { abortSignalError, clearResponseTimeout, fetchWithTimeout } from './fetchWithTimeout.mjs'
 import { readResponseTextPrefix } from './httpResponse.mjs'
 import { createPinnedRequest } from './pinnedRequest.mjs'
 
@@ -91,6 +91,7 @@ async function sendScrubbed(url, init, timeoutMs, { fetchImpl, requestImpl }) {
     if (fetchImpl) return await fetchWithTimeout(fetchImpl, url, init, timeoutMs)
     return await requestImpl(url, init, timeoutMs)
   } catch (error) {
+    if (init?.signal?.aborted && error === init.signal.reason) throw error
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(scrubUrlCredentials(message))
   }
@@ -124,6 +125,7 @@ async function signedRequest(
     timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
     fetchImpl,
     requestImpl = s3Request,
+    signal,
   } = {}
 ) {
   const endpoint = new URL(s3.endpoint)
@@ -181,6 +183,7 @@ async function signedRequest(
       },
       body,
       redirect: 'error',
+      ...(signal ? { signal } : {}),
       ...(body ? { duplex: 'half' } : {}),
     },
     timeoutMs,
@@ -209,7 +212,7 @@ const xmlEscape = (value) =>
 async function initiateMultipart(
   s3,
   key,
-  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS } = {}
+  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS, signal } = {}
 ) {
   const res = await signedRequest(s3, 'POST', key, {
     query: { uploads: '' },
@@ -217,6 +220,7 @@ async function initiateMultipart(
     timeoutMs: controlTimeoutMs,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart initiate', s3)
   const text = await readResponseTextPrefix(res, 64 * 1024)
@@ -225,7 +229,14 @@ async function initiateMultipart(
   return uploadId
 }
 
-async function uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestImpl } = {}) {
+async function uploadPart(
+  s3,
+  key,
+  uploadId,
+  number,
+  part,
+  { fetchImpl, requestImpl, signal } = {}
+) {
   const res = await signedRequest(s3, 'PUT', key, {
     query: { partNumber: String(number), uploadId },
     payloadHash: sha256Hex(part),
@@ -234,6 +245,7 @@ async function uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestI
     timeoutMs: s3UploadTimeoutMs(part.length),
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await s3Failure(res, `multipart part ${number}`, s3)
   const etag = res.headers.get('etag')
@@ -357,7 +369,7 @@ async function completeMultipart(
   key,
   uploadId,
   parts,
-  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS } = {}
+  { fetchImpl, requestImpl, controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS, signal } = {}
 ) {
   const body = Buffer.from(
     '<CompleteMultipartUpload>' +
@@ -377,6 +389,7 @@ async function completeMultipart(
     timeoutMs: controlTimeoutMs,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await s3Failure(res, 'multipart complete', s3)
   const text = await readResponseTextPrefix(res, 64 * 1024)
@@ -411,6 +424,7 @@ async function uploadMultipart(
     partBytes = S3_MULTIPART_PART_BYTES,
     shouldContinue,
     controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
+    signal,
   } = {}
 ) {
   if (!Number.isSafeInteger(partBytes) || partBytes < 1) {
@@ -418,7 +432,12 @@ async function uploadMultipart(
   }
   const handle = await open(filePath, 'r')
   try {
-    const uploadId = await initiateMultipart(s3, key, { fetchImpl, requestImpl, controlTimeoutMs })
+    const uploadId = await initiateMultipart(s3, key, {
+      fetchImpl,
+      requestImpl,
+      controlTimeoutMs,
+      ...(signal ? { signal } : {}),
+    })
     try {
       const parts = []
       let offset = 0
@@ -427,7 +446,9 @@ async function uploadMultipart(
         // A caller-provided veto (for example a destination disabled while
         // parts are in flight) abandons the upload: the catch below issues
         // the multipart abort so no orphaned parts bill in the bucket.
+        if (signal?.aborted) throw abortSignalError(signal)
         if (shouldContinue && !(await shouldContinue())) {
+          if (signal?.aborted) throw abortSignalError(signal)
           throw new Error('S3 multipart upload aborted by the caller')
         }
         const length = Math.min(partBytes, size - offset)
@@ -438,15 +459,21 @@ async function uploadMultipart(
         }
         parts.push({
           number,
-          etag: await uploadPart(s3, key, uploadId, number, part, { fetchImpl, requestImpl }),
+          etag: await uploadPart(s3, key, uploadId, number, part, {
+            fetchImpl,
+            requestImpl,
+            ...(signal ? { signal } : {}),
+          }),
         })
         offset += length
         number += 1
       }
+      if (signal?.aborted) throw abortSignalError(signal)
       await completeMultipart(s3, key, uploadId, parts, {
         fetchImpl,
         requestImpl,
         controlTimeoutMs,
+        ...(signal ? { signal } : {}),
       })
     } catch (error) {
       await abortMultipart(s3, key, uploadId, { fetchImpl, requestImpl, controlTimeoutMs })
@@ -474,8 +501,10 @@ export async function uploadToS3(
     partBytes = S3_MULTIPART_PART_BYTES,
     shouldContinue,
     controlTimeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
+    signal,
   } = {}
 ) {
+  if (signal?.aborted) throw abortSignalError(signal)
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
   if (size > multipartThresholdBytes) {
@@ -485,6 +514,7 @@ export async function uploadToS3(
       partBytes,
       shouldContinue,
       controlTimeoutMs,
+      ...(signal ? { signal } : {}),
     })
     return { key, bytes: size, multipart: true }
   }
@@ -499,6 +529,7 @@ export async function uploadToS3(
     timeoutMs: timeoutMs ?? s3UploadTimeoutMs(size),
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(requestImpl ? { requestImpl } : {}),
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) {
     const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')

@@ -41,6 +41,8 @@ test('a done report failure is retried and never contradicted by a failed report
     throw new Error(`unexpected ${method} ${path}`)
   }
   let swept = 0
+  let executionSignal = null
+  const uploadSignals = []
   await executeBackupJob({
     config: { backupDir: '/backups' },
     job: job(),
@@ -48,15 +50,24 @@ test('a done report failure is retried and never contradicted by a failed report
     sweepAfterAttempt: async () => {
       swept += 1
     },
-    executeBackupImpl: async () => artifact,
+    executeBackupImpl: async ({ signal }) => {
+      executionSignal = signal
+      return artifact
+    },
     reportDoneImpl: (input) => reportBackupDone({ ...input, sleep: async () => {} }),
-    uploadToS3Impl: async (_target, _path, name) => ({ key: `p/${name}`, bytes: 10 }),
+    uploadToS3Impl: async (_target, _path, name, options) => {
+      uploadSignals.push(options?.signal)
+      return { key: `p/${name}`, bytes: 10 }
+    },
     destinationStillEnabledImpl: async () => true,
     throttledDestinationCheckImpl: () => async () => true,
     logger: silent,
   })
 
   assert.equal(swept, 1)
+  assert.equal(uploadSignals.length, 2)
+  assert.ok(executionSignal instanceof AbortSignal)
+  assert.deepEqual(uploadSignals, [executionSignal, executionSignal])
   assert.equal(posts.length, 3)
   assert.deepEqual(
     posts.map((body) => body.outcome),
@@ -346,6 +357,73 @@ test('a heartbeat lease loss aborts the executing backup with the typed reason',
   assert.ok(seenSignal instanceof AbortSignal, 'execution receives the cancellation signal')
   assert.equal(seenSignal.aborted, true)
   assert.equal(seenSignal.reason.code, 'BACKUP_LEASE_LOST')
+  assert.deepEqual(
+    posts.map((body) => body.outcome),
+    ['failed']
+  )
+  assert.match(posts[0].error, /backup lease lost/)
+})
+
+test('a heartbeat lease loss aborts an offsite upload and reports lease loss rather than done', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [DEST] }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let leaseLost = null
+  let seenSignal = null
+  let continuationPromise = null
+  let finishContinuationCheck = null
+  let doneReports = 0
+  await executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async () => {
+      doneReports += 1
+      return { reported: true }
+    },
+    uploadToS3Impl: async (_target, _path, name, options) => {
+      if (name !== artifact.file) return { key: `p/${name}`, bytes: 1 }
+      seenSignal = options?.signal
+      continuationPromise = options.shouldContinue()
+      return new Promise((_, reject) => {
+        options.signal.addEventListener(
+          'abort',
+          () => {
+            finishContinuationCheck(true)
+            reject(options.signal.reason)
+          },
+          { once: true }
+        )
+        Promise.resolve().then(() => leaseLost())
+      })
+    },
+    destinationStillEnabledImpl: async () => true,
+    throttledDestinationCheckImpl: () => async () =>
+      new Promise((resolve) => {
+        finishContinuationCheck = resolve
+      }),
+    startHeartbeatImpl: ({ onLeaseLost }) => {
+      leaseLost = onLeaseLost
+      return { stop() {} }
+    },
+    logger: silent,
+  })
+
+  assert.ok(seenSignal instanceof AbortSignal, 'the upload receives the cancellation signal')
+  assert.equal(seenSignal.aborted, true)
+  assert.equal(seenSignal.reason.code, 'BACKUP_LEASE_LOST')
+  assert.equal(await continuationPromise, false, 'shouldContinue is closed once the signal aborts')
+  assert.equal(doneReports, 0, 'a reaped job is never reported as done')
   assert.deepEqual(
     posts.map((body) => body.outcome),
     ['failed']

@@ -39,7 +39,7 @@ const resources = testConfig().build
 
 function specFixture(overrides = {}) {
   return createDockerBuildSpec(
-    { image: 'openflare-git-builder:test', resources },
+    { image: 'openflare-git-builder:test', resources, runnerId: 'runner-test' },
     {
       job: testJob(),
       repoDir: '/tmp/ofgit-job/repo',
@@ -159,6 +159,47 @@ test('docker construction uses a per-job sized tmpfs volume instead of writable 
   assert.equal(scannerArgs.includes('--workdir=/'), true)
 })
 
+test('every created docker resource carries the owning runner label', () => {
+  const spec = specFixture()
+  /** @param {readonly string[]} args */
+  const labelValues = (args) =>
+    args.flatMap((arg, index) => (arg === '--label' ? [args[index + 1]] : []))
+  for (const args of [
+    dockerRunArguments(spec),
+    dockerScannerRunArguments(spec),
+    dockerVolumeCreateArguments(spec),
+    dockerNetworkCreateArguments(spec),
+  ]) {
+    assert.deepEqual(labelValues(args), [
+      'openflare.component=git-build',
+      'openflare.runner=runner-test',
+      `openflare.deployment=${spec.deploymentId}`,
+    ])
+  }
+})
+
+test('build spec rejects a malformed runner identity before docker argv can be built', () => {
+  for (const runnerId of [undefined, null, '', 'not a runner']) {
+    assert.throws(
+      () =>
+        createDockerBuildSpec(
+          {
+            image: 'openflare-git-builder:test',
+            resources,
+            runnerId: /** @type {any} */ (runnerId),
+          },
+          {
+            job: testJob(),
+            repoDir: '/tmp/ofgit-job/repo',
+            artifactDir: '/tmp/ofgit-job/artifact',
+          }
+        ),
+      /runner id is invalid/,
+      `runner id ${String(runnerId)} must be rejected`
+    )
+  }
+})
+
 test('unlinked writes are outside the trust boundary because the only writable workspace is kernel-sized', () => {
   const spec = specFixture()
   assert.deepEqual(spec.mounts, [])
@@ -215,6 +256,7 @@ test('build container always runs as an explicit unprivileged uid:gid with no pr
           {
             image: 'openflare-git-builder:test',
             resources: { ...resources, user: /** @type {string} */ (user) },
+            runnerId: 'runner-test',
           },
           {
             job: testJob(),
@@ -239,6 +281,7 @@ test('build spec rejects memory beyond the 16g ceiling at the container boundary
           {
             image: 'openflare-git-builder:test',
             resources: { ...resources, memory },
+            runnerId: 'runner-test',
           },
           {
             job: testJob(),
@@ -252,7 +295,11 @@ test('build spec rejects memory beyond the 16g ceiling at the container boundary
   }
   for (const memory of ['16g', '16384m', '16777216k', '512m']) {
     const spec = createDockerBuildSpec(
-      { image: 'openflare-git-builder:test', resources: { ...resources, memory } },
+      {
+        image: 'openflare-git-builder:test',
+        resources: { ...resources, memory },
+        runnerId: 'runner-test',
+      },
       { job: testJob(), repoDir: '/tmp/ofgit-job/repo', artifactDir: '/tmp/ofgit-job/artifact' }
     )
     assert.ok(
@@ -282,7 +329,7 @@ test('untrusted job values reach docker only as discrete argv entries, never as 
     buildCommand: "--cap-add=ALL' --network=host",
   })
   const spec = createDockerBuildSpec(
-    { image: 'openflare-git-builder:test', resources },
+    { image: 'openflare-git-builder:test', resources, runnerId: 'runner-test' },
     { job: hostile, repoDir: '/tmp/ofgit-job/repo', artifactDir: '/tmp/ofgit-job/artifact' }
   )
   const args = dockerBuildExecArguments(spec)
@@ -441,6 +488,7 @@ test('executor hands only the cloned repository to the build uid before docker s
     processRunner: runner,
     image: 'openflare-git-builder:test',
     resources: { ...resources, user: '1234:5678' },
+    runnerId: 'runner-test',
     redactor: new Redactor(),
     chown: async (path, uid, gid) => {
       order.push(`chown ${path} ${uid}:${gid}`)
@@ -468,6 +516,7 @@ test('a workspace that cannot be handed to the build uid fails before any docker
     processRunner: runner,
     image: 'openflare-git-builder:test',
     resources,
+    runnerId: 'runner-test',
     redactor: new Redactor(),
     chown: async () => {
       throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
@@ -964,6 +1013,7 @@ function executorWith(processRunner, redactor = new Redactor(), extra = {}) {
     processRunner,
     image: 'openflare-git-builder:test',
     resources,
+    runnerId: 'runner-test',
     redactor,
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
     chown: async () => {},
