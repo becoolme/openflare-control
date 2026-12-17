@@ -1213,6 +1213,23 @@ maybe('trusted-runner resource resolution API', () => {
     expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
   })
 
+  it('keeps generic admission errors ahead of the artifact closure for other resource types', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`unresolved-d1-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, {
+        bindings: [{ name: 'DB', type: 'D1', resourceId: id26() }],
+      })
+    )
+    expect(deployed.status).toBe(400)
+    expect(deployed.body.error.message).toBe('D1 database is not declared')
+  })
+
   it('rejects quota values outside the version schema at the deploy boundary after resolution', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')

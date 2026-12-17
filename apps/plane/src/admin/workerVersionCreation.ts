@@ -235,9 +235,9 @@ export async function createVersionInTransaction(
   // legacy rows (`shared_storage=false`) deliberately keep the logical id as
   // their storage address. Both forms still must be catalog rows owned by
   // this worker's team and cell — otherwise a typo deploys as an empty,
-  // unreachable keyspace. The advisory locks acquired above serialize this
-  // probe with the lifecycle delete route; FOR SHARE covers the same row at
-  // the database level for writers that predate those keys.
+  // unreachable keyspace. The advisory locks acquired above serialize the
+  // lifecycle delete route, and FOR SHARE keeps the catalog row pinned for
+  // the rest of this admission transaction.
   for (const binding of body.bindings) {
     if (binding.type !== 'KV' || typeof binding.resourceId !== 'string') continue
     const [namespace] = await qrows(

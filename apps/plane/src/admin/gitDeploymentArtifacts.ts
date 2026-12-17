@@ -1035,7 +1035,9 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       )
 
       // Keep the artifact-path missing-resource contract ahead of generic
-      // version admission. Admission acquires the same advisory keys again
+      // version admission for the KV/R2 families admission now validates.
+      // Other resource families keep their established post-admission error
+      // precedence. Admission acquires the same advisory keys again
       // (harmlessly), so taking them here first preserves the lifecycle
       // writers' lock order while the FOR SHARE probes pin the catalog rows.
       await acquireAdvisoryXactLocks(
@@ -1043,7 +1045,11 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         versionAdmissionLockKeys(lockedScope.workerId, body.version),
         deps.advisoryLockTimeoutMs
       )
-      await assertArtifactBindingResourcesExist(client, lockedScope, body.version.bindings)
+      await assertArtifactBindingResourcesExist(
+        client,
+        lockedScope,
+        body.version.bindings.filter((binding) => binding.type === 'KV' || binding.type === 'R2')
+      )
 
       // Version admission and its worker-scoped DO-class alias writes are
       // part of the same transaction as activation/publication/job fencing.
@@ -1070,6 +1076,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
 
       await lockCellForUpdate(client, lockedScope.cellId)
       const tx = createPlaneCellTx(client, lockedScope.cellId)
+      await assertArtifactBindingResourcesExist(client, lockedScope, version.bindings ?? [])
       // Operator/manual deployments must not be overwritten by a stale git
       // execution. The baseline is captured in the same atomic claim update;
       // NULL is a real first-deployment baseline, so null→null is accepted.
