@@ -190,6 +190,15 @@ async function makeDeployment({
   return { repo, configRoot, envFile, requirements }
 }
 
+// The updater reads the mounted Docker socket's group when the env file does
+// not record OF_DOCKER_SOCKET_GID. Tests never touch the host socket; a
+// deliberately non-999 gid proves the compose fallback is not what is used.
+const FIXTURE_DOCKER_SOCKET_GID = 4242
+
+function fixtureDockerSocketStat({ gid = FIXTURE_DOCKER_SOCKET_GID, socket = true } = {}) {
+  return async () => ({ gid, isSocket: () => socket })
+}
+
 function imageRepositoryForTest(reference) {
   let name = reference.split('@')[0]
   const slash = name.lastIndexOf('/')
@@ -441,6 +450,9 @@ function makeExecMock(
     initiallyMissingImages = [],
     schemaChanges = [],
     stampedComposeImages = false,
+    // Optional observer invoked before every mocked command, e.g. to inspect
+    // the env file exactly when compose is about to recreate services.
+    observeExec = null,
   } = {}
 ) {
   const calls = []
@@ -468,6 +480,7 @@ function makeExecMock(
       ? [...targetServices, ...serviceSetExtras, ...addedInTarget]
       : [...targetServices, ...serviceSetExtras, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
+    observeExec?.(cmd, args)
     calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
     if (cmd.includes('openflare-sigstore-') && cmd.endsWith('/cosign')) {
       // The fixture cosign is a real executable and really runs: pin
@@ -606,7 +619,11 @@ function makeExecMock(
 }
 
 async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
-  const { updateChannel = 'stable', ...execMockOptions } = mockOptions
+  const {
+    updateChannel = 'stable',
+    dockerSocketStatImpl = fixtureDockerSocketStat(),
+    ...execMockOptions
+  } = mockOptions
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)
   await store.init()
@@ -620,6 +637,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
 
   const sigstore = mockOptions.sigstore ?? (await writeFixtureCosign(state))
   await performUpdate(job, store, {
+    dockerSocketStatImpl,
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -763,6 +781,102 @@ test('a post-pull release digest mismatch stops before rollout and rolls back ch
     finished.imageDigests.releaseVerification,
     undefined,
     'verification evidence is not recorded as passed on a mismatch'
+  )
+})
+
+test('performUpdate records the detected Docker socket group before compose recreates services', async () => {
+  const deployment = await makeDeployment()
+  const envAtComposeUp = []
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 4242 }),
+    observeExec: (cmd, args) => {
+      if (cmd === 'docker' && args[0] === 'compose' && composeActionArgs(args).includes('up')) {
+        envAtComposeUp.push(readFileSync(deployment.envFile, 'utf8'))
+      }
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.ok(envAtComposeUp.length > 0, 'the update recreated services through compose up')
+  for (const env of envAtComposeUp) {
+    assert.match(env, /^OF_DOCKER_SOCKET_GID=4242$/m, 'compose never runs with the 999 fallback')
+  }
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.equal(finalEnv.match(/^OF_DOCKER_SOCKET_GID=/gm).length, 1)
+  assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+  assert.match(finalEnv, /^UNRELATED_OPERATOR_KEY=preserve-me$/m)
+  assert.ok(finished.log.some((line) => line.includes('env: recorded OF_DOCKER_SOCKET_GID=4242')))
+})
+
+test('performUpdate replaces an empty Docker socket group entry with the detected group', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=')
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 991 }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.deepEqual(finalEnv.match(/^OF_DOCKER_SOCKET_GID=.*$/gm), ['OF_DOCKER_SOCKET_GID=991'])
+})
+
+test('performUpdate keeps a recorded Docker socket group and does not rewrite it', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=998')
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 4242 }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.deepEqual(finalEnv.match(/^OF_DOCKER_SOCKET_GID=.*$/gm), ['OF_DOCKER_SOCKET_GID=998'])
+  assert.ok(
+    finished.log.some((line) => /OF_DOCKER_SOCKET_GID=998 differs from the group/.test(line)),
+    'a recorded value that disagrees with the socket is surfaced'
+  )
+  assert.ok(!finished.log.some((line) => line.includes('env: recorded OF_DOCKER_SOCKET_GID')))
+})
+
+test('performUpdate fails closed before any mutation when the Docker socket group cannot be detected', async () => {
+  for (const [name, statImpl, pattern] of [
+    [
+      'missing socket',
+      async () => {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' })
+      },
+      /\/var\/run\/docker\.sock is not accessible/,
+    ],
+    ['not a socket', fixtureDockerSocketStat({ socket: false }), /is not a socket/],
+  ]) {
+    const deployment = await makeDeployment()
+    const before = await readFile(deployment.envFile, 'utf8')
+    const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+      dockerSocketStatImpl: statImpl,
+    })
+
+    assert.equal(finished.status, 'FAILED', name)
+    assert.equal(finished.step, 'preflight', name)
+    assert.match(finished.error, /cannot determine the Docker socket group/, name)
+    assert.match(finished.error, pattern, name)
+    assert.equal(
+      mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+      0,
+      `${name}: no checkout`
+    )
+    assert.equal(await readFile(deployment.envFile, 'utf8'), before, `${name}: env untouched`)
+  }
+})
+
+test('performUpdate refuses a non-numeric recorded Docker socket group', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=docker')
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(
+    finished.error,
+    /OF_DOCKER_SOCKET_GID=docker in the env file is not a numeric group id/
   )
 })
 
@@ -1166,6 +1280,7 @@ test('an ofctl replacement failure is logged without failing the successful upgr
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1546,6 +1661,7 @@ test('compose model render failures do not leak interpolated secrets into job st
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1580,6 +1696,7 @@ test('a failure before checkout performs no rollback writes', async () => {
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1624,6 +1741,7 @@ async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
   })
   const ageCalls = []
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1968,6 +2086,7 @@ test('a checkout-local .env is rejected as the authoritative file', async () => 
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: legacyEnv,
@@ -2143,6 +2262,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2194,6 +2314,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2466,6 +2587,7 @@ test('the self-refresh pending state is durable before the helper container star
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2506,6 +2628,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2540,6 +2663,7 @@ test('without a mounted state volume no unverifiable pending state is recorded',
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2850,6 +2974,7 @@ test('an update to a release without the Containers overlay is refused in prefli
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2904,6 +3029,7 @@ test('an update to a release without the Standalone containers overlay is refuse
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,

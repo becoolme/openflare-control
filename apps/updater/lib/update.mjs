@@ -24,6 +24,11 @@ import {
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
+import {
+  DEFAULT_DOCKER_SOCKET_PATH,
+  DOCKER_SOCKET_GID_ENV,
+  resolveDockerSocketGid,
+} from './dockerSocket.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
 import {
   assertPullableImageReference,
@@ -1179,6 +1184,8 @@ export async function performUpdate(job, store, config) {
     updateChannel = 'stable',
     sigstore = sigstoreConfigFromEnv(),
     sleepImpl = sleep,
+    dockerSocketPath = DEFAULT_DOCKER_SOCKET_PATH,
+    dockerSocketStatImpl = stat,
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -1216,6 +1223,7 @@ export async function performUpdate(job, store, config) {
   let releaseDigestEvidence = null
   let backupAgeRecipients = []
   let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
+  let dockerSocketGid = null
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -1353,6 +1361,30 @@ export async function performUpdate(job, store, config) {
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+    // The target release's socket consumers (updater, git-runner,
+    // build-runner) run unprivileged and join the Docker socket group from
+    // the env file. Resolve it before any mutation so a host without a
+    // detectable socket fails here instead of after compose recreated the
+    // services with the compose fallback group.
+    try {
+      dockerSocketGid = await resolveDockerSocketGid(envText, {
+        socketPath: dockerSocketPath,
+        statImpl: dockerSocketStatImpl,
+      })
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
+    }
+    if (dockerSocketGid.persisted) {
+      if (dockerSocketGid.socketGid !== null && dockerSocketGid.socketGid !== dockerSocketGid.gid) {
+        await log(
+          `preflight: warning: ${DOCKER_SOCKET_GID_ENV}=${dockerSocketGid.gid} differs from the group of ${dockerSocketPath} (${dockerSocketGid.socketGid}); keeping the recorded value`
+        )
+      }
+    } else {
+      await log(
+        `preflight: ${DOCKER_SOCKET_GID_ENV} is not recorded; detected group ${dockerSocketGid.gid} from ${dockerSocketPath}`
+      )
+    }
     try {
       await assertStandaloneTrustRequirements({
         envText,
@@ -1753,7 +1785,16 @@ export async function performUpdate(job, store, config) {
     const generated = provisionGeneratedSecrets(currentEnvText, targetRequirements, {
       activeProfiles: profiles,
     })
-    await writeEnvAtomic(envFile, upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', target))
+    let nextEnvText = upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', target)
+    // Persist the detected socket group in the same atomic replacement so
+    // compose never recreates a socket consumer with the fallback group.
+    if (!dockerSocketGid.persisted) {
+      nextEnvText = upsertEnvValue(nextEnvText, DOCKER_SOCKET_GID_ENV, String(dockerSocketGid.gid))
+    }
+    await writeEnvAtomic(envFile, nextEnvText)
+    if (!dockerSocketGid.persisted) {
+      await log(`env: recorded ${DOCKER_SOCKET_GID_ENV}=${dockerSocketGid.gid} in ${envFile}`)
+    }
     if (generated.added.length) {
       const detail = generated.added.map((entry) => `${entry.key} (${entry.length} hex chars)`)
       await log(
