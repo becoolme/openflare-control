@@ -5,7 +5,7 @@
 # CLI, no Docker socket expectation, and no plane/GitHub credential material.
 
 ARG RUST_IMAGE=rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 FROM ${RUST_IMAGE} AS of-build
 ARG OPENFLARE_CLI_REPOSITORY=https://github.com/becoolme/openflare.git
@@ -32,6 +32,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates git; \
     rm -rf /var/lib/apt/lists/*; \
+    npm install --global --no-audit --no-fund corepack@0.37.0; \
     corepack enable; \
     test -x /usr/local/bin/node; \
     test -x /usr/local/bin/corepack

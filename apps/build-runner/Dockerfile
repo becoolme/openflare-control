@@ -13,7 +13,7 @@
 # pins are repeated by the release workflow and enforced by
 # scripts/test/image-pinning.test.mjs.
 
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ARG DOCKER_IMAGE=docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
 ARG BUILDKIT_IMAGE=moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be
 
@@ -22,7 +22,8 @@ FROM ${BUILDKIT_IMAGE} AS buildkit
 
 FROM ${NODE_IMAGE} AS runner-deps
 WORKDIR /src
-RUN corepack enable
+# Node 25+ no longer bundles corepack; install the pinned release first.
+RUN npm install --global --no-audit --no-fund corepack@0.37.0 && corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/runner-core/package.json packages/runner-core/
 COPY packages/build-cache/package.json packages/build-cache/

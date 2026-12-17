@@ -59,6 +59,13 @@ files (`package.json`, lockfiles, framework configs, `.nvmrc`, `.node-version`,
 `requirements.txt`, `pyproject.toml`, `go.mod`) and only when that file is in
 the supplied list. Reads are cached and capped at 256 KiB.
 
+The Node version is chosen in this order: the `runtimeVersion` override (the
+console's "Node.js version" field), a `NODE_VERSION` build argument, `.nvmrc`,
+`.node-version`, `package.json` `engines.node`, then Node 26 (the current
+Active LTS). Only majors with a pinned base image (16, 18, 20, 22, 24, 26) are
+accepted from these sources; a `NODE_VERSION` build argument that names
+anything else fails the plan with `OVERRIDES_INVALID`.
+
 The same function runs in three places:
 
 - plane previews against a Git tree (no clone);
@@ -74,6 +81,8 @@ Templates are production images, not development servers:
   small config template and SPA fallback; no `dev` or `preview` server.
 - Node servers install with the detected package manager and lockfile
   (`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`).
+  Node 25 and newer no longer bundle corepack, so pnpm/yarn builds on those
+  majors install a pinned corepack before `corepack enable`.
 - Python uses a virtualenv with `uvicorn`/`gunicorn`; Go builds a static binary
   and runs on a slim runtime.
 - Images run as a non-root user, listen on `0.0.0.0:$PORT`, and never assume a

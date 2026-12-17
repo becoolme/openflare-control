@@ -247,12 +247,77 @@ describe('app source settings', () => {
         'Strategy',
         'Dockerfile path',
         'Build stage',
+        'Node.js version',
+        'Detect from repository',
       ]) {
         expect(text, english).not.toContain(english)
       }
     } finally {
       useI18n().setLocale('en')
     }
+  })
+
+  it('edits the Node.js version as overrides.runtimeVersion and keeps other overrides', async () => {
+    const existing = binding({ overrides: { framework: 'next', runtimeVersion: '20' } })
+    gitApi.getBinding.mockResolvedValue({ binding: existing })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    gitApi.putBinding.mockImplementation(async (_cell, _team, _name, body) => ({
+      binding: binding({ overrides: body.overrides ?? {} }),
+    }))
+
+    const w = mountSettings()
+    await flushPromises()
+    expect(w.get('[data-source-binding]').text()).toContain('Node.js version')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('20')
+    const options = select.findAll('option').map((option) => option.attributes('value'))
+    expect(options).toEqual(['', '26', '24', '22', '20', '18', '16'])
+    await select.setValue('24')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next', runtimeVersion: '24' } })
+    )
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await w.get('select[aria-label="Node.js version for generated builds"]').setValue('')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next' } })
+    )
+  })
+
+  it('hides the Node.js version for Dockerfile builds and keeps an unlisted stored value', async () => {
+    gitApi.getBinding.mockResolvedValue({
+      binding: binding({ overrides: { runtimeVersion: '23' } }),
+    })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+
+    const w = mountSettings()
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('23')
+    expect(select.findAll('option').map((option) => option.attributes('value'))[1]).toBe('23')
+    await w.get('select[aria-label="Build strategy"]').setValue('dockerfile')
+    expect(w.find('select[aria-label="Node.js version for generated builds"]').exists()).toBe(false)
   })
 
   it('does not offer Connect when the binding read fails', async () => {

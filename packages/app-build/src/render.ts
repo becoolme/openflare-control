@@ -79,6 +79,23 @@ function argLines(args: Readonly<Record<string, string>>): string[] {
     .map((name) => `ARG ${name}`)
 }
 
+/**
+ * Corepack left the Node.js distribution in Node 25, so the official images
+ * for those releases no longer ship it. Generated builds install this pinned
+ * release first; older images keep the bundled one.
+ */
+export const APP_BUILD_COREPACK_VERSION = '0.37.0'
+const FIRST_NODE_WITHOUT_COREPACK = 25
+
+function corepackSetup(state: RenderState): string[] {
+  const major = Number.parseInt(state.runtimeVersion, 10)
+  const install =
+    Number.isInteger(major) && major >= FIRST_NODE_WITHOUT_COREPACK
+      ? [`RUN npm install --global --no-audit --no-fund corepack@${APP_BUILD_COREPACK_VERSION}`]
+      : []
+  return [...install, 'RUN corepack enable']
+}
+
 function packageManagerSetup(state: RenderState): string[] {
   if (state.packageManager === 'npm' || state.packageManager === null) return []
   const version =
@@ -87,10 +104,10 @@ function packageManagerSetup(state: RenderState): string[] {
     return [
       'ENV PNPM_HOME="/pnpm"',
       'ENV PATH="$PNPM_HOME:$PATH"',
-      'RUN corepack enable',
+      ...corepackSetup(state),
       `RUN corepack prepare pnpm@${version} --activate`,
     ]
-  return ['RUN corepack enable', `RUN corepack prepare yarn@${version} --activate`]
+  return [...corepackSetup(state), `RUN corepack prepare yarn@${version} --activate`]
 }
 
 function manifestCopy(state: RenderState): string {

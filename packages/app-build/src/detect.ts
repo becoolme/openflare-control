@@ -494,12 +494,32 @@ function detectPackageManager(
   return { name, version, lockfile, yarnBerry, evidence }
 }
 
+/**
+ * Parse a `NODE_VERSION` build argument. Returns the supported Node major it
+ * selects, or `null` when the value names no supported release.
+ */
+export function parseNodeVersionBuildArg(raw: string): string | null {
+  return parseNodeVersion(raw)
+}
+
+/** Detection inputs that come from app settings rather than repository files. */
+export interface AppDetectionOptions {
+  /**
+   * The `NODE_VERSION` build argument. When it names a supported Node major it
+   * wins over `.nvmrc`, `.node-version` and `engines.node`; callers validate it
+   * first with `parseNodeVersionBuildArg`.
+   */
+  readonly nodeVersion?: string | null
+}
+
 function detectNodeVersion(
   pkg: PackageJson | null,
   nvmrc: string | null,
-  nodeVersionFile: string | null
+  nodeVersionFile: string | null,
+  nodeVersionBuildArg: string | null
 ): { version: string; evidence: string } {
   const candidates: Array<{ raw: string | null; source: string }> = [
+    { raw: nodeVersionBuildArg, source: 'NODE_VERSION build argument' },
     { raw: nvmrc, source: '.nvmrc' },
     { raw: nodeVersionFile, source: '.node-version' },
     {
@@ -636,9 +656,10 @@ function buildNodeDetection(
   evidence: readonly string[],
   confidence: 'high' | 'low',
   nvmrc: string | null,
-  nodeVersionFile: string | null
+  nodeVersionFile: string | null,
+  nodeVersionBuildArg: string | null
 ): AppBuildDetection {
-  const nodeVersion = detectNodeVersion(pkg, nvmrc, nodeVersionFile)
+  const nodeVersion = detectNodeVersion(pkg, nvmrc, nodeVersionFile, nodeVersionBuildArg)
   const outputDir = DEFAULT_OUTPUT_DIRS[framework] ?? null
   let outputMode: AppOutputMode = 'node'
   if (framework === 'vite-spa' || framework === 'cra' || framework === 'angular')
@@ -797,7 +818,8 @@ async function readText(
 
 async function detectWithFrameworkOverride(
   context: AppDetectionContext,
-  frameworkOverride: AppFramework | null | undefined
+  frameworkOverride: AppFramework | null | undefined,
+  options: AppDetectionOptions = {}
 ): Promise<AppBuildDetection> {
   const files = normalizeAppFiles(context.files)
   const fileSet = new Set(files)
@@ -940,7 +962,8 @@ async function detectWithFrameworkOverride(
     evidence,
     confidence,
     nvmrc,
-    nodeVersionFile
+    nodeVersionFile,
+    options.nodeVersion ?? null
   )
 
   if (chosen === 'next') {
@@ -1027,9 +1050,10 @@ export async function detectApp(context: AppDetectionContext): Promise<AppBuildD
 
 export async function detectAppWithFramework(
   context: AppDetectionContext,
-  framework: AppFramework | null | undefined
+  framework: AppFramework | null | undefined,
+  options: AppDetectionOptions = {}
 ): Promise<AppBuildDetection> {
-  return sanitizeDetection(await detectWithFrameworkOverride(context, framework))
+  return sanitizeDetection(await detectWithFrameworkOverride(context, framework, options))
 }
 
 /** Alias matching the detector contract name. */
