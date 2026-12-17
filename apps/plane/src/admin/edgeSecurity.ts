@@ -113,53 +113,6 @@ export const edgeInput = z
   })
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
 
-type EdgeAuditPolicy = {
-  rules?: ReadonlyArray<{ id: string } & Record<string, unknown>>
-  lists?: ReadonlyArray<{ id: string } & Record<string, unknown>>
-}
-
-// IDs are at most 64 characters. Eight samples in each of the six change
-// sets keep the fixed audit shape below the shared 4 KiB details cap at the
-// maximum policy cardinality, while the counts and omission numbers stay exact.
-const AUDIT_ID_SAMPLE_LIMIT = 8
-
-function summarizeIds(ids: string[]) {
-  return {
-    count: ids.length,
-    sampleIds: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
-    omittedCount: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
-  }
-}
-
-function summarizeChanges(
-  before: ReadonlyArray<{ id: string } & Record<string, unknown>>,
-  after: ReadonlyArray<{ id: string } & Record<string, unknown>>
-) {
-  const added = after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id)
-  const removed = before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id)
-  const updated = after
-    .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
-    .map((a) => a.id)
-  return {
-    added: summarizeIds(added),
-    removed: summarizeIds(removed),
-    updated: summarizeIds(updated),
-  }
-}
-
-/** Bounded audit details for a policy replacement. Only identifiers are
- * copied: rule conditions and list networks never enter the audit log. */
-export function edgePolicyAuditDetails(
-  revision: number,
-  before: EdgeAuditPolicy | undefined,
-  after: EdgeAuditPolicy
-): Record<string, unknown> {
-  return {
-    revision,
-    rules: summarizeChanges(before?.rules ?? [], after.rules ?? []),
-    lists: summarizeChanges(before?.lists ?? [], after.lists ?? []),
-  }
-}
 export const edgeEvent = z
   .object({
     team: teamId,
@@ -173,6 +126,101 @@ export const edgeEvent = z
     asn: z.number().int().nonnegative().nullable(),
   })
   .strict()
+// IDs are at most 64 characters. Together with six ID samples per change set,
+// eight moved rules keep the worst-case audit shape (100 rules, 32 lists, every
+// ID at full length) below the shared 4 KiB details cap.
+export const AUDIT_MOVED_RULES_MAX = 8
+
+/** Rule order changes among rules present before and after, so inserting or
+ * removing a rule does not look like a reorder. Only IDs and positions are
+ * returned, never rule conditions or list entries. */
+function ruleOrderChange(before: readonly { id: string }[], after: readonly { id: string }[]) {
+  const beforeIds = before.map((r) => r.id)
+  const afterIds = after.map((r) => r.id)
+  const afterSet = new Set(afterIds)
+  const beforeShared = beforeIds.filter((id) => afterSet.has(id))
+  const shared = new Set(beforeShared)
+  const afterShared = afterIds.filter((id) => shared.has(id))
+  const reordered = beforeShared.some((id, index) => afterShared[index] !== id)
+  if (!reordered) return { orderChanged: false, moved: [], movedTotal: 0 }
+  const beforePositions = new Map(beforeIds.map((id, index) => [id, index]))
+  const afterPositions = new Map(afterIds.map((id, index) => [id, index]))
+  const moved = afterShared.flatMap((id) => {
+    const from = beforePositions.get(id)!
+    const to = afterPositions.get(id)!
+    return from === to ? [] : [{ id, from, to }]
+  })
+  return {
+    orderChanged: true,
+    moved: moved.slice(0, AUDIT_MOVED_RULES_MAX),
+    movedTotal: moved.length,
+  }
+}
+
+function idChanges<T extends { id: string }>(before: readonly T[], after: readonly T[]) {
+  return {
+    added: after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id),
+    removed: before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id),
+    updated: after
+      .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
+      .map((a) => a.id),
+  }
+}
+
+/** Audit details for a policy update: changed IDs plus a bounded rule order
+ * indicator and moved rule IDs/positions. */
+export function edgePolicyAuditChanges(
+  before: readonly { id: string }[],
+  after: readonly { id: string }[]
+) {
+  return { ...idChanges(before, after), ...ruleOrderChange(before, after) }
+}
+
+type EdgeAuditPolicy = {
+  rules?: ReadonlyArray<{ id: string } & Record<string, unknown>>
+  lists?: ReadonlyArray<{ id: string } & Record<string, unknown>>
+}
+
+// Counts and omission numbers stay exact; only the ID lists are sampled.
+export const AUDIT_ID_SAMPLE_LIMIT = 6
+
+function summarizeIds(ids: string[]) {
+  return {
+    count: ids.length,
+    sampleIds: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
+    omittedCount: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
+  }
+}
+
+function summarizeIdChanges(changes: ReturnType<typeof idChanges>) {
+  return {
+    added: summarizeIds(changes.added),
+    removed: summarizeIds(changes.removed),
+    updated: summarizeIds(changes.updated),
+  }
+}
+
+/** Bounded audit details for a policy replacement. Only identifiers and rule
+ * positions are copied: rule conditions and list networks never enter the
+ * audit log. */
+export function edgePolicyAuditDetails(
+  revision: number,
+  before: EdgeAuditPolicy | undefined,
+  after: EdgeAuditPolicy
+): Record<string, unknown> {
+  const rules = edgePolicyAuditChanges(before?.rules ?? [], after.rules ?? [])
+  return {
+    revision,
+    rules: {
+      ...summarizeIdChanges(rules),
+      orderChanged: rules.orderChanged,
+      moved: rules.moved,
+      movedTotal: rules.movedTotal,
+    },
+    lists: summarizeIdChanges(idChanges(before?.lists ?? [], after.lists ?? [])),
+  }
+}
+
 export const edgeView = z.object({
   revision: z.number(),
   rules: z.array(rule),
