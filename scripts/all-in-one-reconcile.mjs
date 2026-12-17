@@ -1002,6 +1002,7 @@ export function ensurePostgresPasswordSecret(input, values) {
 }
 
 function controlledComposeEnvironment({ envFile, configRoot, profiles, baseEnv = process.env }) {
+  /** @type {NodeJS.ProcessEnv} */
   const env = {}
   for (const key of ['PATH', 'HOME', 'COMPOSE_PROJECT_NAME']) {
     if (typeof baseEnv[key] === 'string') env[key] = baseEnv[key]
@@ -1053,6 +1054,7 @@ export function validateComposeConfiguration({ repo, input, secrets, spawnImpl =
   }
 
   const rendered = result.stdout ?? ''
+  /** @type {Array<[RegExp, string]>} */
   const forbidden = [
     [/<cloudflare-ip-range>|REPLACE_ME|\.invalid/, 'an unresolved placeholder'],
     [/--providers\.docker/, 'the legacy Traefik Docker provider'],
@@ -1170,7 +1172,7 @@ export function writeFileAtomic(path, content, mode = 0o644) {
       'E_RECONCILE_WRITE',
       `atomic write failed for ${path}: ${error instanceof Error ? error.message : String(error)}`
     )
-    wrapped.atomicPublished = renamed
+    Object.assign(wrapped, { atomicPublished: renamed })
     throw wrapped
   }
 }

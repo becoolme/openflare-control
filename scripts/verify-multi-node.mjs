@@ -559,16 +559,18 @@ compose(['stop', 'cell-controller-b', 'plane-loopback-b', 'of-host-b'])
 // hold, or the expired hold's 503 + Retry-After when EDGE_UPSTREAM_HOLD_MS
 // is set (the release matrix pins it to 2s). The probe itself carries a 10s
 // client timeout: reaching a verdict at all IS the no-black-hole proof.
-let deadAnswer
+/** @type {{ status?: number, body: string, elapsedMs: number } | null} */
+let deadAnswer = null
 await waitFor(
   async () => {
     const res = await throughCellRouter(hostB)
-    deadAnswer = res
+    deadAnswer = /** @type {{ status?: number, body: string, elapsedMs: number }} */ (res)
     return isDeadUpstream(res)
   },
   'dead cell surfaces as a dead upstream through the router',
   60_000
 )
+if (!deadAnswer) throw new Error('dead cell probe did not capture a router answer')
 assert.ok(
   deadAnswer.elapsedMs < 10_000,
   `dead-upstream answer must be prompt, not a timeout approximation (${deadAnswer.elapsedMs}ms)`

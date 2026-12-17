@@ -358,7 +358,7 @@ export function releaseFixtureUrl(tag, template) {
   return url.toString()
 }
 
-export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } = {}) {
+export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template = undefined } = {}) {
   const url = releaseFixtureUrl(tag, template)
   let response
   try {
@@ -384,7 +384,10 @@ export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } =
   return readReleaseFixture(text, url)
 }
 
-export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, template } = {}) {
+export async function fetchReleaseImageDigests(
+  tag,
+  { fetchImpl = fetch, template = undefined } = {}
+) {
   assertReleaseTag(tag)
   const effective =
     template ??
