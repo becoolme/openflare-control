@@ -2,6 +2,7 @@
 import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsoleApi'
 import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
+import { safeHttpUrl } from '../utils/safeHttpUrl'
 
 const POLL_MS = 30 * 60 * 1000
 const { active, error, refresh, dismiss } = useAdvisories()
@@ -17,6 +18,8 @@ const isHidden = () => typeof document !== 'undefined' && document.hidden
 
 const banners = computed(() => active.value.filter((advisory) => advisory.announce === 'banner'))
 const modal = computed(() => active.value.find((advisory) => advisory.announce === 'modal') ?? null)
+const advisoryUrl = (advisory: SystemAdvisory) => safeHttpUrl(advisory.url, { allow: ['https:'] })
+const modalUrl = computed(() => (modal.value ? advisoryUrl(modal.value) : null))
 const dismissing = ref<string | null>(null)
 
 const tone = (severity: AdvisorySeverity): 'info' | 'warn' | 'err' =>
@@ -82,7 +85,11 @@ onMounted(() => {
           />
           <p v-if="advisory.fixedIn" class="advisory-fixed">
             Fixed in <b>{{ advisory.fixedIn }}</b>.
-            <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer"
+            <a
+              v-if="advisoryUrl(advisory)"
+              :href="advisoryUrl(advisory) ?? undefined"
+              target="_blank"
+              rel="noopener noreferrer"
               >Details</a
             >
           </p>
@@ -129,7 +136,7 @@ onMounted(() => {
       <div v-if="modal.remediation" class="advisory-remediation" v-html="remediation(modal)" />
       <p v-if="modal.fixedIn" class="advisory-fixed">
         Fixed in <b>{{ modal.fixedIn }}</b>.
-        <a v-if="modal.url" :href="modal.url" target="_blank" rel="noopener noreferrer"
+        <a v-if="modalUrl" :href="modalUrl" target="_blank" rel="noopener noreferrer"
           >Read the advisory</a
         >
       </p>

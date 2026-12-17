@@ -10,6 +10,7 @@ import {
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
 import { useToasts } from '~/composables/useToast'
+import { safeHttpUrl } from '~/utils/safeHttpUrl'
 
 const props = defineProps<{
   apps: GitHubAppInfo[]
@@ -190,14 +191,33 @@ async function submitRotate() {
   ok(t('githubApp.revokePreviousKey'))
 }
 
+const GITHUB_HOST = 'github.com'
+
 async function startInstall(app: GitHubAppInfo | null = activeApp()) {
   if (!app) return
+  formError.value = null
   const target = await action.run(() => apiStartGitHubAppInstall(app.appId), { silent: true })
   if (!target) {
     err(action.error.value ?? t('githubApp.installStartFailed'))
     return
   }
-  window.location.assign(target.url)
+  const url = safeHttpUrl(target.url, { allow: ['https:'] })
+  const parsed = url ? new URL(url) : null
+  if (
+    !url ||
+    !parsed ||
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== GITHUB_HOST ||
+    parsed.port ||
+    parsed.username ||
+    parsed.password
+  ) {
+    const message = t('githubApp.installStartFailed')
+    formError.value = message
+    err(message)
+    return
+  }
+  window.location.assign(url)
 }
 </script>
 

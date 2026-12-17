@@ -26,6 +26,7 @@ import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
+import { safeHttpUrl } from '~/utils/safeHttpUrl'
 import {
   type GitConnectionDraft,
   type GitInstallationDraft,
@@ -1162,7 +1163,11 @@ onBeforeUnmount(() => {
               <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
             </div>
           </div>
-          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer"
+          <a
+            v-if="safeHttpUrl(advisory.url, { allow: ['https:'] })"
+            :href="safeHttpUrl(advisory.url, { allow: ['https:'] }) ?? undefined"
+            target="_blank"
+            rel="noopener noreferrer"
             >Details</a
           >
         </div>
