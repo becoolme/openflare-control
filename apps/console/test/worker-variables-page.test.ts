@@ -108,7 +108,7 @@ describe('worker variables page runtime and build variable guidance', () => {
     expect(wrapper.text()).toContain('Runtime variables')
     expect(wrapper.text()).toContain('Available to the worker as env at runtime.')
     expect(wrapper.text()).toContain(
-      'Plain variables are replaced by the next CLI deploy unless the project sets keep_vars; secrets are kept.'
+      'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.'
     )
 
     const pointer = wrapper.get('[data-test="build-variables-pointer"]')

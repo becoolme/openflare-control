@@ -1533,7 +1533,7 @@ export const en = {
   'workerVariables.runtimeTitle': 'Runtime variables',
   'workerVariables.runtimeDescription': 'Available to the worker as env at runtime.',
   'workerVariables.deployOverwriteNotice':
-    'Plain variables are replaced by the next CLI deploy unless the project sets keep_vars; secrets are kept.',
+    'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
   'workerVariables.buildTitle': 'Build variables',
   'workerVariables.buildPointer': 'Git-triggered builds use separate build variables and secrets.',
   'workerVariables.openBuildSettings': 'Open build settings',

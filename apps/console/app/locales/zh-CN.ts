@@ -1483,7 +1483,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workerVariables.runtimeTitle': '运行时变量',
   'workerVariables.runtimeDescription': '在运行时作为 env 提供给 Worker。',
   'workerVariables.deployOverwriteNotice':
-    '除非项目设置了 keep_vars，否则下一次 CLI 部署会替换普通变量；密钥会保留。',
+    '下一次 CLI 部署会用项目配置中的 vars 替换普通变量（keep_vars 不生效）；密钥会保留。',
   'workerVariables.buildTitle': '构建变量',
   'workerVariables.buildPointer': 'Git 触发的构建使用单独的构建变量和密钥。',
   'workerVariables.openBuildSettings': '打开构建设置',
