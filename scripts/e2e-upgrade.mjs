@@ -34,6 +34,7 @@ import {
 import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
 import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
+import { verifyBackupDrill } from './verify-backup-drill.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -350,6 +351,9 @@ function materializeDeploymentEnv({
     `postgresql://of:${secretFor('POSTGRES_PASSWORD')}@postgres:5432/of_plane`,
     { mode: 0o600 }
   )
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), secretFor('POSTGRES_PASSWORD'), {
+    mode: 0o600,
+  })
   if (gitDeploy) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const gitFiles = [
@@ -1108,6 +1112,50 @@ async function main() {
         )
       }
     }
+    // The candidate backup-runner must still run both its scheduled cadence
+    // and a manual backup after the upgrade, including through the
+    // file-backed Postgres password secret.
+    const runnerStartedAt = Date.parse(
+      run('docker', [
+        'inspect',
+        '--format',
+        '{{.State.StartedAt}}',
+        deployment.serviceContainer('backup-runner'),
+      ]).trim()
+    )
+    const scheduledBackup = await waitFor(
+      async () => {
+        const { backups } = await seedData.data('GET', '/api/v1/backups')
+        const job = backups.find(
+          (backup) =>
+            backup.kind === 'scheduled' &&
+            backup.requestedAt &&
+            Date.parse(backup.requestedAt) >= runnerStartedAt
+        )
+        if (!job) return null
+        if (job.status === 'failed') {
+          throw new Error(`candidate scheduled backup failed: ${job.error ?? 'no error reported'}`)
+        }
+        return job.status === 'done' ? job : null
+      },
+      'candidate scheduled backup done',
+      240_000,
+      2_000
+    )
+    if (!(scheduledBackup.artifactBytes > 0)) {
+      throw new Error('candidate scheduled backup produced no artifact')
+    }
+    process.stdout.write(
+      `upgrade e2e: candidate scheduled backup ${scheduledBackup.id} succeeded\n`
+    )
+    await verifyBackupDrill({
+      api: seedData.api,
+      waitFor,
+      composeArgs: deployment.baseArgs.slice(1),
+      plane: `http://127.0.0.1:${PLANE_PORT}`,
+      adminToken: env.planeAdminToken,
+    })
+    process.stdout.write('upgrade e2e: candidate backup drill succeeded\n')
     process.stdout.write(
       `upgrade e2e: survived ${options.baseline} -> ${options.candidate} without data loss; rollback backup present\n`
     )
