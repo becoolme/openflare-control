@@ -314,6 +314,12 @@ maybe('member api keys e2e', () => {
     expect(accepted.body.data.key.scopes).toEqual(['containers:write'])
     const token = accepted.body.data.key.token as string
     expect(token).toMatch(/^ofp_[0-9a-f]{48}$/)
+    // The key list advertises the accepted scope vocabulary.
+    const listed = await call('GET', '/api/v1/auth/member-api-keys', session(signed.token))
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.availableScopes).toContain('containers:write')
+    expect(listed.body.data.availableScopes).not.toContain('kv:write')
+
     // A containers:write membership key is unaffected and reaches its route.
     expect(
       (await call('GET', `/api/v1/teams/${teamA}/registry-credentials`, bearer(token))).status

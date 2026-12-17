@@ -305,6 +305,7 @@ export const identityContracts: Record<string, OperationContract> = {
       keys: z.array(MemberApiKey),
       policy: MemberApiKeyPolicy,
       requiresPassword: z.boolean(),
+      availableScopes: z.array(z.string()),
     }),
   },
   'POST /api/v1/auth/member-api-keys': {

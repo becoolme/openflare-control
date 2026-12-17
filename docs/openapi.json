@@ -941,12 +941,19 @@
                         },
                         "requiresPassword": {
                           "type": "boolean"
+                        },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "keys",
                         "policy",
-                        "requiresPassword"
+                        "requiresPassword",
+                        "availableScopes"
                       ]
                     }
                   },

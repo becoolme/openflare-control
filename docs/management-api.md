@@ -425,8 +425,9 @@ The other operator-key resources (`kv`, `d1`, `r2`, `queues`, `k2`,
 `backups`, `edge`, `git-deploy`, `assets`, `browser-run`, `vectorize`,
 `flagship`, and the write half of `observability`) are unavailable to member
 keys. Keys minted before this restriction keep their stored scope entries,
-but those entries remain inert. The console scope picker offers only the
-usable scopes above.
+but those entries remain inert. `GET /api/v1/auth/member-api-keys` also returns
+`availableScopes` (the exact accepted values above), and the console scope
+picker is driven by that list rather than a separate copy.
 
 Authorization is evaluated on every request as: the member's current
 teams/roles, intersected with the key's team subset, intersected with the

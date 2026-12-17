@@ -550,6 +550,7 @@ export function registerMemberApiKeys(app: Hono, deps: AdminDeps): void {
         keys: keys.map(mapKey),
         policy: mapPolicyBody(policy),
         requiresPassword: !session.hasFactor,
+        availableScopes: [...MEMBER_API_KEY_SCOPES],
       },
     })
   })
