@@ -228,7 +228,7 @@ The updater changes only the `OPENFLARE_IMAGE_TAG` key, atomically. Because of t
 | `OPENFLARE_GITHUB_WEBHOOK_HOST` | `hooks.<base-domain>` | Hostname receiving GitHub webhooks. |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | `/run/secrets/github_app_private_key` | Private key file. |
 | `GIT_RUNNER_TOKEN_FILE` | `/run/secrets/git_runner_token` | Token for talking to the plane. |
-| `GIT_RUNNER_ID` | `all-in-one` | Name of this runner. |
+| `GIT_RUNNER_ID` | `all-in-one` | Stable logical runner identity. Keep it unchanged across runner recreation and unique among concurrent runners sharing the plane or Docker host. |
 | `GIT_RUNNER_WORKSPACE_ROOT` | `/var/lib/openflare-gitrunner/workspace` | Build checkout directory. Mounted from the same path on the host (`OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`). |
 | `GIT_BUILDER_EGRESS` | `internal` | `internal` or `bridge`. |
 | `GIT_BUILDER_CPUS` | `1` | CPU limit per build. |

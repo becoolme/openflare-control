@@ -540,15 +540,19 @@ statuses when that integration is enabled.
 
 - `GIT_RUNNER_ID` (required): stable identity of the logical runner. The value
   is written to every claim, heartbeat and terminal mutation, so it must stay
-  the same when the runner process or container is recreated. Choose an
-  identity that is unique among the runners sharing a plane or Docker host;
-  reusing one identity for concurrent runners makes their plane lease
-  ownership indistinguishable. The shape is an alphanumeric first character
+  the same when the runner process or container is recreated. It is read at
+  startup, so a deliberate change takes effect only when the runner is
+  recreated. Choose an identity that is unique among the runners sharing a
+  plane or Docker host; when concurrent runners reuse one identity, the plane
+  cannot tell their lease ownership apart and either runner can mutate the
+  other's claimed jobs. The shape is an alphanumeric first character
   followed by up to 127 letters, digits, underscores, dots, colons or dashes.
   There is deliberately no hostname/pid fallback: those values change across
   container recreation, so an unset or empty `GIT_RUNNER_ID` fails startup
-  instead of splitting the logical runner's ownership scope. The Docker
-  all-in-one installer persists the stable default `all-in-one` unless
+  instead of splitting the logical runner's ownership scope. A standalone
+  runner that previously omitted the variable must therefore be given an
+  explicit stable identity before it can start again. The Docker all-in-one
+  installer persists the stable default `all-in-one` unless
   `OPENFLARE_GIT_RUNNER_ID` overrides it.
 - `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
   admin token is only the documented transitional fallback for planes that do

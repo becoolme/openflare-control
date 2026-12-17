@@ -80,6 +80,7 @@ Tuning inputs (all optional):
 | Input | Persisted key | Default | Allowed |
 |---|---|---|---|
 | `OPENFLARE_GIT_VERIFY_PROBE` (`--git-verify-probe`) | `GIT_RUNNER_VERIFY_PROBE` | `public` | `public` or `off` |
+| `OPENFLARE_GIT_RUNNER_ID` | `GIT_RUNNER_ID` | `all-in-one` | alphanumeric first character plus at most 127 letters, digits, underscores, dots, colons or dashes; keep it stable across runner recreation and unique among concurrent runners |
 | `OPENFLARE_GIT_BUILDER_EGRESS` | `GIT_BUILDER_EGRESS` | `internal` | `internal` or `bridge` |
 | `OPENFLARE_GIT_BUILDER_CPUS` | `GIT_BUILDER_CPUS` | `1` | positive decimal, at most 16 |
 | `OPENFLARE_GIT_BUILDER_MEMORY` | `GIT_BUILDER_MEMORY` | `512m` | for example `1g` |
