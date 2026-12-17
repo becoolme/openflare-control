@@ -86,6 +86,10 @@ if ! SOURCE_SHA="$(git -C "$CTX" rev-parse HEAD 2>/dev/null)"; then
   echo "FATAL: cannot resolve git HEAD of ${CTX}" >&2
   exit 2
 fi
+if [ -n "${CONTRACT_REV:-}" ] && [ "$SOURCE_SHA" != "$CONTRACT_REV" ]; then
+  echo "FATAL: ${CTX} HEAD ${SOURCE_SHA} does not match CONTRACT_REV ${CONTRACT_REV}" >&2
+  exit 2
+fi
 DIRTY_SUFFIX=""
 if [ -n "$DIRTY" ]; then
   if [ "$ALLOW_DIRTY" -ne 1 ]; then

@@ -14,9 +14,11 @@
  * (blocking) mode against the revision pinned in OPENFLARE_CONTRACT_REV, so
  * the vendored fixtures must match the runtime this control plane ships
  * with; and `--report` against runtime `main`, which prints the main-vs-main
- * drift (fixtures, limits, capabilities, compatibility flags) without
- * failing and without the pin assertion, so an upstream contract change is
- * visible before the pin moves instead of silently diverging.
+ * drift (fixtures, limits, capabilities) without failing and without the
+ * pin assertion, so an upstream contract change is visible before the pin
+ * moves instead of silently diverging. Compatibility flags are checked only
+ * in pinned/write mode: report mode must not execute code from moving runtime
+ * main inside this job.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -211,28 +213,34 @@ for (const file of generated) {
 // runtime pin can move the workerd fork even when no wire fixture changes.
 const compatGenerator = join(upstream, 'of-config/compat/gen_compat_flags.py')
 const compatOut = join(root, 'packages/control/src/compatFlags.ts')
-if (!existsSync(compatGenerator)) {
-  problems.push(
-    'missing runtime compatibility flag generator: of-config/compat/gen_compat_flags.py'
-  )
-} else {
-  const before = existsSync(compatOut) ? readFileSync(compatOut, 'utf8') : null
-  const args = [compatGenerator]
-  if (!write) args.push('--check')
-  args.push('--ts-only', '--ts-out', compatOut)
-  const result = spawnSync('python3', args, { cwd: upstream, encoding: 'utf8' })
-  if (result.error) {
-    problems.push(`could not run runtime compatibility flag generator: ${result.error.message}`)
-  } else if (result.status !== 0) {
-    const detail = `${result.stderr ?? ''}${result.stdout ?? ''}`.trim()
+if (!report) {
+  if (!existsSync(compatGenerator)) {
     problems.push(
-      `runtime compatibility flag contract drift: ${detail || `generator exited ${result.status}`}`
+      'missing runtime compatibility flag generator: of-config/compat/gen_compat_flags.py'
     )
-  } else if (write) {
-    const after = readFileSync(compatOut, 'utf8')
-    if (after !== before) {
-      copied.push(compatOut)
-      console.log('updated compatFlags.ts')
+  } else {
+    const before = existsSync(compatOut) ? readFileSync(compatOut, 'utf8') : null
+    const args = [compatGenerator]
+    if (!write) args.push('--check')
+    args.push('--ts-only', '--ts-out', compatOut)
+    const result = spawnSync('python3', args, { cwd: upstream, encoding: 'utf8' })
+    if (result.error) {
+      problems.push(`could not run runtime compatibility flag generator: ${result.error.message}`)
+    } else if (result.status !== 0) {
+      const detail = [result.stderr, result.stdout].filter(Boolean).join('\n').trim()
+      problems.push(
+        `runtime compatibility flag contract drift: ${detail || `generator exited ${result.status}`}`
+      )
+    } else if (write) {
+      if (!existsSync(compatOut)) {
+        problems.push('runtime compatibility flag generator did not write compatFlags.ts')
+      } else {
+        const after = readFileSync(compatOut, 'utf8')
+        if (after !== before) {
+          copied.push(compatOut)
+          console.log('updated compatFlags.ts')
+        }
+      }
     }
   }
 }
@@ -294,7 +302,10 @@ if (report) {
     `runtime-main contract report: no differences from OpenFlare main ${rev.slice(0, 12) || 'unknown'}`
   )
 }
+const checkedArtifacts = report
+  ? 'wire contract files'
+  : 'wire contract files and the compatibility flag contract'
 console.log(
-  `OK: ${FILES.length + generated.length} wire contract files and the compatibility flag contract ` +
+  `OK: ${FILES.length + generated.length} ${checkedArtifacts} ` +
     `match OpenFlare ${rev.slice(0, 12) || 'unknown'}`
 )

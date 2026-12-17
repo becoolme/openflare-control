@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
@@ -364,6 +365,15 @@ describe('runtime contract source parser', () => {
         ),
       /wraps SystemResolver/
     )
+  })
+
+  it('the pinned contract gate wires compatibility flags and edge host operators', () => {
+    const gate = readFileSync(new URL('../check-openflare-contract.mjs', import.meta.url), 'utf8')
+    assert.match(gate, /readEdgeSecurityHostOperators\(upstream\)/)
+    assert.match(gate, /of-config\/compat\/gen_compat_flags\.py/)
+    assert.match(gate, /if \(!report\) \{/)
+    assert.match(gate, /--check/)
+    assert.match(gate, /--ts-only/)
   })
 
   it('requires wildcard host equality only for is/not and literal prefix/contains', () => {

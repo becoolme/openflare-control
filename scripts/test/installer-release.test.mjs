@@ -1046,6 +1046,7 @@ test('release images build cells from the pinned runtime revision', () => {
   for (const expected of [
     'CTX="${OPENFLARE_DIR:-../openflare}"',
     'git -C "$CTX" rev-parse HEAD',
+    '[ "$SOURCE_SHA" != "$CONTRACT_REV" ]',
     'context: ctx',
     "'openflare.contract_rev': sha,",
   ]) {
