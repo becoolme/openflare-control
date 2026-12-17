@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ensureDockerSocketGid,
   ensureRequiredLayout,
   extractReconcileConfig,
   parseDotenv,
@@ -132,6 +133,9 @@ function makeFixture({
     'OF_R2_SECRET_KEY=r2-secret-key-fixture',
     'OF_R2_BINDING_ACCESS_KEY=r2-binding-access-fixture',
     'OF_R2_BINDING_SECRET_KEY=r2-binding-secret-fixture',
+    // Recorded like the installer does, so ordinary tests never consult the
+    // host Docker socket. Detection has dedicated tests below.
+    'OF_DOCKER_SOCKET_GID=999',
     ''
   )
   writeFileSync(envFile, lines.join('\n'), { mode: 0o600 })
@@ -1408,6 +1412,97 @@ test('manifest covers exactly the secrets and secret files reconcile requires', 
   assert.ok(
     problems.some((problem) => problem.path?.endsWith('cloudflare_zone_api_token')),
     'manifest evaluation fails closed for a missing secret file'
+  )
+})
+
+function fakeDockerSocketStat({ gid = 4242, socket = true } = {}) {
+  return () => ({ gid, isSocket: () => socket })
+}
+
+test('reconcile records a missing Docker socket group from the mounted socket', () => {
+  for (const replacement of ['', 'OF_DOCKER_SOCKET_GID=\n']) {
+    const fixture = makeFixture()
+    rewriteFixtureEnv(fixture, [['OF_DOCKER_SOCKET_GID=999\n', replacement]])
+    const before = readFileSync(fixture.envFile, 'utf8')
+    const beforeInfo = statSync(fixture.envFile)
+    const logs = []
+    const { calls } = runFixture(fixture, {
+      runOptions: {
+        dockerSocketStatImpl: fakeDockerSocketStat({ gid: 4242 }),
+        log: (line) => logs.push(line),
+      },
+    })
+    const after = readFileSync(fixture.envFile, 'utf8')
+    assert.deepEqual(after.match(/^OF_DOCKER_SOCKET_GID=.*$/gm), ['OF_DOCKER_SOCKET_GID=4242'])
+    assert.equal(
+      after.replace('OF_DOCKER_SOCKET_GID=4242\n', ''),
+      before.replace('OF_DOCKER_SOCKET_GID=\n', ''),
+      'every other env line is preserved byte-for-byte'
+    )
+    const afterInfo = statSync(fixture.envFile)
+    assert.equal(afterInfo.mode & 0o777, beforeInfo.mode & 0o777)
+    assert.equal(afterInfo.uid, beforeInfo.uid)
+    assert.equal(afterInfo.gid, beforeInfo.gid)
+    assert.ok(logs.includes('reconcile: recorded OF_DOCKER_SOCKET_GID=4242 from the Docker socket'))
+    assert.ok(calls.length > 0)
+  }
+})
+
+test('reconcile keeps a recorded Docker socket group without touching the env file', () => {
+  const fixture = makeFixture()
+  const before = readFileSync(fixture.envFile, 'utf8')
+  runFixture(fixture, {
+    runOptions: {
+      dockerSocketStatImpl: () => {
+        throw new Error('the socket must not be consulted')
+      },
+    },
+  })
+  assert.equal(readFileSync(fixture.envFile, 'utf8'), before)
+})
+
+test('reconcile fails closed when the Docker socket group cannot be determined', () => {
+  for (const [statImpl, pattern] of [
+    [
+      () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      /\/var\/run\/docker\.sock is not accessible/,
+    ],
+    [fakeDockerSocketStat({ socket: false }), /is not a socket/],
+  ]) {
+    const fixture = makeFixture()
+    rewriteFixtureEnv(fixture, [['OF_DOCKER_SOCKET_GID=999\n', '']])
+    const before = readFileSync(fixture.envFile, 'utf8')
+    const calls = []
+    assert.throws(
+      () =>
+        runReconcile({
+          envFile: fixture.envFile,
+          configRoot: fixture.configRoot,
+          targetVersion: TARGET,
+          repo: fixture.repo,
+          validateScriptRepo: false,
+          spawnImpl: composeSpawn(calls),
+          dockerSocketStatImpl: statImpl,
+        }),
+      (error) => error.code === 'E_RECONCILE_ENV' && pattern.test(error.message)
+    )
+    assert.equal(readFileSync(fixture.envFile, 'utf8'), before)
+    assert.equal(calls.length, 0, 'nothing is published or recreated')
+  }
+})
+
+test('reconcile refuses a non-numeric recorded Docker socket group', () => {
+  assert.throws(
+    () =>
+      ensureDockerSocketGid({
+        envFile: '/x/.env',
+        text: 'OF_DOCKER_SOCKET_GID=docker\n',
+        values: new Map([['OF_DOCKER_SOCKET_GID', 'docker']]),
+        statImpl: fakeDockerSocketStat(),
+      }),
+    (error) => error.code === 'E_RECONCILE_ENV' && /not a numeric group id/.test(error.message)
   )
 })
 

@@ -5,15 +5,18 @@
 // are not installed.
 //
 // The authoritative inputs are the external env file and the templates in the
-// checked-out target release. The env file is never rewritten. In particular,
-// secrets are never rotated and OPENFLARE_IMAGE_TAG is never replaced here —
-// the updater owns that pin and this script fail-closes if it does not match
-// the target passed by the updater.
+// checked-out target release. The env file is not rewritten, with one narrow
+// exception: a missing OF_DOCKER_SOCKET_GID is detected from the mounted
+// Docker socket and recorded (see ensureDockerSocketGid). Secrets are never
+// rotated and OPENFLARE_IMAGE_TAG is never replaced here — the updater owns
+// that pin and this script fail-closes if it does not match the target passed
+// by the updater.
 
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
+  chownSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -1101,7 +1104,7 @@ function fsyncDirectory(path) {
   }
 }
 
-export function writeFileAtomic(path, content, mode = 0o644) {
+export function writeFileAtomic(path, content, mode = 0o644, { owner = null } = {}) {
   assertAbsoluteNormalizedPath(path, 'atomic write target')
   if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
     fail('E_RECONCILE_FILE', `refusing symlink write target: ${path}`)
@@ -1123,6 +1126,19 @@ export function writeFileAtomic(path, content, mode = 0o644) {
     fsyncSync(fd)
     closeSync(fd)
     fd = null
+    if (owner) {
+      try {
+        chownSync(temporary, owner.uid, owner.gid)
+      } catch {
+        // An unprivileged caller can still keep the shared group; some Docker
+        // Desktop filesystems expose no chown semantics at all.
+        try {
+          chownSync(temporary, -1, owner.gid)
+        } catch {
+          // Content and mode are still correct.
+        }
+      }
+    }
     chmodSync(temporary, mode)
     renameSync(temporary, path)
     renamed = true
@@ -1148,6 +1164,89 @@ export function writeFileAtomic(path, content, mode = 0o644) {
     wrapped.atomicPublished = renamed
     throw wrapped
   }
+}
+
+// The unprivileged socket consumers (updater, git-runner, build-runner) join
+// the Docker socket group through `group_add: ['${OF_DOCKER_SOCKET_GID:-999}']`.
+// Installs that predate them reach the new release through the previous
+// updater, which knows nothing about that key, and this hook is the only
+// target-release code that runs before compose recreates services. Without a
+// recorded value compose would fall back to 999 and every socket consumer
+// would lose Docker access on hosts whose docker group differs.
+export const DOCKER_SOCKET_GID_ENV = 'OF_DOCKER_SOCKET_GID'
+export const DEFAULT_DOCKER_SOCKET_PATH = '/var/run/docker.sock'
+
+function parseGid(value) {
+  if (!/^(?:0|[1-9][0-9]{0,9})$/.test(value)) return null
+  const gid = Number(value)
+  return gid <= 0xfffffffe ? gid : null
+}
+
+function upsertDotenvLine(text, key, value) {
+  const activeRe = new RegExp(String.raw`^\s*(?:export\s+)?${key}\s*=`)
+  const lines = text.split('\n')
+  const index = lines.findIndex((line) => !/^\s*#/.test(line) && activeRe.test(line))
+  if (index >= 0) {
+    lines[index] = `${key}=${value}${lines[index].endsWith('\r') ? '\r' : ''}`
+    return lines.join('\n')
+  }
+  const prefix = text === '' ? '' : text.endsWith('\n') ? text : `${text}\n`
+  return `${prefix}${key}=${value}\n`
+}
+
+/** Record the Docker socket group in the env file when it is absent or empty.
+ *  A recorded value is validated and kept. Detection fails closed when the
+ *  socket is missing rather than letting compose use its 999 fallback. */
+export function ensureDockerSocketGid({
+  envFile,
+  text,
+  values,
+  socketPath = DEFAULT_DOCKER_SOCKET_PATH,
+  statImpl = statSync,
+}) {
+  const recorded = (envValue(values, DOCKER_SOCKET_GID_ENV) ?? '').trim()
+  if (recorded) {
+    const gid = parseGid(recorded)
+    if (gid === null) {
+      fail(
+        'E_RECONCILE_ENV',
+        `${DOCKER_SOCKET_GID_ENV} in ${envFile} is not a numeric group id; set it to the group id of the host Docker socket`
+      )
+    }
+    return { gid, written: false }
+  }
+  let info
+  try {
+    info = statImpl(socketPath)
+  } catch (error) {
+    fail(
+      'E_RECONCILE_ENV',
+      `cannot determine the Docker socket group: ${socketPath} is not accessible (${error instanceof Error ? error.message : String(error)}); set ${DOCKER_SOCKET_GID_ENV} in ${envFile}`
+    )
+  }
+  if (typeof info?.isSocket !== 'function' || !info.isSocket()) {
+    fail(
+      'E_RECONCILE_ENV',
+      `cannot determine the Docker socket group: ${socketPath} is not a socket; set ${DOCKER_SOCKET_GID_ENV} in ${envFile}`
+    )
+  }
+  const gid = parseGid(String(info.gid))
+  if (gid === null) {
+    fail(
+      'E_RECONCILE_ENV',
+      `cannot determine the Docker socket group: ${socketPath} reports an invalid gid`
+    )
+  }
+  const prior = assertReadableRegularFile(envFile, 'authoritative env file')
+  writeFileAtomic(
+    envFile,
+    upsertDotenvLine(text, DOCKER_SOCKET_GID_ENV, String(gid)),
+    prior.mode & 0o777,
+    {
+      owner: { uid: prior.uid, gid: prior.gid },
+    }
+  )
+  return { gid, written: true }
 }
 
 function backupGeneratedFile(path) {
@@ -1403,7 +1502,7 @@ function assertReleaseCheckout(repo, { validateScriptRepo = true } = {}) {
 
 export function runReconcile(options = {}) {
   const envFile = resolve(options.envFile ?? process.env.OPENFLARE_ENV_FILE ?? DEFAULT_ENV_FILE)
-  const { values, secrets } = readAuthoritativeEnv(envFile)
+  const { text: envText, values, secrets } = readAuthoritativeEnv(envFile)
   const configRoot = resolve(
     options.configRoot ??
       process.env.OPENFLARE_CONFIG_ROOT ??
@@ -1425,6 +1524,16 @@ export function runReconcile(options = {}) {
   validateOutsideCheckout(repo, input)
   validateRequiredSecrets(values, input.profiles)
   ensureRequiredLayout(input)
+  const socketGroup = ensureDockerSocketGid({
+    envFile,
+    text: envText,
+    values,
+    socketPath: options.dockerSocketPath ?? DEFAULT_DOCKER_SOCKET_PATH,
+    statImpl: options.dockerSocketStatImpl ?? statSync,
+  })
+  if (socketGroup.written) {
+    log(`reconcile: recorded ${DOCKER_SOCKET_GID_ENV}=${socketGroup.gid} from the Docker socket`)
+  }
 
   const rendered = renderTraefikConfigurations({ repo, input })
   log('reconcile: rendered Traefik configuration candidates')
