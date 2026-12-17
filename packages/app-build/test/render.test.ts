@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   APP_BASE_IMAGE_DIGESTS,
+  APP_BUILD_COREPACK_VERSION,
   GO_BASE_IMAGE_VERSIONS,
   NODE_BASE_IMAGE_VERSIONS,
   PYTHON_BASE_IMAGE_VERSIONS,
@@ -267,6 +268,51 @@ describe('render input contract', () => {
       hasPublicDir: false,
     } satisfies AppBuildDetection
     expect(() => renderAppDockerfile(empty)).toThrow(/without a detected framework/)
+  })
+
+  it('installs corepack itself only on Node releases that no longer bundle it', () => {
+    const pnpmServer = {
+      framework: 'node',
+      confidence: 'high',
+      evidence: [],
+      packageManager: 'pnpm',
+      packageManagerVersion: '9.15.3',
+      runtimeVersion: '26',
+      install: 'pnpm install --frozen-lockfile',
+      build: null,
+      start: 'node server.js',
+      outputDir: null,
+      port: 3000,
+      templateId: 'node@1',
+      outputMode: 'node',
+      lockfile: 'pnpm-lock.yaml',
+      manifestFiles: ['package.json', 'pnpm-lock.yaml'],
+      hasPublicDir: false,
+    } satisfies AppBuildDetection
+    const install = `RUN npm install --global --no-audit --no-fund corepack@${APP_BUILD_COREPACK_VERSION}`
+    const on26 = renderAppDockerfile(pnpmServer).dockerfile
+    expect(on26).toContain(`${install}\nRUN corepack enable\n`)
+    const on24 = renderAppDockerfile({ ...pnpmServer, runtimeVersion: '24' }).dockerfile
+    expect(on24).not.toContain('npm install --global')
+    expect(on24).toContain('RUN corepack enable')
+    const yarnOn26 = renderAppDockerfile({
+      ...pnpmServer,
+      packageManager: 'yarn',
+      packageManagerVersion: '1.22.22',
+      install: 'yarn install --frozen-lockfile',
+      lockfile: 'yarn.lock',
+      manifestFiles: ['package.json', 'yarn.lock'],
+    }).dockerfile
+    expect(yarnOn26).toContain(`${install}\nRUN corepack enable\n`)
+    const npmOn26 = renderAppDockerfile({
+      ...pnpmServer,
+      packageManager: 'npm',
+      packageManagerVersion: '10',
+      install: 'npm ci',
+      lockfile: 'package-lock.json',
+      manifestFiles: ['package.json', 'package-lock.json'],
+    }).dockerfile
+    expect(npmOn26).not.toContain('corepack')
   })
 
   it('rejects a detection or override whose outputDir would inject Dockerfile lines', () => {

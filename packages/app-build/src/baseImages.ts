@@ -17,7 +17,8 @@ export const GO_BASE_IMAGE_VERSIONS = [
   '1.25',
 ] as const
 
-export const NODE_BASE_IMAGE_DEFAULT_VERSION = '22'
+/** The newest Active LTS line, used when a repository declares no version. */
+export const NODE_BASE_IMAGE_DEFAULT_VERSION = '26'
 export const PYTHON_BASE_IMAGE_DEFAULT_VERSION = '3.12'
 export const GO_BASE_IMAGE_DEFAULT_VERSION = '1.22'
 

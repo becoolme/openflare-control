@@ -536,7 +536,7 @@ test('generated builds write a private Dockerfile and report template evidence',
   assert.match(observed.generated.dockerfile, /# syntax=docker\/dockerfile:1/)
   assert.match(
     observed.generated.dockerfile,
-    /FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS deps/
+    /FROM node:26-bookworm-slim@sha256:[0-9a-f]{64} AS deps/
   )
   assert.match(observed.generated.dockerignore, /node_modules/)
 
@@ -552,8 +552,8 @@ test('generated builds write a private Dockerfile and report template evidence',
   assert.equal(resolution.effectiveDockerfile, observed.generated.dockerfile)
   assert.deepEqual(resolution.baseImages, [
     {
-      image: 'node:22-bookworm-slim',
-      digest: APP_BASE_IMAGE_DIGESTS['node:22-bookworm-slim'],
+      image: 'node:26-bookworm-slim',
+      digest: APP_BASE_IMAGE_DIGESTS['node:26-bookworm-slim'],
     },
   ])
   assert.equal(plane.completions[0].completion.digest, `sha256:${'2'.repeat(64)}`)

@@ -29,6 +29,7 @@ import {
   type AppGitBindingInfo,
   type AppGitSourceInstallation,
 } from '~/utils/appGitSource'
+import { NODE_BASE_IMAGE_VERSIONS } from 'openflare-app-build'
 
 const props = defineProps<{
   apiPath: string
@@ -62,6 +63,12 @@ const editing = ref(false)
 const confirmDisconnect = ref(false)
 const browsing = ref(false)
 const draft = reactive<AppGitBindingDraft>(appGitDraftFrom(null))
+/** Newest first; a stored value outside the list stays selectable. */
+const nodeVersionOptions = computed(() => {
+  const versions = [...NODE_BASE_IMAGE_VERSIONS].reverse() as string[]
+  const current = draft.nodeVersion.trim()
+  return current && !versions.includes(current) ? [current, ...versions] : versions
+})
 
 const discoveryBase = computed(
   () =>
@@ -142,6 +149,10 @@ const bindingRows = computed(() => {
   ]
   if (current.buildTarget) {
     rows.push({ label: t('appSource.buildTarget'), value: current.buildTarget })
+  }
+  const nodeVersion = current.overrides?.runtimeVersion
+  if (typeof nodeVersion === 'string' && nodeVersion) {
+    rows.push({ label: t('appSource.nodeVersion'), value: nodeVersion })
   }
   rows.push({
     label: t('appSource.latestCommit'),
@@ -534,6 +545,15 @@ watch(
               <option value="auto">{{ t('appSource.strategyAuto') }}</option>
               <option value="dockerfile">{{ t('appSource.strategyDockerfile') }}</option>
               <option value="generated">{{ t('appSource.strategyGenerated') }}</option>
+            </UiSelect>
+          </label>
+          <label v-if="draft.strategy !== 'dockerfile'" class="control-field">
+            <span class="muted">{{ t('appSource.nodeVersion') }}</span>
+            <UiSelect v-model="draft.nodeVersion" :aria-label="t('appSource.nodeVersionAria')">
+              <option value="">{{ t('appSource.nodeVersionAuto') }}</option>
+              <option v-for="version in nodeVersionOptions" :key="version" :value="version">
+                Node.js {{ version }}
+              </option>
             </UiSelect>
           </label>
           <label class="control-field">

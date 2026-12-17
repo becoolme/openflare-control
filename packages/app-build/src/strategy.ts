@@ -6,7 +6,8 @@ import {
   type AppBuildStrategyPreference,
   type AppDetectionContext,
 } from './types.js'
-import { detectAppWithFramework } from './detect.js'
+import { detectAppWithFramework, parseNodeVersionBuildArg } from './detect.js'
+import { NODE_BASE_IMAGE_VERSIONS } from './baseImages.js'
 import { resolveAppDockerignore } from './dockerignore.js'
 import { normalizeAppFiles } from './files.js'
 import { renderAppDockerfile } from './render.js'
@@ -20,7 +21,7 @@ const CHECKED_INPUTS = [
   'framework config files (nuxt.config.*, next.config.*, svelte.config.*, astro.config.*, vite.config.*, angular.json)',
   'package.json scripts',
   'dependency lockfiles',
-  '.nvmrc / .node-version / package.json engines',
+  'NODE_VERSION build argument / .nvmrc / .node-version / package.json engines',
   'requirements.txt / pyproject.toml',
   'go.mod',
   'index.html at the app root',
@@ -100,7 +101,25 @@ export async function planAppBuild(
   const buildArgs = validateBuildArgs(settings.buildArgs)
   if (!buildArgs.ok) return failure('OVERRIDES_INVALID', buildArgs.message)
 
-  const detection = await detectAppWithFramework(context, overrides.value.framework)
+  // `NODE_VERSION` is the conventional build-time variable for choosing Node
+  // (other platforms read it too). It is a public build argument, so it is
+  // never confused with the app's runtime environment. An unusable value fails
+  // the plan instead of silently falling back to the repository or default.
+  const nodeVersionArg = buildArgs.value.NODE_VERSION
+  let nodeVersion: string | null = null
+  if (nodeVersionArg !== undefined) {
+    nodeVersion = parseNodeVersionBuildArg(nodeVersionArg)
+    if (!nodeVersion)
+      return failure(
+        'OVERRIDES_INVALID',
+        `NODE_VERSION build argument ${JSON.stringify(nodeVersionArg)} does not name a supported Node major (${NODE_BASE_IMAGE_VERSIONS.join(', ')}).`,
+        ['NODE_VERSION build argument']
+      )
+  }
+
+  const detection = await detectAppWithFramework(context, overrides.value.framework, {
+    nodeVersion,
+  })
   if (!detection.framework)
     return failure(
       'NO_FRAMEWORK_DETECTED',
