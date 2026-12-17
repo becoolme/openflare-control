@@ -22,7 +22,7 @@
         "test/openapi-generated-contract.test.ts"
       ],
       "passPattern": "Tests\\s+(\\d+) passed",
-      "minimumPassed": 14
+      "minimumPassed": 18
     },
     {
       "id": "contract-matrix-sensitivity",
