@@ -6802,7 +6802,7 @@
           "evidence": "apps/plane/src/analyticsQuery.e2e.test.ts seeds active, inactive and other-team worker versions and asserts the exact list.",
           "fields": [
             "datasets[].dataset",
-            "datasets[].workers"
+            "datasets[].workers[]"
           ],
           "method": "GET",
           "operation": "analytics.datasets.list",
@@ -15757,6 +15757,20 @@
           "operation": "POST /api/v1/members",
           "owner": "members",
           "path": "/api/v1/members"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/contracts/platform.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authSessions.e2e.test.ts and apps/plane/src/memberApiKeys.e2e.test.ts rotate a member credential through the real route, assert the returned credential signs in, and prove the old credential and its sessions stop working; apps/plane/src/openapi.unit.test.ts pins the generated document.",
+          "fields": [
+            "credential",
+            "login"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/members/{login}/rotate",
+          "owner": "members",
+          "path": "/api/v1/members/{login}/rotate"
         },
         {
           "basis": {

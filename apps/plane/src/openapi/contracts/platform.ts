@@ -56,6 +56,9 @@ import { timestamp } from '../schemaSupport.js'
 import { cloudflareTokenView, deleted, OperationContract, T } from './shared.js'
 import { z } from 'zod'
 
+const installationUpdateAuthorized = z.looseObject({ authorized: z.literal(true) })
+const memberCredentialView = z.looseObject({ login: z.string(), credential: z.string() })
+
 export const platformContracts: Record<string, OperationContract> = {
   // ------------------------------------------------------- observability
   'GET /api/v1/observability/logs': {
@@ -352,7 +355,25 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'Authorize the start of an installation update',
     description:
       'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-start policy was satisfied; the actual update is performed by the console/updater path.',
-    response: z.looseObject({ authorized: z.literal(true) }),
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/channel': {
+    summary: 'Authorize switching the installation update channel',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-channel policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/edge-mode': {
+    summary: 'Authorize switching the installation edge DNS mode',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the edge-mode policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/scale-zero': {
+    summary: 'Authorize enabling or disabling tenant scale-to-zero',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the scale-to-zero policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
   },
   'POST /api/v1/edge/tokens': {
     summary: 'Mint an edge-router token',
@@ -516,7 +537,13 @@ export const platformContracts: Record<string, OperationContract> = {
       'Creates the member account with an initial team grant. The plaintext `ofm_` credential is returned once by this call only; the plane stores only its hash. The login is shared with console users, so an existing or retired login is refused.',
     body: createMemberInput,
     status: 201,
-    response: z.looseObject({ login: z.string(), credential: z.string() }),
+    response: memberCredentialView,
+  },
+  'POST /api/v1/members/:login/rotate': {
+    summary: 'Rotate a member credential',
+    description:
+      'Replaces the credential of an active member and revokes its member API keys and console sessions. Returns the new plaintext `ofm_` credential once; the plane stores only its hash.',
+    response: memberCredentialView,
   },
   'PUT /api/v1/teams/:teamId/members/:login': {
     summary: 'Grant or change a team member role',

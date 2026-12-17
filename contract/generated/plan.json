@@ -46,7 +46,7 @@
           "path": "/api/v1/cells/{cellId}/analytics/datasets",
           "fields": [
             "datasets[].dataset",
-            "datasets[].workers"
+            "datasets[].workers[]"
           ],
           "owner": "analytics-engine",
           "basis": {
@@ -9002,6 +9002,20 @@
             "kind": "status-quo"
           },
           "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/memberCredential.e2e.test.ts receives the one-time credential from the create response and signs in with it; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/members/{login}/rotate",
+          "method": "POST",
+          "path": "/api/v1/members/{login}/rotate",
+          "fields": [
+            "credential",
+            "login"
+          ],
+          "owner": "members",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/contracts/platform.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authSessions.e2e.test.ts and apps/plane/src/memberApiKeys.e2e.test.ts rotate a member credential through the real route, assert the returned credential signs in, and prove the old credential and its sessions stop working; apps/plane/src/openapi.unit.test.ts pins the generated document."
         },
         {
           "operation": "PUT /api/v1/teams/{teamId}/members/{login}",
