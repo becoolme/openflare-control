@@ -18,7 +18,7 @@ const ARCH_ALIASES = {
   arm64: ['arm64', 'aarch64'],
 }
 
-export function smokePlan(template, version, { suffix = randomUUID(), password } = {}) {
+export function smokePlan(template, version, { suffix = randomUUID(), password = undefined } = {}) {
   const database = template.inputs.database?.default ?? 'app'
   const values = {
     database: String(database),

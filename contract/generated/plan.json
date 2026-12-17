@@ -500002,8 +500002,7 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "maxLength": 49,
-          "check:custom": true
+          "maxLength": 49
         }
       },
       "base": {
@@ -500077,8 +500076,7 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "maxLength": 49,
-          "check:custom": true
+          "maxLength": 49
         }
       },
       "base": {
@@ -500151,8 +500149,7 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "maxLength": 49,
-          "check:custom": true
+          "maxLength": 49
         }
       },
       "base": {
@@ -500223,8 +500220,7 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "maxLength": 49,
-          "check:custom": true
+          "maxLength": 49
         }
       },
       "base": {
@@ -500295,8 +500291,7 @@
         "nullable": false,
         "defaulted": false,
         "constraints": {
-          "maxLength": 49,
-          "check:custom": true
+          "maxLength": 49
         }
       },
       "base": {

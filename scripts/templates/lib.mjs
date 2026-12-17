@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import Ajv from 'ajv'
+import { Ajv } from 'ajv'
 import YAML from 'yaml'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -131,9 +131,10 @@ function validatePostgresServerTls(template, errors) {
  * Validate every template file with the JSON Schema plus the cross-template
  * invariants that a per-file schema cannot express.
  */
-export function loadTemplates({ templatesDir } = {}) {
+export function loadTemplates({ templatesDir = undefined } = {}) {
   const schema = loadSchema()
   const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true })
+  /** @type {import('ajv').ValidateFunction<any>} */
   const validate = ajv.compile(schema)
   const files = templatesDir
     ? readdirSync(templatesDir, { withFileTypes: true })
@@ -146,6 +147,7 @@ export function loadTemplates({ templatesDir } = {}) {
   const templates = []
   const errors = []
   for (const file of files) {
+    /** @type {any} */
     let raw
     try {
       raw = parseTemplateFile(file.path)
@@ -224,9 +226,9 @@ export function loadTemplates({ templatesDir } = {}) {
   }
 
   if (errors.length) {
-    const error = new Error(`template validation failed:\n${errors.join('\n')}`)
-    error.errors = errors
-    throw error
+    throw Object.assign(new Error(`template validation failed:\n${errors.join('\n')}`), {
+      errors,
+    })
   }
 
   return templates.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))

@@ -146,13 +146,15 @@ try {
     )
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
     await dlg.waitFor({ state: 'hidden', timeout: 12000 })
-    let mount
+    /** @type {{ backend: { type: string, prefix: string }, backend_state?: string } | null} */
+    let mount = null
     await wait(async () => {
       const { buckets } = await api('GET', cell + '/r2/buckets?teamId=' + team)
-      mount = buckets.find((b) => b.bucket_name === name)
+      mount = buckets.find((b) => b.bucket_name === name) ?? null
       assert.ok(mount?.backend_state !== 'failed', 'Connection probe failed for ' + t.type)
       return mount?.backend_state === 'ready'
     }, 'mount ready ' + t.type)
+    if (!mount) throw new Error('R2 mount not created for ' + t.type)
     assert.equal(mount.backend.type, t.type)
     assert.ok(!JSON.stringify(mount).includes(t.credentials.secretAccessKey))
     mounts.push({ t, name, prefix: mount.backend.prefix })
