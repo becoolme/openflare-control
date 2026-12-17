@@ -51,6 +51,9 @@ interface StatsBucket {
   groups: Record<string, number>
   levels: Record<string, number>
 }
+type LogPageResult =
+  | { view: 'events'; rows: LogRow[]; cursor: string | null }
+  | { view: 'invocations'; rows: InvocationRow[]; cursor: string | null }
 
 /** `lockedWorkerId` scopes every request (events, invocations, stats, fields
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
@@ -173,12 +176,9 @@ async function load() {
     // after both settle, so a partial failure cannot leave new rows beside
     // the previous filter's stats (or vice versa); on any failure the
     // previous results stay untouched.
-    type PageResult =
-      | { view: 'events'; rows: LogRow[]; cursor: string | null }
-      | { view: 'invocations'; rows: InvocationRow[]; cursor: string | null }
     const p = new URLSearchParams(snapshotParams)
     p.set('limit', snapshotView === 'events' ? '200' : '100')
-    const pageFetch: Promise<PageResult> =
+    const pageFetch: Promise<LogPageResult> =
       snapshotView === 'events'
         ? consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
             `/api/v1/observability/logs?${p}`

@@ -588,11 +588,11 @@ describe('observability logs URL state', () => {
     expect(started).toHaveLength(2)
     expect(started).toEqual(expect.arrayContaining(['rows', 'stats']))
 
-    resolveStats({ buckets: [] })
+    resolveRows({ logs: [logRow({ message: 'concurrent row' })], nextCursor: null })
     await flush()
     expect(wrapper.text()).not.toContain('concurrent row')
 
-    resolveRows({ logs: [logRow({ message: 'concurrent row' })], nextCursor: null })
+    resolveStats({ buckets: [] })
     await flush()
     expect(wrapper.text()).toContain('concurrent row')
   })
