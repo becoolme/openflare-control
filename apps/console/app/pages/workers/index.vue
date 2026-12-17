@@ -12,9 +12,17 @@ definePageMeta({
 })
 
 const { t } = useI18n()
-const overlays = useOverlays(['create', 'confirmDelete'] as const)
+const overlays = useOverlays(['create', 'createTeam', 'confirmDelete'] as const)
 const { activeCell, cells, pending: cellsPending } = useCellSelection()
-const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const {
+  activeTeam,
+  teams,
+  teamId: selectedTeamId,
+  pending: teamsPending,
+  error: teamsError,
+  loaded: teamsLoaded,
+  refresh: refreshTeams,
+} = useTeamSelection()
 /** Placement lifecycle hint for the create dialog: the plane is the
  *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
  *  honest version of that same answer. */
@@ -22,29 +30,35 @@ const activeCellDraining = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
 )
 const action = useAction()
+const teamAction = useAction()
 const { copy } = useCopy()
+const noTeams = computed(
+  () => teamsLoaded.value && teams.value.length === 0 && !teamsPending.value && !teamsError.value
+)
 
 const { data, pending, error, refresh } = useLazyAsyncData(
-  () => `workers:${activeCell.value}`,
-  () =>
-    activeCell.value
-      ? consoleApi<{ workers: WorkerInfo[] }>(
-          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
-        )
-      : Promise.resolve({ workers: [] }),
-  { watch: [activeCell] }
+  () => `workers:${activeCell.value}:${activeTeam.value}`,
+  () => {
+    if (!activeCell.value || !activeTeam.value) return Promise.resolve({ workers: [] })
+    const query = new URLSearchParams({ teamId: activeTeam.value })
+    return consoleApi<{ workers: WorkerInfo[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers?${query}`
+    )
+  },
+  { watch: [activeCell, activeTeam] }
 )
 const workers = computed(() => data.value?.workers ?? [])
 
 const { data: metrics, error: metricsError, refresh: refreshMetrics } = useLazyAsyncData(
-  () => `metrics:${activeCell.value}`,
-  () =>
-    activeCell.value
-      ? consoleApi<MetricsInfo>(
-          `/api/v1/cells/${encodeURIComponent(activeCell.value)}/metrics`
-        )
-      : Promise.resolve(null),
-  { watch: [activeCell] }
+  () => `metrics:${activeCell.value}:${activeTeam.value}`,
+  () => {
+    if (!activeCell.value || !activeTeam.value) return Promise.resolve(null)
+    const query = new URLSearchParams({ teamId: activeTeam.value })
+    return consoleApi<MetricsInfo>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/metrics?${query}`
+    )
+  },
+  { watch: [activeCell, activeTeam] }
 )
 const errorRate = computed(() => {
   const r = metrics.value?.requests ?? 0
@@ -116,6 +130,9 @@ const pageRows = computed(() =>
   filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize)
 )
 watch([query, statusFilter, sortKey], () => {
+  page.value = 0
+})
+watch([activeCell, activeTeam], () => {
   page.value = 0
 })
 const statusCounts = computed(() => {
@@ -239,6 +256,7 @@ function templateMissing(t: WorkerTemplate): string[] {
   return missingTemplateCapabilities(t.requires, cellCapabilities.value, !cellsPending.value)
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
+  if (noTeams.value) return t('workers.teamRequired')
   const missing = templateMissing(template)
   return missing.length
     ? t('workers.templateUnavailable', {
@@ -246,6 +264,53 @@ function templateUnavailable(template: WorkerTemplate): string | null {
         missing: missing.join(', '),
       })
     : null
+}
+
+const TEAM_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
+const createTeamName = ref('')
+const createTeamId = ref('')
+const createTeamError = ref<string | null>(null)
+const createTeamSubmitted = ref(false)
+const createTeamNameError = computed(() =>
+  createTeamSubmitted.value && !createTeamName.value.trim() ? t('workers.teamNameRequired') : ''
+)
+const createTeamIdError = computed(() =>
+  createTeamSubmitted.value && !TEAM_ID_RE.test(createTeamId.value.trim())
+    ? t('workers.teamIdInvalid')
+    : ''
+)
+function openCreateTeam() {
+  createTeamName.value = ''
+  createTeamId.value = ''
+  createTeamError.value = null
+  createTeamSubmitted.value = false
+  overlays.toggle('createTeam')
+}
+function closeCreateTeamDialog() {
+  if (!teamAction.pending.value) overlays.close('createTeam')
+}
+async function submitCreateTeam() {
+  createTeamError.value = null
+  createTeamSubmitted.value = true
+  const name = createTeamName.value.trim()
+  const id = createTeamId.value.trim()
+  if (!name || !TEAM_ID_RE.test(id)) {
+    await nextTick()
+    document
+      .getElementById(!name ? 'team-create-name' : 'team-create-id')
+      ?.focus()
+    return
+  }
+  const created = await teamAction.run(() => apiCreateTeam(id, name), {
+    success: t('workers.teamCreated', { name }),
+  })
+  if (!created) {
+    createTeamError.value = teamAction.error.value ?? t('workers.teamCreateFailed')
+    return
+  }
+  overlays.close('createTeam')
+  await refreshTeams()
+  selectedTeamId.value = created.team.teamId
 }
 
 /* ---------- create worker (real) ---------- */
@@ -500,16 +565,17 @@ onMounted(() => {
       </div>
       <div style="display: flex; gap: 8px">
         <UiButton variant="secondary" :disabled="pending" @click="refreshWorkersPage"><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton>
-        <UiButton variant="primary" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
+        <UiButton v-if="noTeams" variant="primary" data-test="create-first-team" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
+        <UiButton v-else variant="primary" :disabled="!activeTeam" :title="!activeTeam ? t('workers.teamRequired') : undefined" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
       </div>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }} · {{ activeTeam || t('common.noTeam') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metrics ? metricsFreshness ? `${t('workers.foot.source', { source: metrics.source })} · ${metricsFreshness}` : t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.errors', { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('workers.metric.cpuWakes')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.launches', { launches: formatCount(metrics?.launches?.ready), wakes: formatCount(metrics?.coldStarts) })} · ${metricsFreshness}` : t('workers.foot.launches', { launches: formatCount(metrics?.launches?.ready), wakes: formatCount(metrics?.coldStarts) }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.cpu')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.teamCpu')} · ${metricsFreshness}` : t('workers.foot.teamCpu') }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0; position: relative">
@@ -538,7 +604,16 @@ onMounted(() => {
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('workers.loading')" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refreshWorkersPage">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="pageRows.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected') }) : t('workers.emptyFilter') }}</td></tr>
+          <tr v-else-if="pageRows.length === 0">
+            <td colspan="8" class="muted" style="padding: 18px">
+              <div v-if="noTeams" data-test="workers-no-team" style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">
+                <span style="color: var(--t1); font-weight: 600">{{ t('workers.noTeamTitle') }}</span>
+                <span>{{ t('workers.noTeamBody') }}</span>
+                <UiButton variant="primary" size="sm" data-test="create-first-team-empty" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
+              </div>
+              <template v-else>{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) : t('workers.emptyFilter') }}</template>
+            </td>
+          </tr>
           <UiLinkRow
             v-for="w in pageRows"
             :key="w.workerId"
@@ -634,14 +709,72 @@ onMounted(() => {
               <label>{{ t('workers.buildCommand') }} <input v-model="gitBuildCommand"></label>
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
-            <p v-else class="dlg-hint">{{ t('workers.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' }) }}</p>
+            <p v-if="!activeTeam" class="dlg-hint" role="alert">{{ t('workers.teamRequired') }}</p>
+            <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeam, cell: activeCell }) }}</p>
             <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <p v-if="createError && !createServerNameError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreateDialog">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeTeam || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>
             </div>
           </form>
+    </UiDialog>
+
+    <UiDialog :open="overlays.isOpen('createTeam')" :label="t('workers.createTeamTitle')" width="420px" :static="teamAction.pending.value" @close="closeCreateTeamDialog">
+      <template #title>{{ t('workers.createTeamTitle') }}</template>
+      <form class="dlg-body" novalidate @submit.prevent="submitCreateTeam">
+        <label>
+          <span class="muted">{{ t('workers.teamName') }}</span>
+          <input
+            id="team-create-name"
+            v-model="createTeamName"
+            maxlength="191"
+            required
+            autofocus
+            :aria-invalid="!!createTeamNameError"
+            :aria-describedby="createTeamNameError ? 'team-create-name-error' : undefined"
+            @input="createTeamError = null"
+          />
+          <span
+            v-if="createTeamNameError"
+            id="team-create-name-error"
+            role="alert"
+            style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
+            >{{ createTeamNameError }}</span
+          >
+        </label>
+        <label>
+          <span class="muted">{{ t('workers.teamId') }}</span>
+          <input
+            id="team-create-id"
+            v-model="createTeamId"
+            class="mono"
+            maxlength="63"
+            placeholder="acme"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            :aria-invalid="!!createTeamIdError"
+            :aria-describedby="
+              createTeamIdError ? 'team-create-id-hint team-create-id-error' : 'team-create-id-hint'
+            "
+            @input="createTeamError = null"
+          />
+          <span id="team-create-id-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.teamIdHint') }}</span>
+          <span
+            v-if="createTeamIdError"
+            id="team-create-id-error"
+            role="alert"
+            style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
+            >{{ createTeamIdError }}</span
+          >
+        </label>
+        <p v-if="createTeamError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createTeamError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" :disabled="teamAction.pending.value" @click="closeCreateTeamDialog">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="teamAction.pending.value">{{ teamAction.pending.value ? t('workers.creatingTeam') : t('workers.createTeam') }}</UiButton>
+        </div>
+      </form>
     </UiDialog>
 
     <!-- delete confirmation -->

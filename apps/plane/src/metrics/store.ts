@@ -303,7 +303,7 @@ export class MetricsStore {
     seriesLimit?: number
   ): Pick<QueryResult, 'inputSeries' | 'inputTruncated'> {
     const metrics = Array.isArray(metric) ? metric : [metric]
-    const selected = this.findSeries(this.bucket(bucket), metrics, match, seriesLimit)
+    const selected = this.findSeries(this.bucket(bucket), metrics, match, {}, seriesLimit)
     return { inputSeries: selected.rows, inputTruncated: selected.truncated }
   }
 
@@ -323,7 +323,14 @@ export class MetricsStore {
     // `last` reports the newest sample's own time (`lastTs`), which a rolled
     // row does not keep, so it never reads coarser than the span needs.
     const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, q.agg !== 'last')
-    const selected = this.findSeries(b, metrics, q.match ?? {}, q.seriesLimit, checkStop)
+    const selected = this.findSeries(
+      b,
+      metrics,
+      q.match ?? {},
+      q.matchPrefix ?? {},
+      q.seriesLimit,
+      checkStop
+    )
     const series = selected.rows
     if (series.length === 0 || slots.length === 0) {
       return { series: [], inputSeries: series, inputTruncated: selected.truncated }
@@ -395,8 +402,9 @@ export class MetricsStore {
     const b = this.bucket(bucket)
     const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, true)
     const match = q.match ?? {}
-    const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match).rows
-    const countSeries = this.findSeries(b, [`${q.metric}_count`], match).rows
+    const matchPrefix = q.matchPrefix ?? {}
+    const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match, matchPrefix).rows
+    const countSeries = this.findSeries(b, [`${q.metric}_count`], match, matchPrefix).rows
     const all = [...bucketSeries, ...countSeries]
     const countIds = new Set(countSeries.map((s) => s.id))
 
@@ -686,6 +694,7 @@ export class MetricsStore {
     b: Bucket,
     metrics: string[],
     match: Record<string, string>,
+    matchPrefix: Record<string, string> = {},
     seriesLimit?: number,
     checkStop: () => void = () => {}
   ): SeriesSelection {
@@ -693,7 +702,8 @@ export class MetricsStore {
       throw new Error('seriesLimit must be a positive integer')
     }
     const keys = Object.keys(match)
-    for (const key of keys) labelPath(key) // validates the key
+    const prefixKeys = Object.keys(matchPrefix)
+    for (const key of [...keys, ...prefixKeys]) labelPath(key) // validates the key
     if (!b.seriesByMetric) {
       const byMetric = new Map<string, SeriesRow[]>()
       const rows = this.stmt(b, 'select id, metric, kind, labels from series').all() as Array<
@@ -715,6 +725,8 @@ export class MetricsStore {
       for (const s of b.seriesByMetric.get(metric) ?? []) {
         if (scanned++ % 1000 === 0) checkStop()
         if (!keys.every((k) => s.labels[k] === match[k])) continue
+        if (!prefixKeys.every((k) => (s.labels[k] ?? '').startsWith(matchPrefix[k] as string)))
+          continue
         if (seriesLimit !== undefined && rows.length >= seriesLimit) {
           truncated = true
           break outer

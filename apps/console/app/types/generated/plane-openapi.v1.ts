@@ -481,6 +481,7 @@ export type Container = {
       cli: string
     } | null
   } | null
+  stack: ContainerStackMembership | null
   secrets: Array<string>
   runtime: Record<string, unknown> | null
   createdAt: string | null
@@ -1208,6 +1209,43 @@ export type ContainerSourceInput = {
       runtimeVersion?: string | null
     }
   }
+}
+
+export type ContainerStackMembership = {
+  id: string
+  sourceKind: 'catalog' | 'compose'
+  source: string
+  serviceKey: string
+  primary: boolean
+  dependsOn: Array<string>
+  sharedValues: Array<{
+    valueId: string
+    helper: string
+    sensitive: boolean
+    references: Array<{
+      kind: 'env' | 'secret'
+      key: string
+    }>
+  }>
+}
+
+export type ContainerStackSharedValueRotation = {
+  stackId: string
+  valueId: string
+  generated: boolean
+  value?: string
+  rotated: Array<{
+    service: string
+    name: string
+    cellId: string
+    containerId: string
+    deploymentId: string
+    revision: number | null
+    references: Array<{
+      kind: 'env' | 'secret'
+      key: string
+    }>
+  }>
 }
 
 export type ContainerUpload = {

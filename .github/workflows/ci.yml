@@ -310,19 +310,18 @@ jobs:
           name: runtime-main-contract-report
           path: contract-report-runtime-main.txt
           if-no-files-found: warn
-      # D/pilot: replay producer fixtures and TS-generated compute.desired through both implementations.
+      # Contract wire replay: decode producer fixtures and TS-generated compute.desired
+      # through both implementations. This is the TS-to-Rust deserialization gate.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: openflare }
-      - continue-on-error: true
-        env:
-          OPENFLARE_PINNED_SOURCE_DIR: openflare
+      - env:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-wire-replay
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: contract-wire-pilot
+          name: contract-wire-replay
           path: contract/reports/
           if-no-files-found: warn
       - run: pnpm --filter openflare-control test:coverage
@@ -466,7 +465,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: openflare-e2e
           wait: 120s

@@ -10,7 +10,7 @@ process.env.OPENFLARE_APP_CATALOG_FILE =
   new URL('../test-fixtures/app-catalog.v1.json', import.meta.url).pathname
 
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -3453,6 +3453,7 @@ maybe('standalone containers e2e', () => {
     const stackFixtureFile = new URL('../test-fixtures/app-catalog-stack.v1.json', import.meta.url)
     const previousCatalogFile = process.env.OPENFLARE_APP_CATALOG_FILE
     let stackCatalogFile: string
+    const tempDirs: string[] = []
 
     beforeAll(async () => {
       // Three services: web (primary) depends on db and cache.
@@ -3462,6 +3463,18 @@ maybe('standalone containers e2e', () => {
       template.features.activeServiceCount = 3
       const web = template.stack.services.find((s: any) => s.key === 'web')
       web.dependsOn = ['db', 'cache']
+      template.stack.tokens.push({
+        token: '__OPENFLARE_GENERATED_4__',
+        helper: 'username',
+        sensitive: false,
+      })
+      const db = template.stack.services.find((s: any) => s.key === 'db')
+      db.recipe.env.find((entry: any) => entry.name === 'POSTGRES_USER').value =
+        '__OPENFLARE_GENERATED_4__'
+      web.recipe.env.push({
+        name: 'DATABASE_USER',
+        value: 'db-__OPENFLARE_GENERATED_4__',
+      })
       template.stack.services.push({
         key: 'cache',
         dependsOn: [],
@@ -3469,7 +3482,7 @@ maybe('standalone containers e2e', () => {
           autoDomain: false,
           domainRequests: [],
           env: [],
-          secrets: [],
+          secrets: [{ name: 'CACHE_PASSWORD', value: 'cache-__OPENFLARE_GENERATED_1__' }],
           instance: 'basic',
           replicas: 1,
           restartPolicy: 'always',
@@ -3482,8 +3495,12 @@ maybe('standalone containers e2e', () => {
         },
       })
       const dir = await mkdtemp(path.join(tmpdir(), 'ctr-stack-'))
+      tempDirs.push(dir)
       stackCatalogFile = path.join(dir, 'app-catalog-stack3.v1.json')
       await writeFile(stackCatalogFile, JSON.stringify(bundle))
+    })
+    afterAll(async () => {
+      for (const dir of tempDirs) await rm(dir, { recursive: true, force: true })
     })
     beforeEach(async () => {
       process.env.OPENFLARE_APP_CATALOG_FILE = stackCatalogFile
@@ -3546,13 +3563,23 @@ maybe('standalone containers e2e', () => {
       expect(data.services[2].container.id).toBe(data.container.id)
       // Stack-level secrets, each tagged with its service; one shared password.
       expect(data.generatedSecrets.map((s: any) => [s.service, s.name])).toEqual([
+        ['cache', 'CACHE_PASSWORD'],
         ['db', 'POSTGRES_PASSWORD'],
         ['web', 'DATABASE_URL'],
       ])
-      const password = data.generatedSecrets[0].value
-      expect(data.generatedSecrets[1].value).toBe(
-        `postgres://demo:${password}@${name}-db.internal:5432/demo`
-      )
+      const password = data.generatedSecrets.find(
+        (secret: any) => secret.service === 'db' && secret.name === 'POSTGRES_PASSWORD'
+      ).value
+      expect(
+        data.generatedSecrets.find(
+          (secret: any) => secret.service === 'cache' && secret.name === 'CACHE_PASSWORD'
+        ).value
+      ).toBe(`cache-${password}`)
+      expect(
+        data.generatedSecrets.find(
+          (secret: any) => secret.service === 'web' && secret.name === 'DATABASE_URL'
+        ).value
+      ).toBe(`postgres://demo:${password}@${name}-db.internal:5432/demo`)
       expect(data.container.hostnames.map((h: any) => h.hostname)).toContain(
         `${name}.${workerDomain}`
       )
@@ -3566,6 +3593,454 @@ maybe('standalone containers e2e', () => {
       expect(new Set(rows.map((r: any) => `${r.project}/${r.environment}`))).toEqual(
         new Set([`${name}/production`])
       )
+
+      const services = data.services as any[]
+      const webService = services.find((service) => service.key === 'web')!
+      const dbService = services.find((service) => service.key === 'db')!
+      const cacheService = services.find((service) => service.key === 'cache')!
+      expect(data.container.stack).toMatchObject({
+        sourceKind: 'catalog',
+        source: 'acme-demo-stack',
+        serviceKey: 'web',
+        primary: true,
+        dependsOn: ['db', 'cache'],
+      })
+      const stackId = data.container.stack.id as string
+      expect(dbService.container.stack).toMatchObject({
+        id: stackId,
+        serviceKey: 'db',
+        primary: false,
+        dependsOn: [],
+      })
+      expect(cacheService.container.stack).toMatchObject({
+        id: stackId,
+        serviceKey: 'cache',
+        primary: false,
+        dependsOn: [],
+      })
+      const dbShared = dbService.container.stack.sharedValues.find((value: any) =>
+        value.references.some((ref: any) => ref.key === 'POSTGRES_PASSWORD')
+      )
+      const webShared = webService.container.stack.sharedValues.find((value: any) =>
+        value.references.some((ref: any) => ref.key === 'DATABASE_URL')
+      )
+      expect(dbShared).toMatchObject({
+        valueId: webShared.valueId,
+        helper: 'password',
+        sensitive: true,
+        references: [{ kind: 'secret', key: 'POSTGRES_PASSWORD' }],
+      })
+      expect(webShared.references).toEqual([{ kind: 'secret', key: 'DATABASE_URL' }])
+      expect(dbService.container.stack.sharedValues).toHaveLength(2)
+      expect(webService.container.stack.sharedValues).toHaveLength(2)
+      const cacheShared = cacheService.container.stack.sharedValues.find(
+        (value: any) => value.valueId === webShared.valueId
+      )
+      expect(cacheShared?.references).toEqual([{ kind: 'secret', key: 'CACHE_PASSWORD' }])
+      expect(JSON.stringify(dbService.container.stack)).not.toContain(password)
+      expect(JSON.stringify(dbService.container.stack)).not.toContain('__OPENFLARE_GENERATED_')
+
+      const membership = await pool.query(
+        `select member.service_key, member.primary_service, member.depends_on,
+                stack.source_kind, stack.source
+           from plane_container_stack_members member
+           join plane_container_stacks stack on stack.stack_id=member.stack_id
+          where member.stack_id=$1 order by member.service_key`,
+        [stackId]
+      )
+      expect(membership.rows).toEqual([
+        {
+          service_key: 'cache',
+          primary_service: false,
+          depends_on: [],
+          source_kind: 'catalog',
+          source: 'acme-demo-stack',
+        },
+        {
+          service_key: 'db',
+          primary_service: false,
+          depends_on: [],
+          source_kind: 'catalog',
+          source: 'acme-demo-stack',
+        },
+        {
+          service_key: 'web',
+          primary_service: true,
+          depends_on: ['db', 'cache'],
+          source_kind: 'catalog',
+          source: 'acme-demo-stack',
+        },
+      ])
+
+      const rotated = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${webShared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+      expect(rotated.body.data).toMatchObject({
+        stackId,
+        valueId: webShared.valueId,
+        generated: true,
+      })
+      const rotatedPassword = rotated.body.data.value as string
+      expect(rotatedPassword).toMatch(/^[a-z0-9]{24}$/)
+      expect(rotatedPassword).not.toBe(password)
+      expect(rotated.body.data.rotated.map((item: any) => item.service)).toEqual([
+        'cache',
+        'db',
+        'web',
+      ])
+      expect(rotated.body.data.rotated.map((item: any) => item.references)).toEqual([
+        [{ kind: 'secret', key: 'CACHE_PASSWORD' }],
+        [{ kind: 'secret', key: 'POSTGRES_PASSWORD' }],
+        [{ kind: 'secret', key: 'DATABASE_URL' }],
+      ])
+      for (const item of rotated.body.data.rotated) {
+        expect(item.containerId).toMatch(/^ctr_[0-9a-f]{20}$/)
+        expect(item.deploymentId).toEqual(expect.any(String))
+        expect(item.revision).toEqual(expect.any(Number))
+      }
+
+      const stored = await pool.query(
+        `select container_id, key, value from plane_container_secrets
+          where container_id = any($1::text[])`,
+        [
+          [
+            cacheService.container.containerId,
+            dbService.container.containerId,
+            webService.container.containerId,
+          ],
+        ]
+      )
+      const plaintext = new Map(
+        stored.rows.map((row) => [
+          `${row.container_id}:${row.key}`,
+          cipher.decrypt(row.value, secretContexts.containerSecret(row.container_id, row.key)),
+        ])
+      )
+      expect(plaintext.get(`${cacheService.container.containerId}:CACHE_PASSWORD`)).toBe(
+        `cache-${rotatedPassword}`
+      )
+      expect(plaintext.get(`${dbService.container.containerId}:POSTGRES_PASSWORD`)).toBe(
+        rotatedPassword
+      )
+      expect(plaintext.get(`${webService.container.containerId}:DATABASE_URL`)).toBe(
+        `postgres://demo:${rotatedPassword}@${name}-db.internal:5432/demo`
+      )
+
+      const audits = await pool.query(
+        `select action, resource_id, details from plane_audit_events
+          where action in ('container.stack.sharedValue.rotate','container.stack.value.rotate')
+            and details->>'valueId'=$1
+          order by id`,
+        [webShared.valueId]
+      )
+      expect(
+        audits.rows.filter((row) => row.action === 'container.stack.value.rotate')
+      ).toHaveLength(3)
+      expect(
+        audits.rows.filter((row) => row.action === 'container.stack.sharedValue.rotate')
+      ).toHaveLength(1)
+      expect(JSON.stringify(audits.rows)).not.toContain(rotatedPassword)
+      expect(JSON.stringify(audits.rows)).not.toContain(password)
+
+      // A corrupted downstream secret makes the second rotation fail after
+      // `cache` and `db` have already committed. The operation must restore
+      // those earlier members in reverse order instead of leaving the stack
+      // split across two passwords.
+      await pool.query(
+        `update plane_container_secrets set value='corrupt-ciphertext'
+          where container_id=$1 and key='DATABASE_URL'`,
+        [webService.container.containerId]
+      )
+      const failed = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${webShared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(failed.status).toBe(500)
+      expect(JSON.stringify(failed.body)).not.toContain(rotatedPassword)
+      const restored = await pool.query(
+        `select container_id, key, value from plane_container_secrets
+          where (container_id=$1 and key='POSTGRES_PASSWORD')
+             or (container_id=$2 and key='CACHE_PASSWORD')`,
+        [dbService.container.containerId, cacheService.container.containerId]
+      )
+      const restoredPlaintext = new Map(
+        restored.rows.map((row) => [
+          `${row.container_id}:${row.key}`,
+          cipher.decrypt(row.value, secretContexts.containerSecret(row.container_id, row.key)),
+        ])
+      )
+      expect(restoredPlaintext.get(`${dbService.container.containerId}:POSTGRES_PASSWORD`)).toBe(
+        rotatedPassword
+      )
+      expect(restoredPlaintext.get(`${cacheService.container.containerId}:CACHE_PASSWORD`)).toBe(
+        `cache-${rotatedPassword}`
+      )
+      const auditsAfterRollback = await pool.query(
+        `select action, outcome, details from plane_audit_events
+          where action in ('container.stack.sharedValue.rotate','container.stack.value.rotate','container.stack.value.rollback')
+            and details->>'valueId'=$1
+          order by id`,
+        [webShared.valueId]
+      )
+      expect(
+        auditsAfterRollback.rows.filter((row) => row.action === 'container.stack.value.rotate')
+      ).toHaveLength(5)
+      const rollbackAudits = auditsAfterRollback.rows.filter(
+        (row) => row.action === 'container.stack.value.rollback'
+      )
+      expect(rollbackAudits.map((row) => row.details.service)).toEqual(['db', 'cache'])
+      const stackAudits = auditsAfterRollback.rows.filter(
+        (row) => row.action === 'container.stack.sharedValue.rotate'
+      )
+      expect(stackAudits.map((row) => row.outcome)).toEqual(['success', 'failed'])
+      expect(stackAudits[1].details.rollback).toBe('completed')
+      expect(JSON.stringify(auditsAfterRollback.rows)).not.toContain(rotatedPassword)
+
+      const manual = await call(
+        'PUT',
+        `/api/v1/cells/${cell}/teams/${team}/containers/${webService.container.name}/secrets/DATABASE_URL`,
+        { value: 'manual-override' }
+      )
+      expect(manual.status, JSON.stringify(manual.body)).toBe(200)
+      const afterManual = await call(
+        'GET',
+        `/api/v1/cells/${cell}/teams/${team}/containers/${webService.container.name}`
+      )
+      expect(
+        afterManual.body.data.container.stack.sharedValues.some((value: any) =>
+          value.references.some((ref: any) => ref.key === 'DATABASE_URL')
+        )
+      ).toBe(false)
+      expect(
+        afterManual.body.data.container.stack.sharedValues.some((value: any) =>
+          value.references.some((ref: any) => ref.key === 'DATABASE_USER')
+        )
+      ).toBe(true)
+      await deleteAll(name)
+    })
+
+    it('rotates a shared nonsensitive value through embedded env entries', async () => {
+      const name = 'ct-stack-env-rotate'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const services = created.body.data.services as any[]
+      const webService = services.find((service) => service.key === 'web')!
+      const dbService = services.find((service) => service.key === 'db')!
+      const stackId = created.body.data.container.stack.id as string
+      const shared = dbService.container.stack.sharedValues.find((value: any) =>
+        value.references.some((ref: any) => ref.key === 'POSTGRES_USER')
+      )
+      expect(shared).toMatchObject({
+        helper: 'username',
+        sensitive: false,
+        references: [{ kind: 'env', key: 'POSTGRES_USER' }],
+      })
+      expect(
+        webService.container.stack.sharedValues.find(
+          (value: any) => value.valueId === shared.valueId
+        )?.references
+      ).toEqual([{ kind: 'env', key: 'DATABASE_USER' }])
+      const initialDbUser = dbService.container.spec.env.find(
+        (entry: any) => entry.name === 'POSTGRES_USER'
+      ).value as string
+      expect(initialDbUser).toMatch(/^user[0-9a-f]{8}$/)
+      expect(
+        webService.container.spec.env.find((entry: any) => entry.name === 'DATABASE_USER').value
+      ).toBe(`db-${initialDbUser}`)
+
+      const rotated = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+      const rotatedUser = rotated.body.data.value as string
+      expect(rotatedUser).toMatch(/^user[0-9a-f]{8}$/)
+      expect(rotatedUser).not.toBe(initialDbUser)
+      expect(rotated.body.data.rotated.map((item: any) => [item.service, item.references])).toEqual(
+        [
+          ['db', [{ kind: 'env', key: 'POSTGRES_USER' }]],
+          ['web', [{ kind: 'env', key: 'DATABASE_USER' }]],
+        ]
+      )
+      const dbAfter = await call('GET', `${base}/${dbService.container.name}`)
+      const webAfter = await call('GET', `${base}/${webService.container.name}`)
+      expect(
+        dbAfter.body.data.container.spec.env.find((entry: any) => entry.name === 'POSTGRES_USER')
+          .value
+      ).toBe(rotatedUser)
+      expect(
+        webAfter.body.data.container.spec.env.find((entry: any) => entry.name === 'DATABASE_USER')
+          .value
+      ).toBe(`db-${rotatedUser}`)
+
+      const manual = await call('PUT', `${base}/${webService.container.name}/vars/DATABASE_USER`, {
+        value: 'manual-user',
+      })
+      expect(manual.status, JSON.stringify(manual.body)).toBe(200)
+      const afterManual = await call('GET', `${base}/${webService.container.name}`)
+      expect(
+        afterManual.body.data.container.stack.sharedValues.some((value: any) =>
+          value.references.some((ref: any) => ref.key === 'DATABASE_USER')
+        )
+      ).toBe(false)
+      expect(
+        afterManual.body.data.container.stack.sharedValues.some((value: any) =>
+          value.references.some((ref: any) => ref.key === 'DATABASE_URL')
+        )
+      ).toBe(true)
+      await deleteAll(name)
+    })
+
+    it('rotates a member that migrated to another cell in place', async () => {
+      const name = 'ct-stack-xcell'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const services = created.body.data.services as any[]
+      const cacheService = services.find((service) => service.key === 'cache')!
+      const dbService = services.find((service) => service.key === 'db')!
+      const stackId = created.body.data.container.stack.id as string
+      const shared = dbService.container.stack.sharedValues.find((value: any) =>
+        value.references.some((ref: any) => ref.key === 'POSTGRES_PASSWORD')
+      )
+
+      // A completed cross-cell migration keeps the container identity and its
+      // stack membership on the target cell. Rotation must still reach the
+      // member there instead of silently splitting the shared value.
+      await pool.query(
+        `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb where cell_id=$1`,
+        [bareCell]
+      )
+      // A cell that hosts no member of the stack cannot address it.
+      const wrongCell = await call(
+        'POST',
+        `/api/v1/cells/${bareCell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(wrongCell.status, JSON.stringify(wrongCell.body)).toBe(404)
+
+      await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
+        bareCell,
+        cacheService.container.containerId,
+      ])
+
+      const rotated = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { confirm: true }
+      )
+      expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+      expect(rotated.body.data.rotated.map((item: any) => [item.service, item.cellId])).toEqual([
+        ['cache', bareCell],
+        ['db', cell],
+        ['web', cell],
+      ])
+      const rotatedPassword = rotated.body.data.value as string
+      const stored = await pool.query(
+        `select value from plane_container_secrets where container_id=$1 and key='CACHE_PASSWORD'`,
+        [cacheService.container.containerId]
+      )
+      expect(
+        cipher.decrypt(
+          stored.rows[0].value,
+          secretContexts.containerSecret(cacheService.container.containerId, 'CACHE_PASSWORD')
+        )
+      ).toBe(`cache-${rotatedPassword}`)
+
+      // An explicit value is written verbatim: `$` replacement patterns must
+      // not be expanded.
+      const explicitValue = "pa$$w$&rd$`x$'"
+      const explicit = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${shared.valueId}/rotate`,
+        { value: explicitValue, confirm: true }
+      )
+      expect(explicit.status, JSON.stringify(explicit.body)).toBe(200)
+      const storedExplicit = await pool.query(
+        `select value from plane_container_secrets where container_id=$1 and key='CACHE_PASSWORD'`,
+        [cacheService.container.containerId]
+      )
+      expect(
+        cipher.decrypt(
+          storedExplicit.rows[0].value,
+          secretContexts.containerSecret(cacheService.container.containerId, 'CACHE_PASSWORD')
+        )
+      ).toBe(`cache-${explicitValue}`)
+
+      await pool.query('update plane_containers set cluster_id=$1 where container_id=$2', [
+        cell,
+        cacheService.container.containerId,
+      ])
+      await deleteAll(name)
+    })
+
+    it('rejects rotation when one entry embeds multiple shared values', async () => {
+      const bundle = JSON.parse(await readFile(stackFixtureFile, 'utf8'))
+      const template = bundle.templates[0]
+      template.stack.tokens.push({
+        token: '__OPENFLARE_GENERATED_4__',
+        helper: 'password',
+        length: 18,
+        sensitive: true,
+      })
+      const web = template.stack.services.find((service: any) => service.key === 'web')
+      web.recipe.secrets[0].value = `${web.recipe.secrets[0].value}:__OPENFLARE_GENERATED_4__`
+      const dir = await mkdtemp(path.join(tmpdir(), 'ctr-stack-compound-'))
+      tempDirs.push(dir)
+      const compoundFile = path.join(dir, 'app-catalog-compound.v1.json')
+      await writeFile(compoundFile, JSON.stringify(bundle))
+      process.env.OPENFLARE_APP_CATALOG_FILE = compoundFile
+      resetCatalogCacheForTests()
+
+      const name = 'ct-stack-compound'
+      const created = await call('POST', base, {
+        name,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const webService = created.body.data.services.find((service: any) => service.key === 'web')
+      const stackId = webService.container.stack.id as string
+      const tokenOne = (
+        await pool.query(
+          `select value_id from plane_container_stack_values
+            where stack_id=$1 and token='__OPENFLARE_GENERATED_1__'`,
+          [stackId]
+        )
+      ).rows[0]
+      expect(tokenOne).toBeTruthy()
+      const rejected = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/container-stacks/${stackId}/shared-values/${tokenOne.value_id}/rotate`,
+        { confirm: true }
+      )
+      expect(rejected.status, JSON.stringify(rejected.body)).toBe(409)
+      expect(rejected.body.error?.code ?? rejected.body.code).toBe('OF_STACK_VALUE_NOT_ROTATABLE')
+      expect(JSON.stringify(rejected.body)).not.toContain('__OPENFLARE_GENERATED_')
+
+      const initial = created.body.data.generatedSecrets.find(
+        (secret: any) => secret.service === 'web' && secret.name === 'DATABASE_URL'
+      ).value as string
+      const stored = await pool.query(
+        `select value from plane_container_secrets
+          where container_id=$1 and key='DATABASE_URL'`,
+        [webService.container.containerId]
+      )
+      expect(
+        cipher.decrypt(
+          stored.rows[0].value,
+          secretContexts.containerSecret(webService.container.containerId, 'DATABASE_URL')
+        )
+      ).toBe(initial)
       await deleteAll(name)
     })
 

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Hono } from 'hono'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import { OfControlError, parseIpv4, parseIpv6 } from 'openflare-control'
+import { OfControlError, parseCidr, parseIpv4 } from 'openflare-control'
 import { auditHint, recordAudit } from '../audit.js'
 import { createPlaneCellTx } from '../planeCellTx.js'
 import { publishCellInTransaction } from '../publish.js'
@@ -22,25 +22,13 @@ const label = z.string().trim().min(1).max(80)
 const invalidNetwork =
   'Invalid IP network: use a canonical CIDR without host bits or IPv4-mapped IPv6'
 function validNetwork(value: string) {
-  const [address = '', prefix, ...rest] = value.split('/')
-  if (rest.length || address.includes('%')) return false
-  const v4 = parseIpv4(address)
-  const family = v4 !== null ? 4 : 6
-  const network = v4 ?? parseIpv6(address)
-  if (network === null) return false
-  // The runtime canonicalizes client IPs to IPv4, so a mapped IPv6 network
-  // can never match a client and must not be stored as an inert rule.
-  if (family === 6 && network >> 32n === 0xffffn) return false
-  const width = family === 4 ? 32 : 128
-  let bits = width
-  if (prefix !== undefined) {
-    if (!/^\d{1,3}$/.test(prefix)) return false
-    bits = Number(prefix)
-    if (bits > width) return false
-  }
-  const hostBits = width - bits
-  if (hostBits === 0) return true
-  return (network & ((1n << BigInt(hostBits)) - 1n)) === 0n
+  // Same grammar as the runtime policy check, which rejects the whole cell
+  // snapshot when any tenant policy fails it: a canonical network (no bits
+  // set beyond the prefix) and no IPv4-mapped IPv6 address, which would
+  // never match the canonical IPv4 client address the runtime compares.
+  const bare = !value.includes('/')
+  const parsed = parseCidr(bare ? `${value}/${parseIpv4(value) === null ? 128 : 32}` : value)
+  return !!parsed && (parsed.family === 4 || parsed.network >> 32n !== 0xffffn)
 }
 const condition = z
   .object({

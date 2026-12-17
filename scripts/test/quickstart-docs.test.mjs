@@ -50,6 +50,12 @@ test('quickstart step 7 matches the actual Create worker sources', () => {
   assert.match(step7, /\*\*Files\*\*/, 'step 7 points to the worker Files tab for own code')
   assert.match(step7, /\*\*Deploy\*\*/, 'step 7 points to the worker Deploy dialog for own code')
   assert.match(step7, /\/guides\/console\/#deploy-dialog/, 'step 7 links to the console guide')
+  assert.match(step7, /\*\*Create team\*\*/, 'step 7 names the console first-team path')
+  assert.doesNotMatch(
+    step7,
+    /create one through the API/i,
+    'step 7 must not send first-run users back to an API-only team creation path'
+  )
 })
 
 test('README proof follows the stack start before the operator CLI section', () => {
