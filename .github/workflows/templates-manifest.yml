@@ -1,9 +1,10 @@
 name: Template image manifests
 
-# Resolve every container template image through the registry manifest API
-# (no layer pulls) and compare it with templates/manifest-lock.json. When an
-# image disappears, a digest changes, or a new image is not recorded, this
-# opens one issue instead of silently accepting drift.
+# Resolve every container template image and generated-app base image through
+# the registry manifest API (no layer pulls) and compare them with
+# templates/manifest-lock.json and packages/app-build/src/baseImages.ts. When
+# an image disappears or a digest changes, this opens one issue instead of
+# silently accepting drift.
 on:
   schedule:
     - cron: '23 3 * * *'
@@ -69,6 +70,62 @@ jobs:
           if [ -z "$existing" ]; then
             gh issue create \
               --title '[templates] image manifest check failed' \
+              --body-file "$body"
+          else
+            echo "Keeping existing issue #$existing"
+          fi
+
+  app-base-images:
+    # Same main-only guard as the manifests job: this job holds issues:write
+    # and runs lifecycle scripts from the checked-out ref.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Check generated app base image digests
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/app-build/check-base-images.mjs --json \
+            | tee "$RUNNER_TEMP/app-base-images-report.json"
+      - name: Open or keep the failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/app-base-images-report.json"
+          body="$RUNNER_TEMP/app-base-images-issue.md"
+          {
+            echo 'The nightly generated-app base image digest check failed.'
+            echo
+            if [ -s "$report" ]; then
+              echo '```json'
+              cat "$report"
+              echo '```'
+            else
+              echo 'The check failed before producing a report; see the workflow log.'
+            fi
+            echo
+            echo 'Confirm the change is expected, then run `pnpm check:app-build-base-images --write` and commit `packages/app-build/src/baseImages.ts` and the golden fixtures.'
+          } > "$body"
+          existing="$(gh issue list --state open \
+            --search '"[app-build] base image digest check failed" in:title' \
+            --json number -q '.[0].number')"
+          if [ -z "$existing" ]; then
+            gh issue create \
+              --title '[app-build] base image digest check failed' \
               --body-file "$body"
           else
             echo "Keeping existing issue #$existing"

@@ -61869,6 +61869,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -61976,6 +61998,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -62415,6 +62438,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -62519,6 +62564,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -65794,6 +65840,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -65806,7 +65874,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {
@@ -66672,6 +66741,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -66684,7 +66775,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {

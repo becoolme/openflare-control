@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_APP_DOCKERIGNORE, normalizeAppFiles, planAppBuild } from '../src/index.js'
+import {
+  APP_BASE_IMAGE_DIGESTS,
+  DEFAULT_APP_DOCKERIGNORE,
+  normalizeAppFiles,
+  planAppBuild,
+} from '../src/index.js'
 import { SCENARIOS, readContext } from './scenarios.js'
 
 const nuxt = () => {
@@ -22,6 +27,7 @@ describe('build strategy resolution', () => {
     expect(result.plan.dockerfile).toBeNull()
     expect(result.plan.detection).toBeNull()
     expect(result.plan.dockerignore).toBeNull()
+    expect(result.plan.baseImages).toEqual([])
     expect(result.plan.evidence).toEqual(['Dockerfile found at ./Dockerfile'])
   })
 
@@ -72,7 +78,15 @@ describe('build strategy resolution', () => {
     if (!result.ok) throw new Error('plan failed')
     expect(result.plan.strategy).toBe('generated')
     expect(result.plan.templateId).toBe('nuxt@1')
-    expect(result.plan.dockerfile).toContain('FROM node:20-bookworm-slim AS deps')
+    expect(result.plan.dockerfile).toContain(
+      `FROM node:20-bookworm-slim@${APP_BASE_IMAGE_DIGESTS['node:20-bookworm-slim']} AS deps`
+    )
+    expect(result.plan.baseImages).toEqual([
+      {
+        image: 'node:20-bookworm-slim',
+        digest: APP_BASE_IMAGE_DIGESTS['node:20-bookworm-slim'],
+      },
+    ])
     expect(result.plan.dockerfilePath).toBe('Dockerfile')
   })
 

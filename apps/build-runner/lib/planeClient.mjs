@@ -372,7 +372,7 @@ export class PlaneClient {
    * @param {string} runnerId
    * @param {number} attempt
    * @param {'PREPARING' | 'BUILDING' | 'PUSHING'} state
-   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }} [patch]
+   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null, baseImages?: readonly import('openflare-app-build').AppBaseImagePin[] }} [patch]
    * @returns {Promise<Record<string, unknown>>}
    */
   async transitionBuild(buildId, runnerId, attempt, state, patch = {}) {
