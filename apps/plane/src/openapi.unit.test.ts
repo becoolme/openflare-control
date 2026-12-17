@@ -10,6 +10,12 @@ import {
   serializeOpenApiDocument,
 } from './openapi/document.js'
 import { contracts } from './openapi/registry.js'
+import { containersContracts } from './openapi/contracts/containers.js'
+import { gitContracts } from './openapi/contracts/git.js'
+import { identityContracts } from './openapi/contracts/identity.js'
+import { platformContracts } from './openapi/contracts/platform.js'
+import { storageContracts } from './openapi/contracts/storage.js'
+import { workersContracts } from './openapi/contracts/workers.js'
 import {
   MCP_OPERATION_DECISIONS,
   OPENAPI_EXCLUDED_EXTENSION,
@@ -254,6 +260,20 @@ describe('OpenAPI management spec', () => {
       .flatMap((item) => Object.values(item))
       .filter((operation) => operation['x-openflare-master-only'])
     expect(masterOnly.length).toBeGreaterThan(4)
+  })
+
+  it('composes per-domain contract modules without duplicate keys', () => {
+    const modules = [
+      platformContracts,
+      identityContracts,
+      workersContracts,
+      gitContracts,
+      containersContracts,
+      storageContracts,
+    ]
+    const keys = modules.flatMap((module) => Object.keys(module))
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(new Set(keys)).toEqual(new Set(Object.keys(contracts)))
   })
 
   it('types the stable contracts with the handlers’ own validators', () => {
