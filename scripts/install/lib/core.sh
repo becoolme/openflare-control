@@ -517,12 +517,15 @@ ensure_exclusive_dir() {
   local path=$1
   local mode=$2
   local label=$3
+  # Optional mode an existing directory may still carry from an older
+  # release; storage-init normalizes it on the next compose up.
+  local legacy_mode=${4:-}
   local parent
 
   require_absolute_path_for_write "$path"
   [[ $path != / ]] || die_input 'E_CONFIG_PATH' "$label must not be the filesystem root"
   if [[ -e $path || -L $path ]]; then
-    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label"
+    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label" "$legacy_mode"
     return 0
   fi
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
@@ -544,7 +547,7 @@ ensure_exclusive_dir() {
   # Lost a creation race: do not chmod. Re-validate whatever appeared and let
   # the ownership/mode contract decide whether it is usable.
   if [[ -e $path || -L $path ]]; then
-    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label"
+    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label" "$legacy_mode"
     return 0
   fi
   die_unavailable 'E_CONFIG_WRITE' "unable to create $label: $path"

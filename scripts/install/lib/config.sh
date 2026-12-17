@@ -1514,20 +1514,21 @@ prepare_config_layout() {
   [[ -n $static_parent ]] || static_parent=/
   # Group 10002 grants the unprivileged updater read/write access to the
   # config root and rendered config, and backup-runner read access to the
-  # whole tree; secrets stay non-world-readable.
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0770 'config root'
+  # whole tree; secrets stay non-world-readable. Existing directories may
+  # still carry the pre-group modes until storage-init normalizes them.
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0770 'config root' 0700
   chgrp_state_gid "$OPENFLARE_CONFIG_ROOT"
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0750 'config secrets directory'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0750 'config secrets directory' 0700
   chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/secrets"
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/config" 0775 'generated config directory'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/config" 0775 'generated config directory' 0755
   chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/config"
-  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0750 'ACME CA directory'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0750 'ACME CA directory' 0700
   chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/acme-ca"
   if [[ $static_parent != "$OPENFLARE_CONFIG_ROOT/config" ]]; then
-    ensure_exclusive_dir "$static_parent" 0775 'Traefik static config directory'
+    ensure_exclusive_dir "$static_parent" 0775 'Traefik static config directory' 0755
     chgrp_state_gid "$static_parent"
   fi
-  ensure_exclusive_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0775 'Traefik dynamic config directory'
+  ensure_exclusive_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0775 'Traefik dynamic config directory' 0755
   chgrp_state_gid "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
   prepare_git_runner_workspace
 }
