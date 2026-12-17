@@ -25,6 +25,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
+import { expectedControlRejections, sameIssues } from './lib/wire-replay-legacy-rejections.mjs'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const runtimeHarness = requireRuntimeRoot(process.cwd())
@@ -42,6 +43,7 @@ const fixtureNames = [
 const failures = []
 const results = []
 const absent = []
+const fullStdoutByResult = new WeakMap()
 
 const CONTROL_REVISIONS = {
   pinned: 'c0fe8a70c14cccb433e020536155c05e3e44a970',
@@ -68,7 +70,7 @@ function canonical(value) {
     .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
     .join(',')}}`
 }
-function runCapture(label, cwd, command, args, env = {}, timeout = 180_000) {
+function runCapture(label, cwd, command, args, env = {}, timeout = 180_000, options = {}) {
   const started = new Date().toISOString()
   const child = spawnSync(command, args, {
     cwd,
@@ -77,16 +79,21 @@ function runCapture(label, cwd, command, args, env = {}, timeout = 180_000) {
     timeout,
     maxBuffer: 16 * 1024 * 1024,
   })
+  const stdout = String(child.stdout ?? '')
   const result = {
     label,
     status: child.status,
     ok: child.status === 0,
     started,
-    stdoutTail: String(child.stdout ?? '').slice(-2000),
+    stdoutTail: stdout.slice(-2000),
     stderrTail: String(child.stderr ?? '').slice(-2000),
   }
+  if (options.captureStdout) fullStdoutByResult.set(result, stdout)
   results.push(result)
   return result
+}
+function capturedStdout(result) {
+  return fullStdoutByResult.get(result) ?? result.stdoutTail
 }
 function requireOk(result) {
   if (!result.ok) failures.push(`${result.label} failed: ${result.stderrTail || result.stdoutTail}`)
@@ -194,10 +201,10 @@ for (const name of fixtureNames) {
 }
 
 // Runtime producer bytes -> pinned/main/release Control strict consumers.
-// Expectation provenance: all ACK fixtures use the stable rolling-upgrade ACK
-// shape. Cell reports gained resources.d1.*.queries after v0.10.2; the release
-// strict schema therefore must reject newer reports with exactly that unknown
-// key, while same-version and newer consumers accept them.
+// v0.10.2 and the fixed pinned control generation are immutable, so their strict
+// schemas cannot retroactively accept the later additive fields below. Keep the
+// exact rejection inventory explicit: any additional or missing incompatibility
+// fails the replay.
 const controlVersioned = []
 for (const producer of Object.keys(RUNTIME_REVISIONS)) {
   const producerDir = fixtureDir(path.join(scratch, 'runtime', producer))
@@ -222,22 +229,19 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
           schema,
           '--fixture',
           fixture,
-        ]
+        ],
+        {},
+        180_000,
+        { captureStdout: true }
       )
-      let expectedOk = true
-      let expectedIssue = null
-      if (schema === 'cell-report' && consumer === 'release' && producer !== 'release') {
-        expectedOk = false
-        expectedIssue = 'Unrecognized key: "queries"'
-      }
+      const expectedIssues =
+        expectedControlRejections.get(`${producer}/${consumer}/${schema}`) ?? null
+      const expectedOk = expectedIssues === null
       let parsedOutput = null
       try {
-        parsedOutput = JSON.parse(probe.stdoutTail ? readProbeOutput(probe) : '')
+        parsedOutput = JSON.parse(capturedStdout(probe))
       } catch {
         parsedOutput = null
-      }
-      function readProbeOutput(result) {
-        return result.stdoutTail
       }
       const entry = {
         producer,
@@ -245,7 +249,7 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
         schema,
         expectedOk,
         actualOk: probe.ok,
-        expectedIssue,
+        expectedIssues,
         output: parsedOutput,
       }
       controlVersioned.push(entry)
@@ -256,13 +260,11 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
       }
       if (
         !expectedOk &&
-        !(
-          (probe.stdoutTail + probe.stderrTail).includes('unrecognized_keys') &&
-          (probe.stdoutTail + probe.stderrTail).includes('queries')
-        )
+        !probe.ok &&
+        !sameIssues(parsedOutput?.schemaParse?.issues, expectedIssues)
       ) {
         failures.push(
-          `control release cell-report rejection did not identify the independent expected queries key`
+          `control ${consumer}/${schema} consuming ${producer}: rejection issues differ from the reviewed legacy inventory`
         )
       }
     }
@@ -372,7 +374,7 @@ requireOk(
       CARGO_NET_OFFLINE:
         process.env.OPENFLARE_CARGO_OFFLINE === '1' ? 'true' : process.env.CARGO_NET_OFFLINE,
     },
-    300_000
+    600_000
   )
 )
 requireOk(

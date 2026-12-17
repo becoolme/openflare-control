@@ -233,6 +233,57 @@ describe('metricsAggregateFromStore', () => {
     expect(afterFirst.nextExpectedSampleAt).toBeNull()
   })
 
+  it('scopes worker traffic, latency and tenant CPU to a team without claiming pod-scoped values', () => {
+    const tenant = (tenantId: string, cpuSeconds: number) => ({
+      tenantId,
+      cpuSeconds,
+      memoryRssBytes: 1000,
+      hibernatedSeconds: 30,
+      doStorage: [],
+    })
+    const scopedReport = report(NOW - 5 * MIN, [
+      pod('p1', 4, {
+        workers: [worker('alpha:a', 4), worker('alpha-2:b', 6), worker('beta:c', 8)],
+        tenants: [tenant('alpha', 1.5), tenant('alpha-2', 2.5), tenant('beta', 4)],
+      }),
+    ])
+    ingestCellReport(store, scopedReport)
+    const from = NOW - H
+    const to = NOW
+
+    const scoped = metricsAggregateFromStore(store, { cell: CELL, teamId: 'alpha', from, to })
+    const onlyWorker = metricsAggregateFromStore(store, {
+      cell: CELL,
+      workerId: 'alpha:a',
+      from,
+      to,
+    })
+    expect(scoped.requests).toBe(4)
+    expect(scoped.durationCount).toBe(4)
+    expect(scoped.workers.map((w) => w.workerId)).toEqual(['alpha:a'])
+    expect(scoped.latency).toEqual(onlyWorker.latency)
+    expect(scoped.cpuMs).toBe(1500)
+    expect(scoped.coldStarts).toBeNull()
+    expect(scoped.hibernatedTenants).toBeNull()
+    expect(scoped.launches).toBeNull()
+    expect(scoped.note).toContain('does not attribute them to one team')
+
+    expect(
+      metricsAggregateFromStore(store, { cell: CELL, teamId: 'alpha-2', from, to }).workers.map(
+        (w) => w.workerId
+      )
+    ).toEqual(['alpha-2:b'])
+    const mismatch = metricsAggregateFromStore(store, {
+      cell: CELL,
+      workerId: 'beta:c',
+      teamId: 'alpha',
+      from,
+      to,
+    })
+    expect(mismatch.requests).toBe(0)
+    expect(mismatch.workers).toEqual([])
+  })
+
   it('returns zeros and nulls for a cell with no reports', () => {
     const actual = metricsAggregateFromStore(store, { cell: 'none', from: NOW - H, to: NOW })
     expect(withoutNotes(actual)).toEqual(expected([], NOW - H, NOW))
