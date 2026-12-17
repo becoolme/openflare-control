@@ -1,6 +1,6 @@
 // Static wiring guard for the single-host compose test overlays. The two
-// multi-cell lanes are easy to confuse when their file names differ only by a
-// hyphen, so the descriptive names and every reference to them are held together here.
+// multi-cell lanes were easy to confuse when their file names differed only by
+// a hyphen; these guards keep the descriptive names and references together.
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
