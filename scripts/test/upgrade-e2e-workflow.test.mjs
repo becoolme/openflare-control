@@ -50,14 +50,31 @@ test('upgrade e2e runs one git-deploy leg from the closest previous release (#81
   assert.match(script, /root-owned 0600 before upgrade/)
 })
 
-test('upgrade e2e verifies scheduled and manual backups through file-backed secrets', () => {
+test('upgrade e2e exercises postgres_password migration and verifies backups', () => {
   const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
   const drill = readFileSync(new URL('scripts/verify-backup-drill.mjs', root), 'utf8')
-  assert.match(script, /join\(configRoot, 'secrets', 'postgres_password'\)/)
+  assert.match(script, /postgresPasswordSecretPath\(configRoot\)/)
+  assert.match(script, /assertPostgresPasswordSecretMaterialized/)
+  assert.match(script, /rmSync\(postgresPasswordSecretPath\(configRoot\), \{ force: true \}\)/)
+  assert.match(script, /postgres_password secret file is absent before upgrade/)
+  assert.doesNotMatch(
+    script,
+    /writeFileSync\(\s*join\(configRoot, 'secrets', 'postgres_password'\)/,
+    'the baseline deployment must not seed the migrated secret file'
+  )
   assert.match(script, /backup\.requestedAt/)
   assert.match(script, /verifyBackupDrill/)
   assert.match(drill, /BACKUP_PG_PASSWORD_FILE=\/run\/secrets\/postgres_password/)
   assert.match(drill, /docker', \['inspect', '--format', '\{\{json \.Config\.Env\}\}'/)
+})
+
+test('stable release notes point manual-compose upgrades at --upgrade-env', () => {
+  const workflow = load('.github/workflows/release-images.yml')
+  const text = commands(workflow.jobs['release-assets'])
+  assert.match(text, /node scripts\/all-in-one-setup\.mjs --upgrade-env/)
+  assert.match(text, /plain `docker compose up`/)
+  assert.match(text, /postgres_password/)
+  assert.match(text, /without rotating secrets/)
 })
 
 test('upgrade e2e follows successful default-branch release dispatches', () => {

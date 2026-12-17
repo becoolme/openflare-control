@@ -21,10 +21,11 @@
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   fetchReleaseImageDigests,
   fixtureFromCheckout,
@@ -35,6 +36,10 @@ import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
 import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
+import {
+  assertPostgresPasswordSecretMaterialized,
+  postgresPasswordSecretPath,
+} from './upgrade/postgres-password-secret.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -243,7 +248,7 @@ function tryChown(file, owner) {
   }
 }
 
-function materializeDeploymentEnv({
+export function materializeDeploymentEnv({
   fixture,
   checkoutDir,
   configRoot,
@@ -351,9 +356,6 @@ function materializeDeploymentEnv({
     `postgresql://of:${secretFor('POSTGRES_PASSWORD')}@postgres:5432/of_plane`,
     { mode: 0o600 }
   )
-  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), secretFor('POSTGRES_PASSWORD'), {
-    mode: 0o600,
-  })
   if (gitDeploy) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const gitFiles = [
@@ -950,6 +952,16 @@ async function main() {
       )
     }
 
+    rmSync(postgresPasswordSecretPath(configRoot), { force: true })
+    if (existsSync(postgresPasswordSecretPath(configRoot))) {
+      throw new Error(
+        'unable to remove secrets/postgres_password before the upgrade; the run would not exercise the legacy-install migration'
+      )
+    }
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret file is absent before upgrade; candidate reconcile must create it\n'
+    )
+
     process.stdout.write(`upgrade e2e: requesting updater upgrade to ${options.candidate}\n`)
     const started = deployment.updaterApi('POST', '/v1/update', {
       targetVersion: options.candidate,
@@ -1041,6 +1053,13 @@ async function main() {
     if (after.rollback.backupFiles.length === 0) {
       throw new Error('updater succeeded without a rollback backup point under /state/backups')
     }
+    assertPostgresPasswordSecretMaterialized({
+      configRoot,
+      expectedPassword: env.secretValues.get('POSTGRES_PASSWORD'),
+    })
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret exists with mode 0600 and matches POSTGRES_PASSWORD\n'
+    )
     if (options.gitDeploy) {
       // No rollback is the point of the drill: the candidate plane must
       // have booted on the root-owned App key without crash-looping. The
@@ -1174,7 +1193,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
-  process.exit(1)
-})
+const invokedAsScript =
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+if (invokedAsScript) {
+  main().catch((error) => {
+    process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
+    process.exit(1)
+  })
+}

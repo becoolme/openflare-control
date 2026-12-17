@@ -939,6 +939,9 @@ jobs:
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
               echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen compose model, configuration manifest, image digests and env template for the previous-release upgrade e2e, keyless-signed by the same workflow identity.'
               echo '- `openflare-compose.tar.gz` — shipped compose files with first-party image defaults stamped to the exact release digests. Its sha256 is bound into the signed `image-digests.txt` as `# compose-sha256:`; verify that record, then the archive hash, before using this bundle for the direct-compose quickstart.'
+              echo ''
+              echo 'Manual Compose upgrade note: operators upgrading with plain `docker compose up` must first run `node scripts/all-in-one-setup.mjs --upgrade-env` from the checkout. It adds newly required non-rotating env keys and materializes the `postgres_password` secret file from the existing `POSTGRES_PASSWORD` without rotating secrets.'
+              echo ''
               echo '- `sboms/*.spdx.json` / `*.sigstore.json` — SPDX SBOM for every release-train image, keyless-signed by the same workflow identity. `sboms.manifest.txt` lists the set; each image also carries a BuildKit SBOM attestation in the registry.'
               echo '- Build provenance — the release evidence and installer assets carry a GitHub build-provenance attestation. Verify with `gh attestation verify <asset> --repo becoolme/openflare-control`.'
             } > /tmp/release-notes.md
