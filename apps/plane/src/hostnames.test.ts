@@ -174,9 +174,9 @@ describe('claimHostname', () => {
     const query = vi.fn()
     gateClean(query)
     query
-      .mockResolvedValueOnce({ rows: [] }) // advisory lock
-      .mockResolvedValueOnce({ rows: [row] }) // existing claims
-      .mockResolvedValueOnce({ rows: [{ team_id: claimantTeam }] }) // claimant team
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [{ team_id: claimantTeam }] })
     return { query, client: { query } as unknown as PoolClient }
   }
 

@@ -278,11 +278,6 @@ interface HostnameConflictOwner {
   readonly team_id: string | null
 }
 
-/**
- * Same-team operators may be told which of their own resources holds a
- * hostname; cross-team conflicts stay opaque so the error does not confirm
- * another tenant's use of the name.
- */
 const hostnameTakenFor = (
   owner: HostnameConflictOwner | undefined,
   claimantTeam: string | null
@@ -464,11 +459,6 @@ export async function claimHostname(
     ])
   const existing = claims.filter((row) => !row.expired)
 
-  // Resolve the claimant inside the transaction only when a conflict or a
-  // new insert needs it. A worker or container created earlier in the same
-  // transaction is visible here, while an idempotent re-claim keeps its old
-  // query pattern. The same team value is stored on a new claim for the
-  // release-cooldown trigger.
   let claimantTeam: string | null | undefined
   const resolveClaimantTeam = async (): Promise<string | null> => {
     if (claimantTeam !== undefined) return claimantTeam

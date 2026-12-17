@@ -9,6 +9,7 @@ import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { claimHostname } from './hostnames.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -195,22 +196,9 @@ maybe('hostname API correctness', () => {
       message: 'Hostname already claimed',
     })
 
-    // Legacy rows can predate the team backfill. A null on either side of the
-    // comparison must not disclose even an owner in the claimant's team.
-    await pool.query('update plane_hostnames set team_id=null where hostname=$1', [host])
-    const nullTeam = await call('POST', claimantPath, { hostname: host })
-    expect(nullTeam.status).toBe(409)
-    expect(nullTeam.body.error).toEqual({
-      code: 'OF_HOSTNAME_TAKEN',
-      message: 'Hostname already claimed',
-    })
-
-    // Containers share the hostname namespace with workers. The error names
-    // whichever resource kind owns the conflicting claim.
-    const project = `prj-${suffix}`
-    const environment = `env-${suffix}`
-    const container = `ctn-${suffix}`
-    const containerHost = `container-owned-${suffix}.example.net`
+    const project = `prj${suffix}`
+    const environment = `env${suffix}`
+    const container = `ctn${suffix}`
     await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
       project,
       teamA,
@@ -225,6 +213,31 @@ maybe('hostname API correctness', () => {
        values ($1,$2,$3,$4,$5)`,
       [container, teamA, cell, environment, 'hostname-conflict-test']
     )
+
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await expect(
+        claimHostname(client, { containerId: container, hostname: host })
+      ).rejects.toMatchObject({
+        status: 409,
+        errorCode: 'OF_HOSTNAME_TAKEN',
+        message: `Hostname already claimed by worker '${teamA}:${owner}'`,
+      })
+    } finally {
+      await client.query('rollback').catch(() => {})
+      client.release()
+    }
+
+    await pool.query('update plane_hostnames set team_id=null where hostname=$1', [host])
+    const nullTeam = await call('POST', claimantPath, { hostname: host })
+    expect(nullTeam.status).toBe(409)
+    expect(nullTeam.body.error).toEqual({
+      code: 'OF_HOSTNAME_TAKEN',
+      message: 'Hostname already claimed',
+    })
+
+    const containerHost = `container-owned-${suffix}.example.net`
     await pool.query(
       `insert into plane_hostnames
          (id, hostname, container_id, container_port, status, kind, team_id)
