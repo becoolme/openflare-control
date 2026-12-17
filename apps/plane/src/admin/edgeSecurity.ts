@@ -1,3 +1,4 @@
+import { edgeAnalyticsQuery, edgeAnalyticsRow, readEdgeAnalytics } from '../edgeAnalytics.js'
 import { projectEdgePolicy } from '../edgeProjection.js'
 import { CONTAINER_MIGRATION_SOURCE_SHADOW_STATES } from '../containerMigrationShadow.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -67,7 +68,11 @@ const rule = z
     resource: z.string().max(256),
     host: z.string().max(253),
     port: z.string().max(128),
-    action: z.enum(['block', 'log', 'limit']),
+    action: z.enum(['block', 'log', 'limit', 'skip']),
+    priority: z.number().int().min(0).max(10000).optional(),
+    countBy: z.enum(['ip', 'ipHost', 'ipPath', 'ipHostPath', 'identity']).optional(),
+    mitigationSeconds: z.number().int().min(0).max(86400).optional(),
+    skipRules: z.array(id).min(1).max(100).optional(),
     enabled: z.boolean(),
     simulate: z.boolean(),
     rate: z.number().int().min(1).max(1000000),
@@ -103,6 +108,39 @@ export const edgeInput = z
     )
   }, 'Duplicate ID or missing IP list')
   .superRefine(({ rules, lists }, ctx) => {
+    const byId = new Map(rules.map((r, index) => [r.id, { r, index }]))
+    for (const [index, r] of rules.entries()) {
+      const problem = (message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['rules', index], message })
+      if (r.action !== 'limit' && (r.countBy !== undefined || r.mitigationSeconds !== undefined))
+        problem('Only rate limits can configure counting and mitigation')
+      if (r.action !== 'skip') {
+        if (r.skipRules) problem('Only Skip can select target rules')
+        continue
+      }
+      if (
+        !r.groups.length ||
+        !r.skipRules?.length ||
+        new Set(r.skipRules).size !== r.skipRules.length
+      ) {
+        problem('Skip requires conditions and distinct target rules')
+        continue
+      }
+      for (const target of r.skipRules) {
+        const entry = byId.get(target)
+        if (
+          !entry ||
+          entry.r.resource !== r.resource ||
+          entry.r.action === 'skip' ||
+          (entry.r.action !== 'limit' &&
+            ((entry.r.priority ?? 1000) < (r.priority ?? 1000) ||
+              ((entry.r.priority ?? 1000) === (r.priority ?? 1000) && entry.index <= index)))
+        ) {
+          problem('Skip can only target later rules on the same resource')
+          break
+        }
+      }
+    }
     const badList = lists.some((l) => l.entries.some((entry) => !validNetwork(entry)))
     const badCondition = rules.some((r) =>
       r.groups.some((group) =>
@@ -120,7 +158,7 @@ export const edgeEvent = z
     host: z.string().min(1).max(253),
     rule: id,
     time: z.number().int().nonnegative(),
-    action: z.enum(['block', 'log', 'limit']),
+    action: z.enum(['block', 'log', 'limit', 'skip']),
     simulate: z.boolean(),
     country: z.string().max(3).nullable(),
     asn: z.number().int().nonnegative().nullable(),
@@ -236,6 +274,7 @@ export const edgeView = z.object({
     })
   ),
   events: z.array(edgeEvent),
+  analytics: z.array(edgeAnalyticsRow).optional(),
 })
 async function resources(db: Pool | PoolClient, team: string) {
   return (
@@ -269,13 +308,15 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
     requireMasterToken(c, deps)
     const team = parse(teamId, c.req.param('teamId'))
     await requireTeam(deps, team)
-    const [saved, targets, events] = await Promise.all([
+    const filters = parse(edgeAnalyticsQuery, c.req.query())
+    const [saved, targets, events, analytics] = await Promise.all([
       deps.pool.query('select revision,policy from plane_edge_security where team_id=$1', [team]),
       resources(deps.pool, team),
       deps.pool.query(
         "select sample from plane_security_events where team_id=$1 and observed_at>now()-interval '7 days' order by observed_at desc limit 200",
         [team]
       ),
+      filters.window ? readEdgeAnalytics(deps.pool, team, filters) : undefined,
     ])
     const row = saved.rows[0]
     return c.json({
@@ -285,6 +326,7 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
         lists: row?.policy.lists ?? [],
         resources: targets,
         events: events.rows.map((r) => r.sample),
+        analytics,
       },
     })
   })

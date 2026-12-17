@@ -110,9 +110,24 @@ export const trafficReportSchema = z
     cellId: z.string().min(1).max(128),
     generatedAtMs: count,
     securityEvents: z.array(edgeEvent).max(512).optional(),
+    securityCounts: z
+      .array(
+        edgeEvent.extend({
+          time: z.number().int().nonnegative().max(8640000000000000),
+          count: z.number().int().positive().max(2147483647),
+          asn: z.number().int().nonnegative().max(4294967295).nullable(),
+        })
+      )
+      .max(2048)
+      .optional(),
     windows: z.array(trafficWindowSchema).max(MAX_WINDOWS_PER_REPORT),
   })
   .strict()
+  // The controller retries replacement windows. Security deltas are additive.
+  .refine(
+    (r) => !r.windows.length || !r.securityCounts?.length,
+    'Send security counts separately from retryable traffic windows'
+  )
 
 export type TrafficWindow = z.output<typeof trafficWindowSchema>
 export type TrafficReport = z.output<typeof trafficReportSchema>

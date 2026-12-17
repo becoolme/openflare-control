@@ -5573,6 +5573,21 @@ create table if not exists plane_edge_security (
   revision integer not null,
   policy jsonb not null
 );
+-- Hourly edge decisions, independent of the bounded event sample feed.
+create table if not exists plane_security_counts (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  bucket timestamptz not null,
+  resource text not null,
+  host text not null,
+  rule_id text not null,
+  country text not null,
+  asn bigint not null,
+  action text not null,
+  simulate boolean not null,
+  hits bigint not null,
+  primary key(team_id,bucket,resource,host,rule_id,country,asn,action,simulate)
+);
+create index if not exists plane_security_counts_expiry on plane_security_counts(bucket);
 create table if not exists plane_security_events (
   team_id text not null references plane_teams(team_id) on delete cascade,
   observed_at timestamptz not null default now(),

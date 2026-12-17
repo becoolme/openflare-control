@@ -7054,7 +7054,11 @@
             "rules[].port",
             "rules[].rate",
             "rules[].resource",
-            "rules[].simulate"
+            "rules[].simulate",
+            "rules[].countBy",
+            "rules[].mitigationSeconds",
+            "rules[].priority",
+            "rules[].skipRules[]"
           ],
           "owner": "edge-security",
           "basis": {
@@ -7062,6 +7066,22 @@
           },
           "evidence": "apps/plane/src/hostnames.e2e.test.ts verifies revision fencing, scope checks, capability gating and signed policy publication. Runtime of-host/src/edge_security.rs covers matching and token buckets.",
           "io": "body"
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}/edge-security",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/edge-security",
+          "fields": [
+            "window",
+            "host",
+            "resource"
+          ],
+          "owner": "edge-security",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts reads scoped edge counts after cell ingestion.",
+          "io": "query"
         }
       ],
       "responseCoverage": [
@@ -7108,7 +7128,20 @@
             "rules[].port",
             "rules[].rate",
             "rules[].resource",
-            "rules[].simulate"
+            "rules[].simulate",
+            "rules[].countBy",
+            "rules[].mitigationSeconds",
+            "rules[].priority",
+            "rules[].skipRules[]",
+            "analytics",
+            "analytics[].kind",
+            "analytics[].key",
+            "analytics[].hits",
+            "analytics[].blocked",
+            "analytics[].limited",
+            "analytics[].simulated",
+            "analytics[].skipped",
+            "analytics[].logged"
           ],
           "owner": "edge-security",
           "basis": {
@@ -104747,6 +104780,782 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "host",
+      "derivedField": {
+        "path": "host",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 253
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "resource",
+      "derivedField": {
+        "path": "resource",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "host": "valid",
+        "resource": "valid",
+        "window": "24h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -500150,6 +500959,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500224,6 +501034,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500297,6 +501108,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500368,6 +501180,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500439,6 +501252,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500514,6 +501328,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500586,6 +501401,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500658,6 +501474,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500733,6 +501550,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500809,6 +501627,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500885,6 +501704,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -500961,6 +501781,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501036,6 +501857,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501111,6 +501933,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501184,6 +502007,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501257,6 +502081,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501334,6 +502159,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501411,6 +502237,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501487,6 +502314,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501561,6 +502389,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501635,6 +502464,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501678,13 +502508,15 @@
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         "values": [
           "block",
           "log",
-          "limit"
+          "limit",
+          "skip"
         ]
       },
       "base": {
@@ -501718,6 +502550,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501761,13 +502594,15 @@
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         "values": [
           "block",
           "log",
-          "limit"
+          "limit",
+          "skip"
         ]
       },
       "base": {
@@ -501801,6 +502636,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501841,13 +502677,15 @@
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         "values": [
           "block",
           "log",
-          "limit"
+          "limit",
+          "skip"
         ]
       },
       "base": {
@@ -501881,6 +502719,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -501921,13 +502760,15 @@
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         "values": [
           "block",
           "log",
-          "limit"
+          "limit",
+          "skip"
         ]
       },
       "base": {
@@ -501961,6 +502802,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502040,6 +502882,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502119,6 +502962,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502198,6 +503042,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502276,6 +503121,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502354,6 +503200,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502430,6 +503277,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502506,6 +503354,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502516,6 +503365,352 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].countBy",
+      "derivedField": {
+        "path": "rules[].countBy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
+        },
+        "values": [
+          "ip",
+          "ipHost",
+          "ipPath",
+          "ipHostPath",
+          "identity"
+        ]
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].countBy",
+      "derivedField": {
+        "path": "rules[].countBy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
+        },
+        "values": [
+          "ip",
+          "ipHost",
+          "ipPath",
+          "ipHostPath",
+          "identity"
+        ]
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].countBy",
+      "derivedField": {
+        "path": "rules[].countBy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
+        },
+        "values": [
+          "ip",
+          "ipHost",
+          "ipPath",
+          "ipHostPath",
+          "identity"
+        ]
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].countBy",
+      "derivedField": {
+        "path": "rules[].countBy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
+        },
+        "values": [
+          "ip",
+          "ipHost",
+          "ipPath",
+          "ipHostPath",
+          "identity"
+        ]
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -502577,6 +503772,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502645,6 +503841,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502713,6 +503910,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502788,6 +503986,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502860,6 +504059,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -502932,6 +504132,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503029,6 +504230,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503126,6 +504328,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503220,6 +504423,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503314,6 +504518,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503388,6 +504593,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503462,6 +504668,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503535,6 +504742,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503606,6 +504814,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503677,6 +504886,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503764,6 +504974,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503851,6 +505062,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -503935,6 +505147,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504019,6 +505232,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504093,6 +505307,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504167,6 +505382,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504240,6 +505456,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504311,6 +505528,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504382,6 +505600,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504456,6 +505675,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504530,6 +505750,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504603,6 +505824,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504674,6 +505896,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504745,6 +505968,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504820,6 +506044,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504892,6 +506117,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -504964,6 +506190,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505039,6 +506266,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505049,6 +506277,558 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 86401,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 86400
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 86400
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].mitigationSeconds",
+      "derivedField": {
+        "path": "rules[].mitigationSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 86400,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "limit",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -505115,6 +506895,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505191,6 +506972,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505267,6 +507049,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505342,6 +507125,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505417,6 +507201,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505490,6 +507275,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505563,6 +507349,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505642,6 +507429,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505721,6 +507509,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505800,6 +507589,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505878,6 +507668,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -505956,6 +507747,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506032,6 +507824,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506108,6 +507901,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506182,6 +507976,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506256,6 +508051,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506329,6 +508125,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506400,6 +508197,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506471,6 +508269,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506481,6 +508280,558 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 10001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 10000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 10000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].priority",
+      "derivedField": {
+        "path": "rules[].priority",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -506550,6 +508901,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506629,6 +508981,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506708,6 +509061,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506786,6 +509140,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506864,6 +509219,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -506940,6 +509296,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507016,6 +509373,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507090,6 +509448,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507164,6 +509523,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507237,6 +509597,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507308,6 +509669,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507379,6 +509741,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507450,6 +509813,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507518,6 +509882,7 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true
@@ -507586,6 +509951,413 @@
             "name": "valid",
             "period": 1,
             "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].skipRules[]",
+      "derivedField": {
+        "path": "rules[].skipRules[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "skip",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true,
+            "skipRules": [
+              "target"
+            ]
+          },
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "target",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].skipRules[]",
+      "derivedField": {
+        "path": "rules[].skipRules[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "skip",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true,
+            "skipRules": [
+              "target"
+            ]
+          },
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "target",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "missing-target-id"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].skipRules[]",
+      "derivedField": {
+        "path": "rules[].skipRules[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "skip",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true,
+            "skipRules": [
+              "not valid!"
+            ]
+          },
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "not valid!",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/edge-security",
+      "operationPart": "body",
+      "path": "rules[].skipRules[]",
+      "derivedField": {
+        "path": "rules[].skipRules[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+        }
+      },
+      "base": {
+        "lists": [
+          {
+            "entries": [
+              "192.0.2.0/24"
+            ],
+            "id": "valid",
+            "name": "valid"
+          }
+        ],
+        "revision": 0,
+        "rules": [
+          {
+            "action": "skip",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "login-rule",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
+            "rate": 1,
+            "resource": "valid",
+            "simulate": true,
+            "skipRules": [
+              "target"
+            ]
+          },
+          {
+            "action": "block",
+            "burst": 1,
+            "enabled": true,
+            "groups": [
+              [
+                {
+                  "field": "path",
+                  "name": "",
+                  "op": "is",
+                  "value": "/login"
+                }
+              ]
+            ],
+            "host": "valid",
+            "id": "target",
+            "name": "valid",
+            "period": 1,
+            "port": "valid",
+            "priority": 0,
             "rate": 1,
             "resource": "valid",
             "simulate": true

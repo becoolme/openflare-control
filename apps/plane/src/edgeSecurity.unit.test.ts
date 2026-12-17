@@ -377,3 +377,42 @@ describe('edge policy audit changes', () => {
     expect(Object.keys(changes.moved[0]!)).toEqual(['id', 'from', 'to'])
   })
 })
+
+describe('edge v2', () => {
+  const skip = { ...rule, id: 'exception', priority: 10, action: 'skip', skipRules: ['r'] }
+  const limit = {
+    ...rule,
+    action: 'limit',
+    countBy: 'ipHostPath',
+    mitigationSeconds: 86400,
+    priority: 0,
+  }
+  it('projects only enabled targets, preserving order and phase', () => {
+    const policy = edgeInput.parse({ ...body, rules: [limit, skip] })
+    expect(projectEdgePolicy(policy, new Set(['a']))?.rules).toMatchObject([
+      { countBy: 'ipHostPath', priority: 0, mitigationSeconds: 86400 },
+      { skipRules: ['r'] },
+    ])
+    policy.rules[0]!.enabled = false
+    expect(projectEdgePolicy(policy, new Set(['a']))).toBeUndefined()
+    expect(edgeInput.safeParse({ ...body, rules: [skip, rule] }).success).toBe(true)
+  })
+  it.each(
+    [
+      [skip, { ...rule, priority: 9 }],
+      [rule, { ...skip, priority: 1000 }],
+      [skip, { ...rule, resource: '' }],
+      [{ ...skip, groups: [] }, rule],
+      [{ ...skip, skipRules: ['exception'] }, rule],
+      [{ ...skip, skipRules: ['r', 'r'] }, rule],
+      [{ ...skip, skipRules: ['missing'] }, rule],
+      [{ ...limit, mitigationSeconds: 86401 }],
+      [{ ...limit, priority: -1 }],
+      [{ ...limit, priority: 10001 }],
+      [{ ...rule, countBy: 'identity' }],
+      [{ ...rule, skipRules: ['r'] }],
+    ].map((rules) => ({ rules }))
+  )('rejects invalid rule options %#', ({ rules }) => {
+    expect(edgeInput.safeParse({ ...body, rules }).success).toBe(false)
+  })
+})

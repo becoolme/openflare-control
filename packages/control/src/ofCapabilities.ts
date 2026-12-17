@@ -117,6 +117,7 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * `[standalone]` section; publishing any of them without it is refused. */
   'standaloneContainers',
   'edgeSecurity',
+  'edgeSecurityV2',
   /** Standalone container ports may declare `protocol: "tcp"` (raw TCP,
    * never routed or HTTP-probed). An older cell rejects the protocol. */
   'containerTcpPorts',
