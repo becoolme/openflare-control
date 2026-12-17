@@ -42,7 +42,7 @@ export interface CellInfo {
   clusterId: string
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
-  capabilities?: Record<string, boolean | CellPublicTcpCapability> | null
+  capabilities: Record<string, boolean | CellPublicTcpCapability> | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them

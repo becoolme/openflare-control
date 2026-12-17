@@ -4760,10 +4760,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -5252,10 +5278,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -5491,10 +5543,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -8779,10 +8835,14 @@
         },
         {
           "path": "cells[].status",
-          "type": "string",
+          "type": "enum",
           "optional": true,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "DRAINING"]
+          },
+          "values": ["ACTIVE", "DRAINING"]
         },
         {
           "path": "cells[].workerCount",
@@ -12632,7 +12692,28 @@
       ],
       "responseFields": [
         {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "databaseId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "expiresAt",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -12653,6 +12734,13 @@
           "defaulted": false
         },
         {
+          "path": "resourceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "result",
           "type": "unknown",
           "optional": false,
@@ -12660,10 +12748,28 @@
           "defaulted": false
         },
         {
+          "path": "seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "status",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -13517,10 +13623,42 @@
       ],
       "responseFields": [
         {
+          "path": "buckets[].backend",
+          "type": "union",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].backend_state",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["pending", "ready", "failed", "detaching"]
+          },
+          "values": ["pending", "ready", "failed", "detaching"]
+        },
+        {
+          "path": "buckets[].bucket_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "buckets[].bucket_name",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].checked_at",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -13533,6 +13671,41 @@
         {
           "path": "buckets[].created_at",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].domains[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].domains[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].last_probe",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].public_access",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].shared_storage",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -18435,10 +18608,36 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "previews[].statusReason",
@@ -18651,10 +18850,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -23767,6 +23992,20 @@
           "defaulted": false
         },
         {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "settings.previewDomain",
           "type": "string",
           "optional": false,
@@ -23972,10 +24211,36 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "previews[].statusReason",
@@ -24188,10 +24453,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -25312,10 +25603,14 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "previews[].statusReason",
@@ -25450,10 +25745,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -26782,17 +27081,25 @@
         },
         {
           "path": "connections[].provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connections[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connections[].tokenUsername",
@@ -26875,17 +27182,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -26939,10 +27254,14 @@
         },
         {
           "path": "apps[].credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "apps[].hasClientSecret",
@@ -26974,10 +27293,14 @@
         },
         {
           "path": "apps[].ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "apps[].slug",
@@ -26988,10 +27311,14 @@
         },
         {
           "path": "apps[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "apps[].updatedAt",
@@ -27088,10 +27415,14 @@
         },
         {
           "path": "installations[].accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installations[].appId",
@@ -27148,10 +27479,14 @@
         },
         {
           "path": "installations[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installations[].updatedAt",
@@ -27184,10 +27519,14 @@
         },
         {
           "path": "installation.accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installation.appId",
@@ -27244,10 +27583,14 @@
         },
         {
           "path": "installation.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installation.updatedAt",
@@ -35040,17 +35383,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -41998,10 +42349,42 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "bucket.backend",
+          "type": "union",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.backend_state",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["pending", "ready", "failed", "detaching"]
+          },
+          "values": ["pending", "ready", "failed", "detaching"]
+        },
+        {
+          "path": "bucket.bucket_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "bucket.bucket_name",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.checked_at",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -42014,6 +42397,41 @@
         {
           "path": "bucket.created_at",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.domains[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.domains[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.last_probe",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.public_access",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.shared_storage",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -52880,10 +53298,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -53103,10 +53547,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -53319,10 +53789,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -61341,10 +61837,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -61564,10 +62086,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -62456,10 +63004,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -63488,10 +64040,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -67583,17 +68139,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -67711,10 +68275,14 @@
         },
         {
           "path": "app.credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "app.hasClientSecret",
@@ -67746,10 +68314,14 @@
         },
         {
           "path": "app.ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "app.slug",
@@ -67760,10 +68332,14 @@
         },
         {
           "path": "app.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "app.updatedAt",
@@ -74577,6 +75153,20 @@
           "defaulted": false
         },
         {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "settings.previewDomain",
           "type": "string",
           "optional": false,
@@ -74826,10 +75416,14 @@
         },
         {
           "path": "app.credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "app.hasClientSecret",
@@ -74861,10 +75455,14 @@
         },
         {
           "path": "app.ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "app.slug",
@@ -74875,10 +75473,14 @@
         },
         {
           "path": "app.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "app.updatedAt",
@@ -74970,10 +75572,14 @@
         },
         {
           "path": "installation.accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installation.appId",
@@ -75030,10 +75636,14 @@
         },
         {
           "path": "installation.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installation.updatedAt",

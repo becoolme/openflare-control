@@ -55,6 +55,54 @@
         "kind": "status-quo"
       },
       "evidence": "Production response mapping in apps/plane/src/admin/services/r2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/r2/buckets",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/r2/buckets",
+      "fields": [
+        "buckets[].backend",
+        "buckets[].backend_state",
+        "buckets[].bucket_id",
+        "buckets[].bucket_name",
+        "buckets[].checked_at",
+        "buckets[].cluster_id",
+        "buckets[].created_at",
+        "buckets[].domains[]",
+        "buckets[].last_probe",
+        "buckets[].public_access",
+        "buckets[].shared_storage",
+        "buckets[].team_id"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/r2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/services.e2e.test.ts drives bucket creation and listing against Postgres and contract/fixtures/console/r2-list.recorded.v1.json records the real Console proxy response."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets",
+      "fields": [
+        "bucket.backend",
+        "bucket.backend_state",
+        "bucket.bucket_id",
+        "bucket.bucket_name",
+        "bucket.checked_at",
+        "bucket.cluster_id",
+        "bucket.created_at",
+        "bucket.domains[]",
+        "bucket.last_probe",
+        "bucket.public_access",
+        "bucket.shared_storage",
+        "bucket.team_id"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/r2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/services.e2e.test.ts drives bucket creation and listing against Postgres and contract/fixtures/console/r2-list.recorded.v1.json records the real Console proxy response."
     }
   ],
   "inputCoverage": [
