@@ -864,4 +864,119 @@ maybe('hostname API correctness', () => {
     ).toEqual(final.lists[0].entries)
     expect((await call('PUT', path, { revision: 2, rules: [], lists: [] })).status).toBe(200)
   })
+
+  it('persists revision and exact change counts for a large policy replacement', async () => {
+    const name = 'secaudit' + suffix
+    expect((await createWorker(teamB, name)).status).toBe(201)
+    expect(
+      (
+        await call('POST', base + '/teams/' + teamB + '/workers/' + name + '/deploy-source', {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("ok")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb
+       where cluster_id=$2`,
+      [{ edgeSecurity: true }, cell]
+    )
+    const edgePath = '/api/v1/teams/' + teamB + '/edge-security'
+    const sensitivePath = '/sensitive-path'
+    const network = '192.0.2.0/24'
+    const longId = (prefix: string, index: number) => {
+      const serial = String(index).padStart(3, '0')
+      return `${prefix}${serial}${'_'.repeat(64 - prefix.length - serial.length)}`
+    }
+    const makeRule = (id: string, index: number) => ({
+      id,
+      name: 'r' + index,
+      resource: teamB + ':' + name,
+      host: '',
+      port: '',
+      action: 'log',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups:
+        index === 0
+          ? [
+              [
+                { field: 'ip', op: 'is', name: '', value: network },
+                { field: 'path', op: 'is', name: '', value: sensitivePath },
+              ],
+            ]
+          : [],
+    })
+    const beforeRules = Array.from({ length: 100 }, (_, i) => makeRule(longId('rule_', i), i))
+    const beforeLists = Array.from({ length: 32 }, (_, i) => ({
+      id: longId('list_', i),
+      name: 'l' + i,
+      entries: [network],
+    }))
+    const initial = await call('PUT', edgePath, {
+      revision: 0,
+      rules: beforeRules,
+      lists: beforeLists,
+    })
+    expect(initial.status).toBe(200)
+
+    const afterRules = [
+      ...beforeRules.slice(0, 8).map((r) => ({ ...r, rate: 2 })),
+      ...Array.from({ length: 92 }, (_, i) => makeRule(longId('newe_', i + 8), i + 8)),
+    ]
+    const afterLists = [
+      ...beforeLists.slice(0, 8).map((l) => ({ ...l, entries: ['2001:db8::/32'] })),
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: longId('newl_', i + 8),
+        name: 'nl' + i,
+        entries: [network],
+      })),
+    ]
+    const replaced = await call('PUT', edgePath, {
+      revision: 1,
+      rules: afterRules,
+      lists: afterLists,
+    })
+    expect(replaced.status).toBe(200)
+
+    const { rows } = await pool.query(
+      `select details from plane_audit_events
+       where team_id=$1 and action='security.policy.update' and outcome='success'
+       order by id desc limit 1`,
+      [teamB]
+    )
+    expect(rows).toHaveLength(1)
+    const details = rows[0].details
+    expect(details).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedIds: 84 },
+        removed: { count: 92, omittedIds: 84 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+      lists: {
+        added: { count: 24, omittedIds: 16 },
+        removed: { count: 24, omittedIds: 16 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+    })
+    expect(details.truncated).toBeUndefined()
+    expect(details.rules.added.ids).toHaveLength(8)
+    expect(details.rules.removed.ids).toHaveLength(8)
+    expect(details.rules.updated.ids).toHaveLength(8)
+    expect(details.lists.added.ids).toHaveLength(8)
+    expect(details.rules.added.ids.every((id: string) => id.length === 64)).toBe(true)
+    const serialized = JSON.stringify(details)
+    expect(serialized).not.toContain(network)
+    expect(serialized).not.toContain('2001:db8')
+    expect(serialized).not.toContain(sensitivePath)
+  })
 })

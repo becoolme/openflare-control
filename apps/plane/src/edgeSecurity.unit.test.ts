@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { edgeInput } from './admin/edgeSecurity.js'
+import { edgeInput, edgePolicyAuditDetails } from './admin/edgeSecurity.js'
+import { sanitizeDetails } from './audit.js'
 import { projectEdgePolicy } from './edgeProjection.js'
 
 const match = { field: 'list', name: '', value: 'office', op: 'not' }
@@ -138,6 +139,96 @@ describe('edge policy validation', () => {
     })
     expect(projectEdgePolicy(edgeInput.parse(body), new Set(['b']))).toBeUndefined()
     expect(projectEdgePolicy(undefined, new Set(['a']))).toBeUndefined()
+  })
+})
+
+describe('edge policy audit details', () => {
+  const longId = (prefix: string, index: number) => {
+    const serial = String(index).padStart(3, '0')
+    return `${prefix}${serial}${'_'.repeat(64 - prefix.length - serial.length)}`
+  }
+
+  it('preserves the revision and exact counts at maximum size without raw match data', () => {
+    const network = '192.0.2.0/24'
+    const path = '/sensitive-path'
+    const beforeRules = Array.from({ length: 100 }, (_, i) => ({
+      id: longId('rule_', i),
+      marker: i,
+      groups:
+        i === 0
+          ? [
+              [
+                { field: 'ip', op: 'is', name: '', value: network },
+                { field: 'path', op: 'is', name: '', value: path },
+              ],
+            ]
+          : [],
+    }))
+    const afterRules = [
+      ...beforeRules.slice(0, 8).map((r) => ({ ...r, marker: `changed-${r.marker}` })),
+      ...Array.from({ length: 92 }, (_, i) => ({ id: longId('newr_', i + 8), marker: i + 8 })),
+    ]
+    const beforeLists = Array.from({ length: 32 }, (_, i) => ({
+      id: longId('list_', i),
+      entries: [network],
+    }))
+    const afterLists = [
+      ...beforeLists.slice(0, 8).map((l) => ({ ...l, entries: ['2001:db8::/32'] })),
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: longId('newl_', i + 8),
+        entries: [network],
+      })),
+    ]
+
+    const details = edgePolicyAuditDetails(
+      2,
+      { rules: beforeRules, lists: beforeLists },
+      { rules: afterRules, lists: afterLists }
+    )
+    expect(details).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedIds: 84 },
+        removed: { count: 92, omittedIds: 84 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+      lists: {
+        added: { count: 24, omittedIds: 16 },
+        removed: { count: 24, omittedIds: 16 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+    })
+    type Summary = { count: number; ids: string[]; omittedIds: number }
+    const typed = details as {
+      rules: Record<'added' | 'removed' | 'updated', Summary>
+      lists: Record<'added' | 'removed' | 'updated', Summary>
+    }
+    expect(typed.rules.added.ids).toHaveLength(8)
+    expect(typed.rules.removed.ids).toHaveLength(8)
+    expect(typed.rules.updated.ids).toHaveLength(8)
+    expect(typed.lists.added.ids).toHaveLength(8)
+    expect(typed.rules.added.ids[0]).toBe(longId('newr_', 8))
+
+    const sanitized = sanitizeDetails(details)
+    expect(sanitized).not.toEqual({ truncated: true })
+    expect(sanitized).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedIds: 84 },
+        removed: { count: 92, omittedIds: 84 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+      lists: {
+        added: { count: 24, omittedIds: 16 },
+        removed: { count: 24, omittedIds: 16 },
+        updated: { count: 8, omittedIds: 0 },
+      },
+    })
+    const serialized = JSON.stringify(sanitized)
+    expect(serialized.length).toBeLessThanOrEqual(4096)
+    expect(serialized).not.toContain(network)
+    expect(serialized).not.toContain('2001:db8')
+    expect(serialized).not.toContain(path)
   })
 })
 

@@ -112,6 +112,54 @@ export const edgeInput = z
     if (badList || badCondition) ctx.addIssue({ code: 'custom', message: invalidNetwork })
   })
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
+
+type EdgeAuditPolicy = {
+  rules?: ReadonlyArray<{ id: string }>
+  lists?: ReadonlyArray<{ id: string }>
+}
+
+// IDs are at most 64 characters. Eight samples in each of the six change
+// sets keep the fixed audit shape below the shared 4 KiB details cap at the
+// maximum policy cardinality, while the counts and omission numbers stay exact.
+const AUDIT_ID_SAMPLE_LIMIT = 8
+
+function summarizeIds(ids: string[]) {
+  return {
+    count: ids.length,
+    ids: ids.slice(0, AUDIT_ID_SAMPLE_LIMIT),
+    omittedIds: Math.max(0, ids.length - AUDIT_ID_SAMPLE_LIMIT),
+  }
+}
+
+function summarizeChanges(
+  before: ReadonlyArray<{ id: string }>,
+  after: ReadonlyArray<{ id: string }>
+) {
+  const added = after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id)
+  const removed = before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id)
+  const updated = after
+    .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
+    .map((a) => a.id)
+  return {
+    added: summarizeIds(added),
+    removed: summarizeIds(removed),
+    updated: summarizeIds(updated),
+  }
+}
+
+/** Bounded audit details for a policy replacement. Only identifiers are
+ * copied: rule conditions and list networks never enter the audit log. */
+export function edgePolicyAuditDetails(
+  revision: number,
+  before: EdgeAuditPolicy | undefined,
+  after: EdgeAuditPolicy
+): Record<string, unknown> {
+  return {
+    revision,
+    rules: summarizeChanges(before?.rules ?? [], after.rules ?? []),
+    lists: summarizeChanges(before?.lists ?? [], after.lists ?? []),
+  }
+}
 export const edgeEvent = z
   .object({
     team: teamId,
@@ -270,22 +318,11 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
           requestTeamId: team,
         })
       }
-      const changes = (before: { id: string }[], after: { id: string }[]) => ({
-        added: after.filter((a) => !before.some((b) => b.id === a.id)).map((a) => a.id),
-        removed: before.filter((a) => !after.some((b) => b.id === a.id)).map((a) => a.id),
-        updated: after
-          .filter((a) => before.some((b) => b.id === a.id && !isDeepStrictEqual(b, a)))
-          .map((a) => a.id),
-      })
       await recordAudit(
         c,
         {
           ...event,
-          details: {
-            revision: revision + 1,
-            rules: changes(saved?.policy.rules ?? [], rules),
-            lists: changes(saved?.policy.lists ?? [], lists),
-          },
+          details: edgePolicyAuditDetails(revision + 1, saved?.policy, { rules, lists }),
         },
         client
       )
