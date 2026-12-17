@@ -172,6 +172,7 @@ test('storage-init normalizes config, checkout, workspace and volume permissions
 
     writeFileSync(join(workspace, 'old.txt'), 'x', { mode: 0o600 })
     writeFileSync(join(state, 'job.json'), '{}', { mode: 0o600 })
+    writeFileSync(join(state, 'old-state.json'), '{}', { mode: 0o644 })
     writeFileSync(join(backups, 'artifact.tar.gz'), 'x', { mode: 0o640 })
 
     const script = join(root, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs')
@@ -201,7 +202,9 @@ test('storage-init normalizes config, checkout, workspace and volume permissions
     assert.equal(mode(join(checkout, 'untracked.txt')), 0o600)
     assert.equal(mode(workspace), 0o700)
     assert.equal(mode(join(workspace, 'old.txt')), 0o600)
+    assert.equal(mode(state), 0o750)
     assert.equal(mode(join(state, 'job.json')), 0o600)
+    assert.equal(mode(join(state, 'old-state.json')), 0o640)
     assert.equal(mode(join(backups, 'artifact.tar.gz')), 0o640)
     assert.equal(mode(join(assets, 'team')), 0o2750)
     assert.equal(mode(join(assets, 'team', 'objects')), 0o2750)

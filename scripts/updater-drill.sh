@@ -211,6 +211,13 @@ git config user.email drill@example.com
 # through the standard /openflare mount; the host never fetches.
 git remote add origin /openflare/origin.git
 printf '.env\n.updater-state/\norigin.git/\n' > .gitignore
+# Every drill release runs the current storage-init (mounted from this
+# checkout), so ship it in each tag like a post-#2000 release does. The
+# updater keys the legacy rollback permission helper off this file; without
+# it the drill would look like a pre-#2000 release and hand the config root
+# to the updater uid on rollback.
+mkdir -p deploy/docker/all-in-one
+cp "$CONTROL_REPO_ROOT/deploy/docker/all-in-one/storage-init.mjs" deploy/docker/all-in-one/storage-init.mjs
 
 render_compose() {
   local version="$1"
@@ -1053,6 +1060,8 @@ node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!/
   || fail "job error does not report a health-verified rollback to v1.1.0"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','of-sql','of-host','of-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.rollback?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(j.rollback?.verified!==true||missing.length){console.error('missing rollback verified services:',missing.join(','));process.exit(1)}" \
   || fail "job state does not record verified rollback convergence across the production-shaped inventory"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const log=j.log||[];if(!log.some(l=>l.includes('ships storage-init; legacy config permission restore not needed'))||log.some(l=>l.includes('rollback-permissions:')))process.exit(1)" \
+  || fail "rollback to a storage-init release ran the legacy config permission helper"
 
 # rollback restored the previous release content, health, env pin and
 # generated configuration. The last point matters: generated config is outside

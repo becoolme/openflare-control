@@ -130,6 +130,9 @@ const CONTAINER_REMOVE_TIMEOUT_MS = 60_000
 // replaces the host file. Download plus keyless verification is normally
 // seconds; five minutes bounds a wedged registry/network path.
 const OFCTL_REFRESH_TIMEOUT_MS = 300_000
+// The rollback permission helper only fchown/fchmods the mounted config
+// root/env parent tree; a short bounded container run is generous.
+const ROLLBACK_PERMISSIONS_TIMEOUT_MS = 60_000
 const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -366,6 +369,74 @@ function validateDeclaredLocations({ envText, envFile, configRoot }) {
       )
     }
   }
+}
+
+const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+
+/** Whether the checked-out release ships storage-init (#2000), whose reconcile
+ *  hook accepts the state-group config modes. */
+async function releaseShipsStorageInit(repo) {
+  try {
+    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
+/** Restore the legacy config ownership/modes a pre-#2000 release's reconcile
+ *  hook validates before rollback runs it. A pre-#2000 reconcile refuses the
+ *  storage-init group modes (0640 files, 0770/0750 directories) and requires
+ *  config directories owned by the current updater uid, which the
+ *  unprivileged updater cannot change itself. Run the same narrow one-shot
+ *  root helper pattern as the self-refresh handoff. */
+async function restoreRollbackConfigPermissions({
+  hostname,
+  execTextImpl,
+  configRoot,
+  envFile,
+  log,
+}) {
+  const selfImage = (
+    await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname], {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+  ).stdout.trim()
+  if (!selfImage) {
+    throw new Error('could not resolve updater container image for the rollback permissions helper')
+  }
+  const helperArgs = [
+    'run',
+    '--rm',
+    // The helper only mutates mounted filesystem metadata; no network is
+    // needed. Root is required to restore ownership/modes on root-owned host
+    // bind mounts the updater uid cannot change itself.
+    '--network',
+    'none',
+    '--user',
+    '0:0',
+    '--entrypoint',
+    'node',
+  ]
+  for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
+    helperArgs.push('-v', `${mountDir}:${mountDir}`)
+  }
+  const updaterUid = typeof process.getuid === 'function' ? process.getuid() : 1000
+  helperArgs.push(
+    '-e',
+    `OPENFLARE_ROLLBACK_CONFIG_ROOT=${configRoot}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_ENV_FILE=${envFile}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_UID=${updaterUid}`,
+    selfImage,
+    '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  const result = await execTextImpl('docker', helperArgs, {
+    timeoutMs: ROLLBACK_PERMISSIONS_TIMEOUT_MS,
+  })
+  const summary = lines(result.stdout ?? '').at(-1)
+  await log(`rollback: ${summary ?? 'restored legacy config permissions'}`)
 }
 
 async function runReconcileHook({
@@ -1039,6 +1110,7 @@ async function restoreRelease({
   execTextImpl,
   compose,
   composeEnv,
+  hostname,
   hostRepo,
   envFile,
   configRoot,
@@ -1074,6 +1146,25 @@ async function restoreRelease({
     await log(
       `rollback: generated missing shared secret(s) in ${envFile}: ${detail.join(', ')}; existing values were not overwritten`
     )
+  }
+  // Older reconcile hooks require the legacy owner-only modes and directory
+  // ownership restored by a root one-shot before they run in this
+  // unprivileged container. Only a release predating #2000 needs that: a
+  // release that ships storage-init accepts the group modes and normalizes
+  // the tree again on compose up, so handing the operator's config tree to
+  // the updater uid there would only take it away from the operator.
+  if (await releaseShipsStorageInit(hostRepo)) {
+    await log(
+      `rollback: ${previousVersion} ships storage-init; legacy config permission restore not needed`
+    )
+  } else {
+    await restoreRollbackConfigPermissions({
+      hostname,
+      execTextImpl,
+      configRoot,
+      envFile,
+      log,
+    })
   }
   await runReconcileHook({
     repo: hostRepo,
@@ -2237,6 +2328,7 @@ export async function performUpdate(job, store, config) {
           execTextImpl,
           compose,
           composeEnv,
+          hostname,
           hostRepo: composeEnvHostRepo,
           envFile,
           configRoot,
@@ -2737,6 +2829,7 @@ export async function performRollback(job, store, config) {
       execTextImpl,
       compose,
       composeEnv,
+      hostname,
       hostRepo: repo,
       envFile,
       configRoot,
