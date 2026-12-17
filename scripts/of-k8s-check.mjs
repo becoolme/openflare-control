@@ -20,7 +20,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { posix as posixPath, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // RV-R67: the YAML parser is the server workspace's pinned `yaml` dep
@@ -1039,12 +1039,13 @@ export function desiredFenceFailures(rendered) {
     )
     return out
   }
+  const normalizedFence = posixPath.normalize(fence)
   const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
   if (!dep) return out
   const spec = dep.spec?.template?.spec ?? {}
   const container = (spec.containers ?? []).find((c) => c?.name === 'of-host')
   if (!container) return out
-  const resolved = resolveMount(container.volumeMounts, fence)
+  const resolved = resolveMount(container.volumeMounts, normalizedFence)
   if (!resolved) {
     out.push(
       `desired: of-host [desired].fenceFile=${fence} is not under any of-host volumeMount — the fence could not be persisted (of-host writes atomically via tmp+rename beside the file)`

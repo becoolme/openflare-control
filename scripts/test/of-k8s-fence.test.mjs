@@ -89,6 +89,25 @@ test('desired fence: fenceFile on the pod-shared emptyDir fails', () => {
   )
 })
 
+test('desired fence: path traversal out of the durable mount fails', () => {
+  const rendered =
+    host(DESIRED('fenceFile = "/data/../run/of/fence.json"\n')) +
+    dep({
+      hostMounts: [
+        { name: 'state', mountPath: '/data' },
+        { name: 'run-of', mountPath: '/run/of' },
+      ],
+      volumes: [
+        ['state', 'pvc'],
+        ['run-of', 'emptyDir'],
+      ],
+    })
+  assert.match(
+    desiredFenceFailures(rendered).join('\n'),
+    /is on an emptyDir.*must survive an of-host restart/
+  )
+})
+
 test('desired fence: fenceFile on a read-only mount fails', () => {
   const rendered =
     host(DESIRED('fenceFile = "/data/fence.json"\n')) +
