@@ -25,6 +25,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
+import { expectedControlRejections, sameIssues } from './lib/wire-replay-legacy-rejections.mjs'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const runtimeHarness = requireRuntimeRoot(process.cwd())
@@ -42,6 +43,7 @@ const fixtureNames = [
 const failures = []
 const results = []
 const absent = []
+const fullStdoutByResult = new WeakMap()
 
 const CONTROL_REVISIONS = {
   pinned: 'c0fe8a70c14cccb433e020536155c05e3e44a970',
@@ -68,7 +70,7 @@ function canonical(value) {
     .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
     .join(',')}}`
 }
-function runCapture(label, cwd, command, args, env = {}, timeout = 180_000) {
+function runCapture(label, cwd, command, args, env = {}, timeout = 180_000, options = {}) {
   const started = new Date().toISOString()
   const child = spawnSync(command, args, {
     cwd,
@@ -77,16 +79,21 @@ function runCapture(label, cwd, command, args, env = {}, timeout = 180_000) {
     timeout,
     maxBuffer: 16 * 1024 * 1024,
   })
+  const stdout = String(child.stdout ?? '')
   const result = {
     label,
     status: child.status,
     ok: child.status === 0,
     started,
-    stdoutTail: String(child.stdout ?? '').slice(-2000),
+    stdoutTail: stdout.slice(-2000),
     stderrTail: String(child.stderr ?? '').slice(-2000),
   }
+  if (options.captureStdout) fullStdoutByResult.set(result, stdout)
   results.push(result)
   return result
+}
+function capturedStdout(result) {
+  return fullStdoutByResult.get(result) ?? result.stdoutTail
 }
 function requireOk(result) {
   if (!result.ok) failures.push(`${result.label} failed: ${result.stderrTail || result.stdoutTail}`)
@@ -198,41 +205,6 @@ for (const name of fixtureNames) {
 // schemas cannot retroactively accept the later additive fields below. Keep the
 // exact rejection inventory explicit: any additional or missing incompatibility
 // fails the replay.
-const releaseAckAdditions = [
-  {
-    code: 'unrecognized_keys',
-    path: 'capabilities',
-    message: 'Unrecognized key: "ai"',
-  },
-]
-const durableObjectUsageAddition = {
-  code: 'unrecognized_keys',
-  path: 'resources.durableObjects.team-001:api.Counter',
-  message: 'Unrecognized key: "usage"',
-}
-const releaseCellReportAdditions = [
-  {
-    code: 'unrecognized_keys',
-    path: 'resources.d1.01jqqm3b4y6zq8f0v2w5x7k9ae',
-    message: 'Unrecognized key: "queries"',
-  },
-  durableObjectUsageAddition,
-]
-const expectedControlRejections = new Map()
-for (const producer of ['pinned', 'main']) {
-  expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
-  expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
-  expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
-}
-function issueIdentity(issue) {
-  return [issue?.code, issue?.path, issue?.message].join('\0')
-}
-function sameIssues(actual, expected) {
-  if (!Array.isArray(actual) || actual.length !== expected.length) return false
-  const actualKeys = actual.map(issueIdentity).sort()
-  const expectedKeys = expected.map(issueIdentity).sort()
-  return actualKeys.every((key, index) => key === expectedKeys[index])
-}
 const controlVersioned = []
 for (const producer of Object.keys(RUNTIME_REVISIONS)) {
   const producerDir = fixtureDir(path.join(scratch, 'runtime', producer))
@@ -257,19 +229,19 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
           schema,
           '--fixture',
           fixture,
-        ]
+        ],
+        {},
+        180_000,
+        { captureStdout: true }
       )
       const expectedIssues =
         expectedControlRejections.get(`${producer}/${consumer}/${schema}`) ?? null
       const expectedOk = expectedIssues === null
       let parsedOutput = null
       try {
-        parsedOutput = JSON.parse(probe.stdoutTail ? readProbeOutput(probe) : '')
+        parsedOutput = JSON.parse(capturedStdout(probe))
       } catch {
         parsedOutput = null
-      }
-      function readProbeOutput(result) {
-        return result.stdoutTail
       }
       const entry = {
         producer,
