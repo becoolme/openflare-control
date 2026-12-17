@@ -2,7 +2,9 @@
 /**
  * The wire contract is owned by the OpenFlare runtime, not this repository.
  * `packages/control/test/fixtures/*` are vendored copies of
- * `fixtures/of-wire/*`; this gate makes that dependency explicit.
+ * `fixtures/of-wire/*`, and `packages/control/src/compatFlags.ts` is generated
+ * from the runtime workerd compatibility snapshot; this gate makes that
+ * dependency explicit.
  *
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs --write
@@ -12,17 +14,18 @@
  * (blocking) mode against the revision pinned in OPENFLARE_CONTRACT_REV, so
  * the vendored fixtures must match the runtime this control plane ships
  * with; and `--report` against runtime `main`, which prints the main-vs-main
- * drift (fixtures, limits, capabilities) without failing and without the
- * pin assertion, so an upstream contract change is visible before the pin
- * moves instead of silently diverging.
+ * drift (fixtures, limits, capabilities, compatibility flags) without
+ * failing and without the pin assertion, so an upstream contract change is
+ * visible before the pin moves instead of silently diverging.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import {
+  readEdgeSecurityHostOperators,
   readHyperdrivePinnedTcpEgress,
   readRuntimeCapabilities,
   readRuntimeLimits,
@@ -158,6 +161,12 @@ try {
   problems.push(`runtime Hyperdrive pinned TCP egress contract: ${error.message}`)
 }
 
+try {
+  readEdgeSecurityHostOperators(upstream)
+} catch (error) {
+  problems.push(`runtime edge host operator contract: ${error.message}`)
+}
+
 for (const file of generated) {
   const dst = join(localDir, file.name)
   const src = join(upstreamDir, file.name)
@@ -194,6 +203,37 @@ for (const file of generated) {
     console.log(`updated ${file.name}`)
   } else {
     problems.push(...diff.map((message) => `differs from OpenFlare: ${message}`))
+  }
+}
+
+// The runtime also owns the workerd compatibility-flag snapshot. Keep the
+// TypeScript validation copy generated from the exact pinned runtime: a
+// runtime pin can move the workerd fork even when no wire fixture changes.
+const compatGenerator = join(upstream, 'of-config/compat/gen_compat_flags.py')
+const compatOut = join(root, 'packages/control/src/compatFlags.ts')
+if (!existsSync(compatGenerator)) {
+  problems.push(
+    'missing runtime compatibility flag generator: of-config/compat/gen_compat_flags.py'
+  )
+} else {
+  const before = existsSync(compatOut) ? readFileSync(compatOut, 'utf8') : null
+  const args = [compatGenerator]
+  if (!write) args.push('--check')
+  args.push('--ts-only', '--ts-out', compatOut)
+  const result = spawnSync('python3', args, { cwd: upstream, encoding: 'utf8' })
+  if (result.error) {
+    problems.push(`could not run runtime compatibility flag generator: ${result.error.message}`)
+  } else if (result.status !== 0) {
+    const detail = `${result.stderr ?? ''}${result.stdout ?? ''}`.trim()
+    problems.push(
+      `runtime compatibility flag contract drift: ${detail || `generator exited ${result.status}`}`
+    )
+  } else if (write) {
+    const after = readFileSync(compatOut, 'utf8')
+    if (after !== before) {
+      copied.push(compatOut)
+      console.log('updated compatFlags.ts')
+    }
   }
 }
 
@@ -245,7 +285,7 @@ if (problems.length) {
   }
   console.error(problems.join('\n'))
   console.error(
-    'run with --write against the intended OpenFlare revision to update the fixtures and the pin'
+    'run with --write against the intended OpenFlare revision to update the contract artifacts and the pin'
   )
   process.exit(1)
 }
@@ -255,5 +295,6 @@ if (report) {
   )
 }
 console.log(
-  `OK: ${FILES.length + generated.length} wire contract files match OpenFlare ${rev.slice(0, 12) || 'unknown'}`
+  `OK: ${FILES.length + generated.length} wire contract files and the compatibility flag contract ` +
+    `match OpenFlare ${rev.slice(0, 12) || 'unknown'}`
 )

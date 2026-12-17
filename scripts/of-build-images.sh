@@ -82,7 +82,7 @@ if ! DIRTY="$(git -C "$CTX" status --porcelain --untracked-files=all 2>/dev/null
   echo "FATAL: cannot determine git working-tree state of ${CTX}" >&2
   exit 2
 fi
-if ! SOURCE_SHA="$(git -C "$CTX" rev-parse --short=12 HEAD 2>/dev/null)"; then
+if ! SOURCE_SHA="$(git -C "$CTX" rev-parse HEAD 2>/dev/null)"; then
   echo "FATAL: cannot resolve git HEAD of ${CTX}" >&2
   exit 2
 fi

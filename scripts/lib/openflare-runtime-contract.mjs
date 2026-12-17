@@ -502,6 +502,69 @@ export function validatePostgresHttpPinnedEgressSource(pgSource) {
   if (missing.length > 0) throw new Error(missing.join('; '))
 }
 
+/** Edge host equality is the one place where a leading `*.` means wildcard
+ * matching. Prefix and contains must stay literal string operations even for
+ * wildcard-looking values; otherwise a literal `*.example.org` prefix rule
+ * silently becomes a subdomain equality rule. */
+export function validateEdgeSecurityHostOperatorsSource(edgeSecuritySource) {
+  const missing = []
+  if (
+    !/edge_security_host_operators_are_explicit_for_wildcards_and_literals/.test(edgeSecuritySource)
+  ) {
+    missing.push(
+      'edge_security.rs no longer carries the wildcard/literal host operator regression test'
+    )
+  }
+
+  let hostEquals
+  try {
+    hostEquals = rustFunctionBody(edgeSecuritySource, 'host_equals')
+  } catch {
+    missing.push('edge_security.rs host_equals function not found')
+  }
+  if (hostEquals !== undefined) {
+    missing.push(
+      ...missingRequirements(hostEquals, [
+        [
+          /value\.strip_prefix\("\*\."\)/,
+          'edge_security.rs host equality no longer recognizes the explicit *. wildcard form',
+        ],
+        [
+          /host\s*\.strip_suffix\(suffix\)[\s\S]*?ends_with\('\.'\)/,
+          'edge_security.rs wildcard host equality no longer requires a subdomain boundary',
+        ],
+        [/host\s*==\s*value/, 'edge_security.rs non-wildcard host equality is no longer exact'],
+      ])
+    )
+  }
+
+  let matches
+  try {
+    matches = rustFunctionBody(edgeSecuritySource, 'matches')
+  } catch {
+    missing.push('edge_security.rs Visitor::matches function not found')
+  }
+  if (matches !== undefined) {
+    missing.push(
+      ...missingRequirements(matches, [
+        [
+          /Field::Host\s*=>\s*Some\(if\s+matches!\(c\.op,\s*Op::Is\s*\|\s*Op::Not\)/,
+          'edge_security.rs no longer limits wildcard host equality to the is/not operators',
+        ],
+        [
+          /host_equals\(self\.host,\s*value\)/,
+          'edge_security.rs host is/not no longer uses the explicit wildcard equality helper',
+        ],
+        [
+          /else\s*\{\s*text\(self\.host\)\s*\}/,
+          'edge_security.rs host prefix/contains no longer falls back to literal string matching',
+        ],
+      ])
+    )
+  }
+  if (missing.length > 0) throw new Error(missing.join('; '))
+}
+
 export function readHyperdrivePinnedTcpEgress(upstream) {
   validateHyperdrivePinnedTcpEgressSource(
     readFileSync(join(upstream, 'of-provider/src/pgwire.rs'), 'utf8'),
@@ -517,4 +580,10 @@ export function readHyperdrivePinnedTcpEgress(upstream) {
   const egressGuardSource = readFileSync(join(upstream, 'of-provider/src/egress_guard.rs'), 'utf8')
   validatePublicOnlyResolverSource(egressGuardSource)
   validateEndpointHostGuardSource(egressGuardSource)
+}
+
+export function readEdgeSecurityHostOperators(upstream) {
+  validateEdgeSecurityHostOperatorsSource(
+    readFileSync(join(upstream, 'of-host/src/edge_security.rs'), 'utf8')
+  )
 }

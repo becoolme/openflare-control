@@ -4,6 +4,7 @@ import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
   validateHyperdrivePinnedTcpEgressSource,
+  validateEdgeSecurityHostOperatorsSource,
   validateEndpointHostGuardSource,
   validateHyperdriveTcpCallersSource,
   validatePostgresHttpPinnedEgressSource,
@@ -362,6 +363,63 @@ describe('runtime contract source parser', () => {
           )
         ),
       /wraps SystemResolver/
+    )
+  })
+
+  it('requires wildcard host equality only for is/not and literal prefix/contains', () => {
+    const edgeSecurity = `
+      fn host_equals(host: &str, value: &str) -> bool {
+        if let Some(suffix) = value.strip_prefix("*.") {
+          return host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'));
+        }
+        host == value
+      }
+      impl Visitor<'_> {
+        fn matches(&self, c: &Condition, policy: &Compiled) -> bool {
+          let found = match c.field {
+            Field::Host => Some(if matches!(c.op, Op::Is | Op::Not) {
+              host_equals(self.host, value)
+            } else {
+              text(self.host)
+            }),
+            Field::Method => Some(text(self.req.method().as_str())),
+          };
+          found == Some(true)
+        }
+      }
+      fn edge_security_host_operators_are_explicit_for_wildcards_and_literals() {}
+    `
+
+    validateEdgeSecurityHostOperatorsSource(edgeSecurity)
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('if matches!(c.op, Op::Is | Op::Not) ', 'if true ')
+        ),
+      /is\/not operators/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('text(self.host)', 'host_equals(self.host, value)')
+        ),
+      /literal string matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace(".is_some_and(|prefix| prefix.ends_with('.'))", '.is_some()')
+        ),
+      /subdomain boundary/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('host == value', 'host.contains(value)')
+        ),
+      /exact/
     )
   })
 
