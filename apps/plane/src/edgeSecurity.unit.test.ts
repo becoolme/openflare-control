@@ -23,14 +23,46 @@ describe('edge policy validation', () => {
   it.each(['::', '::/0', '::1/128', '192.0.2.0/32', '0.0.0.0/0'])('accepts %s', (ip) => {
     expect(edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] }).success).toBe(true)
   })
-  it.each(['::1/129', '10.0.0.1/33', 'fe80::1%en0', '10.0.0.0//2', 'invalid', '192.0.2.1/-1'])(
-    'rejects %s',
-    (ip) => {
-      expect(edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] }).success).toBe(
-        false
-      )
-    }
-  )
+  it.each([
+    '::1/129',
+    '10.0.0.1/33',
+    'fe80::1%en0',
+    '10.0.0.0//2',
+    'invalid',
+    '192.0.2.1/-1',
+    '192.0.2.5/24',
+    '2001:db8::1/64',
+    '::ffff:192.0.2.0/120',
+    '::ffff:192.0.2.1',
+  ])('rejects %s in lists and inline conditions', (ip) => {
+    const listResult = edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] })
+    expect(listResult.success).toBe(false)
+    const inlineResult = edgeInput.safeParse({
+      ...body,
+      rules: [
+        {
+          ...rule,
+          groups: [[{ field: 'ip', op: 'is', name: '', value: ip }]],
+        },
+      ],
+    })
+    expect(inlineResult.success).toBe(false)
+    expect(inlineResult.error?.issues[0]?.message).toContain('Invalid IP network')
+  })
+  it('accepts canonical IPv4 and IPv6 networks in inline conditions', () => {
+    for (const ip of ['192.0.2.0/24', '2001:db8::/32', '192.0.2.1'])
+      expect(
+        edgeInput.safeParse({
+          ...body,
+          rules: [
+            {
+              ...rule,
+              groups: [[{ field: 'ip', op: 'is', name: '', value: ip }]],
+            },
+          ],
+        }).success
+      ).toBe(true)
+  })
   it.each([
     { rules: [rule, rule] },
     { lists: [list, list] },

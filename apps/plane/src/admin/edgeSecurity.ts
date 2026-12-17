@@ -1,11 +1,10 @@
 import { projectEdgePolicy } from '../edgeProjection.js'
 import { CONTAINER_MIGRATION_SOURCE_SHADOW_STATES } from '../containerMigrationShadow.js'
 import { isDeepStrictEqual } from 'node:util'
-import { isIP } from 'node:net'
 import type { Hono } from 'hono'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, parseIpv4, parseIpv6 } from 'openflare-control'
 import { auditHint, recordAudit } from '../audit.js'
 import { createPlaneCellTx } from '../planeCellTx.js'
 import { publishCellInTransaction } from '../publish.js'
@@ -20,16 +19,28 @@ import {
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const label = z.string().trim().min(1).max(80)
+const invalidNetwork =
+  'Invalid IP network: use a canonical CIDR without host bits or IPv4-mapped IPv6'
 function validNetwork(value: string) {
   const [address = '', prefix, ...rest] = value.split('/')
-  const family = isIP(address)
-  return (
-    !!family &&
-    !address.includes('%') &&
-    !rest.length &&
-    (prefix === undefined ||
-      (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128)))
-  )
+  if (rest.length || address.includes('%')) return false
+  const v4 = parseIpv4(address)
+  const family = v4 !== null ? 4 : 6
+  const network = v4 ?? parseIpv6(address)
+  if (network === null) return false
+  // The runtime canonicalizes client IPs to IPv4, so a mapped IPv6 network
+  // can never match a client and must not be stored as an inert rule.
+  if (family === 6 && network >> 32n === 0xffffn) return false
+  const width = family === 4 ? 32 : 128
+  let bits = width
+  if (prefix !== undefined) {
+    if (!/^\d{1,3}$/.test(prefix)) return false
+    bits = Number(prefix)
+    if (bits > width) return false
+  }
+  const hostBits = width - bits
+  if (hostBits === 0) return true
+  return (network & ((1n << BigInt(hostBits)) - 1n)) === 0n
 }
 const condition = z
   .object({
@@ -57,7 +68,6 @@ const condition = z
     if (!c.value) return false
     if (['ip', 'list', 'country', 'asn'].includes(c.field) && !['is', 'not'].includes(c.op))
       return false
-    if (c.field === 'ip') return validNetwork(c.value)
     if (c.field === 'country') return /^[A-Z]{2}$/.test(c.value)
     if (c.field === 'asn') return /^\d{1,10}$/.test(c.value) && Number(c.value) <= 4294967295
     return true
@@ -88,7 +98,7 @@ export const edgeInput = z
           .object({
             id,
             name: label,
-            entries: z.array(z.string().max(49).refine(validNetwork)).min(1).max(512),
+            entries: z.array(z.string().max(49)).min(1).max(512),
           })
           .strict()
       )
@@ -104,6 +114,15 @@ export const edgeInput = z
       rules.every((r) => r.groups.flat().every((c) => c.field !== 'list' || keys.has(c.value)))
     )
   }, 'Duplicate ID or missing IP list')
+  .superRefine(({ rules, lists }, ctx) => {
+    const badList = lists.some((l) => l.entries.some((entry) => !validNetwork(entry)))
+    const badCondition = rules.some((r) =>
+      r.groups.some((group) =>
+        group.some((c) => c.field === 'ip' && c.op !== 'missing' && !validNetwork(c.value))
+      )
+    )
+    if (badList || badCondition) ctx.addIssue({ code: 'custom', message: invalidNetwork })
+  })
 export type EdgePolicy = Pick<z.infer<typeof edgeInput>, 'rules' | 'lists'>
 export const edgeEvent = z
   .object({
