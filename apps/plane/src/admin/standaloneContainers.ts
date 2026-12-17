@@ -4385,6 +4385,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               }
             )
           } catch (rollbackError) {
+            console.error(
+              `[openflare-plane] stack value rollback failed for '${item.member.name}' in stack ${stackId}:`,
+              rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+            )
             failures.push({
               service: item.member.serviceKey,
               container: item.member.name,

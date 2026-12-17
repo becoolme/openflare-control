@@ -21172,7 +21172,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/container-templates": {

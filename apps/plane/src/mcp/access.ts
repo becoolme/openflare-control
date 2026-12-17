@@ -175,6 +175,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/teams/:teamId/containers': secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal':
     secretUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate':
+    secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link':
     secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link':
