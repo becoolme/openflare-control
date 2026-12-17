@@ -8076,6 +8076,13 @@
           "defaulted": false
         },
         {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].active",
           "type": "boolean",
           "optional": false,
@@ -9075,6 +9082,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -9705,6 +9719,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -10084,6 +10105,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -10589,6 +10617,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -11312,6 +11347,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -11400,6 +11442,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -12933,6 +12982,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -14590,6 +14646,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -16395,6 +16458,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -16502,6 +16572,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -18907,6 +18984,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -23000,6 +23084,13 @@
         {
           "path": "versions[].workerId",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versionsTruncated",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -27434,6 +27525,13 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "versions[].bundleBytes",
           "type": "number",
           "optional": false,
@@ -27713,6 +27811,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -27801,6 +27906,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -81669,7 +81781,8 @@
       "windowMs"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances": [
-      "instances"
+      "instances",
+      "truncated"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats": [
       "className",

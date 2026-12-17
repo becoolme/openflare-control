@@ -598,8 +598,9 @@ export const containersContracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/exec`]: {
     summary: 'List recent mediated exec operations of a container',
     description:
-      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
-    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output. ' +
+      '`truncated` is true when older rows exist.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary), truncated: z.boolean() }),
   },
   [`GET ${C}/:name/exec/:execId`]: {
     summary: 'Get a mediated exec operation and bounded output',
@@ -787,14 +788,16 @@ export const containersContracts: Record<string, OperationContract> = {
   'GET /api/v1/cells/:cellId/d1-ops': {
     summary: 'List D1 channel operations of a cell',
     query: z.object({ status: opStatusQuery }),
-    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/cell-ops': {
     summary: 'List cell channel operations of a cell',
     query: z.object({ status: opStatusQuery }),
-    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/do-alarms': {
     summary: 'Read the durable-object alarm snapshot a cell pushed',
@@ -1107,9 +1110,11 @@ export const containersContracts: Record<string, OperationContract> = {
     summary: 'List control-plane Browser Run quick-action operations of a team',
     description:
       'Summaries only: captured content stays in the operation result or its artifact. ' +
-      'Tenant Workers opening CDP sessions themselves are not inventoried.',
+      'Tenant Workers opening CDP sessions themselves are not inventoried. At most 50 rows; ' +
+      '`truncated` is true when older runs exist.',
     response: z.looseObject({
       scope: z.string(),
+      truncated: z.boolean(),
       runs: z.array(
         z.looseObject({
           id: z.string(),

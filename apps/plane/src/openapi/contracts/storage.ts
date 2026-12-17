@@ -588,11 +588,13 @@ export const storageContracts: Record<string, OperationContract> = {
   // ---------------------------------------------------- resource reads
   'GET /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
     summary: 'List operations of one KV namespace',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
     summary: 'List operations of one R2 bucket',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/ops': {
     summary: 'List operations of one D1 database',
@@ -600,6 +602,7 @@ export const storageContracts: Record<string, OperationContract> = {
       'TIME_TRAVEL rows additionally carry their server-validated restore target as `payload`; ' +
       'EXECUTE and MIGRATIONS_APPLY payloads hold user SQL and stay server-side.',
     response: z.looseObject({
+      truncated: z.boolean(),
       ops: z.array(
         z.looseObject({
           id: z.string(),
@@ -650,6 +653,7 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/promotions': {
     summary: 'List writer promotions of one D1 database',
+    description: 'Newest first, at most 50 rows. `truncated` is true when older rows exist.',
     response: z.looseObject({
       writer: z.looseObject({
         epoch: z.number().int(),
@@ -658,6 +662,7 @@ export const storageContracts: Record<string, OperationContract> = {
         updatedAt: timestamp,
       }),
       promotions: z.array(OperationRecord),
+      truncated: z.boolean(),
     }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers': {
@@ -829,8 +834,9 @@ export const storageContracts: Record<string, OperationContract> = {
   'GET /api/v1/cells/:cellId/analytics/ops': {
     summary: 'List Analytics Engine query operations of a cell',
     query: z.object({ teamId: teamQuery.shape.teamId }),
-    description: '`teamId` filters to one team; at most 100 rows, newest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`teamId` filters to one team; at most 100 rows, newest first. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/analytics/ops/:opId': {
     summary: 'Poll one Analytics Engine query operation',
@@ -847,8 +853,9 @@ export const storageContracts: Record<string, OperationContract> = {
     }),
     description:
       '`workerName` filters to purges targeting one Worker. `target` is the validated purge ' +
-      'payload the operation was enqueued with.',
+      'payload the operation was enqueued with. At most 20 rows; `truncated` is true when older rows exist.',
     response: z.looseObject({
+      truncated: z.boolean(),
       purges: z.array(
         z.looseObject({
           id: z.string(),

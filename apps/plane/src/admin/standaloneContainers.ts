@@ -5712,10 +5712,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               error, created_by, created_at, started_at, finished_at
          from plane_container_execs
         where container_id=$1 and created_by is distinct from 'system:container-migration-driver'
-        order by created_at desc, id desc limit 50`,
+        order by created_at desc, id desc limit 51`,
       [s(container.container_id)]
     )
-    return c.json({ data: { execs: list.map(mapContainerExecSummary) } })
+    const truncated = list.length > 50
+    const page = truncated ? list.slice(0, 50) : list
+    return c.json({ data: { execs: page.map(mapContainerExecSummary), truncated } })
   })
 
   app.get(`${base}/:name/exec/:execId`, async (c) => {

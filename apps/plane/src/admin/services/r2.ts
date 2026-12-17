@@ -470,9 +470,11 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
          from plane_cell_ops
         where cell_id=$1 and resource_key=$2 and kind like 'R2\\_%'
-        order by seq desc limit 100`,
+        order by seq desc limit 101`,
       [c.req.param('cellId'), bucket.bucket_id]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated } })
   })
 }

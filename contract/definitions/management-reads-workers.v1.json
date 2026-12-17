@@ -8,18 +8,18 @@
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
-      "fields": ["versions[].isActive", "versions[].rowId"],
+      "fields": ["versions[].isActive", "versions[].rowId", "versionsTruncated"],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive."
+      "evidence": "Production response mapping in apps/plane/src/admin/workerLifecycleRoutes.ts annotates every version row through workerVersionWire and reports versionsTruncated when the embedded list hides older versions; apps/plane/src/versionFields.e2e.test.ts asserts exactly one detail row is active, rowId matches the legacy id alias, and superseded rows are inactive."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
-      "fields": ["versions[].isActive", "versions[].rowId"],
+      "fields": ["versions[].isActive", "versions[].rowId", "truncated"],
       "owner": "workers",
       "basis": {
         "kind": "status-quo"

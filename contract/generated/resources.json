@@ -12687,6 +12687,11 @@
               "path": "instances[].status",
               "status": "covered-real",
               "coveredBy": "metrics.workflow.operations-and-storage"
+            },
+            {
+              "path": "truncated",
+              "status": "covered-observation",
+              "coveredBy": "metrics.workflow.operations-and-storage"
             }
           ],
           "scenarios": [

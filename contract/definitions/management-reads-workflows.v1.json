@@ -34,7 +34,7 @@
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
-      "fields": ["instances[].id", "instances[].lastSeen", "instances[].status"],
+      "fields": ["instances[].id", "instances[].lastSeen", "instances[].status", "truncated"],
       "owner": "workflows",
       "basis": {
         "kind": "status-quo"
@@ -56,7 +56,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "workflows",
       "basis": {
