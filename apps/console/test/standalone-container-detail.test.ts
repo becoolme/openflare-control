@@ -27,6 +27,8 @@ import UiMetricFoot from '~/components/ui/MetricFoot.vue'
 import UiSelect from '~/components/ui/Select.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 import {
   normalizeStandaloneContainer,
   type StandaloneContainer,
@@ -1283,5 +1285,80 @@ describe('standalone container domains', () => {
     expect(w.get('[data-verification="api.example.com"]').text()).toContain(
       'does not offer one-click setup'
     )
+  })
+
+  it('renders app domains, verification and TLS status in zh-CN without untranslated English copy', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/domains`) {
+        return {
+          domains: [
+            {
+              hostname: 'pending.example.com',
+              portName: 'http',
+              status: 'PENDING',
+              kind: 'CUSTOM',
+              verification: {
+                name: '_openflare.pending.example.com',
+                value: 'tok-123',
+              },
+            },
+            {
+              hostname: 'api.example.com',
+              portName: 'http',
+              status: 'VERIFIED',
+              tlsStatus: 'FAILED',
+              tlsErrorKind: 'dns',
+              tlsError: 'the hostname does not resolve',
+              tlsActionRequired: true,
+              tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+            },
+          ],
+        }
+      }
+      if (path === `${PATH}/domains/pending.example.com/domain-connect`) {
+        return {
+          supported: true,
+          providerName: 'Provider DNS',
+          applyUrl: 'https://connect.provider.test/apply?domain=example.com',
+        }
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = mountPage(DomainsPage)
+      await flushPromises()
+      const text = w.text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['appDomains.title'])
+      expect(text).toContain(zhCN['appDomains.subtitle'])
+      expect(text).toContain(zhCN['appDomains.status.pending'])
+      expect(text).toContain(zhCN['appDomains.verify'])
+      expect(text).toContain(zhCN['worker.hostnames.remove'])
+      expect(text).toContain(zhCN['appDomains.add'])
+      expect(text).toContain(zhCN['appDomains.dnsLead'])
+      expect(text).toContain(zhCN['worker.hostnames.dcOffer'])
+      expect(text).toContain(zhCN['worker.hostnames.tls.failed'])
+      expect(text).toContain(zhCN['worker.hostnames.actionRequired'])
+      for (const english of [
+        'public HTTPS hostnames routed to an app port',
+        'Verify',
+        'Add',
+        'Set up DNS automatically',
+        'Add this TXT record at your DNS provider',
+        'TLS failed',
+        'action required',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 })

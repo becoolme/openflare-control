@@ -31,6 +31,16 @@ export interface WorkerHostname {
   kind: string
 }
 
+/** Resource-agnostic row rendered by the shared domain table. Worker hostnames
+ *  and standalone app domains map onto this shape. */
+export interface DomainRow extends WorkerHostname {
+  portName?: string
+  /** TXT record name; defaults to `_openflare.<hostname>`. */
+  verificationName?: string | null
+  /** Whether the table should render the TLS lifecycle line for this row. */
+  showTls?: boolean
+}
+
 type Tone = 'ok' | 'warn' | 'err' | 'info' | 'neu'
 
 /**

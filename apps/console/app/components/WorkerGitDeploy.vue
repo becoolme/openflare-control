@@ -9,6 +9,8 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import { apiGitDeploymentJobs } from '~/composables/useConsoleApi'
+import GitSourceBindingForm from './GitSourceBindingForm.vue'
+import GitSourceBindingSummary from './GitSourceBindingSummary.vue'
 import { useI18n } from '~/composables/useI18n'
 import {
   formatGitTimestamp,
@@ -75,9 +77,6 @@ const availableProviders = computed(() => {
   }
   return ids
 })
-const providerConnections = computed(() =>
-  activeConnections.value.filter((connection) => connection.provider === provider.value)
-)
 const bindingProvider = computed<GitProviderId>(() => props.binding?.provider ?? 'github')
 const bindingIsForge = computed(() => bindingProvider.value !== 'github')
 const title = computed(() =>
@@ -106,12 +105,6 @@ const repositoryUrl = computed(() => {
   if (!bindingIsForge.value) return `https://github.com/${binding.repository}`
   return bindingConnection.value ? `${bindingConnection.value.baseUrl}/${binding.repository}` : null
 })
-function selectProvider(next: GitProviderId) {
-  provider.value = next
-  if (next !== 'github') {
-    connectionId.value = providerConnections.value[0]?.connectionId ?? ''
-  }
-}
 
 type BindingFormField =
   | 'scope'
@@ -164,9 +157,7 @@ const bindingFieldErrors = computed<Record<BindingFormField, string>>(() => {
       buildCommand.value.trim().length > 1024 ? t('workerGitDeploy.error.buildCommandLength') : '',
   }
 })
-function fieldError(field: BindingFormField): string {
-  return submitAttempted.value ? bindingFieldErrors.value[field] : ''
-}
+const displayedFieldErrors = computed(() => (submitAttempted.value ? bindingFieldErrors.value : {}))
 function submitForm() {
   submitAttempted.value = true
   if (Object.values(bindingFieldErrors.value).some(Boolean)) return
@@ -262,6 +253,45 @@ const changingSource = computed(() => {
       branch.value.trim() !== current.branch ||
       (rootDirectory.value.trim() || '.') !== current.rootDirectory)
   )
+})
+const submitLabel = computed(() =>
+  props.binding?.status === 'ACTIVE' ? t('workerGitDeploy.update') : t('workerGitDeploy.connect')
+)
+const bindingRows = computed(() => {
+  const binding = props.binding
+  if (!binding) return []
+  const rows: { label: string; value: string; href?: string | null }[] = [
+    {
+      label: t('gitSource.repository'),
+      value: binding.repository,
+      href: repositoryUrl.value,
+    },
+  ]
+  if (bindingIsForge.value) {
+    rows.push({
+      label: t('gitSource.connection'),
+      value: bindingConnection.value
+        ? `${bindingConnection.value.displayName} · ${bindingConnection.value.baseUrl}`
+        : (binding.connectionId ?? ''),
+    })
+  } else {
+    rows.push({
+      label: t('gitSource.installation'),
+      value: bindingInstallation.value?.accountLogin ?? binding.installationId ?? '—',
+    })
+  }
+  rows.push(
+    { label: t('gitSource.branch'), value: binding.branch },
+    { label: t('gitSource.rootDirectory'), value: binding.rootDirectory },
+    {
+      label: t('gitSource.watchPaths'),
+      value: binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—',
+    },
+    { label: t('gitSource.installCommand'), value: binding.installCommand ?? '—' },
+    { label: t('gitSource.buildCommand'), value: binding.buildCommand ?? '—' },
+    { label: t('gitSource.updated'), value: formatGitTimestamp(binding.updatedAt) }
+  )
+  return rows
 })
 const commitDraft = ref('')
 const commitFilter = ref('')
@@ -440,268 +470,47 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             : t('workerGitDeploy.installationInactive')
         }}
       </div>
-      <div v-if="binding && !editing" style="padding: 12px 16px; font-size: 13px">
-        <div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); row-gap: 8px">
-          <span class="muted">{{ t('workerGitDeploy.repository') }}</span>
-          <a
-            v-if="repositoryUrl"
-            class="mono"
-            :href="repositoryUrl"
-            target="_blank"
-            rel="noopener"
-            style="color: inherit; word-break: break-all"
-            >{{ binding.repository }}</a
-          >
-          <span v-else class="mono" style="word-break: break-all">{{ binding.repository }}</span>
-          <template v-if="bindingIsForge">
-            <span class="muted">{{ t('workerGitDeploy.connection') }}</span>
-            <span class="mono">{{
-              bindingConnection
-                ? `${bindingConnection.displayName} · ${bindingConnection.baseUrl}`
-                : binding.connectionId
-            }}</span>
-          </template>
-          <template v-else>
-            <span class="muted">{{ t('workerGitDeploy.installation') }}</span>
-            <span class="mono">{{
-              bindingInstallation?.accountLogin ?? binding.installationId
-            }}</span>
-          </template>
-          <span class="muted">{{ t('workerGitDeploy.branch') }}</span><span class="mono">{{
-            binding.branch
-          }}</span>
-          <span class="muted">{{ t('workerGitDeploy.rootDirectory') }}</span><span class="mono">{{
-            binding.rootDirectory
-          }}</span>
-          <span class="muted">{{ t('workerGitDeploy.watchPaths') }}</span><span
-            class="mono"
-            style="word-break: break-all"
-            >{{ binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—' }}</span
-          >
-          <span class="muted">{{ t('workerGitDeploy.installCommand') }}</span><span
-            class="mono"
-            style="word-break: break-all"
-            >{{ binding.installCommand ?? '—' }}</span
-          >
-          <span class="muted">{{ t('workerGitDeploy.buildCommand') }}</span><span
-            class="mono"
-            style="word-break: break-all"
-            >{{ binding.buildCommand ?? '—' }}</span
-          >
-          <span class="muted">{{ t('workerGitDeploy.updated') }}</span><span>{{
-            formatGitTimestamp(binding.updatedAt)
-          }}</span>
-        </div>
-      </div>
+      <GitSourceBindingSummary v-if="binding && !editing" :rows="bindingRows" />
 
-      <form
-        :aria-label="t('workerGitDeploy.bindingAria')"
+      <GitSourceBindingForm
         v-if="showForm"
-        style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
-        novalidate
-        @submit.prevent="submitForm"
+        v-model:provider="provider"
+        v-model:installation-id="installationId"
+        v-model:connection-id="connectionId"
+        v-model:repository="repository"
+        v-model:branch="branch"
+        v-model:root-directory="rootDirectory"
+        v-model:watch-paths="watchPaths"
+        v-model:install-command="installCommand"
+        v-model:build-command="buildCommand"
+        :form-label="t('workerGitDeploy.bindingAria')"
+        id-prefix="git"
+        :provider-names="PROVIDER_NAMES"
+        :providers="availableProviders"
+        :installations="activeInstallations"
+        :connections="activeConnections"
+        :field-errors="displayedFieldErrors"
+        :error="error"
+        :error-code="errorCode"
+        :pending="pending"
+        :allow-browse="provider === 'github'"
+        :browsing="browsing"
+        :show-install-commands="true"
+        :show-cancel="true"
+        :show-change-source-warning="changingSource && Boolean(binding?.hasBuildEnvironment)"
+        :submit-label="submitLabel"
+        @save="submitForm"
+        @cancel="emit('cancel')"
+        @toggle-browse="browsing = !browsing"
       >
-        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-          <label v-if="availableProviders.length > 1" class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.provider') }}</span>
-            <UiSelect
-              :model-value="provider"
-              @update:model-value="selectProvider($event as GitProviderId)"
-            >
-              <option v-for="id in availableProviders" :key="id" :value="id">
-                {{ PROVIDER_NAMES[id] }}
-              </option>
-            </UiSelect>
-          </label>
-          <label v-if="provider !== 'github'" class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.connection') }}</span>
-            <UiSelect
-              v-model="connectionId"
-              required
-              :aria-invalid="!!fieldError('scope')"
-              :aria-describedby="fieldError('scope') ? 'git-scope-error' : undefined"
-            >
-              <option v-if="!connectionId" value="" disabled>{{
-                t('workerGitDeploy.connection')
-              }}</option>
-              <option
-                v-for="connection in providerConnections"
-                :key="connection.connectionId"
-                :value="connection.connectionId"
-              >
-                {{ connection.displayName }} · {{ connection.baseUrl }}
-              </option>
-            </UiSelect>
-            <span v-if="fieldError('scope')" id="git-scope-error" class="git-error" role="alert">{{
-              fieldError('scope')
-            }}</span>
-          </label>
-          <label v-else class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.installation') }}</span>
-            <UiSelect
-              v-model="installationId"
-              required
-              :aria-invalid="!!fieldError('scope')"
-              :aria-describedby="fieldError('scope') ? 'git-scope-error' : undefined"
-            >
-              <option v-if="!installationId" value="" disabled>{{
-                t('workerGitDeploy.installation')
-              }}</option>
-              <option
-                v-for="installation in activeInstallations"
-                :key="installation.installationId"
-                :value="installation.installationId"
-              >
-                {{ installation.accountLogin }} · {{ installation.installationId }}
-              </option>
-            </UiSelect>
-            <span v-if="fieldError('scope')" id="git-scope-error" class="git-error" role="alert">{{
-              fieldError('scope')
-            }}</span>
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.repository') }}</span>
-            <input
-              v-model="repository"
-              :placeholder="provider === 'gitlab' ? 'group/project' : 'owner/repo'"
-              class="mono"
-              required
-              :aria-invalid="!!fieldError('repository')"
-              :aria-describedby="fieldError('repository') ? 'git-repository-error' : undefined"
-            />
-            <span
-              v-if="fieldError('repository')"
-              id="git-repository-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('repository') }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.branch') }}</span>
-            <input
-              v-model="branch"
-              placeholder="main"
-              class="mono"
-              required
-              :aria-invalid="!!fieldError('branch')"
-              :aria-describedby="fieldError('branch') ? 'git-branch-error' : undefined"
-            />
-            <span
-              v-if="fieldError('branch')"
-              id="git-branch-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('branch') }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.rootDirectory') }}</span>
-            <input
-              v-model="rootDirectory"
-              placeholder="."
-              class="mono"
-              :aria-invalid="!!fieldError('rootDirectory')"
-              :aria-describedby="fieldError('rootDirectory') ? 'git-root-error' : undefined"
-            />
-            <span
-              v-if="fieldError('rootDirectory')"
-              id="git-root-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('rootDirectory') }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.watchPaths') }}</span>
-            <input
-              v-model="watchPaths"
-              placeholder="packages/shared/**, docs/**"
-              class="mono"
-              :aria-invalid="!!fieldError('watchPaths')"
-              :aria-describedby="fieldError('watchPaths') ? 'git-watch-error' : undefined"
-            />
-            <span
-              v-if="fieldError('watchPaths')"
-              id="git-watch-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('watchPaths') }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.installCommand') }}</span>
-            <input
-              v-model="installCommand"
-              class="mono"
-              maxlength="1024"
-              :aria-invalid="!!fieldError('installCommand')"
-              :aria-describedby="fieldError('installCommand') ? 'git-install-error' : undefined"
-            />
-            <span
-              v-if="fieldError('installCommand')"
-              id="git-install-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('installCommand') }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('workerGitDeploy.buildCommand') }}</span>
-            <input
-              v-model="buildCommand"
-              class="mono"
-              maxlength="1024"
-              :aria-invalid="!!fieldError('buildCommand')"
-              :aria-describedby="fieldError('buildCommand') ? 'git-build-error' : undefined"
-            />
-            <span
-              v-if="fieldError('buildCommand')"
-              id="git-build-error"
-              class="git-error"
-              role="alert"
-              >{{ fieldError('buildCommand') }}</span
-            >
-          </label>
-        </div>
-        <p v-if="error" role="alert" class="git-form-error">
-          {{ error }}
-          <span v-if="errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
-            {{ errorCode }}
-          </span>
-        </p>
-        <UiButton
-          v-if="provider === 'github'"
-          size="sm"
-          style="align-self: flex-start; justify-self: start"
-          @click="browsing = !browsing"
-          >{{
-            browsing
-              ? t('workerGitDeploy.closeRepositoryList')
-              : t('workerGitDeploy.browseRepositories')
-          }}</UiButton
-        >
-        <p v-if="changingSource && binding?.hasBuildEnvironment" class="muted">{{
-          t('workerGitDeploy.changeSourceWarning')
-        }}</p>
-        <GitSourcePicker
-          v-if="browsing && provider === 'github'"
-          :installation-id="installationId"
-          @select="pickSource"
-        />
-        <div class="pnl-form-acts">
-          <UiButton variant="secondary" size="sm" @click="emit('cancel')">{{
-            t('common.cancel')
-          }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">
-            {{
-              binding?.status === 'ACTIVE'
-                ? t('workerGitDeploy.update')
-                : t('workerGitDeploy.connect')
-            }}
-          </UiButton>
-        </div>
-      </form>
+        <template #picker>
+          <GitSourcePicker
+            v-if="provider === 'github'"
+            :installation-id="installationId"
+            @select="pickSource"
+          />
+        </template>
+      </GitSourceBindingForm>
 
       <div
         v-if="!binding && !showForm && !error"
@@ -798,14 +607,6 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
 </template>
 
 <style scoped>
-.git-error,
-.git-form-error {
-  color: var(--err);
-  font-size: 12.5px;
-}
-.git-form-error {
-  margin: 0;
-}
 .history-filter {
   margin: 12px 0;
 }

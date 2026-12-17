@@ -179,6 +179,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
+      - run: node scripts/check-console-i18n.mjs
       - run: pnpm check:catch-audit
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version

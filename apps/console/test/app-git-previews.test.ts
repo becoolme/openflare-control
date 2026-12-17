@@ -5,6 +5,8 @@ import GitBuildVariables from '~/components/GitBuildVariables.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.hoisted(() => vi.fn())
 const copy = vi.hoisted(() => vi.fn())
@@ -111,7 +113,10 @@ beforeEach(() => {
   api.mockReset()
   copy.mockReset()
 })
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.clearAllMocks()
+  useI18n().setLocale('en')
+})
 
 describe('app pull request previews panel', () => {
   it('shows TTL with its bounds and saves opt-in, TTL and preview variables as a partial update', async () => {
@@ -330,5 +335,40 @@ describe('app pull request previews panel', () => {
     const panel = await open()
     expect(panel.get('[data-previews-unbound]').text()).toContain('Connect a Git repository')
     expect(panel.find('form').exists()).toBe(false)
+  })
+
+  it('renders the app preview settings and list in zh-CN without untranslated English copy', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      respond([preview(7, 'ACTIVE'), preview(9, 'AWAITING_APPROVAL', { isFork: true })])
+      const panel = await open()
+      const text = panel.text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['gitPreviews.title'])
+      expect(text).toContain(zhCN['gitPreviews.appSubtitle'])
+      expect(text).toContain(zhCN['gitPreviews.lifetime'])
+      expect(text).toContain(zhCN['gitPreviews.previewVariablesTitle'])
+      expect(text).toContain(zhCN['gitPreviews.status.ACTIVE'])
+      expect(text).toContain(zhCN['gitPreviews.status.AWAITING_APPROVAL'])
+      expect(text).toContain(zhCN['gitPreviews.url'])
+      expect(text).toContain(zhCN['gitPreviews.quotaUsage'].split('{')[0]!.trim())
+      for (const english of [
+        'Pull request previews',
+        'One isolated app container per open pull request',
+        'Lifetime',
+        'Preview variables',
+        'Status',
+        'Expires',
+        'Approve',
+        'Copy link',
+        'Delete',
+        'Save preview settings',
+        'Quota:',
+        'Show closed and expired previews',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 })
