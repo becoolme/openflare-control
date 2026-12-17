@@ -46,7 +46,7 @@ async function refreshGitBinding() {
   }
 }
 watch(
-  () => [worker.value?.workerId ?? '', activeCell.value] as const,
+  [() => worker.value?.workerId ?? '', activeCell],
   () => void refreshGitBinding(),
   { immediate: true }
 )

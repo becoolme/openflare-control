@@ -1,10 +1,12 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, nextTick, onMounted, ref, watch } from 'vue'
 import VariablesPage from '~/pages/workers/[name]/variables.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import { ConsoleApiError, type WorkerDetail } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+
+enableAutoUnmount(afterEach)
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
@@ -118,6 +120,22 @@ describe('worker variables page runtime and build variable guidance', () => {
       '/workers/worker-a/settings?team=team-1#git-build'
     )
     expect(wrapper.find('[data-test="local-build-note"]').exists()).toBe(false)
+  })
+
+  it('does not refetch the binding when the same worker detail refreshes', async () => {
+    apiGitBindingMock.mockResolvedValue({ binding: { status: 'ACTIVE' } })
+    mountPage()
+    await flush()
+    expect(apiGitBindingMock).toHaveBeenCalledTimes(1)
+
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker },
+      vars: [{ key: 'REGION', value: 'eu' }],
+    }
+    await flush()
+
+    expect(apiGitBindingMock).toHaveBeenCalledTimes(1)
   })
 
   it('explains local builds when the worker has no Git binding', async () => {
