@@ -90,6 +90,10 @@ jobs:
         env:
           OF_BUILD_NETWORK_INTEGRATION: '1'
         run: pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs
+      - name: Real git-build network egress matrix
+        env:
+          OF_GIT_BUILD_NETWORK_INTEGRATION: '1'
+        run: pnpm --filter openflare-git-runner exec node --test test/networkPolicy.integration.test.mjs
       - name: Cache eviction host-resource isolation
         env:
           OF_BUILD_CACHE_INTEGRATION: '1'

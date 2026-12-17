@@ -7,7 +7,8 @@ import { components, contracts, type OperationContract } from './registry.js'
 
 /**
  * OpenAPI 3.1 description of the `/api/v1` management API, generated from the
- * live Hono route table plus the typed contracts in `registry.ts`.
+ * live Hono route table plus the typed contracts in `registry.ts` and its
+ * per-domain modules.
  *
  * Every registered `/api/v1` operation is emitted unless it is listed in
  * `OPENAPI_EXCLUSIONS`; a route cannot exist without either appearing in the

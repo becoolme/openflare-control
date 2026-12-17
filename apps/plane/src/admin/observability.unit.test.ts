@@ -8,7 +8,7 @@
  */
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { registerObservability } from './observability.js'
 import type { AdminDeps } from './context.js'
 import {
@@ -215,6 +215,169 @@ describe('observability member API key team scope', () => {
       const named = await call(`/api/v1/observability/logs?team=${TEAM_A}`, keyTeams)
       expect(named.status).toBe(403)
     }
+  })
+})
+
+describe('observability apps filter team scope', () => {
+  const containers = [
+    { container_id: 'ctr-a', team_id: TEAM_A, name: 'shared', deleted_at: null },
+    { container_id: 'ctr-b', team_id: TEAM_B, name: 'shared', deleted_at: null },
+    { container_id: 'ctr-only-b', team_id: TEAM_B, name: 'only-b', deleted_at: null },
+    { container_id: 'ctr-deleted', team_id: TEAM_A, name: 'shared', deleted_at: new Date() },
+  ]
+  let app: Hono
+  let logstore: LogStore
+  let querySpy: ReturnType<typeof vi.spyOn>
+  let containerQueries: Array<{ sql: string; params: unknown[] }>
+
+  beforeAll(() => {
+    logstore = testLogStore()
+    const base = Date.now()
+    const appRecord = (teamId: string, containerId: string): LogWriteRecord => ({
+      workerId: `ctr:${containerId}`,
+      teamId,
+      bootId: 'boot-1',
+      seq: 1,
+      tsMs: base,
+      level: 'info',
+      kind: 'outcome',
+      message: `log-${containerId}`,
+      outcome: 'ok',
+      status: 200,
+      code: null,
+      truncated: false,
+      invocationId: `inv-${containerId}`,
+      meta: null,
+      fields: null,
+    })
+    logstore.writeBatch('cell-1', 'boot-1', [
+      appRecord(TEAM_A, 'ctr-a'),
+      appRecord(TEAM_B, 'ctr-b'),
+      appRecord(TEAM_A, 'ctr-deleted'),
+    ])
+    containerQueries = []
+    const pool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('plane_team_members')) {
+          // `single` belongs to team A only; `alice` belongs to both teams.
+          return {
+            rows:
+              params[0] === 'single'
+                ? [{ team_id: TEAM_A }]
+                : [{ team_id: TEAM_A }, { team_id: TEAM_B }],
+          }
+        }
+        if (sql.includes('plane_containers')) {
+          containerQueries.push({ sql, params })
+          const requested = params[0] as string[]
+          const teamIds = params[1] as string[] | null
+          const scoped = sql.includes('team_id = any(')
+          const liveOnly = sql.includes('deleted_at is null')
+          return {
+            rows: containers
+              .filter(
+                (container) =>
+                  (!liveOnly || container.deleted_at === null) &&
+                  (requested.includes(container.container_id) ||
+                    requested.includes(container.name)) &&
+                  (teamIds == null || !scoped || teamIds.includes(container.team_id))
+              )
+              .map((container) => ({ container_id: container.container_id })),
+          }
+        }
+        return { rows: [] }
+      },
+    }
+    const deps = { pool, logstore, tailHub: new TailHub() } as unknown as AdminDeps
+    app = new Hono()
+    app.onError((error, c) => {
+      if (!(error instanceof OfControlError)) throw error
+      return c.json(
+        { data: null, error: { code: error.errorCode, message: error.message } },
+        error.status as 400
+      )
+    })
+    app.use('*', async (c, next) => {
+      if (c.req.header('x-master') !== '1') {
+        const login = c.req.header('x-member-login') ?? 'alice'
+        c.set('member', { login, credentialHash: 'hash' })
+        const keyTeams = c.req.header('x-member-key-teams')
+        if (keyTeams !== undefined) {
+          c.set('memberApiKey', {
+            id: 'key-1',
+            login,
+            label: 'automation',
+            prefix: 'ofp_dummy',
+            scopes: ['observability:read'],
+            teams: keyTeams.split(',').filter(Boolean),
+            createdAt: null,
+            expiresAt: null,
+            lastUsedAt: null,
+          })
+        }
+      }
+      await next()
+    })
+    registerObservability(app, deps)
+    querySpy = vi.spyOn(logstore, 'query')
+  })
+
+  afterAll(() => {
+    querySpy.mockRestore()
+    logstore.close()
+  })
+
+  const listLogs = async (query: string, headers: Record<string, string> = {}) => {
+    containerQueries = []
+    querySpy.mockClear()
+    const res = await app.request(`/api/v1/observability/logs${query}`, { headers })
+    const text = await res.text()
+    expect(res.status, text).toBe(200)
+    const body = JSON.parse(text) as {
+      data: { logs: Array<{ message: string; teamId: string }> }
+    }
+    const lastQuery = querySpy.mock.calls.at(-1)?.[0] as
+      { workerIds?: readonly string[] } | undefined
+    return {
+      body,
+      workerIds: lastQuery?.workerIds,
+      containerQuery: containerQueries.at(-1),
+    }
+  }
+
+  it('resolves a member-scoped apps name only to that team live container', async () => {
+    // A key team subset narrows the member to team A.
+    const keyed = await listLogs('?apps=shared', { 'x-member-key-teams': TEAM_A })
+    expect(keyed.containerQuery?.params).toEqual([['shared'], [TEAM_A]])
+    expect(keyed.containerQuery?.sql).toContain('deleted_at is null')
+    expect(keyed.containerQuery?.sql).toContain('team_id = any(')
+    expect(keyed.workerIds).toEqual(['ctr:ctr-a'])
+    expect(keyed.body.data.logs.map((row) => row.message)).toEqual(['log-ctr-a'])
+
+    // A member whose membership is only team A is scoped the same way.
+    const member = await listLogs('?apps=shared', { 'x-member-login': 'single' })
+    expect(member.containerQuery?.params).toEqual([['shared'], [TEAM_A]])
+    expect(member.workerIds).toEqual(['ctr:ctr-a'])
+    expect(member.body.data.logs.map((row) => row.message)).toEqual(['log-ctr-a'])
+  })
+
+  it('returns no rows when the apps filter resolves to no container in scope', async () => {
+    const memberOnlyB = await listLogs('?apps=only-b', { 'x-member-login': 'single' })
+    expect(memberOnlyB.containerQuery?.params).toEqual([['only-b'], [TEAM_A]])
+    expect(memberOnlyB.body.data.logs).toEqual([])
+
+    const masterMissing = await listLogs('?apps=missing', { 'x-master': '1' })
+    expect(masterMissing.body.data.logs).toEqual([])
+  })
+
+  it('keeps unscoped master apps resolution across teams but excludes deleted containers', async () => {
+    const master = await listLogs('?apps=shared', { 'x-master': '1' })
+    expect(master.containerQuery?.params).toEqual([['shared'], null])
+    expect(master.workerIds?.slice().sort()).toEqual(['ctr:ctr-a', 'ctr:ctr-b'])
+    expect(master.body.data.logs.map((row) => row.message).sort()).toEqual([
+      'log-ctr-a',
+      'log-ctr-b',
+    ])
   })
 })
 

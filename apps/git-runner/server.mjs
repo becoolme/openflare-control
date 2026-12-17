@@ -61,6 +61,9 @@ try {
     dockerBinary: config.dockerBinary,
     image: config.builderImage,
     resources: config.build,
+    networkImage: config.networkImage,
+    dnsServers: config.dnsServers,
+    denyCidrs: config.denyCidrs,
     redactor,
   })
   const workspaceManager = new WorkspaceManager({ rootDir: config.workspaceRoot })
