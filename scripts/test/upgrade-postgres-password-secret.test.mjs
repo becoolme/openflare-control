@@ -50,7 +50,11 @@ test('baseline deployment materialization leaves postgres_password absent', (t) 
   const configRoot = join(root, 'config')
   const envFile = join(configRoot, '.env')
   const env = materializeDeploymentEnv({
-    fixture: { envTemplate: { text: envTemplate() }, version: 'v1.2.3' },
+    fixture: {
+      envTemplate: { text: envTemplate() },
+      version: 'v1.2.3',
+      compose: { text: 'services: {}\n' },
+    },
     checkoutDir,
     configRoot,
     envFile,

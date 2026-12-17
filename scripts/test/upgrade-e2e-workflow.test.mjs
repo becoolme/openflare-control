@@ -68,13 +68,21 @@ test('upgrade e2e exercises postgres_password migration and verifies backups', (
   assert.match(drill, /docker', \['inspect', '--format', '\{\{json \.Config\.Env\}\}'/)
 })
 
-test('stable release notes point manual-compose upgrades at --upgrade-env', () => {
+test('stable and rc release notes point manual-compose upgrades at --upgrade-env', () => {
   const workflow = load('.github/workflows/release-images.yml')
-  const text = commands(workflow.jobs['release-assets'])
-  assert.match(text, /node scripts\/all-in-one-setup\.mjs --upgrade-env/)
-  assert.match(text, /plain `docker compose up`/)
-  assert.match(text, /postgres_password/)
-  assert.match(text, /without rotating secrets/)
+  const steps = workflow.jobs['release-assets'].steps ?? []
+  for (const name of ['Publish the stable installer assets', 'Publish the rc digest asset']) {
+    const step = steps.find((entry) => entry.name === name)
+    assert.ok(step, `${name} step missing`)
+    for (const pattern of [
+      /node scripts\/all-in-one-setup\.mjs --upgrade-env/,
+      /plain `docker compose up`/,
+      /postgres_password/,
+      /without rotating secrets/,
+    ]) {
+      assert.match(step.run, pattern, `${name} release notes must match ${pattern}`)
+    }
+  }
 })
 
 test('upgrade e2e follows successful default-branch release dispatches', () => {
