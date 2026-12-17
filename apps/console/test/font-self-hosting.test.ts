@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const root = process.cwd()
@@ -60,30 +60,34 @@ describe('self-hosted console fonts', () => {
         .join('\n')
       expect(css).not.toContain('data:font/')
       const faces = [...css.matchAll(/@font-face\{([^}]+)\}/g)].map((match) => match[1]!)
-      const weightsFor = (family: string) =>
-        [
+      const weightsFor = (family: string) => {
+        const familyPattern = new RegExp(`font-family:\\s*["']?${family}["']?\\s*;`)
+        return [
           ...new Set(
             faces
-              .filter((face) => face.includes(`font-family:${family};`))
-              .map((face) => /font-weight:(\d+)/.exec(face)?.[1] ?? '')
+              .filter((face) => familyPattern.test(face))
+              .map((face) => /font-weight:\s*(\d+)/.exec(face)?.[1] ?? '')
           ),
         ].sort()
+      }
       expect(weightsFor('Geist')).toEqual(['400', '500', '600', '700'])
       expect(weightsFor('Geist Mono')).toEqual(['400', '500'])
 
       for (const weight of ['400', '500', '600', '700']) {
         expect(
-          files.some((file) =>
-            new RegExp(`geist-latin-${weight}-normal\\.[^/]+\\.woff2$`).test(file)
-          ),
+          files.some((file) => {
+            const name = basename(file)
+            return name.startsWith(`geist-latin-${weight}-normal.`) && name.endsWith('.woff2')
+          }),
           `Geist ${weight} woff2`
         ).toBe(true)
       }
       for (const weight of ['400', '500']) {
         expect(
-          files.some((file) =>
-            new RegExp(`geist-mono-latin-${weight}-normal\\.[^/]+\\.woff2$`).test(file)
-          ),
+          files.some((file) => {
+            const name = basename(file)
+            return name.startsWith(`geist-mono-latin-${weight}-normal.`) && name.endsWith('.woff2')
+          }),
           `Geist Mono ${weight} woff2`
         ).toBe(true)
       }
