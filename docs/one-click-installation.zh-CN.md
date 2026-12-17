@@ -851,7 +851,7 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
-`bridge` egress 还有三个高级网络策略 key。它们是持久化/容器 key 本身，不是 installer 输入，也没有独立 flag：`GIT_RUNNER_DNS_SERVERS`（逗号分隔的公网 DNS resolver IP，默认一组固定公网 DNS）、`GIT_RUNNER_DENY_CIDRS`（逗号分隔、额外拒绝的 platform CIDR，默认空）和 `GIT_RUNNER_NETWORK_IMAGE`（显式可信 network-policy holder 镜像，默认复用正在运行的 git-runner 镜像）。如需非默认值，在 `.env` 写这些精确 key 并重建 `git-runner`；`--reconfigure` 会保留非空值。resolver 必须是公网 IP，CIDR 必须是规范掩码形式；无效值会让 runner 启动 fail closed。显式 holder 镜像是可信代码边界，建议使用 digest pin，且必须提供 `/bin/sleep` 与可在 `PATH` 中解析的 `nft`；缺失时 build 在运行仓库命令前 fail closed。
+`bridge` egress 还有三个高级网络策略 key。它们是持久化/容器 key 本身，不是 installer 输入，也没有独立 flag：`GIT_RUNNER_DNS_SERVERS`（逗号分隔的公网 DNS resolver IP，默认一组固定公网 DNS）、`GIT_RUNNER_DENY_CIDRS`（逗号分隔、额外拒绝的 platform CIDR，默认空）和 `GIT_RUNNER_NETWORK_IMAGE`（显式可信 network-policy holder 镜像，默认复用正在运行的 git-runner 镜像）。如需非默认值，在 `.env` 写这些精确 key 并重建 `git-runner`；`--reconfigure` 会保留非空值。resolver 必须是公网 IP，CIDR 必须是有效掩码形式（非网络地址会按掩码规范化）；无效值会让 runner 启动 fail closed。显式 holder 镜像是可信代码边界，建议使用 digest pin，且必须提供 `/bin/sleep` 与可在 `PATH` 中解析的 `nft`；缺失时 build 在运行仓库命令前 fail closed。
 
 #### Containers（opt-in）输入 → 持久化 key
 

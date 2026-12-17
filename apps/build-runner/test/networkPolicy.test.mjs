@@ -34,8 +34,8 @@ function isRunnerError(error, code) {
 
 test('the default policy covers every documented non-public range', () => {
   const ruleset = buildEgressRuleset()
-  for (const cidr of [...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6]) {
-    assert.ok(ruleset.includes(cidr), `ruleset missing ${cidr}`)
+  for (const cidr of normalizeCidrs([...BASE_DENY_CIDRS.v4, ...BASE_DENY_CIDRS.v6])) {
+    assert.ok(ruleset.includes(cidr), `ruleset missing canonical ${cidr}`)
   }
   for (const address of ['169.254.169.254', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254']) {
     assert.ok(ruleset.includes(address), `ruleset missing explicit metadata ${address}`)
@@ -83,6 +83,11 @@ test('overlapping ranges are normalized because nftables interval sets reject th
     '10.0.0.0/8',
     '192.168.0.0/16',
   ])
+  assert.deepEqual(
+    normalizeCidrs(['10.1.2.3/24', 'FD00:ABCD::1/64']),
+    ['10.1.2.0/24', 'fd00:abcd::/64'],
+    'host bits and IPv6 spelling are canonicalized before nft sees an interval set'
+  )
   const ruleset = buildEgressRuleset({
     denyCidrs: ['10.1.0.0/16', '169.254.169.254/32', 'fd00:ec2::254/128'],
     gatewayAddresses: ['172.30.0.1'],
@@ -217,16 +222,23 @@ test('the bridge inspect parser reads IPv4 and IPv6 gateways', () => {
         { Subnet: '198.51.100.0/24' },
         { Subnet: '172.18.5.0/23' },
         { Subnet: 'fd00:30::/64' },
-        { Subnet: 'garbage' },
-        { Subnet: '10.0.0.1/32' },
       ])
     ),
     ['198.51.100.1', '172.18.4.1', 'fd00:30:0:0:0:0:0:1']
   )
-  assert.throws(
-    () => parseNetworkGatewayAddresses('not json'),
-    (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
-  )
+  for (const output of [
+    'not json',
+    JSON.stringify([{ Subnet: 'garbage' }]),
+    JSON.stringify([{ Subnet: '10.0.0.1/32' }]),
+    JSON.stringify([{ Subnet: '198.51.100.0/24', Gateway: 'garbage' }]),
+    JSON.stringify([null]),
+  ]) {
+    assert.throws(
+      () => parseNetworkGatewayAddresses(output),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED'),
+      output
+    )
+  }
 })
 
 test('network names derive only from the hex build id', () => {
@@ -363,6 +375,17 @@ test('the ruleset readback check validates canonical content and accept ordering
   }
   assert.equal(verifyEgressRuleset(readback, expectations), true)
   assert.equal(verifyEgressRuleset(readback.replace('198.51.100.1,', ''), expectations), false)
+  const deniedRangeOnlyOutsideSet = readback
+    .replace('198.51.100.1,', '')
+    .replace(
+      '\tchain output {',
+      '\tchain decoy {\n\t\tip daddr 198.51.100.1 drop\n\t}\n\tchain output {'
+    )
+  assert.equal(
+    verifyEgressRuleset(deniedRangeOnlyOutsideSet, expectations),
+    false,
+    'a denied address outside the deny set must not satisfy set membership'
+  )
   assert.equal(verifyEgressRuleset(readback, { ...expectations, resolvers: ['8.8.8.8'] }), false)
   assert.equal(verifyEgressRuleset(readback, { ...expectations, publicTcpPorts: [80, 443] }), false)
   assert.equal(verifyEgressRuleset(readback.replace('\n\t\taccept\n', '\n'), expectations), false)
@@ -377,6 +400,21 @@ test('the ruleset readback check validates canonical content and accept ordering
     false,
     'a broad accept before the deny boundary must not verify'
   )
+  const resolverRules =
+    '\t\tudp dport 53 ip daddr 1.1.1.1 accept\n\t\ttcp dport 53 ip daddr 1.1.1.1 accept\n'
+  const resolverAfterDrop = readback
+    .replace(resolverRules, '')
+    .replace('\n\t\tudp dport 53 drop\n', `\n\t\tudp dport 53 drop\n${resolverRules}`)
+  assert.equal(
+    verifyEgressRuleset(resolverAfterDrop, expectations),
+    false,
+    'resolver exceptions after the first drop must not verify'
+  )
+  assert.equal(
+    verifyEgressRuleset(readback.replace('203.0.113.0/24', '203.0.113.0'), expectations),
+    false,
+    'a bare non-host CIDR address must not satisfy the range readback'
+  )
   const restricted = readback.replace(
     '\n\t\taccept\n',
     '\n\t\ttcp dport 80 accept\n\t\ttcp dport 443 accept\n'
@@ -386,7 +424,42 @@ test('the ruleset readback check validates canonical content and accept ordering
     true
   )
   assert.equal(verifyEgressRuleset(restricted, { ...expectations, publicTcpPorts: [80] }), false)
+  const restrictedBroadBypass = restricted.replace(
+    '\n\t\tudp dport 53 drop\n',
+    '\n\t\taccept\n\t\tudp dport 53 drop\n'
+  )
+  assert.equal(
+    verifyEgressRuleset(restrictedBroadBypass, { ...expectations, publicTcpPorts: [80, 443] }),
+    false,
+    'a broad accept anywhere in a port-restricted policy must not verify'
+  )
+  const restrictedExtraAccept = restricted.replace(
+    '\n\t\ttcp dport 443 accept\n',
+    '\n\t\ttcp dport 443 accept\n\t\ttcp dport 8443 accept\n'
+  )
+  assert.equal(
+    verifyEgressRuleset(restrictedExtraAccept, { ...expectations, publicTcpPorts: [80, 443] }),
+    false,
+    'an extra TCP accept beyond the pinned public ports must not verify'
+  )
+  const restrictedDuplicateBeforeDrops = restricted.replace(
+    '\n\t\tudp dport 53 drop\n',
+    '\n\t\ttcp dport 80 accept\n\t\tudp dport 53 drop\n'
+  )
+  assert.equal(
+    verifyEgressRuleset(restrictedDuplicateBeforeDrops, {
+      ...expectations,
+      publicTcpPorts: [80, 443],
+    }),
+    false,
+    'a duplicated port accept before the deny boundary must not verify'
+  )
   assert.equal(verifyEgressRuleset('', expectations), false)
+  assert.equal(
+    verifyEgressRuleset(buildEgressRuleset()),
+    true,
+    'omitting expectations still validates the default ruleset shape and resolvers'
+  )
   const privateGatewayExpectations = {
     resolvers: ['1.1.1.1'],
     gatewayAddresses: ['172.18.0.1'],

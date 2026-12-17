@@ -2,7 +2,7 @@ import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-co
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { link, lstat, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 import test from 'node:test'
@@ -905,6 +905,11 @@ test('bridge egress uses a verified policy holder namespace while the default ne
   spec.resources = { ...spec.resources, networkEgress: 'bridge' }
   assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
   assert.equal(
+    dockerNetworkCreateArguments(spec).includes('com.docker.network.bridge.enable_icc=false'),
+    true,
+    'the policed bridge has no legitimate peer containers'
+  )
+  assert.equal(
     dockerRunArguments(spec).includes(`--network=container:${spec.networkHolderName}`),
     true,
     'the untrusted build joins the already-filtered holder namespace, not the raw bridge'
@@ -1025,6 +1030,11 @@ test('bridge executor installs and verifies the policy before untrusted code sta
   const buildArgv = runner.calls[buildStart].args
   assert.equal(buildArgv.includes(`--network=container:${spec.networkHolderName}`), true)
   const holderArgv = runner.calls[holderStart].args
+  assert.equal(
+    runner.calls[holderStart].options.timeoutMs,
+    resources.timeoutMs,
+    'an explicit holder image pull shares the bounded build timeout'
+  )
   assert.equal(holderArgv.includes('--dns=1.1.1.1'), true)
   assert.equal(holderArgv.includes('openflare-git-runner:test'), true)
   const stdin = runner.calls[ruleInstall].options.stdin
@@ -1094,6 +1104,56 @@ async function assertBridgeSetupFailsClosed(behavior, detail) {
     'the partially created holder is still cleaned up'
   )
 }
+
+test('bridge executor resolves the default holder image from the running runner container', async () => {
+  const imageId = `sha256:${'a'.repeat(64)}`
+  const runner = fakeDockerRunner({ selfInspectResult: { stdout: `${imageId}\n` } })
+  const executor = executorWith(runner, new Redactor(), {
+    resources: { ...resources, networkEgress: 'bridge' },
+    dnsServers: ['1.1.1.1'],
+  })
+  await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+
+  const spec = specFixture()
+  const selfInspect = runner.calls.findIndex(
+    (call) => call.args[0] === 'inspect' && call.args[1] === '--format'
+  )
+  const holderStart = runner.calls.findIndex(
+    (call) => call.args[0] === 'run' && call.args.includes(`--name=${spec.networkHolderName}`)
+  )
+  assert.notEqual(selfInspect, -1, 'the running runner image was not inspected')
+  assert.notEqual(holderStart, -1, 'the policy holder was not started')
+  assert.deepEqual(runner.calls[selfInspect].args, [
+    'inspect',
+    '--format',
+    '{{.Image}}',
+    hostname(),
+  ])
+  assert.ok(selfInspect < holderStart, 'the holder image is resolved before holder startup')
+  assert.equal(runner.calls[holderStart].args.includes(imageId), true)
+})
+
+test('bridge mode fails closed when the network exposes no gateway to deny', async () => {
+  await assertBridgeSetupFailsClosed(
+    { networkInspectResult: { stdout: '[]' } },
+    /no IPAM configuration/
+  )
+})
+
+test('bridge mode fails closed when the network inspect gateway is malformed', async () => {
+  await assertBridgeSetupFailsClosed(
+    {
+      networkInspectResult: {
+        stdout: JSON.stringify([{ Subnet: '198.51.100.0/24', Gateway: 'garbage' }]),
+      },
+    },
+    /invalid gateway address/
+  )
+})
 
 test('bridge mode fails closed when the policy holder cannot start', async () => {
   await assertBridgeSetupFailsClosed(

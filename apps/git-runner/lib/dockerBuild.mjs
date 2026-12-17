@@ -556,7 +556,15 @@ export function dockerNetworkCreateArguments(spec) {
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
   ]
-  if (spec.resources.networkEgress === 'internal') args.push('--internal')
+  if (spec.resources.networkEgress === 'internal') {
+    args.push('--internal')
+  } else {
+    // The holder is the only container with its own interface on this bridge;
+    // the untrusted build later shares the holder namespace. No peer container
+    // is legitimate, so disable inter-container communication as in the image
+    // build network rather than relying only on the per-job network name.
+    args.push('--opt', 'com.docker.network.bridge.enable_icc=false')
+  }
   args.push(spec.networkName)
   return args
 }
@@ -849,11 +857,21 @@ export class DockerBuildExecutor {
       signal
     )
     const gatewayAddresses = parseNetworkGatewayAddresses(inspect.stdout)
+    if (gatewayAddresses.length === 0) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'the git build network did not expose a gateway address to deny',
+        { step: 'build' }
+      )
+    }
     const image = await this.resolveNetworkImage(signal)
+    // An explicit holder image can require a first local pull just like the
+    // build image, so startup shares the bounded build timeout. The common
+    // self-image path is already local and returns immediately.
     await this.requiredNetworkPolicyDocker(
       dockerNetworkHolderRunArguments(spec, image, this.dnsServers),
       'git build network holder startup',
-      15_000,
+      this.resources.timeoutMs,
       signal
     )
     const ruleset = buildEgressRuleset({

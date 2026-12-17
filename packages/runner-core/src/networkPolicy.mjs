@@ -280,10 +280,14 @@ function readbackIncludesToken(stdout, token) {
  */
 function readbackIncludesCidr(stdout, cidr) {
   const canonical = canonicalCidr(cidr)
+  const parsed = parseCidr(cidr)
+  const bareHostIsCanonical =
+    (parsed.version === 4 && parsed.prefix === 32) ||
+    (parsed.version === 6 && parsed.prefix === 128)
   return (
     readbackIncludesToken(stdout, canonical.text) ||
-    readbackIncludesToken(stdout, canonical.host) ||
-    readbackIncludesToken(stdout, parseCidr(cidr).text)
+    (bareHostIsCanonical && readbackIncludesToken(stdout, canonical.host)) ||
+    readbackIncludesToken(stdout, parsed.text)
   )
 }
 
@@ -339,7 +343,7 @@ export function normalizeCidrs(cidrs) {
     }
     kept.push(candidate)
   }
-  return kept.map((entry) => entry.text)
+  return kept.map((entry) => `${formatIpAddress(entry.version, entry.start)}/${entry.prefix}`)
 }
 
 /**
@@ -756,20 +760,33 @@ export function parseNetworkGatewayAddresses(stdout) {
   if (!Array.isArray(decoded)) {
     policyFailure('build-network inspect output has an invalid shape')
   }
+  if (decoded.length === 0) {
+    policyFailure('build-network inspect output has no IPAM configuration')
+  }
   /** @type {string[]} */
   const gateways = []
   for (const entry of decoded) {
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      policyFailure('build-network inspect output has an invalid IPAM entry')
+    }
     const record = /** @type {Record<string, unknown>} */ (entry)
     // Docker 28 omits an auto-assigned gateway from IPAM.Config (29 reports
     // it). The default IPAM driver always gives the bridge the first host
     // address of the subnet, so derive it rather than leave the gateway
-    // undenied.
-    const gateway =
-      typeof record.Gateway === 'string' && parseIpAddress(record.Gateway)
-        ? record.Gateway
-        : firstHostAddress(record.Subnet)
-    if (gateway === null) continue
+    // undenied. A present but malformed value is not ignored: this parser is
+    // part of the egress boundary and cannot prove which host address to deny.
+    let gateway = null
+    if (record.Gateway !== undefined && record.Gateway !== null && record.Gateway !== '') {
+      if (typeof record.Gateway !== 'string' || !parseIpAddress(record.Gateway)) {
+        policyFailure('build-network inspect output has an invalid gateway address')
+      }
+      gateway = record.Gateway
+    } else {
+      gateway = firstHostAddress(record.Subnet)
+      if (gateway === null) {
+        policyFailure('build-network inspect output has no derivable gateway address')
+      }
+    }
     if (!gateways.includes(gateway)) gateways.push(gateway)
   }
   return gateways
@@ -893,6 +910,80 @@ export function buildNetworkRemoveArguments(networkName) {
 }
 
 /**
+ * Extract the body lines of a named nftables block. Brace depth is tracked so
+ * multiline `elements = { ... }` membership in a set cannot be mistaken for
+ * the end of that set, and inline anonymous sets cannot end a chain early.
+ *
+ * @param {string} stdout
+ * @param {'set' | 'chain'} kind
+ * @param {string} name
+ * @returns {string[] | null}
+ */
+function nftBlockLines(stdout, kind, name) {
+  const lines = stdout.split('\n')
+  const start = lines.findIndex((line) =>
+    new RegExp(`^\\s*${kind} ${escapeRegExp(name)}\\s*\\{\\s*$`).test(line)
+  )
+  if (start === -1) return null
+  /** @type {string[]} */
+  const body = []
+  let depth = 1
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    depth += (line.match(/\{/g) ?? []).length
+    depth -= (line.match(/\}/g) ?? []).length
+    if (depth === 0) return body
+    body.push(line)
+  }
+  return null
+}
+
+/**
+ * Extract the trimmed rules from the generated output base chain. nftables
+ * prints one rule per line for this table; treating the rest of the table as
+ * rules would make set-element text look like chain policy.
+ *
+ * @param {string} stdout
+ * @returns {string[] | null}
+ */
+function outputChainRules(stdout) {
+  const body = nftBlockLines(stdout, 'chain', 'output')
+  if (body === null) return null
+  return body.map((line) => line.trim()).filter((line) => line !== '')
+}
+
+/**
+ * Canonical DNS exception rules for resolver literals as nftables prints them.
+ *
+ * @param {string[]} resolvers
+ * @returns {string[]}
+ */
+function resolverAcceptRules(resolvers) {
+  return resolvers.flatMap((resolverInput) => {
+    const resolver = canonicalAddress(resolverInput)
+    const family = resolver.version === 4 ? 'ip' : 'ip6'
+    return [
+      `udp dport 53 ${family} daddr ${resolver.text} accept`,
+      `tcp dport 53 ${family} daddr ${resolver.text} accept`,
+    ]
+  })
+}
+
+/**
+ * Canonical registry exception rules as nftables prints them.
+ *
+ * @param {{ address: string, port: number }[]} allowTcp
+ * @returns {string[]}
+ */
+function registryAcceptRules(allowTcp) {
+  return allowTcp.map((entry) => {
+    const address = canonicalAddress(entry.address)
+    const family = address.version === 4 ? 'ip' : 'ip6'
+    return `tcp dport ${entry.port} ${family} daddr ${address.text} accept`
+  })
+}
+
+/**
  * Validate that the readback is the policy the runner intended, not an empty
  * or unrelated table. This is semantic rather than a string comparison
  * because nftables canonicalizes addresses and folds host `/32` and `/128`
@@ -920,9 +1011,11 @@ export function verifyEgressRuleset(stdout, expectations = {}) {
   let allowTcp
   /** @type {number[] | null} */
   let publicTcpPorts
+  /** @type {string[]} */
+  let expectedDeny
   try {
     extraDeny = parseDenyCidrs(expectations.denyCidrs)
-    resolvers = expectations.resolvers === undefined ? [] : parseDnsServers(expectations.resolvers)
+    resolvers = parseDnsServers(expectations.resolvers)
     allowTcp = validateRegistryAllowTcp(expectations.allowTcp ?? [])
     publicTcpPorts =
       expectations.publicTcpPorts === undefined
@@ -931,95 +1024,90 @@ export function verifyEgressRuleset(stdout, expectations = {}) {
             if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) return -1
             return port
           })
+    expectedDeny = normalizeCidrs([
+      ...BASE_DENY_CIDRS.v4,
+      ...BASE_DENY_CIDRS.v6,
+      ...extraDeny,
+      ...(expectations.gatewayAddresses ?? []).map(hostCidr),
+    ])
   } catch {
     return false
   }
   if (publicTcpPorts !== null && publicTcpPorts.some((port) => port === -1)) return false
 
-  if (
-    !stdout.includes(`table inet ${TABLE}`) ||
-    !stdout.includes('type filter hook output') ||
-    !stdout.includes('policy drop') ||
-    !stdout.includes('ct state established,related accept') ||
-    !stdout.includes('ip daddr 127.0.0.11 accept') ||
-    !stdout.includes('udp dport 53 drop') ||
-    !stdout.includes('tcp dport 53 drop') ||
-    !stdout.includes('ip daddr @deny_v4 drop') ||
-    !stdout.includes('ip6 daddr @deny_v6 drop')
-  ) {
-    return false
-  }
+  const rules = outputChainRules(stdout)
+  if (rules === null) return false
+  if ((stdout.match(/type filter hook output/g) ?? []).length !== 1) return false
+  const typeRule = rules.find((rule) => rule.startsWith('type filter hook output'))
+  if (!typeRule?.includes('policy drop')) return false
+  if (!stdout.includes(`table inet ${TABLE}`)) return false
 
-  const expectedDeny = normalizeCidrs([
-    ...BASE_DENY_CIDRS.v4,
-    ...BASE_DENY_CIDRS.v6,
-    ...extraDeny,
-    ...(expectations.gatewayAddresses ?? []).map(hostCidr),
-  ])
+  const denySetV4 = nftBlockLines(stdout, 'set', 'deny_v4')?.join('\n') ?? null
+  const denySetV6 = nftBlockLines(stdout, 'set', 'deny_v6')?.join('\n') ?? null
+  if (denySetV4 === null || denySetV6 === null) return false
   for (const cidr of expectedDeny) {
-    if (!readbackIncludesCidr(stdout, cidr)) return false
+    const setText = parseCidr(cidr).version === 4 ? denySetV4 : denySetV6
+    if (!readbackIncludesCidr(setText, cidr)) return false
   }
 
-  const lines = stdout.split('\n').map((line) => line.trim())
   /** @param {string} rule @returns {number} */
-  const ruleIndex = (rule) => lines.indexOf(rule)
-  for (const resolverInput of resolvers) {
-    const resolver = canonicalAddress(resolverInput)
-    const family = resolver.version === 4 ? 'ip' : 'ip6'
-    if (ruleIndex(`udp dport 53 ${family} daddr ${resolver.text} accept`) === -1) return false
-    if (ruleIndex(`tcp dport 53 ${family} daddr ${resolver.text} accept`) === -1) return false
-  }
-  for (const entry of allowTcp) {
-    const address = canonicalAddress(entry.address)
-    const family = address.version === 4 ? 'ip' : 'ip6'
-    if (ruleIndex(`tcp dport ${entry.port} ${family} daddr ${address.text} accept`) === -1) {
-      return false
-    }
-  }
-
+  const ruleIndex = (rule) => rules.indexOf(rule)
   /** @type {number[]} */
-  const denyBoundary = []
+  const dropIndexes = []
+  for (const [index, rule] of rules.entries()) {
+    if (/(?:^|\s)drop\s*$/.test(rule)) dropIndexes.push(index)
+  }
+  if (dropIndexes.length === 0) return false
+  const firstDrop = Math.min(...dropIndexes)
+  const lastDrop = Math.max(...dropIndexes)
+
   for (const rule of [
     'udp dport 53 drop',
     'tcp dport 53 drop',
     'ip daddr @deny_v4 drop',
     'ip6 daddr @deny_v6 drop',
   ]) {
-    const index = ruleIndex(rule)
-    if (index === -1) return false
-    denyBoundary.push(index)
+    if (ruleIndex(rule) === -1) return false
   }
   for (const [address, family] of [
     ...CLOUD_METADATA_ADDRESSES.v4.map((entry) => [entry, 'ip']),
     ...CLOUD_METADATA_ADDRESSES.v6.map((entry) => [entry, 'ip6']),
   ]) {
-    const index = lines.findIndex(
+    const index = rules.findIndex(
       (line) =>
         line.startsWith(`${family} daddr`) &&
         line.endsWith(' drop') &&
         readbackIncludesToken(line, address)
     )
     if (index === -1) return false
-    denyBoundary.push(index)
   }
-  const boundary = Math.max(...denyBoundary)
 
-  const finalAccepts = lines
-    .map((line, index) => ({ line, index }))
-    .filter(({ line }) => line === 'accept' || /^tcp dport [0-9]+ accept$/.test(line))
-  if (publicTcpPorts === null) {
-    if (!finalAccepts.some(({ line }) => line === 'accept')) return false
-  } else {
-    const expectedPorts = [...new Set(publicTcpPorts)].sort((left, right) => left - right)
-    const actualPorts = finalAccepts
-      .map(({ line }) => /^tcp dport ([0-9]+) accept$/.exec(line)?.[1])
-      .filter((port) => port !== undefined)
-      .map(Number)
-      .sort((left, right) => left - right)
-    if (finalAccepts.some(({ line }) => line === 'accept')) return false
-    if (actualPorts.length !== expectedPorts.length) return false
-    if (actualPorts.some((port, index) => port !== expectedPorts[index])) return false
+  const finalAccepts =
+    publicTcpPorts === null
+      ? ['accept']
+      : [...new Set(publicTcpPorts)]
+          .sort((left, right) => left - right)
+          .map((port) => `tcp dport ${port} accept`)
+  const exceptionAccepts = [
+    'ct state established,related accept',
+    'ip daddr 127.0.0.11 accept',
+    ...resolverAcceptRules(resolvers),
+    ...registryAcceptRules(allowTcp),
+  ]
+  const allowedAccepts = new Set([...exceptionAccepts, ...finalAccepts])
+  for (const rule of rules) {
+    if (/(?:^|\s)accept\s*$/.test(rule) && !allowedAccepts.has(rule)) return false
+    if (/(?:^|\s)(?:jump|goto)\s/.test(rule)) return false
   }
-  if (publicTcpPorts !== null && publicTcpPorts.length === 0) return finalAccepts.length === 0
-  return finalAccepts.length > 0 && finalAccepts.every(({ index }) => index > boundary)
+  for (const rule of exceptionAccepts) {
+    const index = ruleIndex(rule)
+    if (index === -1 || index >= firstDrop) return false
+  }
+  for (const rule of finalAccepts) {
+    if (rules.filter((candidate) => candidate === rule).length !== 1) return false
+  }
+
+  const tail = rules.slice(lastDrop + 1)
+  if (tail.length !== finalAccepts.length) return false
+  return tail.every((rule, index) => rule === finalAccepts[index])
 }

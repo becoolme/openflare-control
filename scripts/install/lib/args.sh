@@ -251,6 +251,12 @@ installer_init_defaults() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${OPENFLARE_GIT_BUILDER_PIDS_LIMIT:-128}
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${OPENFLARE_GIT_BUILDER_TIMEOUT_MS:-600000}
   OPENFLARE_GIT_VERIFY_PROBE=${OPENFLARE_GIT_VERIFY_PROBE:-public}
+  # These are persisted compose keys, not installer input aliases. Start empty
+  # so accidental process-environment exports cannot become policy; reconfigure
+  # and legacy migration deliberately load the exact keys from env files below.
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   OF_PORT=${OF_PORT:-8080}
   WORKERS_DNS_PORT=${WORKERS_DNS_PORT:-15353}
   OF_TLS_BIND=${OF_TLS_BIND:-}

@@ -92,6 +92,7 @@ INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST=(
   OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL GIT_RUNNER_ID GIT_RUNNER_COMMIT_STATUS
   GIT_RUNNER_WORKSPACE_ROOT GIT_RUNNER_VERIFY_PROBE
   GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+  GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DENY_CIDRS
   OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
   OPENFLARE_GIT_RUNNER_TOKEN_SOURCE GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
@@ -543,6 +544,9 @@ legacy_migration_import_inputs() {
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_MEMORY GIT_BUILDER_MEMORY
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
   legacy_migration_import_input OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
+  legacy_migration_import_input GIT_RUNNER_NETWORK_IMAGE GIT_RUNNER_NETWORK_IMAGE
+  legacy_migration_import_input GIT_RUNNER_DNS_SERVERS GIT_RUNNER_DNS_SERVERS
+  legacy_migration_import_input GIT_RUNNER_DENY_CIDRS GIT_RUNNER_DENY_CIDRS
   legacy_migration_import_input PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
 }
 
@@ -1403,10 +1407,13 @@ render_env_content() {
       if [[ -n $value ]]; then
         # This file is also sourced by bash in disaster-recovery flows. Keep
         # the operator-managed value inert even when it contains whitespace or
-        # shell metacharacters; a single quote cannot be represented safely in
-        # that form and is rejected instead of rewritten.
+        # shell metacharacters. A single quote cannot be represented safely in
+        # that form, and a control character cannot survive as one dotenv line;
+        # both are rejected instead of rewritten.
         [[ $value != *"'"* ]] || \
           die_input 'E_ENV_RENDER' "$key must not contain a single quote"
+        [[ $value != *[[:cntrl:]]* ]] || \
+          die_input 'E_ENV_RENDER' "$key must not contain control characters"
         content+="$key='$value'"$'\n'
       fi
     done
