@@ -29,7 +29,7 @@
 | PR 接入                    | 首批 matrix、J、D、漏写负控以 advisory 方式运行，失败保留报告。历史回放 checkout 拉取完整历史；未声称 GitHub 托管的 CI 已实际运行或外部 branch protection 已配置。                                                 |
 
 真实覆盖分母报告：`contract/reports/acceptance-denominators.json`。
-在下述同一目标与补丁下，**支持的 binding 中基础调用通过 12/28，公开指标中真实事件到查询通过 22/200（11%）**，证据校验错误为 0。
+在下述历史目标与补丁下，**支持的 binding 中基础调用通过 12/28，公开指标中真实事件到查询通过 22/200（11%）**，证据校验错误为 0。
 前一个数字表示至少一个基础 smoke 通过，不表示该 binding 的每个行为均已覆盖。
 尚余 177 个指标存量缺口、1 个明确 Runtime 缺口；`queue.delivered` 的固定 null 不计为真实事件证据。
 历史较大分子混入 observation 或旧目标结果，本次已剔除。
@@ -49,17 +49,19 @@
 
 R2 的漏写、漏采、错桶负控使用共享 freshness/isolation checker 注入错误观测；它们与真实业务场景分开，不宣称已修改部署中的计量实现。
 
-## 当前修复及目标来源
+## 历史修复及目标来源
 
 Control 工作树：`wt-contract-test-matrix`，基线 `c0fe8a70`。
 Runtime 工作树：`wt-runtime-test-matrix`，基线 `db73cc77`。
 两者均为已有任务工作树，没有创建额外分支、提交或推送。
 
-真实 Compose SUT 从固定 Runtime `e2a856a4d93e7b423612cb7af9584f0ef20b9ebb` 构建，并显式应用
-`contract/runtime-patches/render-input-isolation.patch`，SHA-256 为
+历史真实 Compose SUT 当时从固定 Runtime `e2a856a4d93e7b423612cb7af9584f0ef20b9ebb` 构建，并显式应用
+现已退役的 render-input isolation 补丁，SHA-256 为
 `3e530c0ee3652684aee0bdfeb9eb6467ce9a4be36a4cc1fb65bc3693a262c935`。
-因此真实测试结论属于“固定版本加声明补丁”，不能当作原始固定版本的通过证明。
-报告记录镜像 ID、SUT revision、补丁哈希及 harness digest；验收会拒绝不同目标、过期源码和旧通过覆盖新失败的证据。
+因此该批真实测试结论属于“当时的固定版本加声明补丁”，不能当作原始固定版本或当前 pinned revision 的通过证明。
+该小节只解释历史证据来源，不是当前复现步骤。当前验证必须使用 `OPENFLARE_CONTRACT_REV` 本身，
+不得应用本地 Runtime 补丁；未修改固定 revision 的报告应将 `runtimeSourcePatchSha256` 记录为 null。
+当时的报告记录镜像 ID、SUT revision、补丁哈希及 harness digest；验收会拒绝不同目标、过期源码和旧通过覆盖新失败的证据。
 
 | 修复                         | 原因与验证                                                                                                                                                                                                             |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

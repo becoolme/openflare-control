@@ -84,10 +84,11 @@ Provider 子请求计费原先只记录本地 counter，controller 用量采集�
 RPC stub 的未知方法也会呈现为函数。现同时验证默认不放大与显式 cover 放大，独立解码 SMTP 正文，
 并实际调用 Secrets Store 的 put/delete 验证拒绝且值未改变。
 
-当前本地 SUT 使用 `OPENFLARE_CONTRACT_REV` 加 `contract/runtime-patches/complete-binding-matrix.patch`。
-该补丁包含前批 render-input 隔离、本批 Images readiness、Tail 能力声明与 provider 用量采集修复，JSON 记录 SHA-256。
+本批历史本地 SUT 曾在旧 Runtime 基线 `e2a856a4d93e7b423612cb7af9584f0ef20b9ebb` 上应用
+`complete-binding-matrix.patch`。该补丁包含前批 render-input 隔离、本批 Images readiness、Tail 能力声明与
+provider 用量采集修复；这些 Runtime 修复均已包含在当前 `OPENFLARE_CONTRACT_REV` 中，本地补丁已退役。
+当前复现必须直接使用固定 revision，不得再应用补丁；报告的 `runtimeSourcePatchSha256` 应为 null。
 AE bootstrap 修复位于 Control 的 Compose 与 init-cell 脚本，也纳入 harness 哈希。
-更换补丁后必须重采证据，旧补丁上的通过不会混入本批分子。
 
 ## 真实缺口与执行条件
 
@@ -118,12 +119,12 @@ cgroup 样本（容器 agent 用量文件 → cell report → plane 入库 → �
 
 ## 本地复现
 
-使用 `OPENFLARE_CONTRACT_REV` 的 Runtime checkout，先按补丁 JSON 校验 base revision 与 SHA-256，
-再执行 `git apply --check` 和 `git apply`。CI 的 `Apply the verified matrix Runtime patch` 步骤实现相同校验。
-启用 source-build 与 `.github/docker-compose.contract-matrix.yml` overlay，构建并启动真实服务。
-数据库、Vectorize 和 SMTP sink 均为专用测试资源；不要对生产项目执行 teardown。
+使用 `OPENFLARE_CONTRACT_REV` 的 Runtime checkout，并核对 `git rev-parse HEAD` 与该文件一致；
+不要应用任何本地 Runtime 补丁。启用 source-build 与 `.github/docker-compose.contract-matrix.yml` overlay，
+构建并启动真实服务。数据库、Vectorize 和 SMTP sink 均为专用测试资源；不要对生产项目执行 teardown。
 
-设置 `PLANE_ADMIN_TOKEN`、Plane/ingress 地址和目标 cell，并将补丁 SHA 写入 `OPENFLARE_RUNTIME_PATCH_SHA256`：
+设置 `PLANE_ADMIN_TOKEN`、Plane/ingress 地址和目标 cell。不要设置 `OPENFLARE_RUNTIME_PATCH_SHA256`；
+针对未修改固定 revision 的报告应将该字段记录为 null：
 
 ```sh
 pnpm test:contract-bindings
