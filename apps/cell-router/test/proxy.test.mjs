@@ -60,13 +60,23 @@ function rawHttp(port, requestText) {
   })
 }
 
+const silentLogger = { log() {}, error() {} }
+
 /** Spin up the router with a static table; returns {url, close}. */
-async function startRouter(table, fallbackCell = 'local', { maxTunnels } = {}) {
+async function startRouter(
+  table,
+  fallbackCell = 'local',
+  { maxTunnels, idleTimeoutMs = 2000, logger = silentLogger } = {}
+) {
   const resolve = (host) => resolveUpstream(table, host, fallbackCell)
-  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 2000 }))
+  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs, logger }))
   server.on(
     'upgrade',
-    createUpgradeHandler({ resolve, ...(maxTunnels === undefined ? {} : { maxTunnels }) })
+    createUpgradeHandler({
+      resolve,
+      ...(maxTunnels === undefined ? {} : { maxTunnels }),
+      logger,
+    })
   )
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   server.unref()
@@ -700,19 +710,66 @@ test('unknown host falls back to the fallback cell', async () => {
   await router.close()
 })
 
-test('unwired cell yields an honest 503, dead upstream a 502', async () => {
+test('unwired cell and dead upstream return generic errors and log the topology', async () => {
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
   const router = await startRouter(
     tableWith({
       cells: { edge: [], dead: ['127.0.0.1:1'], local: ['127.0.0.1:1'] },
       routes: { 'unwired.example.com': 'edge', 'dead.example.com': 'dead' },
-    })
+    }),
+    'local',
+    { logger }
   )
   const unwired = await rawGet(router.port, '/', 'unwired.example.com')
   assert.equal(unwired.status, 503)
-  assert.match(unwired.text, /no edge endpoint/)
+  assert.equal(unwired.text, 'cell-router: upstream unavailable\n')
+  assert.doesNotMatch(unwired.text, /\bedge\b/)
+  assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
   const dead = await rawGet(router.port, '/', 'dead.example.com')
   assert.equal(dead.status, 502)
+  assert.equal(dead.text, 'cell-router: upstream unavailable\n')
+  assert.doesNotMatch(dead.text, /127\.0\.0\.1/)
+  assert.ok(
+    errors.some((line) => line.includes('http upstream 127.0.0.1:1 connect failed (disabled)'))
+  )
   await router.close()
+})
+
+test('upstream idle timeout returns a generic 504 and logs the endpoint', async () => {
+  const hanging = await startUpstream(() => {})
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${hanging.port}`] },
+      routes: { 'slow.example.com': 'local' },
+    }),
+    'local',
+    { idleTimeoutMs: 200, logger }
+  )
+  try {
+    const res = await rawGet(router.port, '/', 'slow.example.com')
+    assert.equal(res.status, 504)
+    assert.equal(res.text, 'cell-router: upstream unavailable\n')
+    assert.doesNotMatch(res.text, /127\.0\.0\.1/)
+    assert.ok(
+      errors.some((line) => line.includes(`http upstream 127.0.0.1:${hanging.port} idle timeout`))
+    )
+  } finally {
+    await router.close()
+    await hanging.close()
+  }
 })
 
 test('request bodies stream through unchanged', async () => {
@@ -927,6 +984,30 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   await router.close()
 })
 
+test('an unwired websocket upgrade logs its cell id without exposing it', async () => {
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
+  const router = await startRouter(
+    tableWith({
+      cells: { edge: [], local: ['127.0.0.1:1'] },
+      routes: { 'unwired-ws.example.com': 'edge' },
+    }),
+    'local',
+    { logger }
+  )
+  const response = await rawUpgrade(router.port, 'unwired-ws.example.com')
+  assert.match(response, /^HTTP\/1\.1 503 Service Unavailable/)
+  assert.equal(response.split('\r\n\r\n')[1], 'cell-router: no upstream for websocket\n')
+  assert.doesNotMatch(response, /\bedge\b/)
+  assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
+  await router.close()
+})
+
 test('resolveUpstream rotates multiple endpoints and exposes the failover order', () => {
   const table = tableWith({
     cells: { rr: ['10.0.0.1:80', '10.0.0.2:80'], local: ['127.0.0.1:1'] },
@@ -1134,7 +1215,8 @@ function rawUpgrade(port, host, path = '/ws') {
     let buffer = Buffer.alloc(0)
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk])
-      if (buffer.includes('\r\n\r\n')) {
+      const headerEnd = buffer.indexOf('\r\n\r\n')
+      if (headerEnd >= 0 && buffer.subarray(0, headerEnd).toString('latin1').includes(' 101 ')) {
         socket.destroy()
         resolve(buffer.toString('latin1'))
       }
@@ -1259,6 +1341,14 @@ test('token-protected previews: 401 without token, redirect+cookie with it, toke
     )
     assert.equal(redirect.status, 302)
     assert.equal(redirect.headers.location, '/docs?a=1')
+
+    const normalized = await rawHttp(
+      router.port,
+      `GET /.//evil.com?a=1&${PREVIEW_TOKEN_PARAM}=${PREVIEW_TOKEN} HTTP/1.1\r\nhost: ${host}\r\nconnection: close\r\n\r\n`
+    )
+    assert.match(normalized, /^HTTP\/1\.1 302 /)
+    assert.match(normalized, /\r\nlocation: \/evil\.com\?a=1\r\n/i)
+
     const setCookie = String(redirect.headers['set-cookie'])
     assert.match(setCookie, /HttpOnly/)
     assert.match(setCookie, /Secure/)

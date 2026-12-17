@@ -10,6 +10,8 @@ import { loadConfig } from '../lib/config.mjs'
 import { resolveUpstream } from '../lib/routeIndex.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const GENERIC_UPSTREAM_BODY = 'cell-router: upstream unavailable\n'
+const silentLogger = { log() {}, error() {} }
 
 async function waitUntil(predicate, timeoutMs = 1000) {
   const deadline = Date.now() + timeoutMs
@@ -39,12 +41,26 @@ function tableFor(endpoints) {
   }
 }
 
-async function startRouter(table, hold, { connectTimeoutMs, httpRequest, netConnect } = {}) {
+async function startRouter(
+  table,
+  hold,
+  { connectTimeoutMs, httpRequest, netConnect, logger = silentLogger } = {}
+) {
   const resolve = (host) => resolveUpstream(table.current ?? table, host, 'local')
   const server = http.createServer(
-    createHttpHandler({ resolve, idleTimeoutMs: 5000, hold, connectTimeoutMs, httpRequest })
+    createHttpHandler({
+      resolve,
+      idleTimeoutMs: 5000,
+      hold,
+      connectTimeoutMs,
+      httpRequest,
+      logger,
+    })
   )
-  server.on('upgrade', createUpgradeHandler({ resolve, hold, connectTimeoutMs, netConnect }))
+  server.on(
+    'upgrade',
+    createUpgradeHandler({ resolve, hold, connectTimeoutMs, netConnect, logger })
+  )
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   return {
     port: /** @type {net.AddressInfo} */ (server.address()).port,
@@ -291,14 +307,24 @@ test('a held request picks up endpoints that change during the hold', async () =
 
 test('a hold that runs out answers 503 with Retry-After', async () => {
   const port = await freePort()
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
   const hold = createUpstreamHold({ holdMs: 600, maxHeld: 10 })
-  const router = await startRouter(tableFor([`127.0.0.1:${port}`]), hold)
+  const router = await startRouter(tableFor([`127.0.0.1:${port}`]), hold, { logger })
   const started = Date.now()
   const res = await request(router.port, { method: 'POST', body: 'x' })
   assert.equal(res.status, 503)
   assert.equal(res.headers['retry-after'], '5')
   assert.equal(res.headers['cache-control'], 'no-store')
-  assert.match(res.text, /unavailable \(held \d+ms\)/)
+  assert.equal(res.text, GENERIC_UPSTREAM_BODY)
+  assert.ok(
+    errors.some((line) => line.includes(`http upstream 127.0.0.1:${port} connect failed (expired`))
+  )
   assert.ok(Date.now() - started >= 550)
   assert.equal(hold.heldCount(), 0)
   await router.close()
@@ -369,7 +395,7 @@ test('the held-request cap fails new requests fast with 503', async () => {
   const second = await request(router.port)
   assert.equal(second.status, 503)
   assert.equal(second.headers['retry-after'], '5')
-  assert.match(second.text, /hold queue full/)
+  assert.equal(second.text, GENERIC_UPSTREAM_BODY)
   assert.ok(Date.now() - started < 1000)
   assert.equal((await first).status, 503)
   assert.equal(hold.heldCount(), 0)
@@ -547,13 +573,25 @@ test('the websocket hold deadline bounds the last multi-endpoint reconnect', asy
 
 test('a websocket hold that runs out answers 503 with Retry-After', async () => {
   const port = await freePort()
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
   const hold = createUpstreamHold({ holdMs: 500, maxHeld: 10 })
-  const router = await startRouter(tableFor([`127.0.0.1:${port}`]), hold)
+  const router = await startRouter(tableFor([`127.0.0.1:${port}`]), hold, { logger })
   const { state } = await rawUpgrade(router.port)
   await sleep(1000)
   assert.match(state.received, /^HTTP\/1.1 503 Service Unavailable\r\n/)
   assert.match(state.received, /retry-after: 5\r\n/)
-  assert.match(state.received, /unavailable \(held \d+ms\)/)
+  assert.equal(state.received.split('\r\n\r\n')[1], GENERIC_UPSTREAM_BODY)
+  assert.ok(
+    errors.some((line) =>
+      line.includes(`websocket upstream 127.0.0.1:${port} connect failed (expired`)
+    )
+  )
   assert.equal(state.closed, true)
   assert.equal(hold.heldCount(), 0)
   await router.close()
