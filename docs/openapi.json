@@ -233,7 +233,9 @@
                         "vectorize:read",
                         "vectorize:write",
                         "flagship:read",
-                        "flagship:write"
+                        "flagship:write",
+                        "system:read",
+                        "system:write"
                       ]
                     }
                   },
@@ -489,7 +491,9 @@
                         "vectorize:read",
                         "vectorize:write",
                         "flagship:read",
-                        "flagship:write"
+                        "flagship:write",
+                        "system:read",
+                        "system:write"
                       ]
                     }
                   },
@@ -1059,7 +1063,9 @@
                         "vectorize:read",
                         "vectorize:write",
                         "flagship:read",
-                        "flagship:write"
+                        "flagship:write",
+                        "system:read",
+                        "system:write"
                       ]
                     }
                   },
@@ -4094,11 +4100,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       },
@@ -4200,11 +4212,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -4262,11 +4280,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       },
@@ -4371,11 +4395,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -45623,11 +45653,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }
@@ -46300,11 +46336,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }
@@ -48718,11 +48760,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }
@@ -49932,11 +49980,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }
@@ -53514,11 +53568,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       },
@@ -53682,11 +53742,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -59422,11 +59488,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }

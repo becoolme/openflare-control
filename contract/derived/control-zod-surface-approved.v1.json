@@ -33227,7 +33227,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -33279,7 +33281,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         },
         {
@@ -33338,7 +33342,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -33390,7 +33396,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -37049,7 +37057,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -37101,7 +37111,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -37369,7 +37381,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -37421,7 +37435,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         },
         {
@@ -37480,7 +37496,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -37532,7 +37550,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         },
         {

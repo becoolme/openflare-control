@@ -314,6 +314,93 @@ describe('flagship scope', () => {
   })
 })
 
+describe('master-only fallout scope mappings', () => {
+  it('keeps backup destinations on the backups resource', () => {
+    const list = ['api', 'v1', 'backup-destinations']
+    const item = [...list, ':']
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, list)).toEqual({
+        type: 'anyOf',
+        scopes: ['backups:read'],
+      })
+    }
+    for (const method of ['POST', 'PATCH', 'DELETE']) {
+      expect(staticScopeRequirement(method, method === 'POST' ? list : item)).toEqual({
+        type: 'anyOf',
+        scopes: ['backups:write'],
+      })
+    }
+    // The sibling backup routes keep their existing classification.
+    expect(staticScopeRequirement('GET', ['api', 'v1', 'backups', 'settings'])).toEqual({
+      type: 'anyOf',
+      scopes: ['backups:read'],
+    })
+  })
+
+  it('maps read-only worker helpers to workers:read', () => {
+    for (const shape of [
+      ['api', 'v1', 'cron', 'preview'],
+      ['api', 'v1', 'worker-compatibility'],
+    ]) {
+      for (const method of ['GET', 'HEAD']) {
+        expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+          type: 'anyOf',
+          scopes: ['workers:read'],
+        })
+      }
+    }
+  })
+
+  it('maps host metrics to observability:read', () => {
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, ['api', 'v1', 'metrics', 'host'])).toEqual({
+        type: 'anyOf',
+        scopes: ['observability:read'],
+      })
+    }
+  })
+
+  it('is its own system resource for runtime settings, prune and enrollment info', () => {
+    expect(API_KEY_RESOURCES).toContain('system')
+    expect(apiKeyScopeShape.safeParse(['system:read', 'system:write']).success).toBe(true)
+    for (const method of ['GET', 'HEAD']) {
+      expect(staticScopeRequirement(method, ['api', 'v1', 'system', 'settings'])).toEqual({
+        type: 'anyOf',
+        scopes: ['system:read'],
+      })
+      expect(staticScopeRequirement(method, ['api', 'v1', 'enrollment-info'])).toEqual({
+        type: 'anyOf',
+        scopes: ['system:read'],
+      })
+    }
+    expect(staticScopeRequirement('PUT', ['api', 'v1', 'system', 'settings'])).toEqual({
+      type: 'anyOf',
+      scopes: ['system:write'],
+    })
+    expect(staticScopeRequirement('POST', ['api', 'v1', 'maintenance', 'prune'])).toEqual({
+      type: 'anyOf',
+      scopes: ['system:write'],
+    })
+  })
+
+  it('keeps the deliberate system families master-only despite the system resource', () => {
+    const paths: [string, readonly string[]][] = [
+      ['GET', ['api', 'v1', 'system', 'advisories']],
+      ['POST', ['api', 'v1', 'system', 'advisories', ':', 'dismiss']],
+      ['DELETE', ['api', 'v1', 'system', 'advisories', ':', 'dismiss']],
+      ['POST', ['api', 'v1', 'system', 'update', 'start']],
+      ['POST', ['api', 'v1', 'system', 'update', 'channel']],
+      ['POST', ['api', 'v1', 'system', 'update', 'edge-mode']],
+      ['POST', ['api', 'v1', 'system', 'update', 'scale-zero']],
+    ]
+    for (const [method, shape] of paths) {
+      expect(staticScopeRequirement(method, shape), `${method} ${shape.join('/')}`).toEqual({
+        type: 'none',
+      })
+    }
+  })
+})
+
 describe('observability scope', () => {
   it('is its own API-key resource, accepted by the scope schema', () => {
     expect(API_KEY_RESOURCES).toContain('observability')

@@ -35,7 +35,9 @@ records are not rewritten. Zero has field-specific meanings. In particular,
 zero build images keeps only active or non-terminal images. Shortening
 retention can permanently remove data at the next cleanup.
 
-GET and PUT `/api/v1/system/settings` require a master principal. PUT accepts
+GET and PUT `/api/v1/system/settings` require the master principal or an
+operator API key with `system:read` / `system:write` respectively; members
+and worker tokens are refused. PUT accepts
 a group ID, its revision and a map of changed fields. Reload on 409.
 SMTP passwords are write-only. Changing the destination, authentication user
 or TLS mode requires supplying the password again or clearing it.

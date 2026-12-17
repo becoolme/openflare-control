@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
-import { type AdminDeps, isMaster, parse, readJson, requireMasterToken } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
 import { recordAudit } from '../audit.js'
@@ -63,18 +63,8 @@ function ratioSeries(
 }
 
 export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
-  // Platform-admin surface: a scoped key or member session is authenticated by
-  // the /api/v1/* middleware and then refused here.
-  app.use('/api/v1/metrics/host', async (c, next) => {
-    requireMasterToken(
-      c,
-      deps,
-      'OF_METRICS_HOST_ADMIN_ONLY',
-      'Host metrics require the master admin token'
-    )
-    await next()
-  })
-
+  // Host metrics follow the observability key scope (`observability:read`);
+  // members and worker tokens remain refused by their own allow-lists.
   app.get('/api/v1/metrics/host', (c) => {
     const q = parse(hostQuery, numericHostQuery(c.req.query()))
     const to = q.to ?? Date.now()

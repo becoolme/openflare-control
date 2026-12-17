@@ -262,6 +262,53 @@ describe('OpenAPI management spec', () => {
     expect(masterOnly.length).toBeGreaterThan(4)
   })
 
+  it('publishes the classified fallout scope mappings', () => {
+    expect(op('GET', '/api/v1/backup-destinations')).toMatchObject({
+      'x-openflare-scope': ['backups:read'],
+      'x-openflare-scope-check': 'scope',
+    })
+    expect(op('POST', '/api/v1/backup-destinations')).toMatchObject({
+      'x-openflare-scope': ['backups:write'],
+      'x-openflare-scope-check': 'scope',
+    })
+    expect(op('GET', '/api/v1/cron/preview')).toMatchObject({
+      'x-openflare-scope': ['workers:read'],
+    })
+    expect(op('GET', '/api/v1/worker-compatibility')).toMatchObject({
+      'x-openflare-scope': ['workers:read'],
+    })
+    expect(op('GET', '/api/v1/metrics/host')).toMatchObject({
+      'x-openflare-scope': ['observability:read'],
+    })
+    expect(op('GET', '/api/v1/system/settings')).toMatchObject({
+      'x-openflare-scope': ['system:read'],
+    })
+    expect(op('PUT', '/api/v1/system/settings')).toMatchObject({
+      'x-openflare-scope': ['system:write'],
+    })
+    expect(op('POST', '/api/v1/maintenance/prune')).toMatchObject({
+      'x-openflare-scope': ['system:write'],
+    })
+    expect(op('GET', '/api/v1/enrollment-info')).toMatchObject({
+      'x-openflare-scope': ['system:read'],
+    })
+    for (const [method, path] of [
+      ['GET', '/api/v1/system/advisories'],
+      ['POST', '/api/v1/system/advisories/:id/dismiss'],
+      ['DELETE', '/api/v1/system/advisories/:id/dismiss'],
+      ['POST', '/api/v1/system/update/start'],
+      ['POST', '/api/v1/system/update/channel'],
+      ['POST', '/api/v1/system/update/edge-mode'],
+      ['POST', '/api/v1/system/update/scale-zero'],
+    ] as const) {
+      expect(op(method, path), `${method} ${path}`).toMatchObject({
+        'x-openflare-scope': [],
+        'x-openflare-scope-check': 'master-only',
+        'x-openflare-master-only': true,
+      })
+    }
+  })
+
   it('composes per-domain contract modules without duplicate keys', () => {
     const modules = [
       platformContracts,
