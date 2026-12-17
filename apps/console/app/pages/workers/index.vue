@@ -4,6 +4,7 @@ import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composa
 import { useI18n } from '~/composables/useI18n'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { randomUuid } from '~/utils/randomUuid'
+import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
@@ -415,8 +416,8 @@ async function submitCreate() {
     buildCommand: gitBuildCommand.value.trim() || undefined,
   } : undefined
   const draftKey = JSON.stringify(['of-create', cell, team, name, git ?? tpl.key])
-  const creationKey = sessionStorage.getItem(draftKey) ?? randomUuid()
-  sessionStorage.setItem(draftKey, creationKey)
+  const creationKey = getSessionKey(draftKey) ?? randomUuid()
+  setSessionKey(draftKey, creationKey)
   const created = await action.run(
     () => apiCreateWorker(cell, team, name, creationKey, git ? {...git, buildEnvironment: gitBuildEnvironment.value} : undefined, importing ? undefined : tpl.key),
     { silent: true }
@@ -434,7 +435,7 @@ async function submitCreate() {
   }
   if (importing && created.gitDeploymentId) {
     gitBuildEnvironment.value = []
-    sessionStorage.removeItem(draftKey)
+    removeSessionKey(draftKey)
     overlays.close('create')
     await navigateTo(workerPath(created.worker, '/settings'))
     return
@@ -444,7 +445,7 @@ async function submitCreate() {
     return
   }
   if (created.worker.activeVersionId) {
-    sessionStorage.removeItem(draftKey)
+    removeSessionKey(draftKey)
     overlays.close('create')
     await refresh()
     return
@@ -459,7 +460,7 @@ async function submitCreate() {
     await refresh()
     return
   }
-  sessionStorage.removeItem(draftKey)
+  removeSessionKey(draftKey)
   overlays.close('create')
   createName.value = ''
   await refresh()

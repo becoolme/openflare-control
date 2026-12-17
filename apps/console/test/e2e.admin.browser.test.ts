@@ -1011,6 +1011,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => page.getByText('release check complete').isVisible()).toBe(true)
       await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
       await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-available.png` })
 
       // ---- update channel: exact-confirm switch, then return to stable so
       // the rest of the platform-update scenario remains on the stable train
@@ -1080,13 +1084,17 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
       await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('RUNNING')
       await jobCard.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-running.png` })
       await expect
         .poll(() => jobCard.textContent(), { timeout: 15_000 })
         .toMatch(/SUCCEEDED|tenant traffic interruption window/)
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
       expect(await jobCard.locator('.job-spin').count()).toBe(0)
       expect(updater.state.job!.polls).toBeGreaterThanOrEqual(5)
-      expect(await jobCard.textContent()).toContain('100%')
+      expect(await jobCard.textContent()).toContain('Upgraded to v1.1.0')
       expect(await jobCard.locator('pre.update-log').textContent()).toContain(
         'verified release v1.1.0'
       )
@@ -1107,8 +1115,17 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { __marker?: number }).__marker))
         .toBeUndefined()
-      // after reload the finished job is still reported from /v1/status
-      await expect.poll(() => page.locator('.update-job').textContent()).toContain(jobId)
+      // after reload the acknowledged success is history, not state: the card
+      // goes back to the up-to-date view instead of replaying the old job
+      await expect
+        .poll(() => page.locator('[data-pu-state]').first().getAttribute('data-pu-state'))
+        .toBe('current')
+      expect(await page.locator('.update-job').count()).toBe(0)
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-after.png` })
+      expect(await page.locator('[data-platform-update]').textContent()).not.toContain(jobId)
       await page.context().close()
     } finally {
       runnerOn = false

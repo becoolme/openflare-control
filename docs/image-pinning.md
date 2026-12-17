@@ -272,9 +272,10 @@ unit is **upstream reference + digest + tests/docs**:
    appear in the table above.
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
-Dockerfiles, compose files and GitHub Actions. A dependabot bump is only
-part of the update unit above: land it together with the inventory table
-and test-map changes, or the regression test correctly rejects the drift.
+Dockerfiles, compose files, GitHub Actions and npm dependencies (grouped
+weekly at the repository root, with Node major updates ignored). A dependabot
+bump is only part of the update unit above: land it together with the inventory
+table and test-map changes, or the regression test correctly rejects the drift.
 
 If an operator override such as `TRAEFIK_IMAGE` or `S3_IMAGE` is used, it must
 also be digest-pinned. A mutable override in the rendered installer compose

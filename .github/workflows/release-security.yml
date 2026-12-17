@@ -102,6 +102,9 @@ jobs:
         env:
           INSTALLER_TEST_SHARD: ${{ matrix.shard }}/3
 
+  # The same static invariants and production audit also run on every pull
+  # request, main push and merge-queue entry in ci.yml's security-static job.
+  # Keep this copy so a release is self-certifying without a prior CI run.
   static-invariants:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
