@@ -531,6 +531,29 @@ hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
 retry both. Persistent 503s mean the pool is too small for the load or a
 request is holding a lock for too long.
 
+## Git deployment runner service
+
+`apps/git-runner` is the pull-model executor for git deployments. It claims
+leased jobs, checks out the pinned commit, builds and verifies the artifact in
+the isolated builder boundary, deploys it through the plane, and writes commit
+statuses when that integration is enabled.
+
+- `GIT_RUNNER_ID` (required): stable identity of the logical runner. The value
+  is written to every claim, heartbeat and terminal mutation, so it must stay
+  the same when the runner process or container is recreated. Choose an
+  identity that is unique among the runners sharing a plane or Docker host;
+  reusing one identity for concurrent runners makes their plane lease
+  ownership indistinguishable. The shape is an alphanumeric first character
+  followed by up to 127 letters, digits, underscores, dots, colons or dashes.
+  There is deliberately no hostname/pid fallback: those values change across
+  container recreation, so an unset or empty `GIT_RUNNER_ID` fails startup
+  instead of splitting the logical runner's ownership scope. The Docker
+  all-in-one installer persists the stable default `all-in-one` unless
+  `OPENFLARE_GIT_RUNNER_ID` overrides it.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
+  admin token is only the documented transitional fallback for planes that do
+  not yet issue scoped runner tokens.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
@@ -595,29 +618,6 @@ counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
 deadline-passed ops that can never be dispatched;
 `browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
 removed before deletion) so the action is observable.
-
-### Git deployment runner service
-
-`apps/git-runner` is the pull-model executor for git deployments. It claims
-leased jobs, checks out the pinned commit, builds and verifies the artifact in
-the isolated builder boundary, deploys it through the plane, and writes commit
-statuses when that integration is enabled.
-
-- `GIT_RUNNER_ID` (required): stable identity of the logical runner. The value
-  is written to every claim, heartbeat and terminal mutation, so it must stay
-  the same when the runner process or container is recreated. Choose an
-  identity that is unique among the runners sharing a plane or Docker host;
-  reusing one identity for concurrent runners makes their plane lease
-  ownership indistinguishable. The shape is an alphanumeric first character
-  followed by up to 127 letters, digits, underscores, dots, colons or dashes.
-  There is deliberately no hostname/pid fallback: those values change across
-  container recreation, so an unset or empty `GIT_RUNNER_ID` fails startup
-  instead of splitting the logical runner's ownership scope. The Docker
-  all-in-one installer persists the stable default `all-in-one` unless
-  `OPENFLARE_GIT_RUNNER_ID` overrides it.
-- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
-  admin token is only the documented transitional fallback for planes that do
-  not yet issue scoped runner tokens.
 
 ### Container build uploads
 
