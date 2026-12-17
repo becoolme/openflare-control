@@ -40,6 +40,16 @@ import { enqueueNotification } from '../notifications/outbox.js'
  * key's team and scope subsets. Both are evaluated from current database
  * state, so team removal, member revocation, key revocation and expiry apply
  * on the next request.
+ *
+ * Team narrowing for a key has two layers. `authorizeMemberApiKey` checks
+ * teams extracted from the path by `requestTeams` (including the `workerId`
+ * query on cell logs) against the key's team subset. Handlers whose team is
+ * only known from a query filter, request body, stored row or returned
+ * inventory — such as observability fan-out and metrics alerts/alert rules —
+ * enforce the key's subset themselves with inline
+ * `c.get('memberApiKey')?.teams` filters; there is no shared handler-level
+ * team filter. New routes that read or return a team outside the path must add
+ * their own check.
  */
 
 export interface MemberApiKeyPrincipal {
@@ -155,14 +165,10 @@ function denyUse(c: Context, key: MemberApiKeyPrincipal, reason: string, message
   throw new OfControlError(403, message, 'OF_MEMBER_API_KEY_SCOPE')
 }
 
-/** Whether a team-scoped route is inside the key's team subset. Handlers
- * whose team is only known inside the body or row use this as a second
- * filter; path-scoped routes are already checked by the authorizer. */
-export function memberApiKeyAllowsTeam(c: Context, team: string): boolean {
-  const key = c.get('memberApiKey')
-  return !key || key.teams === null || key.teams.includes(team)
-}
-
+/** Teams named by the request path (or the `workerId` query on cell logs).
+ * `authorizeMemberApiKey` checks them against the key's team subset; handlers
+ * whose team is only known from a query filter, body or row enforce the subset
+ * themselves. */
 function requestTeams(c: Context): string[] {
   const url = new URL(c.req.url)
   const path = url.pathname
