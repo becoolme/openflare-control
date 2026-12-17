@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { dayForTs } from './writeCore.ts'
 import type { LogMaintainReport } from './types.js'
@@ -18,11 +18,22 @@ export function readLogDayFiles(dir: string): LogDayFile[] {
     const match = DAY.exec(name)
     if (!match) continue
     const base = join(dir, name)
-    let bytes = statSync(base).size
-    for (const suffix of ['-wal', '-shm']) {
-      const sidecar = base + suffix
-      if (existsSync(sidecar)) bytes += statSync(sidecar).size
+    // Writer-thread maintenance can unlink a day after readdir but before
+    // these stats on another thread. Treat that as an already-deleted file;
+    // other filesystem failures stay loud.
+    const statSize = (path: string): number | null => {
+      try {
+        return statSync(path).size
+      } catch (error) {
+        const code = (error as { code?: unknown }).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') return null
+        throw error
+      }
     }
+    const baseBytes = statSize(base)
+    if (baseBytes === null) continue
+    let bytes = baseBytes
+    for (const suffix of ['-wal', '-shm']) bytes += statSize(base + suffix) ?? 0
     files.push({ day: match[1]!, bytes })
   }
   return files.sort((a, b) => a.day.localeCompare(b.day))

@@ -170,7 +170,6 @@ export class IngestWriterClient {
     if (worker !== this.worker) return
     if (message.type === 'ready') {
       this.state = 'running'
-      this.restartMs = INITIAL_RESTART_MS
       return
     }
     if (message.type === 'active') {
@@ -181,6 +180,9 @@ export class IngestWriterClient {
     const pending = this.pending.get(message.id)
     if (!pending) return
     this.pending.delete(message.id)
+    // A worker that answered application work proved more than module load;
+    // only now is it safe to reset the restart backoff.
+    this.restartMs = INITIAL_RESTART_MS
     if (message.ok) {
       pending.resolve(message.result)
       return
@@ -198,7 +200,7 @@ export class IngestWriterClient {
     this.lastCrashAtMs = Date.now()
     console.error(`[openflare-plane] ${this.opts.name} ingest writer crashed:`, error)
     this.rejectAll(this.unavailable())
-    void worker.terminate()
+    void worker.terminate().catch(() => {})
     this.scheduleRestart()
   }
 

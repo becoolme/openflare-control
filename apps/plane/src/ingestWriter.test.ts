@@ -214,4 +214,81 @@ describe('embedded ingest writers', () => {
       await removeStoreDir(dir)
     }
   })
+
+  it('rejects an in-flight metrics write on worker crash and restarts the writer', async () => {
+    const nowMs = Date.now()
+    const { dir, store } = metricsFixture({ now: () => nowMs })
+    const blocker = new DatabaseSync(join(dir, 'worker.db'))
+    blocker.exec('begin immediate')
+    try {
+      const point = {
+        metric: 'requests',
+        kind: 'counter' as const,
+        labels: { cell: 'cell-a' },
+        ts: nowMs,
+        value: 1,
+      }
+      const inFlight = store.writeAsync('worker', [point], { dedupeKey: 'crash-retry' })
+      const internals = store as unknown as {
+        writer?: { worker?: { terminate(): Promise<number> } | null }
+      }
+      const worker = internals.writer?.worker
+      expect(worker).toBeDefined()
+      const termination = worker!.terminate()
+      await expect(inFlight).rejects.toMatchObject({
+        status: 503,
+        errorCode: 'OF_RESOURCE_BUSY',
+      })
+      await termination
+      expect(store.ingestWriterStatus().crashes).toBe(1)
+      blocker.exec('rollback')
+      blocker.close()
+      await waitFor(() => store.ingestWriterStatus().state === 'running', 'metrics writer restart')
+      await expect(
+        store.writeAsync('worker', [point], { dedupeKey: 'crash-retry' })
+      ).resolves.toMatchObject({
+        written: 1,
+        deduped: false,
+      })
+    } finally {
+      try {
+        blocker.exec('rollback')
+      } catch {
+        // already rolled back
+      }
+      try {
+        blocker.close()
+      } catch {
+        // already closed
+      }
+      await store.closeAsync()
+      await removeStoreDir(dir)
+    }
+  })
+
+  it('merges series created by the metrics worker into a warm read cache', async () => {
+    const nowMs = Date.now()
+    const { dir, store } = metricsFixture({ now: () => nowMs })
+    try {
+      store.write('worker', [
+        { metric: 'requests', kind: 'counter', labels: { cell: 'cell-a' }, ts: nowMs, value: 1 },
+      ])
+      store.query('worker', { metric: 'requests', from: nowMs - 1_000, to: nowMs + 1_000 })
+      const bucket = (
+        store as unknown as {
+          buckets: Map<string, { seriesByMetric: Map<string, unknown[]> | null }>
+        }
+      ).buckets.get('worker')!
+      const cached = bucket.seriesByMetric?.get('requests')
+      expect(cached).toHaveLength(1)
+      await store.writeAsync('worker', [
+        { metric: 'requests', kind: 'counter', labels: { cell: 'cell-b' }, ts: nowMs, value: 1 },
+      ])
+      expect(bucket.seriesByMetric?.get('requests')).toBe(cached)
+      expect(bucket.seriesByMetric?.get('requests')).toHaveLength(2)
+    } finally {
+      await store.closeAsync()
+      await removeStoreDir(dir)
+    }
+  })
 })
