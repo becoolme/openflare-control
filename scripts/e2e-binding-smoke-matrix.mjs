@@ -84,6 +84,7 @@ if (lanes.length !== (selected?.length ?? allLanes.length)) {
     `unknown BINDING_SMOKE_LANES entry; available: ${allLanes.map(([id]) => id).join(',')}`
   )
 }
+/** @type {Array<Record<string, any>>} */
 const results = []
 const pendingCleanup = []
 for (const [index, [id, verify, worker]] of lanes.entries()) {

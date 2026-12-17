@@ -50,6 +50,16 @@ test('upgrade e2e runs one git-deploy leg from the closest previous release (#81
   assert.match(script, /root-owned 0600 before upgrade/)
 })
 
+test('upgrade e2e verifies scheduled and manual backups through file-backed secrets', () => {
+  const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  const drill = readFileSync(new URL('scripts/verify-backup-drill.mjs', root), 'utf8')
+  assert.match(script, /join\(configRoot, 'secrets', 'postgres_password'\)/)
+  assert.match(script, /backup\.requestedAt/)
+  assert.match(script, /verifyBackupDrill/)
+  assert.match(drill, /BACKUP_PG_PASSWORD_FILE=\/run\/secrets\/postgres_password/)
+  assert.match(drill, /docker', \['inspect', '--format', '\{\{json \.Config\.Env\}\}'/)
+})
+
 test('upgrade e2e follows successful default-branch release dispatches', () => {
   const workflow = load('.github/workflows/upgrade-e2e.yml')
   const gate = workflow.jobs.resolve.if

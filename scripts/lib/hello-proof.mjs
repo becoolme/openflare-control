@@ -20,7 +20,7 @@ export const HELLO_VERIFY_FAILED_EXIT_CODE = 2
 export const HELLO_VERIFY_FAILED_MARKER = 'verification fetch failed'
 export const HELLO_APPLIED_MARKER = 'cell applied the publication'
 
-export function helloFailureKind({ status, output } = {}) {
+export function helloFailureKind({ status = undefined, output = undefined } = {}) {
   if (status === HELLO_VERIFY_FAILED_EXIT_CODE) return 'verify'
   if (typeof output === 'string' && output.length > 0) {
     if (output.includes(HELLO_VERIFY_FAILED_MARKER)) return 'verify'

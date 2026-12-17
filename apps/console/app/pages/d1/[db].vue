@@ -21,6 +21,7 @@ import {
   unwrapD1Statements,
   type D1Statement,
 } from '~/utils/d1'
+import { d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
 
 definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
@@ -379,13 +380,24 @@ function openInConsole(text: string, executeNow = true) {
   if (executeNow) void execute()
 }
 
-/* query history: per database, this browser only */
+/* query history: per database and signed-in principal, this browser only */
 const HISTORY_MAX = 30
 const historyOpen = ref(false)
 const history = ref<string[]>([])
-const historyKey = computed(() => (db.value ? `openflare:d1-history:${db.value.database_id}` : ''))
+const historyScope = computed(() => {
+  if (legacyBasicAuth.value) return 'basic'
+  if (!principal.value) return ''
+  return `${principal.value.kind}:${principal.value.login}`
+})
+const historyKey = computed(() =>
+  db.value && historyScope.value ? d1HistoryKey(historyScope.value, db.value.database_id) : ''
+)
 function readHistory() {
   try {
+    if (db.value && historyKey.value) {
+      // Drop the unscoped entry written before history was principal-scoped.
+      localStorage.removeItem(legacyD1HistoryKey(db.value.database_id))
+    }
     const raw = historyKey.value ? localStorage.getItem(historyKey.value) : null
     const parsed: unknown = raw ? JSON.parse(raw) : []
     history.value = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []

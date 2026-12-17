@@ -13093,6 +13093,13 @@
       "bodyFields": [],
       "queryFields": [
         {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "windowMs",
           "type": "string",
           "optional": true,

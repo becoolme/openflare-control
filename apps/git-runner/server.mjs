@@ -63,6 +63,9 @@ try {
     image: config.builderImage,
     resources: config.build,
     runnerId: config.runnerId,
+    networkImage: config.networkImage,
+    dnsServers: config.dnsServers,
+    denyCidrs: config.denyCidrs,
     redactor,
   })
   const workspaceManager = new WorkspaceManager({ rootDir: config.workspaceRoot })

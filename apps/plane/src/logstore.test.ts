@@ -136,6 +136,25 @@ describe('LogStore', () => {
     }
   })
 
+  it('returns an empty page for matchNone while still validating query filters', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatch('cell-a', 'boot-1', [record({ seq: 1, tsMs: now })])
+      const page = f.store.query({ teamIds: ['team-a'], limit: 10, matchNone: true })
+      expect(page).toEqual({ logs: [], hasMore: false, nextCursor: null })
+      expect(() =>
+        f.store.query({
+          teamIds: ['team-a'],
+          limit: 10,
+          matchNone: true,
+          where: [{ key: 'unsupported', op: '=', value: 'x' }],
+        })
+      ).toThrow(/unsupported where key/)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('bounds a query without a since to the default window and refuses a wider one', () => {
     const f = fixture({ retentionDays: 0 })
     try {

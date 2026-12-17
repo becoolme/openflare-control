@@ -210,6 +210,37 @@ describe('settings switch dialogs keep failures inline', () => {
     )
   })
 
+  it('renders no link for an upgrade advisory whose URL is not https', async () => {
+    mocks.status.mockResolvedValue({
+      ...statusWithSwitches(),
+      advisories: [
+        {
+          id: 'adv-1',
+          title: 'Unsafe upgrade advisory',
+          summary: 'Read the notes',
+          severity: 'high',
+          announce: 'banner',
+          affects: '*',
+          digests: [],
+          fixedIn: '1.1.0',
+          remediation: null,
+          url: 'javascript:alert(1)',
+          publishedAt: null,
+          matchedBy: 'version',
+          dismissed: false,
+        },
+      ],
+    })
+    const page = mountPage()
+    await flushPromises()
+
+    const section = page.get('[data-upgrade-advisories]')
+    expect(section.text()).toContain('Unsafe upgrade advisory')
+    expect(section.find('a').exists()).toBe(false)
+    expect(section.html()).not.toContain('javascript:')
+    page.unmount()
+  })
+
   it('shows a scale-to-zero failure inside the switch dialog', async () => {
     mocks.switchScaleZero.mockRejectedValue(new Error('host policy write failed'))
     const page = mountPage()

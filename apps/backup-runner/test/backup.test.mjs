@@ -348,6 +348,7 @@ test('pg_dump receives the connect and lock fast-fail budgets', async () => {
 {
   echo "args:$*"
   echo "connect:$PGCONNECT_TIMEOUT"
+  echo "password:$PGPASSWORD"
 } > "$BR_RECORD"
 out=''
 for a in "$@"; do
@@ -382,6 +383,7 @@ printf 'dump' > "$out"
     const invocation = await readFile(record, 'utf8')
     assert.match(invocation, /--lock-wait-timeout=120000/, 'lock budget reaches pg_dump in ms')
     assert.match(invocation, /^connect:11$/m, 'connect budget rounds up to whole libpq seconds')
+    assert.match(invocation, /^password:p$/m, 'pg_dump receives the password in its child env only')
   } finally {
     if (prevPath === undefined) delete process.env.PATH
     else process.env.PATH = prevPath
@@ -446,6 +448,45 @@ test('config fails loudly on missing credentials and keeps upload destinations o
     S3_SECRET_KEY: 'sk',
   })
   assert.equal('s3' in withLegacyS3Env, false)
+})
+
+test('config reads the Postgres password from BACKUP_PG_PASSWORD_FILE first', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pg-secret-'))
+  try {
+    const file = join(dir, 'postgres_password')
+    await writeFile(file, 'file-secret\n', { mode: 0o600 })
+    const fromFile = loadConfig({
+      BACKUP_TOKEN: 'x'.repeat(32),
+      BACKUP_PG_PASSWORD_FILE: file,
+      PGPASSWORD: 'env-secret',
+    })
+    assert.equal(fromFile.pg.password, 'file-secret', 'the file secret wins over legacy env')
+    assert.equal('PGPASSWORD' in fromFile, false)
+
+    await writeFile(file, '\n')
+    assert.throws(
+      () =>
+        loadConfig({
+          BACKUP_TOKEN: 'x'.repeat(32),
+          BACKUP_PG_PASSWORD_FILE: file,
+          PGPASSWORD: 'env-secret',
+        }),
+      /BACKUP_PG_PASSWORD_FILE is empty/
+    )
+
+    const legacyFile = join(dir, 'legacy_password')
+    await writeFile(legacyFile, 'legacy-file-secret', { mode: 0o600 })
+    assert.equal(
+      loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD_FILE: legacyFile }).pg.password,
+      'legacy-file-secret'
+    )
+    assert.equal(
+      loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'legacy-env' }).pg.password,
+      'legacy-env'
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('config integer ranges reject garbage', () => {
