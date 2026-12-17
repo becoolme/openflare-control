@@ -9,6 +9,7 @@ DATABASE_URL=postgresql://.../openflare_plane_test pnpm --filter openflare-plane
 # without DATABASE_URL most of the plane suite silently skips (16+ files
 # gate `describe` on it) — a green local run without it proves little.
 pnpm lint && pnpm format:check
+pnpm check:scripts-types                  # also part of pnpm typecheck
 OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
 ```
 
@@ -26,6 +27,12 @@ Requirements for a change:
   build), which catches template errors Prettier and typecheck miss. It checks
   the working tree, not just the staged content. Skip it once with
   `SKIP_BUILD_CHECK=1 git commit ...`.
+- **Scripts type checking.** `scripts/**/*.{mjs,ts}` (excluding `scripts/test/`)
+  are checked by `scripts/tsconfig.json` in `pnpm typecheck` and
+  `pnpm check:scripts-types`. The first pass keeps `strict: true` but leaves
+  `noImplicitAny`, `strictNullChecks` and `useUnknownInCatchVariables` off;
+  tighten these flags incrementally as a follow-up instead of adding
+  `@ts-nocheck` suppressions.
 - **Portable boundary.** `packages/control/src` may import only `node:*`,
   `zod` and same-directory modules. `boundary.test.ts` enforces it; Prisma and
   platform path aliases belong outside.
