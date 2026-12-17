@@ -339,6 +339,29 @@
         "kind": "status-quo"
       },
       "evidence": "Production response mapping in apps/plane/src/admin/services/index.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/ops/{id}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/ops/{id}",
+      "fields": [
+        "createdAt",
+        "databaseId",
+        "error",
+        "expiresAt",
+        "id",
+        "kind",
+        "resourceKey",
+        "result",
+        "seq",
+        "status",
+        "workerId"
+      ],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production operation mapping mapOp in apps/plane/src/admin/context.ts returns the full op row the Console polls; apps/plane/src/services.e2e.test.ts polls the unified ops route to completion, and apps/plane/src/openapi.unit.test.ts pins the generated document."
     }
   ]
 }

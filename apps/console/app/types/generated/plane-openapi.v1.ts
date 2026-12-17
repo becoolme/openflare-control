@@ -415,7 +415,7 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
-  status?: string
+  status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
   workerCount?: number
@@ -1411,12 +1411,12 @@ export type GitCommitStatus = {
 
 export type GitConnection = {
   connectionId: string
-  provider: string
+  provider: 'gitlab' | 'gitea'
   displayName: string
   baseUrl: string
   tokenUsername: string | null
   hasAccessToken: true
-  status: string
+  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
   webhookPath: string
   createdAt: string | null
   updatedAt: string | null
@@ -1498,9 +1498,9 @@ export type GitHubApp = {
   appId: string
   slug: string | null
   ownerLogin: string | null
-  ownerType: string | null
-  credentialSource: string
-  status: string
+  ownerType: 'User' | 'Organization' | null
+  credentialSource: 'MANIFEST' | 'CONNECTED' | 'LEGACY'
+  status: 'ACTIVE' | 'REMOVED'
   hasPrivateKey: boolean
   hasWebhookSecret: boolean
   hasClientSecret: boolean
@@ -1515,8 +1515,8 @@ export type GitHubInstallation = {
   appSlug?: string | null
   appOwnerLogin?: string | null
   accountLogin: string
-  accountType: string
-  status: string
+  accountType: 'User' | 'Organization'
+  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
   privateKeySecretRef: string | null
   webhookSecretRef: string | null
   createdAt: string | null
@@ -1757,10 +1757,16 @@ export type NotificationDelivery = {
 
 export type Op = {
   id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
   kind: string
   status: string
   result: unknown
   error: string | null
+  expiresAt: string | null
+  createdAt: string | null
 }
 
 export type OperationRecord = {
@@ -1821,7 +1827,17 @@ export type Preview = {
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'
-  status: string
+  status:
+    | 'AWAITING_APPROVAL'
+    | 'QUOTA_BLOCKED'
+    | 'BLOCKED'
+    | 'ACTIVE'
+    | 'IDLE_STOPPED'
+    | 'TEARDOWN_PENDING'
+    | 'CLOSED'
+    | 'EXPIRED'
+    | 'DELETED'
+    | 'ORPHANED'
   statusReason: string | null
   lastDeploymentId: string | null
   expiresAt: string | null
@@ -1838,6 +1854,8 @@ export type PreviewSettings = {
   allowResourceBindings: boolean
   environment: Array<{
     name: string
+    secret: boolean
+    value?: string
   }>
   previewDomain: string | null
 }
@@ -1911,7 +1929,29 @@ export type R2Bucket = {
   team_id: string
   cluster_id: string
   bucket_name: string
+  bucket_id: string
   created_at: string
+  shared_storage: boolean
+  public_access: boolean
+  backend:
+    | {
+        type: 's3'
+        bucket: string
+        prefix: string
+        region: string
+      }
+    | {
+        type: 'cloudflare-r2'
+        bucket: string
+        prefix: string
+        accountId: string
+        jurisdiction: string
+      }
+    | null
+  backend_state: 'pending' | 'ready' | 'failed' | 'detaching' | null
+  last_probe?: string | null
+  checked_at?: string | null
+  domains?: Array<string>
 }
 
 export type RegistryCredential = {
@@ -2116,7 +2156,7 @@ export type VersionPreview = {
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'
-  status: string
+  status: 'ACTIVE' | 'TEARDOWN_PENDING' | 'DELETED' | 'EXPIRED' | 'ORPHANED'
   statusReason: string | null
   expiresAt: string | null
   createdAt: string | null

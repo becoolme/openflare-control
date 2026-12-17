@@ -84,7 +84,12 @@ import { installCallbackQuery, manifestCallbackQuery } from '../admin/githubApps
 import { alertsQuery, hostQuery } from '../admin/metrics.js'
 import { metricsQuery } from '../admin/standaloneContainers.js'
 import { logQuery } from '../admin/logs.js'
-import { GIT_PROVIDER_IDS } from '../gitProviders/types.js'
+import { CONNECTION_GIT_PROVIDER_IDS, GIT_PROVIDER_IDS } from '../gitProviders/types.js'
+import { PREVIEW_LIVE_STATUSES, PREVIEW_TERMINAL_STATUSES } from '../gitPreviews.js'
+import {
+  VERSION_PREVIEW_LIVE_STATUSES,
+  VERSION_PREVIEW_TERMINAL_STATUSES,
+} from '../versionPreviews.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import {
   confirmContainerMigrationCutoverInput,
@@ -892,13 +897,37 @@ export const KvNamespace = named(
   })
 )
 
+const R2MountTarget = z.union([
+  z.looseObject({
+    type: z.literal('s3'),
+    bucket: z.string(),
+    prefix: z.string(),
+    region: z.string(),
+  }),
+  z.looseObject({
+    type: z.literal('cloudflare-r2'),
+    bucket: z.string(),
+    prefix: z.string(),
+    accountId: z.string(),
+    jurisdiction: z.string(),
+  }),
+])
+
 export const R2Bucket = named(
   'R2Bucket',
   z.looseObject({
     team_id: z.string(),
     cluster_id: z.string(),
     bucket_name: z.string(),
+    bucket_id: z.string(),
     created_at: z.string(),
+    shared_storage: z.boolean(),
+    public_access: z.boolean(),
+    backend: R2MountTarget.nullable(),
+    backend_state: z.enum(['pending', 'ready', 'failed', 'detaching']).nullable(),
+    last_probe: z.string().nullable().optional(),
+    checked_at: timestamp.optional(),
+    domains: z.array(z.string()).optional(),
   })
 )
 
@@ -1997,10 +2026,16 @@ export const Op = named(
   'Op',
   z.looseObject({
     id: z.string(),
+    seq: z.number().int(),
+    databaseId: z.string().nullable(),
+    workerId: z.string().nullable(),
+    resourceKey: z.string().nullable(),
     kind: z.string(),
     status: z.string(),
     result: z.unknown(),
     error: z.string().nullable(),
+    expiresAt: timestamp,
+    createdAt: timestamp,
   }),
   'An asynchronous cell or D1 operation. Poll until `status` is terminal.'
 )
@@ -2026,12 +2061,12 @@ export const GitConnection = named(
   'GitConnection',
   z.looseObject({
     connectionId: z.string(),
-    provider: z.string(),
+    provider: z.enum(CONNECTION_GIT_PROVIDER_IDS),
     displayName: z.string(),
     baseUrl: z.string(),
     tokenUsername: z.string().nullable(),
     hasAccessToken: z.literal(true),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'SUSPENDED', 'REMOVED']),
     webhookPath: z.string(),
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -2046,9 +2081,9 @@ export const GitHubApp = named(
     appId: z.string(),
     slug: z.string().nullable(),
     ownerLogin: z.string().nullable(),
-    ownerType: z.string().nullable(),
-    credentialSource: z.string(),
-    status: z.string(),
+    ownerType: z.enum(['User', 'Organization']).nullable(),
+    credentialSource: z.enum(['MANIFEST', 'CONNECTED', 'LEGACY']),
+    status: z.enum(['ACTIVE', 'REMOVED']),
     hasPrivateKey: z.boolean(),
     hasWebhookSecret: z.boolean(),
     hasClientSecret: z.boolean(),
@@ -2067,8 +2102,8 @@ export const GitHubInstallation = named(
     appSlug: z.string().nullable().optional(),
     appOwnerLogin: z.string().nullable().optional(),
     accountLogin: z.string(),
-    accountType: z.string(),
-    status: z.string(),
+    accountType: z.enum(['User', 'Organization']),
+    status: z.enum(['ACTIVE', 'SUSPENDED', 'REMOVED']),
     privateKeySecretRef: z.string().nullable(),
     webhookSecretRef: z.string().nullable(),
     createdAt: timestamp,
@@ -2297,6 +2332,12 @@ export const NotificationDelivery = named(
   })
 )
 
+const BuildEnvironmentVariable = z.looseObject({
+  name: z.string(),
+  secret: z.boolean(),
+  value: z.string().optional(),
+})
+
 export const PreviewSettings = named(
   'PreviewSettings',
   z.looseObject({
@@ -2305,7 +2346,7 @@ export const PreviewSettings = named(
     approvalLabel: z.string().nullable(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
     allowResourceBindings: z.boolean(),
-    environment: z.array(z.looseObject({ name: z.string() })),
+    environment: z.array(BuildEnvironmentVariable),
     previewDomain: z.string().nullable(),
   }),
   'Pull request preview settings of a repository-bound Worker. Secret values are never returned.'
@@ -2323,13 +2364,7 @@ export const AppPreviewSettings = named(
     portName: z.string().nullable(),
     volumeMode: z.enum(['NONE', 'EPHEMERAL']),
     ephemeralVolumeSizeGb: z.number().int(),
-    environment: z.array(
-      z.looseObject({
-        name: z.string(),
-        secret: z.boolean(),
-        value: z.string().optional(),
-      })
-    ),
+    environment: z.array(BuildEnvironmentVariable),
     previewDomain: z.string().nullable(),
   }),
   'Pull request preview settings of a git-bound standalone app. Secret values are never returned.'
@@ -2507,7 +2542,7 @@ export const Preview = named(
     hostname: z.string(),
     url: z.string(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
-    status: z.string(),
+    status: z.enum([...PREVIEW_LIVE_STATUSES, ...PREVIEW_TERMINAL_STATUSES]),
     statusReason: z.string().nullable(),
     lastDeploymentId: z.string().nullable(),
     expiresAt: timestamp,
@@ -2533,7 +2568,7 @@ export const VersionPreview = named(
     hostname: z.string(),
     url: z.string(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']),
-    status: z.string(),
+    status: z.enum([...VERSION_PREVIEW_LIVE_STATUSES, ...VERSION_PREVIEW_TERMINAL_STATUSES]),
     statusReason: z.string().nullable(),
     expiresAt: timestamp,
     createdAt: timestamp,
@@ -2568,7 +2603,7 @@ export const Cell = named(
     clusterId: z.string(),
     revision: z.number(),
     capabilities: z.looseObject({}).nullable(),
-    status: z.string().optional(),
+    status: z.enum(['ACTIVE', 'DRAINING']).optional(),
     endpoints: z.array(z.string()).nullable().optional(),
     endpointsUpdatedAt: timestamp.optional(),
     workerCount: z.number().int().optional(),
