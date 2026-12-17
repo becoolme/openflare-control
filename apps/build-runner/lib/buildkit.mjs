@@ -57,6 +57,14 @@ import {
 
 const IMAGE_NAME = /^[A-Za-z0-9._:/-]+$/
 
+/** Emit the auto-mode runc fallback warning at most once per process. */
+let runcFallbackWarningEmitted = false
+
+/** Test-only reset for the process-wide runc fallback warning latch. */
+export function resetBuildKitRuntimeWarningForTests() {
+  runcFallbackWarningEmitted = false
+}
+
 /**
  * @typedef {import('./claim.mjs').BuildClaim} BuildClaim
  * @typedef {import('./executor.mjs').BuildExecutor} BuildExecutor
@@ -913,7 +921,7 @@ export class BuildKitExecutor {
    *   dockerBinary?: string,
    *   buildctlBinary?: string,
    *   image?: string,
-   *   runtime?: 'runsc' | null,
+   *   runtime?: 'runsc' | 'auto' | 'runc' | null,
    *   hostEnv?: Record<string, string | undefined>,
    *   networkImage?: string | null,
    *   dnsServers?: string[],
@@ -937,7 +945,12 @@ export class BuildKitExecutor {
     this.dockerBinary = options.dockerBinary ?? 'docker'
     this.buildctlBinary = options.buildctlBinary ?? 'buildctl'
     this.image = validateBuildKitImage(options.image ?? DEFAULT_BUILDKIT_IMAGE)
-    this.runtime = options.runtime
+    const runtime =
+      options.runtime === undefined ? 'auto' : options.runtime === null ? 'runc' : options.runtime
+    if (runtime !== 'runsc' && runtime !== 'auto' && runtime !== 'runc') {
+      throw new Error('BuildKitExecutor runtime must be "runsc", "auto" or "runc"')
+    }
+    this.runtime = runtime
     this.hostEnv = options.hostEnv
     this.redactor = options.redactor
     this.registryClient = options.registryClient ?? new RegistryClient()
@@ -2049,13 +2062,18 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Resolve the BuildKit daemon runtime from BUILD_RUNNER_RUNTIME:
+   * - `runc` is an explicit no-sandbox choice and never probes dockerd.
+   * - `runsc` requires dockerd to register gVisor and fails closed otherwise.
+   * - `auto` keeps the historical probe-and-fallback behavior but warns once.
+   *
    * @param {number} deadline
    * @param {string} envDir
    * @param {AbortSignal} signal
    * @returns {Promise<'runsc' | null>}
    */
   async detectRuntime(deadline, envDir, signal) {
-    if (this.runtime !== undefined) return this.runtime
+    if (this.runtime === 'runc') return null
     let info
     try {
       info = await this.runDocker(
@@ -2071,7 +2089,21 @@ export class BuildKitExecutor {
       })
     }
     this.assertInfrastructureOutcome(info, 'Docker runtime detection')
-    return hasRunscRuntime(info.stdout) ? 'runsc' : null
+    if (hasRunscRuntime(info.stdout)) return 'runsc'
+    if (this.runtime === 'runsc') {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'BUILD_RUNNER_RUNTIME=runsc requires the gVisor runsc Docker runtime, but dockerd has no runsc runtime',
+        { step: 'build' }
+      )
+    }
+    if (!runcFallbackWarningEmitted) {
+      runcFallbackWarningEmitted = true
+      this.logger.warn(
+        'BUILD_RUNNER_RUNTIME=auto: dockerd has no runsc runtime; falling back to runc, which relaxes seccomp, AppArmor and masked /proc paths for BuildKit daemons. Install gVisor or set BUILD_RUNNER_RUNTIME=runsc to fail closed.'
+      )
+    }
+    return null
   }
 
   /**
