@@ -469,7 +469,7 @@ jobs:
           path: release-digests/
           retention-days: 5
       - name: Install syft
-        uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56
       - name: Generate SPDX SBOMs for the published images
         # The registry artifact also carries a BuildKit SBOM attestation. This
         # step produces the standalone SPDX files the GitHub release publishes,
