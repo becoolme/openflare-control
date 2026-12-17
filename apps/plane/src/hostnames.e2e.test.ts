@@ -864,4 +864,180 @@ maybe('hostname API correctness', () => {
     ).toEqual(final.lists[0].entries)
     expect((await call('PUT', path, { revision: 2, rules: [], lists: [] })).status).toBe(200)
   })
+
+  it('records rule order changes in policy update audits', async () => {
+    const team = `sec-${suffix}`
+    const name = `reorder${suffix}`
+    const path = `/api/v1/teams/${team}/edge-security`
+    await pool.query(
+      "insert into plane_teams (team_id, name) values ($1, 'Security') on conflict (team_id) do nothing",
+      [team]
+    )
+    expect((await createWorker(team, name)).status).toBe(201)
+    expect(
+      (
+        await call('POST', `${base}/teams/${team}/workers/${name}/deploy-source`, {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("ok")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||'{"edgeSecurity":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+
+    const baseRule = {
+      name: 'Rule',
+      resource: `${team}:${name}`,
+      host: `${name}.example.com`,
+      port: '',
+      action: 'log',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups: [],
+    }
+    const observe = { ...baseRule, id: 'observe', name: 'Observe', action: 'log' }
+    const deny = { ...baseRule, id: 'deny', name: 'Deny', action: 'block' }
+    const lists = [{ id: 'office', name: 'Office', entries: ['198.51.100.7'] }]
+    const put = (revision: number, rules: unknown[], policyLists: unknown[] = []) =>
+      call('PUT', path, { revision, rules, lists: policyLists })
+    const publication = async () => {
+      const latest = await pool.query(
+        'select revision from plane_publications where cell_id=$1 order by revision desc limit 1',
+        [cell]
+      )
+      const count = await pool.query(
+        'select count(*)::int as n from plane_publications where cell_id=$1',
+        [cell]
+      )
+      return { revision: latest.rows[0]?.revision, count: count.rows[0].n }
+    }
+    const committed = async (result: { status: number; body: any }, expectedRevision: number) => {
+      expect(result.status, JSON.stringify(result.body)).toBe(200)
+      expect(result.body).toEqual({ data: { revision: expectedRevision } })
+      const stored = (
+        await pool.query('select revision from plane_edge_security where team_id=$1', [team])
+      ).rows[0]
+      expect(stored.revision).toBe(expectedRevision)
+      const audit = (
+        await pool.query(
+          `select outcome, details from plane_audit_events
+           where team_id=$1 and action='security.policy.update'
+           order by id desc limit 1`,
+          [team]
+        )
+      ).rows[0]
+      expect(audit.outcome).toBe('success')
+      expect(audit.details.revision).toBe(stored.revision)
+      return audit.details as {
+        revision: number
+        rules: {
+          added: string[]
+          removed: string[]
+          updated: string[]
+          orderChanged: boolean
+          moved: Array<{ id: string; from: number; to: number }>
+          movedTotal: number
+        }
+        lists: { added: string[]; removed: string[]; updated: string[] }
+      }
+    }
+
+    const initial = await committed(await put(0, [observe, deny]), 1)
+    expect(initial.rules).toEqual({
+      added: ['observe', 'deny'],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+
+    const reordered = await committed(await put(1, [deny, observe]), 2)
+    expect(reordered.rules).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: true,
+      moved: [
+        { id: 'deny', from: 1, to: 0 },
+        { id: 'observe', from: 0, to: 1 },
+      ],
+      movedTotal: 2,
+    })
+    const signed = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    expect(
+      signed.rows[0].envelope.payload.tenants
+        .find((t: any) => t.tenantId === team)
+        .edgeSecurity.rules.map((r: any) => r.id)
+    ).toEqual(['deny', 'observe'])
+    const afterReorder = await publication()
+
+    const identical = await committed(await put(2, [deny, observe]), 3)
+    expect(identical.rules).toEqual({
+      added: [],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(await publication()).toEqual(afterReorder)
+
+    const editedObserve = {
+      ...observe,
+      name: 'Edited observe',
+      groups: [
+        [
+          { field: 'header', op: 'is', name: 'x-test', value: 'condition-sentinel' },
+          { field: 'list', op: 'is', name: '', value: 'office' },
+        ],
+      ],
+    }
+    const edited = await committed(await put(3, [deny, editedObserve], lists), 4)
+    expect(edited.rules).toEqual({
+      added: [],
+      removed: [],
+      updated: ['observe'],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edited.lists).toEqual({ added: ['office'], removed: [], updated: [] })
+    expect(JSON.stringify(edited)).not.toContain('condition-sentinel')
+    expect(JSON.stringify(edited)).not.toContain('198.51.100.7')
+
+    const inserted = { ...baseRule, id: 'inserted', name: 'Inserted' }
+    const insertedAudit = await committed(await put(4, [inserted, deny, editedObserve], lists), 5)
+    expect(insertedAudit.rules).toEqual({
+      added: ['inserted'],
+      removed: [],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+
+    const removedAudit = await committed(await put(5, [deny, editedObserve], lists), 6)
+    expect(removedAudit.rules).toEqual({
+      added: [],
+      removed: ['inserted'],
+      updated: [],
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+  })
 })
