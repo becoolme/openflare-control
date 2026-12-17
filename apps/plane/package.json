@@ -25,9 +25,9 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@peculiar/x509": "2.2.0",
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.0",
     "hono": "^4.6.0",
-    "nodemailer": "^10.6.0",
+    "nodemailer": "^10.6.7",
     "openflare-advisory-feed": "workspace:*",
     "openflare-app-build": "workspace:*",
     "openflare-control": "workspace:*",
@@ -42,7 +42,7 @@
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.10",
     "@vitest/coverage-v8": "^4.1.12",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2",
     "vitest": "^4.1.12"
   },
