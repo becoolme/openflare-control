@@ -50,6 +50,41 @@ test('upgrade e2e runs one git-deploy leg from the closest previous release (#81
   assert.match(script, /root-owned 0600 before upgrade/)
 })
 
+test('upgrade e2e exercises postgres_password migration and verifies backups', () => {
+  const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  const drill = readFileSync(new URL('scripts/verify-backup-drill.mjs', root), 'utf8')
+  assert.match(script, /postgresPasswordSecretPath\(configRoot\)/)
+  assert.match(script, /assertPostgresPasswordSecretMaterialized/)
+  assert.match(script, /rmSync\(postgresPasswordSecretPath\(configRoot\), \{ force: true \}\)/)
+  assert.match(script, /postgres_password secret file is absent before upgrade/)
+  assert.doesNotMatch(
+    script,
+    /writeFileSync\(\s*join\(configRoot, 'secrets', 'postgres_password'\)/,
+    'the baseline deployment must not seed the migrated secret file'
+  )
+  assert.match(script, /backup\.requestedAt/)
+  assert.match(script, /verifyBackupDrill/)
+  assert.match(drill, /BACKUP_PG_PASSWORD_FILE=\/run\/secrets\/postgres_password/)
+  assert.match(drill, /docker', \['inspect', '--format', '\{\{json \.Config\.Env\}\}'/)
+})
+
+test('stable and rc release notes point manual-compose upgrades at --upgrade-env', () => {
+  const workflow = load('.github/workflows/release-images.yml')
+  const steps = workflow.jobs['release-assets'].steps ?? []
+  for (const name of ['Publish the stable installer assets', 'Publish the rc digest asset']) {
+    const step = steps.find((entry) => entry.name === name)
+    assert.ok(step, `${name} step missing`)
+    for (const pattern of [
+      /node scripts\/all-in-one-setup\.mjs --upgrade-env/,
+      /plain `docker compose up`/,
+      /postgres_password/,
+      /without rotating secrets/,
+    ]) {
+      assert.match(step.run, pattern, `${name} release notes must match ${pattern}`)
+    }
+  }
+})
+
 test('upgrade e2e follows successful default-branch release dispatches', () => {
   const workflow = load('.github/workflows/upgrade-e2e.yml')
   const gate = workflow.jobs.resolve.if

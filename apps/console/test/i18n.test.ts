@@ -125,11 +125,11 @@ describe('translate and useI18n', () => {
   })
 
   it('interpolates parameters and falls back to the key', () => {
-    expect(translate('en', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
-      'No workers on cell-a — create one above.'
+    expect(translate('en', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
+      'Team team-a has no workers on cell-a — create one above.'
     )
-    expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a' })).toBe(
-      'cell-a \u4e0a\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
+    expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
+      '\u56e2\u961f team-a \u5728 cell-a \u4e0a\u8fd8\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
     )
     expect(translate('en', 'missing.key')).toBe('missing.key')
   })
@@ -215,9 +215,17 @@ const LOCALIZED_SOURCES = [
   'app/pages/workers/[name]/domains.vue',
   'app/pages/workers/[name]/files.vue',
   'app/pages/workers/[name]/settings.vue',
+  'app/pages/workers/[name]/variables.vue',
   'app/pages/workflows/index.vue',
   'app/pages/workflows/[name].vue',
   'app/components/WorkerHostnames.vue',
+  'app/components/DomainTable.vue',
+  'app/components/GitPreviews.vue',
+  'app/components/AppGitPreviews.vue',
+  'app/components/GitSourceBindingForm.vue',
+  'app/components/GitSourceBindingSummary.vue',
+  'app/components/AppSourceSettings.vue',
+  'app/pages/apps/[name]/domains.vue',
   'app/components/HyperdriveConnectionDialog.vue',
   'app/utils/passkeys.ts',
   'app/utils/hostnames.ts',
@@ -314,6 +322,11 @@ describe('localized page sources', () => {
       ['kvDetail.count.deleted', ['one', 'many']],
       ['users.roles', ['owner', 'admin', 'member']],
       ['users.teamRoles', ['viewer', 'deployer']],
+      ['domainKind', ['MANAGED', 'CUSTOM']],
+      ['domainStatus', ['VERIFIED', 'PENDING', 'FAILED', 'ACTIVE', 'DISABLED']],
+      ['appDomains.status', ['verified', 'pending', 'failed', 'active']],
+      ['appSource.status', ['ACTIVE', 'DISABLED']],
+      ['gitPreviews.ttl', ['dayOne', 'dayMany', 'hourOne', 'hourMany']],
       [
         'worker.hostnames.tls.hint',
         [

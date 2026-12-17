@@ -62,7 +62,7 @@ export class BuildRunnerService {
    *     claimBuild(runnerId: string): Promise<Record<string, unknown> | null>,
    *     downloadContext(buildId: string, runnerId: string, attempt: number, signal: AbortSignal): Promise<import('./context.mjs').ContextDownload>,
    *     heartbeatBuild(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
-   *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }): Promise<Record<string, unknown>>,
+   *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null, baseImages?: readonly import('openflare-app-build').AppBaseImagePin[] }): Promise<Record<string, unknown>>,
    *     putStageLog(buildId: string, stage: 'prepare' | 'build' | 'push', data: Record<string, unknown>, signal: AbortSignal): Promise<void>,
    *     completeBuild(buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string }): Promise<Record<string, unknown>>,
    *     releaseBuild?(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
@@ -413,7 +413,7 @@ export class BuildRunnerService {
 
       /**
        * @param {'PREPARING' | 'BUILDING' | 'PUSHING'} state
-       * @param {{ step?: string, message?: string | null, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }} [patch]
+       * @param {{ step?: string, message?: string | null, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null, baseImages?: readonly import('openflare-app-build').AppBaseImagePin[] }} [patch]
        */
       const transition = async (state, patch = {}) => {
         const view = await this.planeClient.transitionBuild(
@@ -491,6 +491,7 @@ export class BuildRunnerService {
         templateId: plan.templateId,
         detection: plan.detection,
         effectiveDockerfile: plan.effectiveDockerfile,
+        baseImages: plan.baseImages,
       })
       supervisor.assertActive('build')
       await transition('BUILDING', { step: 'build', message: 'build started' })

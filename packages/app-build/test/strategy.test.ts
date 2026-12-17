@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_APP_DOCKERIGNORE, normalizeAppFiles, planAppBuild } from '../src/index.js'
+import {
+  APP_BASE_IMAGE_DIGESTS,
+  DEFAULT_APP_DOCKERIGNORE,
+  normalizeAppFiles,
+  planAppBuild,
+} from '../src/index.js'
 import { SCENARIOS, readContext } from './scenarios.js'
 
 const nuxt = () => {
   const item = SCENARIOS.find((scenario) => scenario.name === 'nuxt')!
+  const { context } = readContext(item.contents)
+  return { files: item.files, read: context.read }
+}
+
+const nodeServer = () => {
+  const item = SCENARIOS.find((scenario) => scenario.name === 'node-server')!
   const { context } = readContext(item.contents)
   return { files: item.files, read: context.read }
 }
@@ -22,6 +33,7 @@ describe('build strategy resolution', () => {
     expect(result.plan.dockerfile).toBeNull()
     expect(result.plan.detection).toBeNull()
     expect(result.plan.dockerignore).toBeNull()
+    expect(result.plan.baseImages).toEqual([])
     expect(result.plan.evidence).toEqual(['Dockerfile found at ./Dockerfile'])
   })
 
@@ -72,7 +84,15 @@ describe('build strategy resolution', () => {
     if (!result.ok) throw new Error('plan failed')
     expect(result.plan.strategy).toBe('generated')
     expect(result.plan.templateId).toBe('nuxt@1')
-    expect(result.plan.dockerfile).toContain('FROM node:20-bookworm-slim AS deps')
+    expect(result.plan.dockerfile).toContain(
+      `FROM node:20-bookworm-slim@${APP_BASE_IMAGE_DIGESTS['node:20-bookworm-slim']} AS deps`
+    )
+    expect(result.plan.baseImages).toEqual([
+      {
+        image: 'node:20-bookworm-slim',
+        digest: APP_BASE_IMAGE_DIGESTS['node:20-bookworm-slim'],
+      },
+    ])
     expect(result.plan.dockerfilePath).toBe('Dockerfile')
   })
 
@@ -132,6 +152,36 @@ describe('build strategy resolution', () => {
     expect(result.plan.dockerfile).toContain('# syntax=docker/dockerfile:1')
     expect(result.plan.port).toBe(3000)
     expect(result.plan.strategyVersion).toBe('generated-v1')
+  })
+
+  it('selects Node from a NODE_VERSION build argument', async () => {
+    const result = await planAppBuild(nodeServer(), { buildArgs: { NODE_VERSION: '24' } })
+    if (!result.ok) throw new Error('plan failed')
+    expect(result.plan.detection?.runtimeVersion).toBe('24')
+    expect(result.plan.evidence).toContain('NODE_VERSION build argument selects Node 24')
+    expect(result.plan.dockerfile).toContain('FROM node:24-bookworm-slim@sha256:')
+    expect(result.plan.dockerfile).not.toContain('node:26-bookworm-slim')
+  })
+
+  it('lets an explicit runtimeVersion override win over NODE_VERSION', async () => {
+    const result = await planAppBuild(nodeServer(), {
+      buildArgs: { NODE_VERSION: '24' },
+      overrides: { runtimeVersion: '20' },
+    })
+    if (!result.ok) throw new Error('plan failed')
+    expect(result.plan.dockerfile).toContain('FROM node:20-bookworm-slim@sha256:')
+    expect(result.plan.dockerfile).not.toContain('node:24-bookworm-slim')
+  })
+
+  it('fails on a NODE_VERSION build argument that names no supported Node', async () => {
+    for (const value of ['lts/*', '27', 'latest']) {
+      const result = await planAppBuild(nodeServer(), { buildArgs: { NODE_VERSION: value } })
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error.code).toBe('OVERRIDES_INVALID')
+      expect(result.error.message).toContain('NODE_VERSION build argument')
+      expect(result.error.message).toContain('16, 18, 20, 22, 24, 26')
+    }
   })
 
   it('rejects an unknown strategy value at runtime', async () => {

@@ -800,6 +800,25 @@ maybe('hostname API correctness', () => {
       rules: [rule],
       lists: [{ id: 'office', name: 'Office', entries: ['192.0.2.0/24'] }],
     }
+    for (const bad of ['192.0.2.5/24', '2001:db8::1/64', '::ffff:192.0.2.0/120']) {
+      const listResult = await call('PUT', path, {
+        ...body,
+        lists: [{ ...body.lists[0], entries: [bad] }],
+      })
+      expect(listResult.status).toBe(400)
+      expect(listResult.body.error.message).toContain('Invalid IP network')
+      const conditionResult = await call('PUT', path, {
+        ...body,
+        rules: [
+          {
+            ...rule,
+            groups: [[{ field: 'ip', op: 'is', name: '', value: bad }]],
+          },
+        ],
+      })
+      expect(conditionResult.status).toBe(400)
+      expect(conditionResult.body.error.message).toContain('Invalid IP network')
+    }
     expect((await call('PUT', path, { ...body, lists: [] })).status).toBe(400)
     expect(
       (await call('PUT', path, { ...body, rules: [{ ...rule, resource: teamB + ':' + name }] }))
@@ -844,5 +863,302 @@ maybe('hostname API correctness', () => {
         .lists.office
     ).toEqual(final.lists[0].entries)
     expect((await call('PUT', path, { revision: 2, rules: [], lists: [] })).status).toBe(200)
+  })
+
+  it('persists revision and exact change counts for a large policy replacement', async () => {
+    const name = 'secaudit' + suffix
+    expect((await createWorker(teamB, name)).status).toBe(201)
+    expect(
+      (
+        await call('POST', base + '/teams/' + teamB + '/workers/' + name + '/deploy-source', {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("ok")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb
+       where cluster_id=$2`,
+      [{ edgeSecurity: true }, cell]
+    )
+    const edgePath = '/api/v1/teams/' + teamB + '/edge-security'
+    const sensitivePath = '/sensitive-path'
+    const network = '192.0.2.0/24'
+    const longId = (prefix: string, index: number) => {
+      const serial = String(index).padStart(3, '0')
+      return `${prefix}${serial}${'_'.repeat(64 - prefix.length - serial.length)}`
+    }
+    const makeRule = (id: string, index: number) => ({
+      id,
+      name: 'r' + index,
+      resource: teamB + ':' + name,
+      host: '',
+      port: '',
+      action: 'log',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups:
+        index === 0
+          ? [
+              [
+                { field: 'ip', op: 'is', name: '', value: network },
+                { field: 'path', op: 'is', name: '', value: sensitivePath },
+              ],
+            ]
+          : [],
+    })
+    const beforeRules = Array.from({ length: 100 }, (_, i) => makeRule(longId('rule_', i), i))
+    const beforeLists = Array.from({ length: 32 }, (_, i) => ({
+      id: longId('list_', i),
+      name: 'l' + i,
+      entries: [network],
+    }))
+    const initial = await call('PUT', edgePath, {
+      revision: 0,
+      rules: beforeRules,
+      lists: beforeLists,
+    })
+    expect(initial.status).toBe(200)
+
+    const afterRules = [
+      ...beforeRules.slice(0, 8).map((r) => ({ ...r, rate: 2 })),
+      ...Array.from({ length: 92 }, (_, i) => makeRule(longId('newe_', i + 8), i + 8)),
+    ]
+    const afterLists = [
+      ...beforeLists.slice(0, 8).map((l) => ({ ...l, entries: ['2001:db8::/32'] })),
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: longId('newl_', i + 8),
+        name: 'nl' + i,
+        entries: [network],
+      })),
+    ]
+    const replaced = await call('PUT', edgePath, {
+      revision: 1,
+      rules: afterRules,
+      lists: afterLists,
+    })
+    expect(replaced.status).toBe(200)
+
+    const { rows } = await pool.query(
+      `select details from plane_audit_events
+       where team_id=$1 and action='security.policy.update' and outcome='success'
+       order by id desc limit 1`,
+      [teamB]
+    )
+    expect(rows).toHaveLength(1)
+    const details = rows[0].details
+    expect(details).toMatchObject({
+      revision: 2,
+      rules: {
+        added: { count: 92, omittedCount: 86 },
+        removed: { count: 92, omittedCount: 86 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+      lists: {
+        added: { count: 24, omittedCount: 18 },
+        removed: { count: 24, omittedCount: 18 },
+        updated: { count: 8, omittedCount: 2 },
+      },
+    })
+    expect(details.truncated).toBeUndefined()
+    expect(details.rules.added.sampleIds).toHaveLength(6)
+    expect(details.rules.removed.sampleIds).toHaveLength(6)
+    expect(details.rules.updated.sampleIds).toHaveLength(6)
+    expect(details.lists.added.sampleIds).toHaveLength(6)
+    expect(details.rules.added.sampleIds.every((id: string) => id.length === 64)).toBe(true)
+    const serialized = JSON.stringify(details)
+    expect(serialized).not.toContain(network)
+    expect(serialized).not.toContain('2001:db8')
+    expect(serialized).not.toContain(sensitivePath)
+  })
+
+  it('records rule order changes in policy update audits', async () => {
+    const team = `sec-${suffix}`
+    const name = `reorder${suffix}`
+    const path = `/api/v1/teams/${team}/edge-security`
+    await pool.query(
+      "insert into plane_teams (team_id, name) values ($1, 'Security') on conflict (team_id) do nothing",
+      [team]
+    )
+    expect((await createWorker(team, name)).status).toBe(201)
+    expect(
+      (
+        await call('POST', `${base}/teams/${team}/workers/${name}/deploy-source`, {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("ok")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||'{"edgeSecurity":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+
+    type IdSummary = { count: number; sampleIds: string[]; omittedCount: number }
+    const ids = (sampleIds: string[]): IdSummary => ({
+      count: sampleIds.length,
+      sampleIds,
+      omittedCount: 0,
+    })
+    const baseRule = {
+      name: 'Rule',
+      resource: `${team}:${name}`,
+      host: `${name}.example.com`,
+      port: '',
+      action: 'log',
+      enabled: true,
+      simulate: false,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups: [],
+    }
+    const observe = { ...baseRule, id: 'observe', name: 'Observe', action: 'log' }
+    const deny = { ...baseRule, id: 'deny', name: 'Deny', action: 'block' }
+    const lists = [{ id: 'office', name: 'Office', entries: ['198.51.100.7'] }]
+    const put = (revision: number, rules: unknown[], policyLists: unknown[] = []) =>
+      call('PUT', path, { revision, rules, lists: policyLists })
+    const publication = async () => {
+      const latest = await pool.query(
+        'select revision from plane_publications where cell_id=$1 order by revision desc limit 1',
+        [cell]
+      )
+      const count = await pool.query(
+        'select count(*)::int as n from plane_publications where cell_id=$1',
+        [cell]
+      )
+      return { revision: latest.rows[0]?.revision, count: count.rows[0].n }
+    }
+    const committed = async (result: { status: number; body: any }, expectedRevision: number) => {
+      expect(result.status, JSON.stringify(result.body)).toBe(200)
+      expect(result.body).toEqual({ data: { revision: expectedRevision } })
+      const stored = (
+        await pool.query('select revision from plane_edge_security where team_id=$1', [team])
+      ).rows[0]
+      expect(stored.revision).toBe(expectedRevision)
+      const audit = (
+        await pool.query(
+          `select outcome, details from plane_audit_events
+           where team_id=$1 and action='security.policy.update'
+           order by id desc limit 1`,
+          [team]
+        )
+      ).rows[0]
+      expect(audit.outcome).toBe('success')
+      expect(audit.details.revision).toBe(stored.revision)
+      return audit.details as {
+        revision: number
+        rules: {
+          added: IdSummary
+          removed: IdSummary
+          updated: IdSummary
+          orderChanged: boolean
+          moved: Array<{ id: string; from: number; to: number }>
+          movedTotal: number
+        }
+        lists: { added: IdSummary; removed: IdSummary; updated: IdSummary }
+      }
+    }
+
+    const initial = await committed(await put(0, [observe, deny]), 1)
+    expect(initial.rules).toEqual({
+      added: ids(['observe', 'deny']),
+      removed: ids([]),
+      updated: ids([]),
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+
+    const reordered = await committed(await put(1, [deny, observe]), 2)
+    expect(reordered.rules).toEqual({
+      added: ids([]),
+      removed: ids([]),
+      updated: ids([]),
+      orderChanged: true,
+      moved: [
+        { id: 'deny', from: 1, to: 0 },
+        { id: 'observe', from: 0, to: 1 },
+      ],
+      movedTotal: 2,
+    })
+    const signed = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    expect(
+      signed.rows[0].envelope.payload.tenants
+        .find((t: any) => t.tenantId === team)
+        .edgeSecurity.rules.map((r: any) => r.id)
+    ).toEqual(['deny', 'observe'])
+    const afterReorder = await publication()
+
+    const identical = await committed(await put(2, [deny, observe]), 3)
+    expect(identical.rules).toEqual({
+      added: ids([]),
+      removed: ids([]),
+      updated: ids([]),
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(await publication()).toEqual(afterReorder)
+
+    const editedObserve = {
+      ...observe,
+      name: 'Edited observe',
+      groups: [
+        [
+          { field: 'header', op: 'is', name: 'x-test', value: 'condition-sentinel' },
+          { field: 'list', op: 'is', name: '', value: 'office' },
+        ],
+      ],
+    }
+    const edited = await committed(await put(3, [deny, editedObserve], lists), 4)
+    expect(edited.rules).toEqual({
+      added: ids([]),
+      removed: ids([]),
+      updated: ids(['observe']),
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+    expect(edited.lists).toEqual({ added: ids(['office']), removed: ids([]), updated: ids([]) })
+    expect(JSON.stringify(edited)).not.toContain('condition-sentinel')
+    expect(JSON.stringify(edited)).not.toContain('198.51.100.7')
+
+    const inserted = { ...baseRule, id: 'inserted', name: 'Inserted' }
+    const insertedAudit = await committed(await put(4, [inserted, deny, editedObserve], lists), 5)
+    expect(insertedAudit.rules).toEqual({
+      added: ids(['inserted']),
+      removed: ids([]),
+      updated: ids([]),
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
+
+    const removedAudit = await committed(await put(5, [deny, editedObserve], lists), 6)
+    expect(removedAudit.rules).toEqual({
+      added: ids([]),
+      removed: ids(['inserted']),
+      updated: ids([]),
+      orderChanged: false,
+      moved: [],
+      movedTotal: 0,
+    })
   })
 })

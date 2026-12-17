@@ -14814,7 +14814,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_metrics",
         "summary": "Read aggregated request metrics of a cell",
-        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId` and `windowMs` narrow the read. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
+        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId`, `teamId` and `windowMs` narrow the read. Team-scoped reads include worker and tenant-CPU series for that team; pod/cell-scoped wakes, launches and hibernation are null because they cannot be attributed to one team. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
         "tags": [
           "cells"
         ],
@@ -14835,6 +14835,14 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -61207,7 +61215,11 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DRAINING"
+            ]
           },
           "endpoints": {
             "anyOf": [
@@ -61857,6 +61869,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -61964,6 +61998,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -62403,6 +62438,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -62507,6 +62564,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -65782,6 +65840,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -65794,7 +65874,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {
@@ -66314,7 +66395,11 @@
             "type": "string"
           },
           "provider": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "gitlab",
+              "gitea"
+            ]
           },
           "displayName": {
             "type": "string"
@@ -66333,7 +66418,12 @@
             "const": true
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "REMOVED"
+            ]
           },
           "webhookPath": {
             "type": "string"
@@ -66651,6 +66741,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -66663,7 +66775,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {
@@ -66760,16 +66873,33 @@
             ]
           },
           "ownerType": {
-            "type": [
-              "string",
-              "null"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "User",
+                  "Organization"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "credentialSource": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "MANIFEST",
+              "CONNECTED",
+              "LEGACY"
+            ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "REMOVED"
+            ]
           },
           "hasPrivateKey": {
             "type": "boolean"
@@ -66840,10 +66970,19 @@
             "type": "string"
           },
           "accountType": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "User",
+              "Organization"
+            ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "REMOVED"
+            ]
           },
           "privateKeySecretRef": {
             "type": [
@@ -67893,6 +68032,29 @@
           "id": {
             "type": "string"
           },
+          "seq": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "databaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resourceKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -67905,14 +68067,32 @@
               "string",
               "null"
             ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
+          "seq",
+          "databaseId",
+          "workerId",
+          "resourceKey",
           "kind",
           "status",
           "result",
-          "error"
+          "error",
+          "expiresAt",
+          "createdAt"
         ],
         "description": "An asynchronous cell or D1 operation. Poll until `status` is terminal."
       },
@@ -68179,7 +68359,19 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
           },
           "statusReason": {
             "type": [
@@ -68284,10 +68476,17 @@
               "properties": {
                 "name": {
                   "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "type": "string"
                 }
               },
               "required": [
-                "name"
+                "name",
+                "secret"
               ]
             }
           },
@@ -68650,15 +68849,126 @@
           "bucket_name": {
             "type": "string"
           },
+          "bucket_id": {
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
+          },
+          "shared_storage": {
+            "type": "boolean"
+          },
+          "public_access": {
+            "type": "boolean"
+          },
+          "backend": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "s3"
+                      },
+                      "bucket": {
+                        "type": "string"
+                      },
+                      "prefix": {
+                        "type": "string"
+                      },
+                      "region": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "bucket",
+                      "prefix",
+                      "region"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "cloudflare-r2"
+                      },
+                      "bucket": {
+                        "type": "string"
+                      },
+                      "prefix": {
+                        "type": "string"
+                      },
+                      "accountId": {
+                        "type": "string"
+                      },
+                      "jurisdiction": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "bucket",
+                      "prefix",
+                      "accountId",
+                      "jurisdiction"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backend_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "ready",
+                  "failed",
+                  "detaching"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_probe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "team_id",
           "cluster_id",
           "bucket_name",
-          "created_at"
+          "bucket_id",
+          "created_at",
+          "shared_storage",
+          "public_access",
+          "backend",
+          "backend_state"
         ]
       },
       "RegistryCredential": {
@@ -69679,7 +69989,14 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "TEARDOWN_PENDING",
+              "DELETED",
+              "EXPIRED",
+              "ORPHANED"
+            ]
           },
           "statusReason": {
             "type": [

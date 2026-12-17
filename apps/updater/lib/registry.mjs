@@ -133,7 +133,7 @@ export async function listGhcrTags(
       const response = await fetchImpl(url, { ...init, signal })
       return { body: await readJson(response, what), response }
     })()
-    let onAbort
+    let onAbort = () => {}
     const timeout = new Promise((_, reject) => {
       onAbort = () => reject(timeoutError(what))
     })
@@ -259,7 +259,7 @@ async function probeReleaseEvidence(
   tag,
   {
     fetchImpl = fetch,
-    releaseImageDigestsUrlTemplate,
+    releaseImageDigestsUrlTemplate = undefined,
     allowUnsignedReleaseAssets = false,
     deadline = null,
   } = {}
@@ -331,7 +331,7 @@ export async function queryReleaseUpdate({
   channel = 'stable',
   imageNames = RELEASE_IMAGE_NAMES,
   fetchImpl = fetch,
-  releaseImageDigestsUrlTemplate,
+  releaseImageDigestsUrlTemplate = undefined,
   allowUnsignedReleaseAssets = false,
   evidenceProbeBudgetMs = EVIDENCE_PROBE_BUDGET_MS,
   maxEvidenceProbeCandidates = MAX_EVIDENCE_PROBE_CANDIDATES,

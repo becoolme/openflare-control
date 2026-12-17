@@ -21,10 +21,11 @@
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   fetchReleaseImageDigests,
   fixtureFromCheckout,
@@ -34,6 +35,11 @@ import {
 import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
 import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
+import { verifyBackupDrill } from './verify-backup-drill.mjs'
+import {
+  assertPostgresPasswordSecretMaterialized,
+  postgresPasswordSecretPath,
+} from './upgrade/postgres-password-secret.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -242,7 +248,7 @@ function tryChown(file, owner) {
   }
 }
 
-function materializeDeploymentEnv({
+export function materializeDeploymentEnv({
   fixture,
   checkoutDir,
   configRoot,
@@ -352,8 +358,12 @@ function materializeDeploymentEnv({
   )
   if (gitDeploy) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    /** @type {Array<[string, string]>} */
     const gitFiles = [
-      ['github_app_private_key', privateKey.export({ type: 'pkcs8', format: 'pem' })],
+      [
+        'github_app_private_key',
+        /** @type {string} */ (privateKey.export({ type: 'pkcs8', format: 'pem' })),
+      ],
       ['github_webhook_secret', `${randomBytes(32).toString('hex')}\n`],
       ['git_runner_token', `${randomBytes(32).toString('hex')}\n`],
     ]
@@ -946,6 +956,16 @@ async function main() {
       )
     }
 
+    rmSync(postgresPasswordSecretPath(configRoot), { force: true })
+    if (existsSync(postgresPasswordSecretPath(configRoot))) {
+      throw new Error(
+        'unable to remove secrets/postgres_password before the upgrade; the run would not exercise the legacy-install migration'
+      )
+    }
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret file is absent before upgrade; candidate reconcile must create it\n'
+    )
+
     process.stdout.write(`upgrade e2e: requesting updater upgrade to ${options.candidate}\n`)
     const started = deployment.updaterApi('POST', '/v1/update', {
       targetVersion: options.candidate,
@@ -1037,6 +1057,13 @@ async function main() {
     if (after.rollback.backupFiles.length === 0) {
       throw new Error('updater succeeded without a rollback backup point under /state/backups')
     }
+    assertPostgresPasswordSecretMaterialized({
+      configRoot,
+      expectedPassword: env.secretValues.get('POSTGRES_PASSWORD'),
+    })
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret exists with mode 0600 and matches POSTGRES_PASSWORD\n'
+    )
     if (options.gitDeploy) {
       // No rollback is the point of the drill: the candidate plane must
       // have booted on the root-owned App key without crash-looping. The
@@ -1108,6 +1135,50 @@ async function main() {
         )
       }
     }
+    // The candidate backup-runner must still run both its scheduled cadence
+    // and a manual backup after the upgrade, including through the
+    // file-backed Postgres password secret.
+    const runnerStartedAt = Date.parse(
+      run('docker', [
+        'inspect',
+        '--format',
+        '{{.State.StartedAt}}',
+        deployment.serviceContainer('backup-runner'),
+      ]).trim()
+    )
+    const scheduledBackup = await waitFor(
+      async () => {
+        const { backups } = await seedData.data('GET', '/api/v1/backups')
+        const job = backups.find(
+          (backup) =>
+            backup.kind === 'scheduled' &&
+            backup.requestedAt &&
+            Date.parse(backup.requestedAt) >= runnerStartedAt
+        )
+        if (!job) return null
+        if (job.status === 'failed') {
+          throw new Error(`candidate scheduled backup failed: ${job.error ?? 'no error reported'}`)
+        }
+        return job.status === 'done' ? job : null
+      },
+      'candidate scheduled backup done',
+      240_000,
+      2_000
+    )
+    if (!(scheduledBackup.artifactBytes > 0)) {
+      throw new Error('candidate scheduled backup produced no artifact')
+    }
+    process.stdout.write(
+      `upgrade e2e: candidate scheduled backup ${scheduledBackup.id} succeeded\n`
+    )
+    await verifyBackupDrill({
+      api: seedData.api,
+      waitFor,
+      composeArgs: deployment.baseArgs.slice(1),
+      plane: `http://127.0.0.1:${PLANE_PORT}`,
+      adminToken: env.planeAdminToken,
+    })
+    process.stdout.write('upgrade e2e: candidate backup drill succeeded\n')
     process.stdout.write(
       `upgrade e2e: survived ${options.baseline} -> ${options.candidate} without data loss; rollback backup present\n`
     )
@@ -1126,7 +1197,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
-  process.exit(1)
-})
+const invokedAsScript =
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+if (invokedAsScript) {
+  main().catch((error) => {
+    process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
+    process.exit(1)
+  })
+}

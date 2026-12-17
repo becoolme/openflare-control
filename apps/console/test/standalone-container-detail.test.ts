@@ -27,6 +27,8 @@ import UiMetricFoot from '~/components/ui/MetricFoot.vue'
 import UiSelect from '~/components/ui/Select.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 import {
   normalizeStandaloneContainer,
   type StandaloneContainer,
@@ -53,6 +55,7 @@ const buildSettingsPending = ref(false)
 const buildSettingsError = ref<Error | null>(null)
 const refreshBuildSettings = vi.fn()
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
+let standaloneApiPath = ref(PATH)
 
 function mockHidden(hidden: boolean) {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
@@ -116,6 +119,7 @@ function buildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuild
     templateId: null,
     detection: null,
     evidence: [],
+    baseImages: [],
     overrides: {},
     dockerfilePath: 'Dockerfile',
     target: null,
@@ -208,6 +212,7 @@ beforeEach(() => {
   buildSettingsError.value = null
   refreshBuildSettings.mockReset()
   current = planeContainer()
+  standaloneApiPath = ref(PATH)
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -231,7 +236,7 @@ beforeEach(() => {
     useRoute: () => ({ params: { name: 'pg' }, query: { team: 'team-1' } }),
     useStandaloneContainer: () => ({
       detail: computed(() => ({ container: current })),
-      apiPath: ref(PATH),
+      apiPath: standaloneApiPath,
       teamId: ref('team-1'),
       refresh,
     }),
@@ -1250,6 +1255,87 @@ describe('standalone container domains', () => {
     expect(txt.text()).toContain('tok-123')
   })
 
+  it('cancels Domain Connect detection when the app path changes', async () => {
+    const otherPath = '/api/v1/cells/cell-1/teams/team-1/containers/worker'
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    const pendingDomains = [
+      {
+        hostname: 'one.example.com',
+        portName: 'http',
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification: { name: '_openflare.one.example.com', value: 'tok-shared' },
+      },
+      {
+        hostname: 'two.example.com',
+        portName: 'http',
+        status: 'PENDING',
+        kind: 'CUSTOM',
+        verification: { name: '_openflare.two.example.com', value: 'tok-two' },
+      },
+    ]
+    let finishFirstDetection!: (offer: unknown) => void
+    let firstDetectionPending = true
+    api.mockImplementation((path: string) => {
+      if (path === `${PATH}/domains`) return Promise.resolve({ domains: pendingDomains })
+      if (path === `${otherPath}/domains`) {
+        return Promise.resolve({ domains: [pendingDomains[0]] })
+      }
+      if (path === `${PATH}/domains/one.example.com/domain-connect`) {
+        if (firstDetectionPending) {
+          firstDetectionPending = false
+          return new Promise((resolve) => {
+            finishFirstDetection = resolve
+          })
+        }
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      if (path === `${PATH}/domains/two.example.com/domain-connect`) {
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      if (path === `${otherPath}/domains/one.example.com/domain-connect`) {
+        return Promise.resolve({ supported: false, reason: 'no_domain_connect' })
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    const firstConnect = `${PATH}/domains/one.example.com/domain-connect`
+    const secondConnect = `${PATH}/domains/two.example.com/domain-connect`
+    expect(api).toHaveBeenCalledWith(firstConnect)
+    expect(api).not.toHaveBeenCalledWith(secondConnect)
+
+    standaloneApiPath.value = otherPath
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${otherPath}/domains`)
+    expect(api).toHaveBeenCalledWith(`${otherPath}/domains/one.example.com/domain-connect`)
+    expect(w.get('[data-verification="one.example.com"]').text()).toContain(
+      'does not offer one-click setup'
+    )
+
+    finishFirstDetection({
+      supported: true,
+      providerName: 'Provider DNS',
+      applyUrl: 'https://connect.provider.test/apply?domain=example.com',
+    })
+    await flushPromises()
+    expect(w.find('a.dc-link').exists()).toBe(false)
+    expect(w.get('[data-verification="one.example.com"]').text()).toContain(
+      'does not offer one-click setup'
+    )
+    expect(api).not.toHaveBeenCalledWith(secondConnect)
+
+    standaloneApiPath.value = PATH
+    await flushPromises()
+    expect(api.mock.calls.filter(([path]) => path === firstConnect)).toHaveLength(2)
+  })
+
   it('shows the manual fallback note when Domain Connect is unavailable', async () => {
     current = planeContainer({
       spec: {
@@ -1283,5 +1369,80 @@ describe('standalone container domains', () => {
     expect(w.get('[data-verification="api.example.com"]').text()).toContain(
       'does not offer one-click setup'
     )
+  })
+
+  it('renders app domains, verification and TLS status in zh-CN without untranslated English copy', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/domains`) {
+        return {
+          domains: [
+            {
+              hostname: 'pending.example.com',
+              portName: 'http',
+              status: 'PENDING',
+              kind: 'CUSTOM',
+              verification: {
+                name: '_openflare.pending.example.com',
+                value: 'tok-123',
+              },
+            },
+            {
+              hostname: 'api.example.com',
+              portName: 'http',
+              status: 'VERIFIED',
+              tlsStatus: 'FAILED',
+              tlsErrorKind: 'dns',
+              tlsError: 'the hostname does not resolve',
+              tlsActionRequired: true,
+              tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+            },
+          ],
+        }
+      }
+      if (path === `${PATH}/domains/pending.example.com/domain-connect`) {
+        return {
+          supported: true,
+          providerName: 'Provider DNS',
+          applyUrl: 'https://connect.provider.test/apply?domain=example.com',
+        }
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = mountPage(DomainsPage)
+      await flushPromises()
+      const text = w.text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['appDomains.title'])
+      expect(text).toContain(zhCN['appDomains.subtitle'])
+      expect(text).toContain(zhCN['appDomains.status.pending'])
+      expect(text).toContain(zhCN['appDomains.verify'])
+      expect(text).toContain(zhCN['worker.hostnames.remove'])
+      expect(text).toContain(zhCN['appDomains.add'])
+      expect(text).toContain(zhCN['appDomains.dnsLead'])
+      expect(text).toContain(zhCN['worker.hostnames.dcOffer'])
+      expect(text).toContain(zhCN['worker.hostnames.tls.failed'])
+      expect(text).toContain(zhCN['worker.hostnames.actionRequired'])
+      for (const english of [
+        'public HTTPS hostnames routed to an app port',
+        'Verify',
+        'Add',
+        'Set up DNS automatically',
+        'Add this TXT record at your DNS provider',
+        'TLS failed',
+        'action required',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 })

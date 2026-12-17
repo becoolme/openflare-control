@@ -18,6 +18,7 @@ const poller = new RouteIndexPoller({
   token: config.edgeToken,
   intervalMs: config.pollIntervalMs,
   fetchTimeoutMs: config.fetchTimeoutMs,
+  maxResponseBytes: config.maxRouteIndexBytes,
 })
 
 const resolve = (host) => resolveUpstream(poller.current(), host, config.fallbackCell)

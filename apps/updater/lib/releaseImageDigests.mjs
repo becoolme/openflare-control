@@ -4,6 +4,7 @@
 // it. There is deliberately no fallback to mutable-tag re-resolution.
 
 import { readBoundedResponseText } from './httpResponse.mjs'
+import { fetchReleaseDownloadWithValidatedRedirects } from './releaseDownload.mjs'
 
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
@@ -262,15 +263,19 @@ export function releaseImageDigestsUrl(
 
 export async function fetchReleaseImageDigests(
   tag,
-  { fetchImpl = fetch, template, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
+  { fetchImpl = fetch, template = undefined, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
 ) {
   const url = releaseImageDigestsUrl(tag, template)
   let response
   try {
-    response = await fetchImpl(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs > 0 ? timeoutMs : RELEASE_FETCH_TIMEOUT_MS),
-    })
+    response = await fetchReleaseDownloadWithValidatedRedirects(
+      fetchImpl,
+      url,
+      {
+        signal: AbortSignal.timeout(timeoutMs > 0 ? timeoutMs : RELEASE_FETCH_TIMEOUT_MS),
+      },
+      { label: 'release image digest evidence' }
+    )
   } catch (error) {
     throw new Error(
       `unable to download release image digest evidence for ${tag}: ${error instanceof Error ? error.message : String(error)}`

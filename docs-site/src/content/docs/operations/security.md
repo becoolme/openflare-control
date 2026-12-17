@@ -79,12 +79,12 @@ If the host sits behind a cloud firewall, allow only 80 and 443 inbound. Keep SS
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Database and KV passwords | n/a |
 | `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY` | Silo root credentials | n/a |
 
-The installer generates all of these. The plane's master secrets are mounted into containers as **files** through Compose secrets (the `<NAME>_FILE` convention), not as environment variables, so they do not appear in `docker inspect` output or in `/proc/1/environ`. A missing value fails closed at startup. Env exceptions remain where an upstream image requires them: `POSTGRES_PASSWORD` (postgres), `REDIS_PASSWORD` (redis), the Silo root credentials `OF_R2_ACCESS_KEY`/`OF_R2_SECRET_KEY`, `backup-runner`'s `PGPASSWORD`, and the console's plain-env `OPENFLARE_UPDATER_TOKEN` (deliberate, so pre-updater installs still start).
+The installer generates all of these. The plane's master secrets are mounted into containers as **files** through Compose secrets (the `<NAME>_FILE` convention), not as environment variables, so they do not appear in `docker inspect` output or in `/proc/1/environ`. A missing value fails closed at startup. Env exceptions remain where an upstream image requires them: `POSTGRES_PASSWORD` (postgres), `REDIS_PASSWORD` (redis), the Silo root credentials `OF_R2_ACCESS_KEY`/`OF_R2_SECRET_KEY`, and the console's plain-env `OPENFLARE_UPDATER_TOKEN` (deliberate, so pre-updater installs still start). `backup-runner` reads the Postgres password from the `postgres_password` file secret through `BACKUP_PG_PASSWORD_FILE`; it is passed only to `pg_dump`'s child environment.
 
 On disk:
 
 - The authoritative env file is `/var/lib/openflare/.env`, mode 0600.
-- Secret files live under `/var/lib/openflare/secrets/`, mode 0600. The database URL file is owned by uid 1000 because the plane runs as that user. Cloudflare tokens are `secrets/cloudflare_zone_api_token` and `secrets/cloudflare_dns_api_token`, read by Traefik through `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`.
+- Secret files live under `/var/lib/openflare/secrets/`, mode 0600. The database URL file is owned by uid 1000 because the plane runs as that user. Cloudflare tokens are `secrets/cloudflare_zone_api_token` and `secrets/cloudflare_dns_api_token`, read by Traefik through `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`. `secrets/postgres_password` is the `pg_dump` credential consumed by `backup-runner` through `BACKUP_PG_PASSWORD_FILE`.
 - Redis and Postgres receive their passwords as environment variables, which is the accepted tradeoff of their upstream images. `/proc/<pid>/environ` is readable only by the owner.
 
 Do not commit the env file or the secrets directory anywhere. Do not paste them into tickets or chat. Installer failure diagnostics redact secrets, but your own copies do not.

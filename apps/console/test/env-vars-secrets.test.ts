@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import EnvVarsSecrets from '~/components/EnvVarsSecrets.vue'
+import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
@@ -85,6 +86,31 @@ async function openPaste(wrapper: ReturnType<typeof mount>) {
   textarea.dispatchEvent(new Event('input'))
   await nextTick()
 }
+
+describe('EnvVarsSecrets worker variable guidance', () => {
+  it('renders the runtime title, description and CLI deploy notice supplied by the worker page', () => {
+    const wrapper = mount(EnvVarsSecrets, {
+      props: {
+        path: '/api/v1/x',
+        vars: [],
+        secretKeys: [],
+        title: 'Runtime variables',
+        varsHint: 'Available to the worker as env at runtime.',
+        varsNotice:
+          'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
+      },
+      global: { components: { UiBanner, UiButton, UiIcon } },
+    })
+
+    expect(wrapper.text()).toContain('Runtime variables')
+    expect(wrapper.text()).toContain('Available to the worker as env at runtime.')
+    expect(wrapper.get('.vars-notice').text()).toContain(
+      'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.'
+    )
+    expect(wrapper.text()).not.toContain('Environment variables')
+    wrapper.unmount()
+  })
+})
 
 describe('EnvVarsSecrets paste dialog', () => {
   it('confirms before discarding pasted entries on Cancel', async () => {

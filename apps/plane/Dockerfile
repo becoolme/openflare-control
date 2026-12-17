@@ -1,33 +1,35 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS build
 WORKDIR /src
-RUN corepack enable
+# Node 25+ no longer bundles corepack; install the pinned release first.
+RUN npm install --global --no-audit --no-fund corepack@0.37.0 && corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/control/package.json packages/control/
 COPY packages/advisory-feed/package.json packages/advisory-feed/
 COPY packages/app-build/package.json packages/app-build/
-# The package's `prepare` script builds itself for git/tarball consumers, so
-# its tsconfigs and sources must exist in the dependency-install layer.
-COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
-COPY packages/control/src packages/control/src
+COPY packages/runner-core/package.json packages/runner-core/
 COPY apps/plane/package.json apps/plane/
-# The plane imports openflare-runner-core at runtime (shared runner
-# primitives and stage-log limits) and `tsc` compiles e2e sources that use
-# it, so its declarations must exist. Its `prepare` script generates them
-# during install, so the whole package lands before install.
-COPY packages/runner-core packages/runner-core
-RUN pnpm install --frozen-lockfile --prod=false
+# Disable dependency lifecycle scripts so a third-party preinstall/postinstall
+# cannot run during the image build. The two workspace packages the plane
+# needs compiled declarations from are built explicitly below.
+RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts
 COPY packages/control packages/control
+COPY packages/runner-core packages/runner-core
 COPY packages/advisory-feed packages/advisory-feed
 COPY packages/app-build packages/app-build
 COPY docs/management-api.md docs/management-api.md
 COPY apps/plane apps/plane
+# openflare-control builds itself for git/tarball consumers and
+# openflare-runner-core generates the declarations the plane imports at
+# runtime and typechecks against. Run only those reviewed workspace prepare
+# scripts now that install has skipped all lifecycle scripts.
+RUN pnpm --filter openflare-runner-core --filter openflare-control run prepare
 RUN pnpm --filter openflare-control --filter openflare-app-build build && pnpm --filter openflare-plane build
 # Prod-only deploy tree: shipping the workspace install would drag every
 # devDependency (tsc, vitest, tsx…) into the runtime image.
-RUN pnpm --filter openflare-plane deploy --prod /deploy
+RUN pnpm --filter openflare-plane deploy --prod --ignore-scripts /deploy
 
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev

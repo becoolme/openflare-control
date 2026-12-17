@@ -1536,7 +1536,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       ).status
     ).toBe(201)
     const page = await openPage(`/workers/bs-${suffix}/variables?team=${team}`)
-    await waitText(page, 'body', /environment variables/i)
+    await waitText(page, 'body', /runtime variables/i)
     // fill the new-var inputs: key then value, then click the add/save button
     const inputs = page.locator('input[placeholder*="KEY" i], input[placeholder*="name" i]')
     await inputs.first().fill('BROWSER_VAR')

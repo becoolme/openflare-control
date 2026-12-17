@@ -794,7 +794,11 @@ test('a target-only first-party service unknown to the static pull inventory is 
 test('performUpdate uses the external env file, validates requirements, reconciles, then self-refreshes', async () => {
   const deployment = await makeDeployment()
   const { repo, configRoot, envFile } = deployment
-  const { job: finished, mock, state } = await runUpdate(deployment)
+  const fixtureCosign = await sharedFixtureCosign()
+  const trustedRoot = join(configRoot, 'sigstore-trusted-root.json')
+  await writeFile(trustedRoot, '{"fixture":true}\n', { mode: 0o600 })
+  const sigstore = { ...fixtureCosign, trustedRoot }
+  const { job: finished, mock, state } = await runUpdate(deployment, 'v0.8.0', { sigstore })
   const { calls } = mock
 
   assert.equal(finished.status, 'SUCCEEDED')
@@ -1107,7 +1111,21 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     ofctlVolumes.includes('/usr/local/bin:/run/openflare-ofctl'),
     'the default install directory is mounted for exactly this replacement'
   )
-  assert.ok(ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`))
+  assert.ok(
+    !ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`),
+    'the ofctl helper never receives the whole config root'
+  )
+  for (const file of [sigstore.cosignBin, trustedRoot]) {
+    assert.ok(
+      ofctlVolumes.includes(`${file}:${file}:ro`),
+      `the ofctl helper mounts only the configured sigstore file ${file}`
+    )
+  }
+  assert.equal(
+    ofctlVolumes.length,
+    3,
+    'the CLI directory plus the two configured sigstore files are the only mounts'
+  )
   const ofctlEnv = (name) =>
     ofctlHelper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_TARGET'), 'v0.8.0')
@@ -1139,6 +1157,81 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(gitCalls.length > 0)
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
+  }
+})
+
+test('the ofctl helper mounts nothing from the config root when the verifier is downloaded', async () => {
+  const deployment = await makeDeployment()
+  const fixtureCosign = await sharedFixtureCosign()
+  const cosignBytes = await readFile(fixtureCosign.binPath)
+  const cosignUrl = 'https://mirror.example.test/cosign'
+  const releaseFetch = releaseDigestFixtureFetch('v0.8.0')
+  const fetchImpl = async (url) => {
+    if (String(url) === cosignUrl) return new Response(cosignBytes)
+    return releaseFetch(url)
+  }
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    fetchImpl,
+    sigstore: {
+      allowUnsignedReleaseAssets: false,
+      trustedRoot: null,
+      cosignBin: null,
+      cosignUrl,
+      cosignSha256: fixtureCosign.cosignSha256,
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const ofctlHelper = mock.calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+  )
+  assert.ok(ofctlHelper, 'expected a one-shot ofctl refresh helper')
+  const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
+    arg === '-v' ? [ofctlHelper.args[index + 1]] : []
+  )
+  assert.deepEqual(ofctlVolumes, ['/usr/local/bin:/run/openflare-ofctl'])
+  assert.ok(
+    !ofctlVolumes.some((mount) => mount.includes(deployment.configRoot)),
+    'no config-root file or directory is mounted without a pre-staged sigstore path'
+  )
+})
+
+test('the ofctl helper refuses sigstore mount paths that are not regular files', async () => {
+  for (const shape of ['directory', 'missing']) {
+    const deployment = await makeDeployment()
+    const fixtureCosign = await sharedFixtureCosign()
+    const trustedRoot = join(
+      deployment.configRoot,
+      shape === 'directory' ? 'sigstore-trusted-root-dir' : 'missing-trusted-root.json'
+    )
+    if (shape === 'directory') await mkdir(trustedRoot)
+    const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+      sigstore: { ...fixtureCosign, trustedRoot },
+    })
+
+    assert.equal(finished.status, 'SUCCEEDED')
+    const ofctlHelper = mock.calls.find(
+      (call) =>
+        call.cmd === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+    )
+    assert.equal(
+      ofctlHelper,
+      undefined,
+      `${shape} trusted-root path must not be bind-mounted into the helper`
+    )
+    assert.ok(
+      finished.log.some(
+        (line) =>
+          line.includes('ofctl: replacement failed') &&
+          line.includes('OPENFLARE_SIGSTORE_TRUSTED_ROOT')
+      ),
+      `expected the ${shape} trusted-root refusal in the best-effort ofctl log`
+    )
   }
 })
 
@@ -1856,7 +1949,12 @@ async function writeContractLayout(deployment, envText) {
   await mkdir(dynamicDir, { recursive: true })
   await mkdir(join(deployment.configRoot, 'secrets'), { recursive: true })
   await writeFile(staticConfig, 'entryPoints: {}\n')
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
+  for (const name of [
+    'cloudflare_zone_api_token',
+    'cloudflare_dns_api_token',
+    'database_url',
+    'postgres_password',
+  ]) {
     await writeFile(join(deployment.configRoot, 'secrets', name), `${name}-fixture\n`)
   }
   await writeFile(deployment.envFile, envText, { mode: 0o600 })
