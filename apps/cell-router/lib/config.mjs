@@ -78,6 +78,15 @@ export function loadConfig(env = process.env) {
       500,
       30_000
     ),
+    // Upper bound on one route-index response body. The poller refuses a
+    // larger response before buffering it whole, keeping the incumbent table.
+    maxRouteIndexBytes: integerInRange(
+      env.EDGE_MAX_ROUTE_INDEX_BYTES,
+      'EDGE_MAX_ROUTE_INDEX_BYTES',
+      32 * 1024 * 1024,
+      1024,
+      1024 * 1024 * 1024
+    ),
     // Idle socket timeout for proxied HTTP traffic. WebSocket tunnels are
     // exempt: their liveness is the worker/protocol's concern, and killing
     // idle-but-healthy hibernated sockets would break the WS hibernation

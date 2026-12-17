@@ -467,6 +467,125 @@ test('route-index poller rejects a response without a structured revision ETag',
   }
 })
 
+function routeIndexJson(version) {
+  return JSON.stringify({
+    data: {
+      version,
+      generatedAt: '2026-01-01T00:00:00Z',
+      cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+      routes: [],
+    },
+  })
+}
+
+test('route-index poller rejects an oversized content-length and keeps the incumbent table', async () => {
+  const good = routeIndexJson('good-table')
+  const cap = Buffer.byteLength(good)
+  const oversized = routeIndexJson('huge-table') + ' '.repeat(cap)
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        etag: '"route-index-epoch-a:plane_cells=1"',
+      })
+      res.end(good)
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=2"',
+      'content-length': String(Buffer.byteLength(oversized)),
+    })
+    res.end(oversized)
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const errors = []
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    maxResponseBytes: cap,
+    logger: { log() {}, error: (line) => errors.push(line) },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.consecutiveFailures, 0)
+    const etag = poller.etag
+
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, etag)
+    assert.equal(poller.consecutiveFailures, 1)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /route-index poll failed \(1x\): .*exceeds/)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller stops reading an oversized chunked body past the cap', async () => {
+  const good = routeIndexJson('good-table')
+  const cap = Buffer.byteLength(good)
+  const prefix = routeIndexJson('huge-table')
+  let requests = 0
+  let oversizedWrites = 0
+  let oversizedClosed
+  const closed = new Promise((resolve) => {
+    oversizedClosed = resolve
+  })
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      writeRouteIndex(res, 'good-table', '"route-index-epoch-a:plane_cells=1"')
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=2"',
+    })
+    res.write(prefix)
+    const timer = setInterval(() => {
+      if (res.destroyed) {
+        clearInterval(timer)
+        return
+      }
+      oversizedWrites += 1
+      res.write(' '.repeat(4096))
+    }, 1)
+    res.on('close', () => {
+      clearInterval(timer)
+      oversizedClosed()
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const errors = []
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    maxResponseBytes: cap,
+    logger: { log() {}, error: (line) => errors.push(line) },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, '"route-index-epoch-a:plane_cells=1"')
+    assert.equal(poller.consecutiveFailures, 1)
+    assert.match(errors[0], /exceeds/)
+    await closed
+    assert.ok(oversizedWrites < 100, 'the oversized stream was cancelled early')
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
 test('parseEndpoint handles v4, dns and bracketed v6', () => {
   assert.deepEqual(parseEndpoint('10.0.0.1:8080'), { host: '10.0.0.1', port: 8080 })
   assert.deepEqual(parseEndpoint('edge.example.com:443'), { host: 'edge.example.com', port: 443 })
