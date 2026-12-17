@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { OfControlError } from 'openflare-control'
 
-/** State of one embedded-store ingest writer, surfaced through health. */
+/** State of one embedded-store ingest writer, surfaced through health and metrics. */
 export interface IngestWriterStatus {
   state: 'idle' | 'starting' | 'running' | 'restarting' | 'stopped'
   pending: number
