@@ -65,10 +65,11 @@ normal 404.
   bucket retains, before the scrape cap.
 - `openflare_ingest_writer_state{writer="...",state="..."}` reports the current
   embedded ingest writer state as `1` and every other state as `0`. The
-  `openflare_ingest_writer_pending`, `active`, `max_pending`, `crashes` and
-  `rejected_overflow` gauges expose queue depth, the bounded queue size and
-  process-local writer failure counters; those counters reset when the plane
-  process restarts.
+  `openflare_ingest_writer_pending`, `openflare_ingest_writer_active`,
+  `openflare_ingest_writer_max_pending`, `openflare_ingest_writer_crashes` and
+  `openflare_ingest_writer_rejected_overflow` gauges expose queue depth,
+  the bounded queue size and process-local writer failure counters; those
+  counters reset when the plane process restarts.
 - `openflare_metrics_truncated` is `1` only when a scrape hit
   `PLANE_PROMETHEUS_MAX_SERIES`.
 
