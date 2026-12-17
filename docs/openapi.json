@@ -6537,7 +6537,8 @@
     "/api/v1/cells/{cellId}/analytics/datasets": {
       "get": {
         "operationId": "get_cells_by_cellId_analytics_datasets",
-        "summary": "List datasets",
+        "summary": "List declared Analytics Engine datasets of a team",
+        "description": "Datasets the team declares through `ANALYTICS_ENGINE` bindings on its active Worker versions in one cell, with the Workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet.",
         "tags": [
           "cells",
           "analytics"
@@ -6550,11 +6551,61 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
           }
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "datasets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "dataset": {
+                                "type": "string"
+                              },
+                              "workers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "dataset",
+                              "workers"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "datasets"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6574,7 +6625,7 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/analytics/ops": {
@@ -49221,7 +49272,8 @@
     "/api/v1/members/{login}/rotate": {
       "post": {
         "operationId": "post_members_by_login_rotate",
-        "summary": "Create rotate",
+        "summary": "Rotate a member credential",
+        "description": "Replaces the credential of an active member and revokes its member API keys and console sessions. Returns the new plaintext `ofm_` credential once; the plane stores only its hash.",
         "tags": [
           "members"
         ],
@@ -49237,7 +49289,34 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "credential": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "credential"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -49251,7 +49330,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -53593,13 +53672,38 @@
     "/api/v1/system/update/channel": {
       "post": {
         "operationId": "post_system_update_channel",
-        "summary": "Create channel",
+        "summary": "Authorize switching the installation update channel",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-channel policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53613,20 +53717,45 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/system/update/edge-mode": {
       "post": {
         "operationId": "post_system_update_edge_mode",
-        "summary": "Create edge mode",
+        "summary": "Authorize switching the installation edge DNS mode",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the edge-mode policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53640,20 +53769,45 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/system/update/scale-zero": {
       "post": {
         "operationId": "post_system_update_scale_zero",
-        "summary": "Create scale zero",
+        "summary": "Authorize enabling or disabling tenant scale-to-zero",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the scale-to-zero policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53667,7 +53821,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },

@@ -50,8 +50,8 @@
       "api": [
         {
           "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/cells/{cellId}/analytics/ops",
@@ -133,6 +133,10 @@
         "derived.binding.ANALYTICS_ENGINE.type.null",
         "derived.binding.ANALYTICS_ENGINE.type.omit",
         "derived.binding.ANALYTICS_ENGINE.type.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_analytics_datasets.query.teamId.null",
+        "derived.operation.GET_api_v1_cells_cellId_analytics_datasets.query.teamId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_analytics_datasets.query.teamId.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_analytics_datasets.query.teamId.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_analytics_ops.query.teamId.null",
         "derived.operation.GET_api_v1_cells_cellId_analytics_ops.query.teamId.omit",
         "derived.operation.GET_api_v1_cells_cellId_analytics_ops.query.teamId.wrong-type",
@@ -5805,18 +5809,18 @@
       "api": [
         {
           "key": "POST /api/v1/system/update/channel",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/system/update/edge-mode",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/system/update/scale-zero",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/system/update/start",
@@ -6380,8 +6384,8 @@
         },
         {
           "key": "POST /api/v1/members/{login}/rotate",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PUT /api/v1/teams/{teamId}/members/{login}",

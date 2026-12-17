@@ -276,6 +276,69 @@ describe('OpenAPI management spec', () => {
     expect(new Set(keys)).toEqual(new Set(Object.keys(contracts)))
   })
 
+  it('types every documented operation', () => {
+    const untyped = managementRoutes(app)
+      .filter((route) => !isExcluded(route.method, route.path))
+      .filter((route) => op(route.method, route.path)?.['x-openflare-typed'] !== true)
+      .map((route) => `${route.method} ${route.path}`)
+    expect(untyped).toEqual([])
+  })
+
+  it('types member rotation, installation step-up hooks and analytics datasets', () => {
+    const dataSchema = (method: string, path: string) => {
+      const operation = op(method, path) as
+        | {
+            responses?: Record<
+              string,
+              { content?: Record<string, { schema?: { properties?: Record<string, unknown> } }> }
+            >
+          }
+        | undefined
+      return operation?.responses?.['200']?.content?.['application/json']?.schema?.properties
+        ?.data as Record<string, unknown> | undefined
+    }
+    expect(dataSchema('POST', '/api/v1/members/:login/rotate')).toMatchObject({
+      type: 'object',
+      properties: { login: { type: 'string' }, credential: { type: 'string' } },
+      required: ['login', 'credential'],
+    })
+    for (const path of [
+      '/api/v1/system/update/channel',
+      '/api/v1/system/update/edge-mode',
+      '/api/v1/system/update/scale-zero',
+    ])
+      expect(dataSchema('POST', path), path).toMatchObject({
+        type: 'object',
+        properties: { authorized: { type: 'boolean', const: true } },
+        required: ['authorized'],
+      })
+    expect(dataSchema('GET', '/api/v1/cells/:cellId/analytics/datasets')).toMatchObject({
+      type: 'object',
+      properties: {
+        datasets: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              dataset: { type: 'string' },
+              workers: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['dataset', 'workers'],
+          },
+        },
+      },
+      required: ['datasets'],
+    })
+    const parameters = (
+      op('GET', '/api/v1/cells/:cellId/analytics/datasets') as {
+        parameters?: Array<{ in?: string; name?: string; required?: boolean }>
+      }
+    )?.parameters
+    expect(parameters?.filter((parameter) => parameter.in === 'query')).toMatchObject([
+      { name: 'teamId', required: true },
+    ])
+  })
+
   it('types the stable contracts with the handlers’ own validators', () => {
     for (const key of Object.keys(contracts)) {
       const [method, path] = key.split(' ') as [string, string]

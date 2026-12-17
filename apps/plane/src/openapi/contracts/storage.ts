@@ -1,4 +1,5 @@
 import { browserBindingInput } from '../../admin/browserRun.js'
+import { teamId } from '../../admin/context.js'
 import { cloudflareDnsStatus } from '../../admin/cloudflareDns.js'
 import { createDoClassInput, doMigrationInput } from '../../admin/doClasses.js'
 import { putFlagshipAppInput } from '../../admin/flagship.js'
@@ -824,6 +825,19 @@ export const storageContracts: Record<string, OperationContract> = {
         permissionRead: z.boolean(),
         permissionWrite: z.boolean(),
       }),
+    }),
+  },
+  'GET /api/v1/cells/:cellId/analytics/datasets': {
+    summary: 'List declared Analytics Engine datasets of a team',
+    description:
+      'Datasets the team declares through `ANALYTICS_ENGINE` bindings on its active Worker ' +
+      'versions in one cell, with the Workers that bind each dataset. Inactive versions and ' +
+      'other teams are excluded; a declared dataset may hold no data yet.',
+    query: z.object({
+      teamId: teamId.describe('Team whose active Worker versions declare the datasets.'),
+    }),
+    response: z.looseObject({
+      datasets: z.array(z.looseObject({ dataset: z.string(), workers: z.array(z.string()) })),
     }),
   },
   'GET /api/v1/cells/:cellId/analytics/ops': {
