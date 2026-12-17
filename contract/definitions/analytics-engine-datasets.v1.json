@@ -37,7 +37,7 @@
       "operation": "analytics.datasets.list",
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/analytics/datasets",
-      "fields": ["datasets[].dataset", "datasets[].workers"],
+      "fields": ["datasets[].dataset", "datasets[].workers[]"],
       "owner": "analytics-engine",
       "basis": {
         "kind": "status-quo"

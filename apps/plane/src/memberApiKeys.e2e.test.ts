@@ -479,6 +479,14 @@ maybe('member api keys e2e', () => {
       ],
       ['GET', '/api/v1/member-api-keys', undefined],
       ['PUT', '/api/v1/member-api-keys/policy', { enabled: false }],
+      // Newly scoped operator-key routes remain outside the member allow-list.
+      ['GET', '/api/v1/system/settings', undefined],
+      ['PUT', '/api/v1/system/settings', { group: 'alerts', revision: 0, changes: {} }],
+      ['GET', '/api/v1/metrics/host', undefined],
+      ['POST', '/api/v1/maintenance/prune', {}],
+      ['GET', '/api/v1/cron/preview?expression=*%20*%20*%20*%20*', undefined],
+      ['GET', '/api/v1/worker-compatibility', undefined],
+      ['GET', '/api/v1/enrollment-info', undefined],
     ] as const) {
       const res = await call(method, path, bearer(token), body)
       expect(res.status, `${method} ${path}`).toBe(403)

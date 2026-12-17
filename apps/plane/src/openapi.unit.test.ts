@@ -262,6 +262,53 @@ describe('OpenAPI management spec', () => {
     expect(masterOnly.length).toBeGreaterThan(4)
   })
 
+  it('publishes the classified fallout scope mappings', () => {
+    expect(op('GET', '/api/v1/backup-destinations')).toMatchObject({
+      'x-openflare-scope': ['backups:read'],
+      'x-openflare-scope-check': 'scope',
+    })
+    expect(op('POST', '/api/v1/backup-destinations')).toMatchObject({
+      'x-openflare-scope': ['backups:write'],
+      'x-openflare-scope-check': 'scope',
+    })
+    expect(op('GET', '/api/v1/cron/preview')).toMatchObject({
+      'x-openflare-scope': ['workers:read'],
+    })
+    expect(op('GET', '/api/v1/worker-compatibility')).toMatchObject({
+      'x-openflare-scope': ['workers:read'],
+    })
+    expect(op('GET', '/api/v1/metrics/host')).toMatchObject({
+      'x-openflare-scope': ['observability:read'],
+    })
+    expect(op('GET', '/api/v1/system/settings')).toMatchObject({
+      'x-openflare-scope': ['system:read'],
+    })
+    expect(op('PUT', '/api/v1/system/settings')).toMatchObject({
+      'x-openflare-scope': ['system:write'],
+    })
+    expect(op('POST', '/api/v1/maintenance/prune')).toMatchObject({
+      'x-openflare-scope': ['system:write'],
+    })
+    expect(op('GET', '/api/v1/enrollment-info')).toMatchObject({
+      'x-openflare-scope': ['system:read'],
+    })
+    for (const [method, path] of [
+      ['GET', '/api/v1/system/advisories'],
+      ['POST', '/api/v1/system/advisories/:id/dismiss'],
+      ['DELETE', '/api/v1/system/advisories/:id/dismiss'],
+      ['POST', '/api/v1/system/update/start'],
+      ['POST', '/api/v1/system/update/channel'],
+      ['POST', '/api/v1/system/update/edge-mode'],
+      ['POST', '/api/v1/system/update/scale-zero'],
+    ] as const) {
+      expect(op(method, path), `${method} ${path}`).toMatchObject({
+        'x-openflare-scope': [],
+        'x-openflare-scope-check': 'master-only',
+        'x-openflare-master-only': true,
+      })
+    }
+  })
+
   it('composes per-domain contract modules without duplicate keys', () => {
     const modules = [
       platformContracts,
@@ -274,6 +321,61 @@ describe('OpenAPI management spec', () => {
     const keys = modules.flatMap((module) => Object.keys(module))
     expect(new Set(keys).size).toBe(keys.length)
     expect(new Set(keys)).toEqual(new Set(Object.keys(contracts)))
+  })
+
+  it('types every documented operation', () => {
+    const untyped = managementRoutes(app)
+      .filter((route) => !isExcluded(route.method, route.path))
+      .filter((route) => op(route.method, route.path)?.['x-openflare-typed'] !== true)
+      .map((route) => `${route.method} ${route.path}`)
+    expect(untyped).toEqual([])
+  })
+
+  it('types member rotation, installation step-up hooks and analytics datasets', () => {
+    const dataSchema = (method: string, path: string) => {
+      const operation = op(method, path) as
+        | {
+            responses?: Record<
+              string,
+              { content?: Record<string, { schema?: { properties?: Record<string, unknown> } }> }
+            >
+          }
+        | undefined
+      return operation?.responses?.['200']?.content?.['application/json']?.schema?.properties
+        ?.data as Record<string, unknown> | undefined
+    }
+    expect(dataSchema('POST', '/api/v1/members/:login/rotate')).toMatchObject({
+      type: 'object',
+      properties: { login: { type: 'string' }, credential: { type: 'string' } },
+      required: ['login', 'credential'],
+    })
+    for (const path of [
+      '/api/v1/system/update/channel',
+      '/api/v1/system/update/edge-mode',
+      '/api/v1/system/update/scale-zero',
+    ])
+      expect(dataSchema('POST', path), path).toMatchObject({
+        type: 'object',
+        properties: { authorized: { type: 'boolean', const: true } },
+        required: ['authorized'],
+      })
+    expect(dataSchema('GET', '/api/v1/cells/:cellId/analytics/datasets')).toMatchObject({
+      type: 'object',
+      properties: {
+        datasets: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              dataset: { type: 'string' },
+              workers: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['dataset', 'workers'],
+          },
+        },
+      },
+      required: ['datasets'],
+    })
   })
 
   it('types the stable contracts with the handlers’ own validators', () => {

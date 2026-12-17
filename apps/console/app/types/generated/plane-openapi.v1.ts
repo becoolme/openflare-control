@@ -2601,6 +2601,7 @@ export type WorkerVersion = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
 }
 
@@ -2617,6 +2618,7 @@ export type WorkerVersionState = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
   isActive: boolean
 }

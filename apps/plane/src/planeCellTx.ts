@@ -23,6 +23,7 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
+import { bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
   createPlaneCellPublication,
   type CreatePlaneCellPublicationInput,
@@ -43,6 +44,7 @@ import {
   planeCellActivateVersion,
   planeCellApplyVersionVars,
   planeCellAssertVersionReferences,
+  planeCellWorkerEnvState,
   planeCellWorkerSecretCount,
   type PlaneCellVersionReferenceInput,
 } from './planeCellVersions.js'
@@ -174,6 +176,14 @@ class PlaneCellTx {
 
   async workerSecretCount(workerId: string): Promise<number> {
     return planeCellWorkerSecretCount(this.client, workerId)
+  }
+
+  async workerEnvState(workerId: string): Promise<ReturnType<typeof planeCellWorkerEnvState>> {
+    return planeCellWorkerEnvState(this.client, workerId)
+  }
+
+  async bumpVarsRevision(workerId: string): Promise<number> {
+    return bumpWorkerVarsRevision(this.client, workerId)
   }
 
   /** Reference-plane-only: replace the worker's render-input vars with the

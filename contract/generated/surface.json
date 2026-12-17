@@ -9619,6 +9619,28 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "datasets[].dataset",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "datasets[].workers[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/analytics/ops",
       "typed": true,
       "bodyFields": [],
@@ -22907,6 +22929,19 @@
           "defaulted": false
         },
         {
+          "path": "varsRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "versions[].bundleBytes",
           "type": "number",
           "optional": false,
@@ -22952,6 +22987,13 @@
           "path": "versions[].isActive",
           "type": "boolean",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -27486,6 +27528,13 @@
           "path": "versions[].isActive",
           "type": "boolean",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -35121,7 +35170,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -35173,7 +35224,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         },
         {
@@ -35232,7 +35285,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -35284,7 +35339,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -39163,7 +39220,9 @@
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -39215,7 +39274,9 @@
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -62230,6 +62291,13 @@
           "defaulted": false
         },
         {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "version.mainModule",
           "type": "string",
           "optional": false,
@@ -62721,6 +62789,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -62745,6 +62828,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -63184,6 +63274,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -64306,6 +64403,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -64340,6 +64452,13 @@
           "constraints": {
             "check:custom": true
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -67534,6 +67653,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -67558,6 +67692,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -67953,6 +68094,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -73994,6 +74142,28 @@
       ]
     },
     {
+      "key": "POST /api/v1/members/{login}/rotate",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "credential",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/metrics/alert-rules",
       "typed": true,
       "bodyFields": [
@@ -75428,6 +75598,75 @@
         },
         {
           "path": "dismissed",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/channel",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/edge-mode",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/scale-zero",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
           "type": "literal",
           "optional": false,
           "nullable": false,

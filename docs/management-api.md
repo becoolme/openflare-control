@@ -25,6 +25,29 @@ state can be produced and inspected over HTTP.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
 
+## Error codes
+
+Every `OF_*` error code that can appear in an error envelope is tracked in
+[`contract/error-codes.v1.json`](../contract/error-codes.v1.json). SDK, CLI
+and integration authors can read the registry as the authoritative list of
+codes instead of scraping throw sites or tests.
+
+Each entry carries a stability classification:
+
+- `contract` — consumers may branch on the code. Its meaning must not change,
+  and it must not be retired without a deprecation path.
+- `internal` — implementation detail; it may be renamed, split or merged
+  without notice.
+- `undecided` — not yet classified; treat it as internal until promoted.
+
+New `OF_*` literals fail the contract gate unless they are added to the
+registry with a non-empty `meaning` and a stability value. Existing entries
+with an empty meaning are grandfathered legacy blanks and may be filled in over
+time. The check also warns when a new code's stem uses both `*_UNKNOWN` and
+`*_NOT_FOUND` for the same resource family. Operation-level error-code lists
+in the OpenAPI document are a later step; the registry is the current contract
+surface.
+
 For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
 (`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
 see [mcp.md](mcp.md).
@@ -371,10 +394,18 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability`, `vectorize` and `flagship`,
-or `*`
+`containers`, `browser-run`, `notifications`, `observability`, `vectorize`, `flagship` and
+`system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
+`system` covers plane-wide system administration (`/api/v1/system/settings` and
+`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+(`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
+`/api/v1/metrics/host` needs `observability:read`, and
+`/api/v1/enrollment-info` needs `system:read`), and
+`/api/v1/backup-destinations` belongs to the `backups` resource. The
+master-only set and its classification are in
+[security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
 
 ### Member API keys
 
@@ -642,6 +673,8 @@ Version body:
   "crons": [{ "scheduleId": "c1", "expression": "*/5 * * * *" }],
   "quotas": { "cpuMs": 10000, "memoryMb": 128, "subrequests": 50, "outboundConnections": 16 },
   "vars": { "GREETING": "hi", "COUNT": 3, "CONFIG": { "mode": "x" } },
+  "keepVars": true,
+  "expectedVarsRevision": 7,
   "bindings": [],
   "queueConsumers": [{ "queueId": "<26>", "queueName": "jobs", "maxBatchSize": 10 }],
   "tailConsumers": ["demo:log-sink"],
@@ -678,8 +711,29 @@ and optionally publishes the cell, returning
 `{version,created,activated,revision}`. The returned `version.versionId` is
 authoritative: identical content (bundle + the full runtime-config
 fingerprint — bindings, vars, crons, queue consumers, tails, observability,
-cache, version metadata, assets routing, quotas) reuses the existing version row
-instead of creating a duplicate.
+cache, version metadata, assets routing, quotas, and a true `keepVars`) reuses
+the existing version row instead of creating a duplicate.
+
+`keepVars` is optional and defaults to false. With the default, activation keeps
+the existing replacement semantics: the worker-level text-var table becomes
+exactly the version's string vars. With `keepVars: true`, activation merges by
+name instead: string vars in the deploy upsert, and live text vars not named by
+any text or JSON var in the deploy survive. A same-name deploy value wins,
+including when the deploy changes the name from a remote text var to a JSON var
+or the reverse. Remote JSON vars not named in the deploy are carried forward
+into the new immutable version when the version is created; text vars are merged
+later at activation. The merged environment is validated again at activation for
+the 128-entry budget and for name collisions across vars, secrets, bindings,
+`jsonVars`, `versionMetadata` and workflow bindings. A collision returns 409
+`OF_WORKER_ENV_NAME_CONFLICT` and rolls the activation back.
+
+Worker detail returns `varsRevision`, a worker-scoped generation counter for the
+variable state. Direct text-var writes and version activation increment it;
+secret writes do not. Version creation accepts `expectedVarsRevision`. When it
+is present, the stored revision is checked before the version write and a
+mismatch returns 409 `OF_WORKER_VARS_REVISION_CONFLICT` without creating or
+activating anything. Clients that render a remote-vars diff can reread the
+worker detail and retry with the new revision.
 
 `cache` opts the serving version into the Workers Cache (entrypoint response
 cache). `enabled` is the master switch — absent or `false` keeps the snapshot
@@ -1085,10 +1139,10 @@ one transaction with a single publication, so bulk imports are all-or-nothing
 instead of one revision per key. Standalone containers expose the same batch
 shape (`PUT .../containers/{name}/vars|secrets`, secrets entries may carry
 `asFile`), applied as one redeploy. Activating a version replaces the whole
-worker var set with that version's `vars` (CF version semantics), so direct
-PUT writes are for bootstrap/pre-version edits; put versioned configuration
-in the version body. Env names must be unique across vars, secrets, bindings,
-`jsonVars`, and `versionMetadata`.
+worker var set with that version's `vars` (CF version semantics) unless the
+version was created with `keepVars: true`, in which case remote-only text vars
+survive and same-name deploy values win. Env names must be unique across vars,
+secrets, bindings, `jsonVars`, and `versionMetadata`.
 
 Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 

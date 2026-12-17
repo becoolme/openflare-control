@@ -826,6 +826,16 @@ export const storageContracts: Record<string, OperationContract> = {
       }),
     }),
   },
+  'GET /api/v1/cells/:cellId/analytics/datasets': {
+    summary: 'List declared Analytics Engine datasets of a team',
+    description:
+      'Datasets the team declares through `ANALYTICS_ENGINE` bindings on its active Worker ' +
+      'versions in one cell, with the Workers that bind each dataset. Inactive versions and ' +
+      'other teams are excluded; a declared dataset may hold no data yet.',
+    response: z.looseObject({
+      datasets: z.array(z.looseObject({ dataset: z.string(), workers: z.array(z.string()) })),
+    }),
+  },
   'GET /api/v1/cells/:cellId/analytics/ops': {
     summary: 'List Analytics Engine query operations of a cell',
     query: z.object({ teamId: teamQuery.shape.teamId }),

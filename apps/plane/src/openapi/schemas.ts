@@ -631,6 +631,7 @@ export const WorkerVersion = named(
     status: z.enum(['UPLOADED', 'ACTIVE', 'SUPERSEDED', 'FAILED']),
     statusReason: z.string().nullable(),
     createdAt: z.string(),
+    keepVars: z.boolean().optional(),
     bindings: z.array(z.looseObject({})),
   }),
   'An immutable Worker version. Additional configuration fields are returned verbatim.'

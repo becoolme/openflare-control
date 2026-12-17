@@ -253,6 +253,7 @@ export class PlaneStore {
       observability: input.observability ?? null,
       cache: input.cache ?? null,
       jsonVars: input.jsonVars ?? null,
+      ...(input.keepVars === true ? { keepVars: true } : {}),
       bindingsFingerprint: fingerprint,
       runtimeConfigDigest: withRoutes(input.runtimeConfigDigest),
       assetsRouting: input.assetsRouting ?? null,
