@@ -375,6 +375,9 @@ describe('runtime contract source parser', () => {
     const gate = readFileSync(new URL('../check-openflare-contract.mjs', import.meta.url), 'utf8')
     assert.match(gate, /readEdgeSecurityHostOperators\(upstream\)/)
     assert.match(gate, /of-config\/compat\/gen_compat_flags\.py/)
+    // The generator runs with cwd set to the runtime checkout, so a relative
+    // OPENFLARE_DIR (as CI passes it) must not be joined a second time.
+    assert.match(gate, /resolve\(upstream, 'of-config\/compat\/gen_compat_flags\.py'\)/)
     assert.match(gate, /pinnedCheckoutMismatch/)
     assert.match(gate, /canRunCompatGenerator/)
     assert.match(gate, /if \(!report && canRunCompatGenerator\) \{/)

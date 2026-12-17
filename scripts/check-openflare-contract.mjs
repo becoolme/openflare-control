@@ -21,7 +21,7 @@
  * main inside this job.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { isDeepStrictEqual } from 'node:util'
@@ -236,7 +236,7 @@ for (const file of generated) {
 // The runtime also owns the workerd compatibility-flag snapshot. Keep the
 // TypeScript validation copy generated from the exact pinned runtime: a
 // runtime pin can move the workerd fork even when no wire fixture changes.
-const compatGenerator = join(upstream, 'of-config/compat/gen_compat_flags.py')
+const compatGenerator = resolve(upstream, 'of-config/compat/gen_compat_flags.py')
 const compatOut = join(root, 'packages/control/src/compatFlags.ts')
 const canRunCompatGenerator = write || (rev !== '' && !pinnedCheckoutMismatch)
 if (!report && canRunCompatGenerator) {
