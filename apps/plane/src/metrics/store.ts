@@ -106,8 +106,10 @@ interface Bucket {
   cacheGeneration: number
   /** Every series by metric, loaded on first read and then updated
    * incrementally by write/delete paths, so a query never scans the series
-   * table again after warmup. */
+   * table again after warmup. `seriesIds` is the same cache membership in
+   * lookup form; the two are always populated or invalidated together. */
   seriesByMetric: Map<string, SeriesRow[]> | null
+  seriesIds: Set<number> | null
   lastWarnMs: number
   stmts: MetricsWriteStatements
   /** Statements whose SQL depends on the shape of a query (metric count, match keys). */
@@ -168,6 +170,7 @@ export class MetricsStore {
       opts,
       cacheGeneration: 0,
       seriesByMetric: null,
+      seriesIds: null,
       lastWarnMs: Number.NEGATIVE_INFINITY,
       stmts: prepareMetricsWriteStatements(db),
       dynamic: new Map(),
@@ -210,11 +213,15 @@ export class MetricsStore {
       // dedupe-safe, while the read-side cache cannot learn what landed, so
       // force the next query to reload the authoritative series table.
       b.seriesByMetric = null
+      b.seriesIds = null
       b.cacheGeneration++
       throw error
     }
     const mergeCreated = b.cacheGeneration === generation
-    if (!mergeCreated) b.seriesByMetric = null
+    if (!mergeCreated) {
+      b.seriesByMetric = null
+      b.seriesIds = null
+    }
     return this.completeWrite(bucket, result, mergeCreated)
   }
 
@@ -243,13 +250,15 @@ export class MetricsStore {
     mergeCreated = true
   ): WriteResult {
     const b = this.bucket(bucket)
-    if (mergeCreated && result.createdSeries.length > 0 && b.seriesByMetric) {
+    if (mergeCreated && result.createdSeries.length > 0 && b.seriesByMetric && b.seriesIds) {
       for (const row of result.createdSeries) {
-        const list = b.seriesByMetric.get(row.metric) ?? []
         // A query can warm the cache after the worker commits but before its
         // response is delivered here. The row is already authoritative then;
         // appending it again would double-count every sample in that series.
-        if (!list.some((existing) => existing.id === row.id)) list.push(row)
+        if (b.seriesIds.has(row.id)) continue
+        b.seriesIds.add(row.id)
+        const list = b.seriesByMetric.get(row.metric) ?? []
+        list.push(row)
         b.seriesByMetric.set(row.metric, list)
       }
     }
@@ -581,6 +590,7 @@ export class MetricsStore {
   private removeCachedSeries(b: Bucket, rows: Array<{ id: number; metric: string }>): void {
     if (rows.length === 0 || !b.seriesByMetric) return
     const ids = new Set(rows.map((row) => row.id))
+    for (const id of ids) b.seriesIds?.delete(id)
     for (const metric of new Set(rows.map((row) => row.metric))) {
       const list = b.seriesByMetric.get(metric)
       if (!list) continue
@@ -694,15 +704,18 @@ export class MetricsStore {
     for (const key of [...keys, ...prefixKeys]) labelPath(key) // validates the key
     if (!b.seriesByMetric) {
       const byMetric = new Map<string, SeriesRow[]>()
+      const ids = new Set<number>()
       const rows = this.stmt(b, 'select id, metric, kind, labels from series').all() as Array<
         Omit<SeriesRow, 'labels'> & { labels: string }
       >
       for (const r of rows) {
+        ids.add(r.id)
         const list = byMetric.get(r.metric) ?? []
         list.push({ ...r, labels: JSON.parse(r.labels) as Record<string, string> })
         byMetric.set(r.metric, list)
       }
       b.seriesByMetric = byMetric
+      b.seriesIds = ids
     }
     const rows: SeriesRow[] = []
     let truncated = false

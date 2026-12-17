@@ -348,6 +348,15 @@ describe('embedded ingest writers', () => {
         { dedupeKey: 'cache-race' }
       )
       expect(bucket.seriesByMetric?.get('requests')).toHaveLength(1)
+      const rows = store.query('worker', {
+        metric: 'requests',
+        from: nowMs - 1_000,
+        to: nowMs + 1_000,
+      })
+      const total = rows
+        .flatMap((row) => row.points)
+        .reduce((sum, point) => sum + (point.v ?? 0), 0)
+      expect(total).toBe(1)
     } finally {
       await store.closeAsync()
       await removeStoreDir(dir)
