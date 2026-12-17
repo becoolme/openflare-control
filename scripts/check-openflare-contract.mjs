@@ -73,6 +73,31 @@ const upstreamDir = join(upstream, 'fixtures/of-wire')
 const problems = []
 const copied = []
 
+let rev = ''
+try {
+  rev = execFileSync('git', ['-C', upstream, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim()
+} catch {
+  // Report mode can still compare a source archive. Pinned mode records the
+  // missing revision below because it must not execute code it cannot pin.
+}
+
+// In check mode, prove the pinned checkout before executing runtime code. In
+// particular, a misplaced or moving OPENFLARE_DIR must fail as a pin mismatch
+// rather than first running its Python compatibility-flag generator.
+const pinFile = join(root, 'OPENFLARE_CONTRACT_REV')
+const pin = existsSync(pinFile) ? readFileSync(pinFile, 'utf8').trim() : ''
+let pinnedCheckoutMismatch = false
+if (!write && !report) {
+  if (!rev) {
+    problems.push('cannot resolve the upstream git HEAD required by the pinned contract gate')
+  } else if (pin !== rev) {
+    pinnedCheckoutMismatch = true
+    problems.push(`upstream checkout ${rev} does not match OPENFLARE_CONTRACT_REV ${pin}`)
+  }
+}
+
 for (const name of FILES) {
   const src = join(upstreamDir, name)
   const dst = join(localDir, name)
@@ -213,7 +238,8 @@ for (const file of generated) {
 // runtime pin can move the workerd fork even when no wire fixture changes.
 const compatGenerator = join(upstream, 'of-config/compat/gen_compat_flags.py')
 const compatOut = join(root, 'packages/control/src/compatFlags.ts')
-if (!report) {
+const canRunCompatGenerator = write || (rev !== '' && !pinnedCheckoutMismatch)
+if (!report && canRunCompatGenerator) {
   if (!existsSync(compatGenerator)) {
     problems.push(
       'missing runtime compatibility flag generator: of-config/compat/gen_compat_flags.py'
@@ -259,26 +285,9 @@ if (write && copied.length) {
   }
 }
 
-let rev = ''
-try {
-  rev = execFileSync('git', ['-C', upstream, 'rev-parse', 'HEAD'], {
-    encoding: 'utf8',
-  }).trim()
-} catch {
-  // A source archive without .git is fine; the file comparison already ran.
-}
-
-const pinFile = join(root, 'OPENFLARE_CONTRACT_REV')
 if (write && rev) {
   writeFileSync(pinFile, `${rev}\n`)
   console.log(`pinned OpenFlare contract at ${rev}`)
-} else if (!report && rev && existsSync(pinFile)) {
-  // Report mode deliberately skips the pin assertion: it runs against
-  // runtime main, which differs from the pin by definition.
-  const pin = readFileSync(pinFile, 'utf8').trim()
-  if (pin !== rev) {
-    problems.push(`upstream checkout ${rev} does not match OPENFLARE_CONTRACT_REV ${pin}`)
-  }
 }
 
 if (problems.length) {

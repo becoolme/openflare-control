@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
@@ -371,9 +375,59 @@ describe('runtime contract source parser', () => {
     const gate = readFileSync(new URL('../check-openflare-contract.mjs', import.meta.url), 'utf8')
     assert.match(gate, /readEdgeSecurityHostOperators\(upstream\)/)
     assert.match(gate, /of-config\/compat\/gen_compat_flags\.py/)
-    assert.match(gate, /if \(!report\) \{/)
+    assert.match(gate, /pinnedCheckoutMismatch/)
+    assert.match(gate, /canRunCompatGenerator/)
+    assert.match(gate, /if \(!report && canRunCompatGenerator\) \{/)
     assert.match(gate, /--check/)
     assert.match(gate, /--ts-only/)
+  })
+
+  it('does not execute the compatibility generator before proving the pinned checkout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openflare-contract-pin-'))
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir })
+      mkdirSync(join(dir, 'of-config', 'compat'), { recursive: true })
+      writeFileSync(
+        join(dir, 'of-config', 'compat', 'gen_compat_flags.py'),
+        "import pathlib\npathlib.Path('generator-ran').write_text('ran')\n"
+      )
+      writeFileSync(join(dir, 'README'), 'fixture\n')
+      execFileSync('git', ['add', '.'], { cwd: dir })
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=Contract Test',
+          '-c',
+          'user.email=contract-test@example.com',
+          'commit',
+          '-q',
+          '-m',
+          'fixture',
+        ],
+        { cwd: dir }
+      )
+
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL('../check-openflare-contract.mjs', import.meta.url))],
+        {
+          cwd: fileURLToPath(new URL('..', import.meta.url)),
+          env: { ...process.env, OPENFLARE_DIR: dir },
+          encoding: 'utf8',
+        }
+      )
+
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /does not match OPENFLARE_CONTRACT_REV/)
+      assert.equal(
+        existsSync(join(dir, 'generator-ran')),
+        false,
+        'a checkout that does not match the pin must never execute its generator'
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('requires wildcard host equality only for is/not and literal prefix/contains', () => {
