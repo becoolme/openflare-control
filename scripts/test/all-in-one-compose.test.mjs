@@ -1188,6 +1188,11 @@ test('every service drops all capabilities and forbids privilege escalation', ()
   const NO_NEW_PRIVILEGES_EXCEPTIONS = {
     'of-container-gateway':
       'the gateway binary relies on a file capability (NET_BIND_SERVICE) in the image',
+
+    'of-container-agent':
+      'the unprivileged supervisor gets NET_ADMIN from iptables/nft file capabilities in the image',
+    'of-container-runner':
+      'the unprivileged runner gets NET_ADMIN from iptables/nft file capabilities in the image',
   }
   const base = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
   const anchor = base['x-hardened']

@@ -376,7 +376,11 @@ test(
     assert.deepEqual(agent.cap_add, ['NET_ADMIN'])
     assert.deepEqual(agent.group_add, ['998'])
     assert.equal(agent.read_only, true)
-    assert.ok((agent.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')))
+    assert.equal(
+      (agent.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')),
+      false,
+      'no-new-privileges would disable the iptables/nft file capabilities'
+    )
     assert.equal(agent.environment.OF_CONTAINER_RUNTIME, 'runsc')
     assert.equal(agent.environment.OF_CONTAINER_INTERCEPTOR_IMAGE, INTERCEPTOR)
     const script = agent.command.join('\n')
@@ -601,7 +605,11 @@ test(
     assert.deepEqual(runner.cap_add, ['NET_ADMIN'])
     assert.deepEqual(runner.group_add, ['998'])
     assert.equal(runner.read_only, true)
-    assert.ok((runner.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')))
+    assert.equal(
+      (runner.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')),
+      false,
+      'no-new-privileges would disable the iptables/nft file capabilities'
+    )
     assert.equal(runner.user, '10001:10001')
     assert.deepEqual(runner.ports ?? [], [], 'runner publishes no host port')
     assert.equal(runner.environment.OF_STANDALONE_RUNTIME, 'runsc')
