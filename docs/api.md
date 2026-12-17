@@ -93,6 +93,14 @@ served here, so its decrypted secrets are not distributed either. Values
 leave the plane only over the authenticated channel; they are never part of
 `desired`.
 
+The response carries `ETag` (derived from `fingerprint`). A request with a
+matching `If-None-Match` receives `304` with an empty body. The plane caches
+the rendered snapshot per cell and invalidates it through the database
+watermark `plane_render_inputs_dirty`, which triggers advance on writes to
+workers, vars, secrets (worker, container, and secrets-store), containers and
+deployments, migrations, publications, hyperdrive and PostgreSQL credentials,
+and registry credentials affecting the cell.
+
 ## `GET /bundles/{sha256}`
 
 Serves `application/octet-stream` for a digest referenced by one of the cell's

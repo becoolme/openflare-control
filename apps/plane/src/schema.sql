@@ -5581,3 +5581,432 @@ create table if not exists plane_security_events (
 );
 create index if not exists plane_security_events_expiry on plane_security_events(observed_at);
 create index if not exists plane_security_events_recent on plane_security_events(team_id, observed_at desc);
+
+-- Render-inputs cache invalidation watermark. Every table whose rows feed
+-- GET /api/internal/clusters/:clusterId/of/render-inputs has a trigger that
+-- advances the owning cell's version here: plane_workers, plane_versions,
+-- plane_vars, plane_secrets, plane_containers, plane_container_secrets,
+-- plane_container_deployments, plane_container_env_snapshots,
+-- plane_container_migrations, plane_publications, plane_secrets_store,
+-- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
+-- plane_cells (delete). The pull path compares the watermark against its
+-- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
+-- path cannot silently serve stale decrypted secrets. The version comes from
+-- a global sequence so deleting and recreating a cell or its dirty row can
+-- never repeat a watermark that was already served.
+create sequence if not exists plane_render_inputs_version_seq;
+create table if not exists plane_render_inputs_dirty (
+  cell_id text primary key,
+  version bigint not null
+);
+
+create or replace function plane_render_inputs_mark(p_cell text) returns void
+language plpgsql as $$
+begin
+  if p_cell is null or p_cell = '' then
+    return;
+  end if;
+  insert into plane_render_inputs_dirty (cell_id, version)
+  values (p_cell, nextval('plane_render_inputs_version_seq'))
+  on conflict (cell_id) do update set version = excluded.version;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_cell(p_worker text) returns text
+language sql stable as $$
+  select cluster_id from plane_workers where id = p_worker
+$$;
+
+create or replace function plane_render_inputs_container_cell(p_container text) returns text
+language sql stable as $$
+  select cluster_id from plane_containers where container_id = p_container
+$$;
+
+create or replace function plane_render_inputs_mark_migrations(
+  p_container text,
+  p_deployment text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select target_cell_id, source_cell_id
+      from plane_container_migrations
+     where (p_container is not null and container_id = p_container)
+        or (p_deployment is not null and deployment_id = p_deployment)
+  loop
+    perform plane_render_inputs_mark(r.target_cell_id);
+    perform plane_render_inputs_mark(r.source_cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_env_snapshot(p_snapshot text) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select target_cell_id, source_cell_id
+      from plane_container_migrations
+     where env_snapshot_id = p_snapshot
+  loop
+    perform plane_render_inputs_mark(r.target_cell_id);
+    perform plane_render_inputs_mark(r.source_cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_secret_store(
+  p_team text,
+  p_store text,
+  p_name text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select distinct w.cluster_id as cell_id
+      from plane_workers w
+      join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(v.row->'bindings') = 'array'
+          then v.row->'bindings' else '[]'::jsonb end
+      ) b
+     where w.team_id = p_team
+       and w.runtime = 'OF'
+       and w.status = 'ACTIVE'
+       and b->>'type' = 'SECRETS_STORE'
+       and b->>'storeId' = p_store
+       and b->>'secretName' = p_name
+  loop
+    perform plane_render_inputs_mark(r.cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_registry_credential(
+  p_ref text,
+  p_team text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  if p_ref is null or p_team is null then
+    return;
+  end if;
+  -- Mirrors the refs CTE in collectRenderInputs: only cells whose containers,
+  -- worker versions or migration shadows actually name this credential are
+  -- affected. Keep the migration state lists in sync with
+  -- containerMigrationShadow.ts.
+  for r in
+    select distinct cell_id from (
+      select c.cluster_id as cell_id
+        from plane_containers c
+        join plane_container_deployments d on d.deployment_id = c.active_deployment_id
+       where c.team_id = p_team
+         and c.deleted_at is null
+         and d.status = 'ACTIVE' and d.spec is not null
+         and d.spec->>'imageCredentialRef' = p_ref
+      union
+      select w.cluster_id
+        from plane_workers w
+        join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(v.row->'containers') = 'array'
+            then v.row->'containers' else '[]'::jsonb end
+        ) ctr
+       where w.team_id = p_team and w.runtime = 'OF'
+         and ctr->>'imageCredentialRef' = p_ref
+      union
+      select w.cluster_id
+        from plane_workers w
+        join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(v.row->'containers') = 'array'
+            then v.row->'containers' else '[]'::jsonb end
+        ) ctr
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(ctr->'namedImages') = 'array'
+            then ctr->'namedImages' else '[]'::jsonb end
+        ) ni
+       where w.team_id = p_team and w.runtime = 'OF'
+         and ni->>'credentialRef' = p_ref
+      union
+      select mig.target_cell_id
+        from plane_container_migrations mig
+        join plane_containers c on c.container_id = mig.container_id
+        join plane_container_deployments d
+          on d.deployment_id = mig.deployment_id and d.container_id = mig.container_id
+       where mig.team_id = p_team
+         and c.cluster_id <> mig.target_cell_id
+         and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+         and d.spec->>'imageCredentialRef' = p_ref
+         and mig.state = any(array[
+           'planned','quiescing','moving-data','deploying','verifying','awaiting-cutover','cutover'
+         ])
+      union
+      select mig.source_cell_id
+        from plane_container_migrations mig
+        join plane_containers c on c.container_id = mig.container_id
+        join plane_container_deployments d
+          on d.deployment_id = mig.deployment_id and d.container_id = mig.container_id
+       where mig.team_id = p_team
+         and c.cluster_id <> mig.source_cell_id
+         and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+         and d.spec->>'imageCredentialRef' = p_ref
+         and mig.state = any(array['cutover','done'])
+         and mig.source_cleanup_state = 'retained'
+         and mig.source_retain_until is not null
+    ) cells
+    where cell_id is not null
+  loop
+    perform plane_render_inputs_mark(r.cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_cluster_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(new.cluster_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(old.cluster_id);
+  elsif old.cluster_id is distinct from new.cluster_id then
+    perform plane_render_inputs_mark(old.cluster_id);
+    perform plane_render_inputs_mark(new.cluster_id);
+  else
+    perform plane_render_inputs_mark(new.cluster_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_child_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(old.worker_id));
+  elsif old.worker_id is distinct from new.worker_id then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(old.worker_id));
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  else
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_container_secret_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+  elsif old.container_id is distinct from new.container_id then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  else
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_containers_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(old.cluster_id);
+    perform plane_render_inputs_mark_migrations(old.container_id, null);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(new.cluster_id);
+    perform plane_render_inputs_mark_migrations(new.container_id, null);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_deployments_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+    perform plane_render_inputs_mark_migrations(old.container_id, old.deployment_id);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+    perform plane_render_inputs_mark_migrations(new.container_id, new.deployment_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_migrations_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(old.target_cell_id);
+    perform plane_render_inputs_mark(old.source_cell_id);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(new.target_cell_id);
+    perform plane_render_inputs_mark(new.source_cell_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_env_snapshots_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_env_snapshot(old.snapshot_id);
+  elsif old.snapshot_id is distinct from new.snapshot_id then
+    perform plane_render_inputs_mark_env_snapshot(old.snapshot_id);
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  else
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_publications_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(new.cell_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(old.cell_id);
+  elsif old.cell_id is distinct from new.cell_id then
+    perform plane_render_inputs_mark(old.cell_id);
+    perform plane_render_inputs_mark(new.cell_id);
+  else
+    perform plane_render_inputs_mark(new.cell_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_secrets_store_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_secret_store(
+      old.team_id, old.store_id, old.secret_name);
+  elsif old.team_id is distinct from new.team_id
+     or old.store_id is distinct from new.store_id
+     or old.secret_name is distinct from new.secret_name then
+    perform plane_render_inputs_mark_secret_store(
+      old.team_id, old.store_id, old.secret_name);
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  else
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_registry_credentials_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_registry_credential(
+      old.credential_ref, old.team_id);
+  elsif old.credential_ref is distinct from new.credential_ref
+     or old.team_id is distinct from new.team_id then
+    perform plane_render_inputs_mark_registry_credential(
+      old.credential_ref, old.team_id);
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  else
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_cells_delete_touch() returns trigger
+language plpgsql as $$
+begin
+  perform plane_render_inputs_mark(old.cell_id);
+  return null;
+end
+$$;
+
+drop trigger if exists plane_render_inputs_workers on plane_workers;
+create trigger plane_render_inputs_workers after insert or update or delete on plane_workers
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_versions on plane_versions;
+create trigger plane_render_inputs_versions after insert or update or delete on plane_versions
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_vars on plane_vars;
+create trigger plane_render_inputs_vars after insert or update or delete on plane_vars
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_secrets on plane_secrets;
+create trigger plane_render_inputs_secrets after insert or update or delete on plane_secrets
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_container_secrets on plane_container_secrets;
+create trigger plane_render_inputs_container_secrets after insert or update or delete on plane_container_secrets
+  for each row execute function plane_render_inputs_container_secret_touch();
+drop trigger if exists plane_render_inputs_containers on plane_containers;
+create trigger plane_render_inputs_containers after insert or update or delete on plane_containers
+  for each row execute function plane_render_inputs_containers_touch();
+drop trigger if exists plane_render_inputs_container_deployments on plane_container_deployments;
+create trigger plane_render_inputs_container_deployments
+  after insert or update or delete on plane_container_deployments
+  for each row execute function plane_render_inputs_deployments_touch();
+drop trigger if exists plane_render_inputs_container_migrations on plane_container_migrations;
+create trigger plane_render_inputs_container_migrations
+  after insert or update or delete on plane_container_migrations
+  for each row execute function plane_render_inputs_migrations_touch();
+drop trigger if exists plane_render_inputs_container_env_snapshots on plane_container_env_snapshots;
+create trigger plane_render_inputs_container_env_snapshots
+  after insert or update or delete on plane_container_env_snapshots
+  for each row execute function plane_render_inputs_env_snapshots_touch();
+drop trigger if exists plane_render_inputs_publications on plane_publications;
+create trigger plane_render_inputs_publications after insert or update or delete on plane_publications
+  for each row execute function plane_render_inputs_publications_touch();
+drop trigger if exists plane_render_inputs_secrets_store on plane_secrets_store;
+create trigger plane_render_inputs_secrets_store after insert or update or delete on plane_secrets_store
+  for each row execute function plane_render_inputs_secrets_store_touch();
+drop trigger if exists plane_render_inputs_hyperdrives on plane_hyperdrives;
+create trigger plane_render_inputs_hyperdrives after insert or update or delete on plane_hyperdrives
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_pg_tenants on plane_pg_tenants;
+create trigger plane_render_inputs_pg_tenants after insert or update or delete on plane_pg_tenants
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_registry_credentials on plane_registry_credentials;
+create trigger plane_render_inputs_registry_credentials
+  after insert or update or delete on plane_registry_credentials
+  for each row execute function plane_render_inputs_registry_credentials_touch();
+drop trigger if exists plane_render_inputs_cells_delete on plane_cells;
+create trigger plane_render_inputs_cells_delete after delete on plane_cells
+  for each row execute function plane_render_inputs_cells_delete_touch();
