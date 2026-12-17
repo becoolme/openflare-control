@@ -39,6 +39,7 @@ describe('useConsoleAuth signOut', () => {
   beforeEach(() => {
     fetchMock.mockReset()
     assign.mockReset()
+    localStorage.clear()
   })
 
   it('clears the principal and redirects only after a confirmed sign-out', async () => {
@@ -49,6 +50,33 @@ describe('useConsoleAuth signOut', () => {
     await expect(auth.signOut()).resolves.toBe(true)
     expect(auth.principal.value).toBeNull()
     expect(assign).toHaveBeenCalledWith('/sign-in')
+  })
+
+  it('removes every persisted D1 query history entry on a confirmed sign-out', async () => {
+    localStorage.setItem(
+      'openflare:d1-history:admin%3Aroot:db-1',
+      JSON.stringify(['SELECT secret FROM users'])
+    )
+    localStorage.setItem('openflare:d1-history:db-2', JSON.stringify(['SELECT 1']))
+    localStorage.setItem('openflare-theme', 'dark')
+    const auth = await signedInAuth()
+    fetchMock.mockImplementation(async () => jsonResponse({ data: { signedOut: true } }))
+
+    await expect(auth.signOut()).resolves.toBe(true)
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('openflare:d1-history:'))).toEqual(
+      []
+    )
+    expect(localStorage.getItem('openflare-theme')).toBe('dark')
+  })
+
+  it('keeps persisted query history when sign-out is not confirmed', async () => {
+    const key = 'openflare:d1-history:admin%3Aroot:db-1'
+    localStorage.setItem(key, JSON.stringify(['SELECT secret FROM users']))
+    const auth = await signedInAuth()
+    fetchMock.mockRejectedValue(new TypeError('network unreachable'))
+
+    await expect(auth.signOut()).resolves.toBe(false)
+    expect(localStorage.getItem(key)).toEqual(JSON.stringify(['SELECT secret FROM users']))
   })
 
   it('keeps the session presented as active when the request never succeeds', async () => {
