@@ -25,6 +25,29 @@ state can be produced and inspected over HTTP.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
 
+## Error codes
+
+Every `OF_*` error code that can appear in an error envelope is tracked in
+[`contract/error-codes.v1.json`](../contract/error-codes.v1.json). SDK, CLI
+and integration authors can read the registry as the authoritative list of
+codes instead of scraping throw sites or tests.
+
+Each entry carries a stability classification:
+
+- `contract` — consumers may branch on the code. Its meaning must not change,
+  and it must not be retired without a deprecation path.
+- `internal` — implementation detail; it may be renamed, split or merged
+  without notice.
+- `undecided` — not yet classified; treat it as internal until promoted.
+
+New `OF_*` literals fail the contract gate unless they are added to the
+registry with a non-empty `meaning` and a stability value. Existing entries
+with an empty meaning are grandfathered legacy blanks and may be filled in over
+time. The check also warns when a new code's stem uses both `*_UNKNOWN` and
+`*_NOT_FOUND` for the same resource family. Operation-level error-code lists
+in the OpenAPI document are a later step; the registry is the current contract
+surface.
+
 For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
 (`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
 see [mcp.md](mcp.md).

@@ -4,17 +4,18 @@
 
 ## 权威来源
 
-| 内容                       | 权威来源                                                                                | 目录的关联方式                                                         |
-| -------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 管理 API                   | 实际 Hono 路由表、OpenAPI registry 引用的生产 Zod 对象                                  | 精确 `METHOD /path/{parameter}`，没有通配兜底                          |
-| binding 字段               | `apps/plane/src/admin/bindingSchema.ts#bindingRecordSchema`                             | discriminated union 的 `type`                                          |
-| Runtime binding            | Runtime `snapshot-protocol/src/compute_desired.rs#BindingDesired`                       | Rust variant，自动解析其 payload struct                                |
-| Runtime 其他资源           | 同文件中的 public struct                                                                | struct 名称；包括 Worker、Workflow、Cache、Container、租户、删除等协议 |
-| binding 基础使用义务       | Runtime `contract/binding-inventory.v1.json`                                            | inventory ID，保留原 smoke 状态及原因                                  |
-| 统计                       | `contract/metrics.v1.json`、`scripts/lib/metric-endpoints.mjs`                          | API 归属自动带出端点、字段、状态和 scenario；不另写统计字段列表        |
-| Control / Runtime 测试定义 | 两仓库 `contract/definitions/*.json`                                                    | definition ID，可关联多个资源                                          |
-| 实际使用场景               | Control definition 的 `binding`、Runtime `conformance/cases/*/*/case.json` 的 `binding` | 自动关联资源及现有 case，不复制 recipe、步骤或断言                     |
-| 自动派生测试               | 现有 Zod 矩阵 `bindingType` / `operationKey`                                            | 自动关联 parser case ID；字段增改继续走原派生生成器                    |
+| 内容                       | 权威来源                                                                                | 目录的关联方式                                                                                        |
+| -------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 管理 API                   | 实际 Hono 路由表、OpenAPI registry 引用的生产 Zod 对象                                  | 精确 `METHOD /path/{parameter}`，没有通配兜底                                                         |
+| binding 字段               | `apps/plane/src/admin/bindingSchema.ts#bindingRecordSchema`                             | discriminated union 的 `type`                                                                         |
+| Runtime binding            | Runtime `snapshot-protocol/src/compute_desired.rs#BindingDesired`                       | Rust variant，自动解析其 payload struct                                                               |
+| Runtime 其他资源           | 同文件中的 public struct                                                                | struct 名称；包括 Worker、Workflow、Cache、Container、租户、删除等协议                                |
+| binding 基础使用义务       | Runtime `contract/binding-inventory.v1.json`                                            | inventory ID，保留原 smoke 状态及原因                                                                 |
+| 统计                       | `contract/metrics.v1.json`、`scripts/lib/metric-endpoints.mjs`                          | API 归属自动带出端点、字段、状态和 scenario；不另写统计字段列表                                       |
+| Control / Runtime 测试定义 | 两仓库 `contract/definitions/*.json`                                                    | definition ID，可关联多个资源                                                                         |
+| 实际使用场景               | Control definition 的 `binding`、Runtime `conformance/cases/*/*/case.json` 的 `binding` | 自动关联资源及现有 case，不复制 recipe、步骤或断言                                                    |
+| 自动派生测试               | 现有 Zod 矩阵 `bindingType` / `operationKey`                                            | 自动关联 parser case ID；字段增改继续走原派生生成器                                                   |
+| 错误码                     | `contract/error-codes.v1.json`、`apps/**` 与 `packages/**` 中的 `OF_*` 字符串字面量     | 新增字面量必须在注册表中登记 `meaning` 与 `stability`；注册表检查随 `pnpm check:contract-matrix` 运行 |
 
 目录中的数组为空表示该资源当前没有该层引用，不能理解为该层已通过测试。API 的 `typed: false` 表示路由存在，但未在现有类型化 registry 中声明；本次仅建立其资源归属，不提升既有覆盖状态。共享 definition 只表示测试定义涉及该资源，不等价于所有字段都已覆盖。
 
@@ -43,6 +44,7 @@ pnpm test:scripts
 - Runtime enum 解析遇到未支持的新形态，失败并要求更新发现器，不静默跳过。
 - 目录资源出现字段规则等未知属性，失败，要求引用 Schema。
 - 生成的资源索引或引用矩阵过期，失败。
+- 新出现的 `OF_*` 字面量未写入 `contract/error-codes.v1.json`，或非历史遗留条目缺少 `meaning`，失败；同一资源族同时使用 `*_UNKNOWN` 与 `*_NOT_FOUND` 时给出警告。
 
 生成的 [`resource-matrix.json`](../contract/generated/resource-matrix.json) 为每个资源建立一条引用完整性检查，共 49 条；同一 gate 执行目录校验并校验此文件。它与当前 2196 条行为/结构矩阵分别计数，`discovery-report.json.resources` 报告引用检查分母，不把引用完整性加入实测覆盖分子。
 
