@@ -298,6 +298,16 @@ maybe('reference plane routes', () => {
     expect(revalidated.queries.some((sql) => sql.includes('plane_secrets'))).toBe(false)
     expect(revalidated.queries.some((sql) => sql.includes('from plane_workers'))).toBe(false)
 
+    // An unconditional unchanged pull is also served from the cache, without
+    // decrypting or serializing the payload again.
+    const cachedPull = await withQueryLog(() => app.request(path, { headers: auth }))
+    expect(cachedPull.result.status).toBe(200)
+    expect(cachedPull.result.headers.get('etag')).toBe(firstEtag)
+    expect(await cachedPull.result.json()).toEqual(firstBody)
+    expect(cachedPull.queries.some((sql) => sql.includes('plane_vars'))).toBe(false)
+    expect(cachedPull.queries.some((sql) => sql.includes('plane_secrets'))).toBe(false)
+    expect(cachedPull.queries.some((sql) => sql.includes('from plane_workers'))).toBe(false)
+
     // A var write invalidates: the next pull recomputes and returns a new ETag.
     await pool.query("update plane_vars set value='two' where worker_id=$1 and key='CACHED'", [
       workerId,
