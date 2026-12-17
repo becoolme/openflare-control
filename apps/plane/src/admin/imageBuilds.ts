@@ -18,6 +18,7 @@ import {
 import {
   IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES,
   IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES,
+  IMAGE_BUILD_MAX_BASE_IMAGES,
   IMAGE_BUILD_METADATA_BYTES,
   IMAGE_BUILD_STAGE_LOG_BYTES,
   IMAGE_BUILD_STAGES,
@@ -64,7 +65,11 @@ const stateBody = attemptBody
       .max(IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES)
       .nullable()
       .optional(),
-    baseImages: z.array(appBuildBaseImageSchema).max(32).nullable().optional(),
+    baseImages: z
+      .array(appBuildBaseImageSchema)
+      .max(IMAGE_BUILD_MAX_BASE_IMAGES)
+      .nullable()
+      .optional(),
   })
   .strict()
 const logBody = attemptBody
