@@ -124,7 +124,7 @@ cgroup 样本（容器 agent 用量文件 → cell report → plane 入库 → �
 构建并启动真实服务。数据库、Vectorize 和 SMTP sink 均为专用测试资源；不要对生产项目执行 teardown。
 
 设置 `PLANE_ADMIN_TOKEN`、Plane/ingress 地址和目标 cell。不要设置 `OPENFLARE_RUNTIME_PATCH_SHA256`；
-针对未修改固定 revision 的报告应将该字段记录为 null：
+针对未修改固定 revision 的报告应将该字段记录为 null。然后运行：
 
 ```sh
 pnpm test:contract-bindings
