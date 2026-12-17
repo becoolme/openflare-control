@@ -42,6 +42,6 @@ jobs:
           retention-days: 5
 
       - name: Upload the result to code scanning
-        uses: github/codeql-action/upload-sarif@89716f1c7b395d312f59b6b513cd0a36c87abca5
+        uses: github/codeql-action/upload-sarif@ae92842b0e1a71cb1096410484456aebdbfe6541
         with:
           sarif_file: results.sarif

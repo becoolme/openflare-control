@@ -1,8 +1,8 @@
 # Dependabot proposes third-party pin updates (Dockerfiles, compose files,
-# workflow service images and GitHub Actions). A bump is only half of the
-# update unit described in docs/image-pinning.md: land it together with the
-# pin inventory table and the test pin map, or the image-pinning regression
-# test correctly rejects the drift.
+# workflow service images, GitHub Actions and npm dependencies). A bump is only
+# half of the update unit described in docs/image-pinning.md: land it together
+# with the pin inventory table and the test pin map, or the image-pinning
+# regression test correctly rejects the drift.
 #
 # Node major bumps are ignored: dependabot would otherwise propose odd,
 # short-lived Node releases and bump one image at a time. Node majors move
@@ -36,3 +36,19 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Group routine updates; major bumps stay separate so a breaking upgrade
+    # is reviewed on its own. Node majors are ignored below.
+    groups:
+      npm-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
