@@ -178,6 +178,7 @@ export const en = {
   'edge.remove': 'Remove',
   'edge.confirm': 'Confirm removal',
   'edge.published': 'Policy published',
+  'edge.publishedNamed': 'Policy published: {name}',
   'edge.empty': 'No entries',
   'crumbs.security': 'security',
   'nav.Security': 'Security',

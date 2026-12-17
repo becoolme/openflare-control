@@ -175,6 +175,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'edge.remove': '删除',
   'edge.confirm': '确认删除',
   'edge.published': '策略已发布',
+  'edge.publishedNamed': '策略已发布：{name}',
   'edge.empty': '暂无记录',
   'crumbs.security': '安全',
   'nav.Security': '安全',
