@@ -109,12 +109,12 @@ async function request(
   return envelope.parse(await providerJson(response))
 }
 
-// Candidate zone names for a hostname, longest first. A zone can be the
-// hostname itself or any parent domain with at least two labels.
+// Candidate zone names for a hostname, longest first: the hostname itself and
+// each parent domain down to its last label.
 function zoneCandidates(hostname: string): string[] {
   const labels = hostname.toLowerCase().split('.')
   const candidates: string[] = []
-  for (let i = 0; i < labels.length - 1; i++) candidates.push(labels.slice(i).join('.'))
+  for (let i = 0; i < labels.length; i++) candidates.push(labels.slice(i).join('.'))
   return candidates
 }
 

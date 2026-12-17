@@ -163,7 +163,8 @@ describe('configureCloudflareDns', () => {
       globalThis.fetch = saved
     }
 
-    // Three label suffixes for the parent token and two for the child token.
+    // Three label suffixes for the parent token and two for the child token,
+    // which stops at its closest zone instead of continuing to the root label.
     expect(zoneRequests).toEqual([
       { token: 'parent-token', name: 'app.deep.example.com', perPage: '50' },
       { token: 'parent-token', name: 'deep.example.com', perPage: '50' },
