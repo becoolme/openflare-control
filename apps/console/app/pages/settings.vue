@@ -25,11 +25,7 @@ import {
 import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
 import type { ActionErrorInfo } from '~/composables/useAction'
-import {
-  focusControlById,
-  isFieldValidationStatus,
-  serverErrorField,
-} from '~/utils/formValidation'
+import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import {
   type GitConnectionDraft,
   type GitInstallationDraft,
@@ -93,9 +89,7 @@ const gitInstallationForm = reactive<GitInstallationDraft>({
   privateKeySecretRef: '',
   webhookSecretRef: '',
 })
-const gitInstallationFieldErrors = reactive<
-  Record<GitInstallationValidationField, string>
->({
+const gitInstallationFieldErrors = reactive<Record<GitInstallationValidationField, string>>({
   installationId: '',
   appId: '',
   accountLogin: '',
@@ -113,7 +107,8 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.status = installation?.status ?? 'ACTIVE'
   gitInstallationForm.privateKeySecretRef =
     installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
-  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+  gitInstallationForm.webhookSecretRef =
+    installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
 }
 
 function clearGitInstallationFieldErrors() {
@@ -484,14 +479,19 @@ const advisoryFeedUnavailable = computed(() => {
   return updater === 'unavailable' || plane === 'unavailable'
 })
 const advisoryFixedNow = (fixedIn: string | null) =>
-  Boolean(fixedIn && latestVersion.value && fixedIn.replace(/^v/, '') === latestVersion.value.replace(/^v/, ''))
+  Boolean(
+    fixedIn &&
+    latestVersion.value &&
+    fixedIn.replace(/^v/, '') === latestVersion.value.replace(/^v/, '')
+  )
 const upgradeReleaseNotes = computed(() => {
   const notes = status.value?.releaseNotes
   if (!notes || notes.state !== 'ok' || notes.targetVersion !== latestVersion.value) return []
   return Array.isArray(notes.versions) ? notes.versions : []
 })
 const supported = computed(() => Boolean(status.value?.support.supported))
-const isActiveJobStatus = (status: UpdateJob['status']) => status === 'QUEUED' || status === 'RUNNING'
+const isActiveJobStatus = (status: UpdateJob['status']) =>
+  status === 'QUEUED' || status === 'RUNNING'
 const jobActive = computed(() => (job.value ? isActiveJobStatus(job.value.status) : false))
 const canUpgrade = computed(
   () =>
@@ -501,6 +501,22 @@ const canUpgrade = computed(
     !jobActive.value &&
     !starting.value
 )
+/** A finished upgrade stays on the card only while it still asks something
+ *  of the operator: a failure to read, or a success whose console reload has
+ *  not been acknowledged yet. Old successes are history, not state. */
+const finishedAck = ref(0)
+const showFinishedJob = computed(() => {
+  void finishedAck.value
+  const j = platformJob.value
+  if (!j || isActiveJobStatus(j.status)) return false
+  if (j.status === 'FAILED' || j.status === 'INTERRUPTED') return true
+  if (j.status !== 'SUCCEEDED') return false
+  try {
+    return !window.localStorage.getItem(celebratedKey(j.id))
+  } catch {
+    return false
+  }
+})
 const statusTone = computed(() => {
   if (jobActive.value) return 'info' as const
   if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
@@ -683,7 +699,9 @@ async function submitEdgeSwitch() {
   }
 }
 
-const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
+const stepInfo = computed(
+  () => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' }
+)
 const impactTone = computed(() => {
   if (stepInfo.value.impact === 'tenant') return 'err'
   if (stepInfo.value.impact === 'management') return 'warn'
@@ -691,7 +709,8 @@ const impactTone = computed(() => {
 })
 const impactText = computed(() => {
   if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
-  if (stepInfo.value.impact === 'management') return 'management-only interruption · tenants unaffected'
+  if (stepInfo.value.impact === 'management')
+    return 'management-only interruption · tenants unaffected'
   return 'no service impact'
 })
 const progress = computed(() => {
@@ -820,7 +839,11 @@ async function pollJob(jobId: string) {
         if (found.job.kind === 'edge-mode') {
           toasts.ok(t('settings.edgeSwitched', { target: found.job.edgeModeTarget ?? '' }))
         } else if (found.job.kind === 'scale-zero') {
-          toasts.ok(found.job.scaleZeroTarget ? t('settings.scaleNowEnabled') : t('settings.scaleNowDisabled'))
+          toasts.ok(
+            found.job.scaleZeroTarget
+              ? t('settings.scaleNowEnabled')
+              : t('settings.scaleNowDisabled')
+          )
         } else {
           toasts.ok(t('settings.platformUpdated', { version: found.job.targetVersion ?? '' }))
         }
@@ -894,6 +917,7 @@ function dismissSuccess() {
       // best-effort persistence only
     }
   }
+  finishedAck.value++
   successOpen.value = false
 }
 
@@ -935,7 +959,9 @@ onMounted(async () => {
   } else {
     await refreshStatus()
   }
-  useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
+  useUpdateAvailable().latest.value = status.value?.updateAvailable
+    ? status.value.latestVersion
+    : null
   // Backend check on page entry, but do not toast interrupt the operator if
   // the registry or updater sidecar is unavailable.
   const active = status.value?.job
@@ -955,7 +981,9 @@ onBeforeUnmount(() => {
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('settings.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('settings.title') }}</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
+          t('settings.title')
+        }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
           {{ t('settings.subtitle') }}
         </p>
@@ -979,17 +1007,24 @@ onBeforeUnmount(() => {
     </UiBanner>
     <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
-      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed release train, so it is not offered.
+      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed
+      release train, so it is not offered.
     </UiBanner>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('settings.metric.currentRelease')">
-        <template #value><span class="mono">{{ currentVersion }}</span></template>
+        <template #value
+          ><span class="mono">{{ currentVersion }}</span></template
+        >
         <UiMetricFoot>{{ status?.currentVersionSource ?? t('common.unavailable') }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.latestStable')">
-        <template #value><span class="mono">{{ latestVersion ?? '—' }}</span></template>
-        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked') }}</UiMetricFoot>
+        <template #value
+          ><span class="mono">{{ latestVersion ?? '—' }}</span></template
+        >
+        <UiMetricFoot>{{
+          status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked')
+        }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.updateState')">
         <template #value>
@@ -1001,41 +1036,117 @@ onBeforeUnmount(() => {
         <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.registry')">
-        <template #value><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template>
+        <template #value
+          ><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template
+        >
         <UiMetricFoot>{{ status?.mode ?? t('settings.updaterUnavailable') }}</UiMetricFoot>
       </UiMetricCard>
     </div>
 
-    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+    <section class="card pu" data-platform-update>
       <div class="ch-h">
         <span class="t">{{ t('settings.platformUpdate') }}</span>
         <span class="muted" style="font-size: 12.5px">{{ t('settings.platformUpdateHint') }}</span>
       </div>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
-        <div style="display: flex; flex-direction: column; gap: 4px">
-          <div style="font-size: 14px; font-weight: 600">
-            <template v-if="updateAvailable && latestVersion">{{ currentVersion }} → {{ latestVersion }}</template>
-            <template v-else-if="jobActive">{{ t('settings.updateInProgress', { version: job?.targetVersion ?? '' }) }}</template>
-            <template v-else>{{ t('settings.noUpdate') }}</template>
+      <!-- One state at a time: what is happening now, and the one action it needs. -->
+      <div v-if="jobActive && platformJob" class="pu-state update-job" data-pu-state="running">
+        <div class="pu-head">
+          <div class="pu-title">
+            <UiIcon name="spin" :size="13" class="job-spin" />
+            {{ t('settings.updateInProgress', { version: platformJob.targetVersion }) }}
+            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
           </div>
-          <div class="muted" style="font-size: 12.5px">
-            {{ t('settings.updateNote') }}
-          </div>
+          <span class="muted pu-pct">{{ progress }}%</span>
         </div>
-        <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
-          <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion ?? '' }) }}
+        <div class="progress"><i :style="{ width: `${progress}%` }"></i></div>
+        <div class="pu-step muted">
+          <span>{{ stepInfo.label }}</span>
+          <UiBadge :tone="impactTone" dot>{{ impactText }}</UiBadge>
+          <span class="mono pu-id">{{ platformJob.id }}</span>
+        </div>
+        <UiBanner v-if="pollError" tone="info" icon="redo">
+          Console is reconnecting while containers are recreated…
+        </UiBanner>
+        <details v-if="platformJob.log?.length" class="pu-log">
+          <summary>Show log</summary>
+          <pre class="update-log">{{ platformJob.log.join('\n') }}</pre>
+        </details>
+      </div>
+
+      <div
+        v-else-if="platformJob && showFinishedJob"
+        class="pu-state update-job"
+        data-pu-state="finished"
+      >
+        <div class="pu-head">
+          <div class="pu-title">
+            <UiBadge :tone="platformJob.status === 'SUCCEEDED' ? 'ok' : 'err'" dot>{{
+              platformJob.status
+            }}</UiBadge>
+            <template v-if="platformJob.status === 'SUCCEEDED'"
+              >Upgraded to {{ platformJob.targetVersion }}</template
+            >
+            <template v-else>Upgrade to {{ platformJob.targetVersion }} did not finish</template>
+            <span class="mono pu-id">{{ platformJob.id }}</span>
+          </div>
+          <UiButton
+            v-if="platformJob.status === 'SUCCEEDED'"
+            variant="primary"
+            size="sm"
+            @click="reloadConsole"
+          >
+            Reload console
+          </UiButton>
+          <span v-else class="muted pu-pct">{{ progress }}% · {{ stepInfo.label }}</span>
+        </div>
+        <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" />
+        <details v-if="platformJob.log?.length" class="pu-log">
+          <summary>Show log</summary>
+          <pre class="update-log">{{ platformJob.log.join('\n') }}</pre>
+        </details>
+      </div>
+
+      <div
+        v-if="!jobActive && updateAvailable && latestVersion"
+        class="pu-head"
+        data-pu-state="available"
+      >
+        <div>
+          <div class="pu-title">
+            <span class="mono">{{ currentVersion }} → {{ latestVersion }}</span>
+            <UiBadge tone="warn" dot>update available</UiBadge>
+          </div>
+          <div class="muted pu-sub">{{ t('settings.updateNote') }}</div>
+        </div>
+        <UiButton variant="primary" :disabled="!canUpgrade" @click="openConfirm">
+          <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion }) }}
         </UiButton>
+      </div>
+      <div v-else-if="!jobActive && !showFinishedJob" class="pu-head" data-pu-state="current">
+        <div class="pu-title">
+          <UiBadge :tone="supported ? 'ok' : 'warn'" dot>{{
+            supported ? 'up to date' : 'manual update'
+          }}</UiBadge>
+          <span>{{ t('settings.noUpdate') }}</span>
+        </div>
+        <span class="muted pu-sub">{{
+          status?.checkedAt
+            ? `checked ${new Date(status.checkedAt).toLocaleString()}`
+            : t('settings.notChecked')
+        }}</span>
       </div>
 
       <div v-if="upgradeAdvisories.length" class="upgrade-advisories" data-upgrade-advisories>
-        <div
-          v-for="advisory in upgradeAdvisories"
-          :key="advisory.id"
-          class="upgrade-advisory"
-        >
+        <div v-for="advisory in upgradeAdvisories" :key="advisory.id" class="upgrade-advisory">
           <UiBadge
-            :tone="advisory.severity === 'critical' || advisory.severity === 'high' ? 'err' : advisory.severity === 'medium' ? 'warn' : 'info'"
+            :tone="
+              advisory.severity === 'critical' || advisory.severity === 'high'
+                ? 'err'
+                : advisory.severity === 'medium'
+                  ? 'warn'
+                  : 'info'
+            "
             dot
           >
             {{ advisory.severity }}
@@ -1051,62 +1162,43 @@ onBeforeUnmount(() => {
               <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
             </div>
           </div>
-          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer">Details</a>
+          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer"
+            >Details</a
+          >
         </div>
       </div>
-      <div v-else-if="advisoryFeedUnavailable" class="muted upgrade-advisory-unavailable" data-advisory-unavailable>
-        Advisory feed unavailable — upgrade guidance cannot be shown right now.
-      </div>
 
-      <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
-        <div style="display: flex; flex-direction: column; gap: 4px">
-          <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
-            {{ t('settings.updateChannel') }} <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
-          </div>
-          <div class="muted" style="font-size: 12.5px; max-width: 680px">
-            <template v-if="updateChannelCurrent === 'rc'">
-              {{ t('settings.channelRcHint') }}
-            </template>
-            <template v-else>
-              {{ t('settings.channelStableHint') }}
-            </template>
-          </div>
+      <!-- Settings that shape discovery, kept quiet below the state. -->
+      <div class="pu-foot">
+        <div class="pu-channel">
+          <span>{{ t('settings.updateChannel') }}</span>
+          <UiBadge
+            :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'"
+            dot
+            :title="
+              updateChannelCurrent === 'rc'
+                ? t('settings.channelRcHint')
+                : t('settings.channelStableHint')
+            "
+            >{{ updateChannelCurrent }}</UiBadge
+          >
+          <span
+            v-if="advisoryFeedUnavailable"
+            class="muted upgrade-advisory-unavailable"
+            data-advisory-unavailable
+          >
+            · Advisory feed unavailable — upgrade guidance cannot be shown right now.
+          </span>
         </div>
         <UiButton
           v-if="updateChannel?.available"
           variant="secondary"
+          size="sm"
           :disabled="jobActive || channelSwitching"
           @click="openChannelSwitch"
         >
-          <UiIcon name="redo" />{{ t('settings.switchTo', { target: updateChannelTarget }) }}
+          {{ t('settings.switchTo', { target: updateChannelTarget }) }}
         </UiButton>
-      </div>
-
-      <div v-if="platformJob" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
-            <UiIcon v-if="isActiveJobStatus(platformJob.status)" name="spin" :size="13" class="job-spin" />
-            <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
-            <span class="muted" style="font-size: 12.5px">target {{ platformJob!.targetVersion }}</span>
-          </div>
-          <UiButton v-if="platformJob.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
-            Reload console
-          </UiButton>
-        </div>
-        <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
-          <span style="display: flex; align-items: center; gap: 8px">
-            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ platformJob.step }})</span></span>
-            <UiBadge v-if="platformJob.status === 'RUNNING' || platformJob.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
-          </span>
-          <span>{{ progress }}%</span>
-        </div>
-        <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" style="margin-top: 10px" />
-        <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
-          Console is reconnecting while containers are recreated…
-        </UiBanner>
-        <pre v-if="platformJob.log?.length" class="update-log">{{ platformJob.log.join('\n') }}</pre>
       </div>
     </section>
 
@@ -1118,9 +1210,26 @@ onBeforeUnmount(() => {
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
         <div style="display: flex; flex-direction: column; gap: 4px">
-          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
-            <UiBadge :tone="edgeModeCurrent === 'proxied' ? 'ok' : edgeModeCurrent === 'dns-only' ? 'warn' : 'neu'" dot>{{ edgeModeLabel }}</UiBadge>
-            <span v-if="edgeMode?.baseDomain" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">*.{{ edgeMode.baseDomain }}</span>
+          <div
+            style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px"
+          >
+            <UiBadge
+              :tone="
+                edgeModeCurrent === 'proxied'
+                  ? 'ok'
+                  : edgeModeCurrent === 'dns-only'
+                    ? 'warn'
+                    : 'neu'
+              "
+              dot
+              >{{ edgeModeLabel }}</UiBadge
+            >
+            <span
+              v-if="edgeMode?.baseDomain"
+              class="mono"
+              style="font-size: 12.5px; font-weight: 400; opacity: 0.75"
+              >*.{{ edgeMode.baseDomain }}</span
+            >
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 640px">
             <template v-if="edgeModeCurrent === 'proxied'">
@@ -1135,7 +1244,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <UiButton
-          v-if="edgeMode?.available && (edgeModeCurrent === 'proxied' || edgeModeCurrent === 'dns-only')"
+          v-if="
+            edgeMode?.available && (edgeModeCurrent === 'proxied' || edgeModeCurrent === 'dns-only')
+          "
           variant="secondary"
           :disabled="jobActive || edgeSwitching"
           @click="openEdgeSwitch"
@@ -1146,12 +1257,38 @@ onBeforeUnmount(() => {
 
       <div v-if="edgeModeJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; gap: 8px">
-          <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
-          <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
-          <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeSwitchingTo', { target: edgeModeJob.edgeModeTarget ?? '', step: edgeModeJob.step }) }}</span>
+          <UiBadge
+            :tone="
+              edgeModeJob.status === 'SUCCEEDED'
+                ? 'ok'
+                : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED'
+                  ? 'err'
+                  : 'info'
+            "
+            dot
+            >{{ edgeModeJob.status }}</UiBadge
+          >
+          <UiIcon
+            v-if="isActiveJobStatus(edgeModeJob.status)"
+            name="spin"
+            :size="13"
+            class="job-spin"
+          />
+          <span class="muted" style="font-size: 12.5px">{{
+            t('settings.edgeSwitchingTo', {
+              target: edgeModeJob.edgeModeTarget ?? '',
+              step: edgeModeJob.step,
+            })
+          }}</span>
         </div>
-        <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
-        <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
+        <UiErrorDetail
+          v-if="edgeModeJob.error"
+          :error="edgeModeJob.error"
+          style="margin-top: 10px"
+        />
+        <pre v-if="edgeModeJob.log?.length" class="update-log">{{
+          edgeModeJob.log.join('\n')
+        }}</pre>
       </div>
     </section>
 
@@ -1163,9 +1300,24 @@ onBeforeUnmount(() => {
 
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
         <div style="display: flex; flex-direction: column; gap: 4px">
-          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
-            <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
-            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">{{ t('settings.idleMinutes', { minutes: Math.round(scaleZero.idleMs / 60000) }) }}</span>
+          <div
+            style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px"
+          >
+            <UiBadge
+              :tone="
+                scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'
+              "
+              dot
+              >{{ scaleZeroLabel }}</UiBadge
+            >
+            <span
+              v-if="scaleZero?.idleMs"
+              class="mono"
+              style="font-size: 12.5px; font-weight: 400; opacity: 0.75"
+              >{{
+                t('settings.idleMinutes', { minutes: Math.round(scaleZero.idleMs / 60000) })
+              }}</span
+            >
           </div>
           <div class="muted" style="font-size: 12.5px; max-width: 680px">
             <template v-if="scaleZero?.enabled">
@@ -1178,7 +1330,9 @@ onBeforeUnmount(() => {
               {{ t('settings.scaleUnknownHint') }}
             </template>
           </div>
-          <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
+          <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{
+            scaleZero.error
+          }}</div>
         </div>
         <UiButton
           v-if="scaleZero?.available && scaleZero.enabled !== null"
@@ -1192,11 +1346,34 @@ onBeforeUnmount(() => {
 
       <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; gap: 8px">
-          <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
-          <span class="muted" style="font-size: 12.5px">{{ t(scaleZeroJob.scaleZeroTarget ? 'settings.scaleSwitchingEnable' : 'settings.scaleSwitchingDisable', { step: scaleZeroJob.step }) }}</span>
+          <UiBadge
+            :tone="
+              scaleZeroJob.status === 'SUCCEEDED'
+                ? 'ok'
+                : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED'
+                  ? 'err'
+                  : 'info'
+            "
+            dot
+            >{{ scaleZeroJob.status }}</UiBadge
+          >
+          <span class="muted" style="font-size: 12.5px">{{
+            t(
+              scaleZeroJob.scaleZeroTarget
+                ? 'settings.scaleSwitchingEnable'
+                : 'settings.scaleSwitchingDisable',
+              { step: scaleZeroJob.step }
+            )
+          }}</span>
         </div>
-        <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
-        <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
+        <UiErrorDetail
+          v-if="scaleZeroJob.error"
+          :error="scaleZeroJob.error"
+          style="margin-top: 10px"
+        />
+        <pre v-if="scaleZeroJob.log?.length" class="update-log">{{
+          scaleZeroJob.log.join('\n')
+        }}</pre>
       </div>
     </section>
 
@@ -1265,166 +1442,286 @@ onBeforeUnmount(() => {
     />
 
     <Teleport to="body">
-      <UiDialog :open="successOpen && platformJob" :label="t('settings.updateComplete')" width="440px" alert @close="dismissSuccess">
-      <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
-            <span class="success-badge"><UiIcon name="check" :size="26" /></span>
-            <div style="font-weight: 700; font-size: 17px">{{ t('settings.updateComplete') }}</div>
-            <div class="muted" style="font-size: 13.5px">
-              {{ t('settings.updateCompleteBody', { version: platformJob!.targetVersion }) }}
-            </div>
+      <UiDialog
+        :open="successOpen && platformJob"
+        :label="t('settings.updateComplete')"
+        width="440px"
+        alert
+        @close="dismissSuccess"
+      >
+        <div
+          style="
+            padding: 20px 18px 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            text-align: center;
+          "
+        >
+          <span class="success-badge"><UiIcon name="check" :size="26" /></span>
+          <div style="font-weight: 700; font-size: 17px">{{ t('settings.updateComplete') }}</div>
+          <div class="muted" style="font-size: 13.5px">
+            {{ t('settings.updateCompleteBody', { version: platformJob!.targetVersion }) }}
           </div>
-          <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
-            <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
-              {{ t('settings.reloadNote') }}
-            </p>
-            <div style="display: flex; justify-content: center; gap: 8px">
-              <UiButton variant="secondary" type="button" @click="dismissSuccess">{{ t('common.later') }}</UiButton>
-              <UiButton variant="primary" type="button" @click="reloadConsole">{{ t('settings.reloadConsole') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
-
-      <UiDialog :open="confirmOpen" :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })" width="470px" alert :static="starting" @close="!starting && (confirmOpen = false)">
-      <div class="dlg-h">
-            {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
-          </div>
-          <form class="dlg-body" @submit.prevent="submitUpdate">
-            <p class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.upgradeBody') }}
-            </p>
-            <div v-if="upgradeReleaseNotes.length" class="update-notes">
-              <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
-              <div class="update-notes-scroll" tabindex="0" :aria-label="t('settings.updateNotesAria')">
-                <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
-                  <div class="update-notes-version">
-                    <span class="mono">{{ notesVersion.version }}</span>
-                    <span v-if="notesVersion.title"> — {{ notesVersion.title }}</span>
-                  </div>
-                  <ul v-if="notesVersion.entries.length">
-                    <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
-                  </ul>
-                  <p v-else class="update-notes-empty">{{ t('settings.updateNotesEmpty') }}</p>
-                </section>
-              </div>
-            </div>
-            <label>
-              <span class="muted">{{ t('settings.typeToConfirm', { version: latestVersion ?? '' }) }}</span>
-              <input
-                v-model="confirmText"
-                :placeholder="latestVersion ?? ''"
-                autofocus
-              />
-            </label>
-            <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="starting" @click="!starting && (confirmOpen = false)">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
-                {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
-              </UiButton>
-            </div>
-          </form>
-    </UiDialog>
-
-      <UiDialog :open="channelSwitchOpen" :label="t('settings.channelDialogTitle')" width="500px" alert :static="channelSwitching" @close="!channelSwitching && (channelSwitchOpen = false)">
-      <div class="dlg-h">
-        {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
-      </div>
-      <form class="dlg-body" @submit.prevent="submitChannelSwitch">
-        <p class="muted" style="font-size: 13px; margin: 0">
-          <template v-if="updateChannelTarget === 'rc'">
-            {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span> {{ t('settings.channelRcBodyAfter') }}
-          </template>
-          <template v-else>
-            {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span> {{ t('settings.channelStableBodyAfter') }}
-          </template>
-        </p>
-        <label>
-          <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ updateChannelTarget }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
-          <input
-            v-model="channelSwitchText"
-            :placeholder="updateChannelTarget"
-            autofocus
-          />
-        </label>
-        <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{ channelSwitchError }}</p>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" :disabled="channelSwitching" @click="!channelSwitching && (channelSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
-            {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
-          </UiButton>
         </div>
-      </form>
-    </UiDialog>
-
-      <UiDialog :open="scaleSwitchOpen" :label="t('settings.scaleDialogTitle')" width="500px" alert :static="scaleSwitching" @close="!scaleSwitching && (scaleSwitchOpen = false)">
-      <div class="dlg-h">
-            {{ scaleZeroTarget ? t('settings.scaleDialogHeadingEnable') : t('settings.scaleDialogHeadingDisable') }}
+        <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
+          <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
+            {{ t('settings.reloadNote') }}
+          </p>
+          <div style="display: flex; justify-content: center; gap: 8px">
+            <UiButton variant="secondary" type="button" @click="dismissSuccess">{{
+              t('common.later')
+            }}</UiButton>
+            <UiButton variant="primary" type="button" @click="reloadConsole">{{
+              t('settings.reloadConsole')
+            }}</UiButton>
           </div>
-          <form class="dlg-body" @submit.prevent="submitScaleSwitch">
-            <p class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span>{{ t('settings.scaleBodyAfter') }}
-            </p>
-            <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.scaleEnabledAfterBefore') }} <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> {{ t('settings.scaleEnabledAfterAfter') }}
-            </p>
-            <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.scaleDisabledAfter') }}
-            </p>
-            <label>
-              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ scaleZeroTargetLabel }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
-              <input
-                v-model="scaleSwitchText"
-                :placeholder="scaleZeroTargetLabel"
-                autofocus
-              />
-            </label>
-            <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{ scaleSwitchError }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="scaleSwitching" @click="!scaleSwitching && (scaleSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
-                {{ scaleSwitching ? t('settings.starting') : scaleZeroTarget ? t('settings.enableScaleToZero') : t('settings.disableScaleToZero') }}
-              </UiButton>
-            </div>
-          </form>
-    </UiDialog>
+        </div>
+      </UiDialog>
 
-      <UiDialog :open="edgeSwitchOpen" :label="t('settings.edgeDialogTitle')" width="500px" alert :static="edgeSwitching" @close="!edgeSwitching && (edgeSwitchOpen = false)">
-      <div class="dlg-h">
-            {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
-          </div>
-          <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
-            <p class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.edgeBodyBefore') }} <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
-            </p>
-            <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.edgeProxiedAfter') }}
-            </p>
-            <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ t('settings.edgeDnsOnlyAfter') }}
-            </p>
-            <p
-              v-if="edgeTargetMode === 'proxied'"
-              style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
+      <UiDialog
+        :open="confirmOpen"
+        :label="t('settings.upgradeTitle', { version: latestVersion ?? '' })"
+        width="470px"
+        alert
+        :static="starting"
+        @close="!starting && (confirmOpen = false)"
+      >
+        <div class="dlg-h">
+          {{ t('settings.upgradeTitle', { version: latestVersion ?? '' }) }}
+        </div>
+        <form class="dlg-body" @submit.prevent="submitUpdate">
+          <p class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.upgradeBody') }}
+          </p>
+          <div v-if="upgradeReleaseNotes.length" class="update-notes">
+            <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
+            <div
+              class="update-notes-scroll"
+              tabindex="0"
+              :aria-label="t('settings.updateNotesAria')"
             >
-              {{ t('settings.edgePreflightBefore') }} <strong>Full</strong> {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>. {{ t('settings.edgePreflightAfter') }}
-            </p>
-            <label>
-              <span class="muted">{{ t('settings.typeToConfirmBefore') }} <span class="mono">{{ edgeTargetMode }}</span> {{ t('settings.typeToConfirmAfter') }}</span>
-              <input
-                v-model="edgeSwitchText"
-                :placeholder="edgeTargetMode"
-                autofocus
-              />
-            </label>
-            <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{ edgeSwitchError }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="edgeSwitching" @click="!edgeSwitching && (edgeSwitchOpen = false)">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
-                {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
-              </UiButton>
+              <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
+                <div class="update-notes-version">
+                  <span class="mono">{{ notesVersion.version }}</span>
+                  <span v-if="notesVersion.title"> — {{ notesVersion.title }}</span>
+                </div>
+                <ul v-if="notesVersion.entries.length">
+                  <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
+                </ul>
+                <p v-else class="update-notes-empty">{{ t('settings.updateNotesEmpty') }}</p>
+              </section>
             </div>
-          </form>
-    </UiDialog>
+          </div>
+          <label>
+            <span class="muted">{{
+              t('settings.typeToConfirm', { version: latestVersion ?? '' })
+            }}</span>
+            <input v-model="confirmText" :placeholder="latestVersion ?? ''" autofocus />
+          </label>
+          <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
+          <div class="dlg-acts">
+            <UiButton
+              variant="secondary"
+              type="button"
+              :disabled="starting"
+              @click="!starting && (confirmOpen = false)"
+              >{{ t('common.cancel') }}</UiButton
+            >
+            <UiButton
+              variant="primary"
+              type="submit"
+              :disabled="starting || confirmText !== latestVersion"
+            >
+              {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
+            </UiButton>
+          </div>
+        </form>
+      </UiDialog>
+
+      <UiDialog
+        :open="channelSwitchOpen"
+        :label="t('settings.channelDialogTitle')"
+        width="500px"
+        alert
+        :static="channelSwitching"
+        @close="!channelSwitching && (channelSwitchOpen = false)"
+      >
+        <div class="dlg-h">
+          {{ t('settings.channelDialogHeading', { target: updateChannelTarget }) }}
+        </div>
+        <form class="dlg-body" @submit.prevent="submitChannelSwitch">
+          <p class="muted" style="font-size: 13px; margin: 0">
+            <template v-if="updateChannelTarget === 'rc'">
+              {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span>
+              {{ t('settings.channelRcBodyAfter') }}
+            </template>
+            <template v-else>
+              {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span>
+              {{ t('settings.channelStableBodyAfter') }}
+            </template>
+          </p>
+          <label>
+            <span class="muted"
+              >{{ t('settings.typeToConfirmBefore') }}
+              <span class="mono">{{ updateChannelTarget }}</span>
+              {{ t('settings.typeToConfirmAfter') }}</span
+            >
+            <input v-model="channelSwitchText" :placeholder="updateChannelTarget" autofocus />
+          </label>
+          <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{
+            channelSwitchError
+          }}</p>
+          <div class="dlg-acts">
+            <UiButton
+              variant="secondary"
+              type="button"
+              :disabled="channelSwitching"
+              @click="!channelSwitching && (channelSwitchOpen = false)"
+              >{{ t('common.cancel') }}</UiButton
+            >
+            <UiButton
+              variant="primary"
+              type="submit"
+              :disabled="channelSwitching || channelSwitchText !== updateChannelTarget"
+            >
+              {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
+            </UiButton>
+          </div>
+        </form>
+      </UiDialog>
+
+      <UiDialog
+        :open="scaleSwitchOpen"
+        :label="t('settings.scaleDialogTitle')"
+        width="500px"
+        alert
+        :static="scaleSwitching"
+        @close="!scaleSwitching && (scaleSwitchOpen = false)"
+      >
+        <div class="dlg-h">
+          {{
+            scaleZeroTarget
+              ? t('settings.scaleDialogHeadingEnable')
+              : t('settings.scaleDialogHeadingDisable')
+          }}
+        </div>
+        <form class="dlg-body" @submit.prevent="submitScaleSwitch">
+          <p class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span
+            >{{ t('settings.scaleBodyAfter') }}
+          </p>
+          <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.scaleEnabledAfterBefore') }}
+            <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span>
+            {{ t('settings.scaleEnabledAfterAfter') }}
+          </p>
+          <p v-else class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.scaleDisabledAfter') }}
+          </p>
+          <label>
+            <span class="muted"
+              >{{ t('settings.typeToConfirmBefore') }}
+              <span class="mono">{{ scaleZeroTargetLabel }}</span>
+              {{ t('settings.typeToConfirmAfter') }}</span
+            >
+            <input v-model="scaleSwitchText" :placeholder="scaleZeroTargetLabel" autofocus />
+          </label>
+          <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{
+            scaleSwitchError
+          }}</p>
+          <div class="dlg-acts">
+            <UiButton
+              variant="secondary"
+              type="button"
+              :disabled="scaleSwitching"
+              @click="!scaleSwitching && (scaleSwitchOpen = false)"
+              >{{ t('common.cancel') }}</UiButton
+            >
+            <UiButton
+              variant="primary"
+              type="submit"
+              :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel"
+            >
+              {{
+                scaleSwitching
+                  ? t('settings.starting')
+                  : scaleZeroTarget
+                    ? t('settings.enableScaleToZero')
+                    : t('settings.disableScaleToZero')
+              }}
+            </UiButton>
+          </div>
+        </form>
+      </UiDialog>
+
+      <UiDialog
+        :open="edgeSwitchOpen"
+        :label="t('settings.edgeDialogTitle')"
+        width="500px"
+        alert
+        :static="edgeSwitching"
+        @close="!edgeSwitching && (edgeSwitchOpen = false)"
+      >
+        <div class="dlg-h">
+          {{ t('settings.edgeDialogHeading', { target: edgeTargetMode }) }}
+        </div>
+        <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
+          <p class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.edgeBodyBefore') }}
+            <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
+          </p>
+          <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.edgeProxiedAfter') }}
+          </p>
+          <p v-else class="muted" style="font-size: 13px; margin: 0">
+            {{ t('settings.edgeDnsOnlyAfter') }}
+          </p>
+          <p
+            v-if="edgeTargetMode === 'proxied'"
+            style="
+              font-size: 13px;
+              margin: 0;
+              padding: 10px 12px;
+              border: 1px solid var(--warn);
+              border-radius: 6px;
+              color: var(--warn);
+            "
+          >
+            {{ t('settings.edgePreflightBefore') }} <strong>Full</strong>
+            {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>.
+            {{ t('settings.edgePreflightAfter') }}
+          </p>
+          <label>
+            <span class="muted"
+              >{{ t('settings.typeToConfirmBefore') }}
+              <span class="mono">{{ edgeTargetMode }}</span>
+              {{ t('settings.typeToConfirmAfter') }}</span
+            >
+            <input v-model="edgeSwitchText" :placeholder="edgeTargetMode" autofocus />
+          </label>
+          <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{
+            edgeSwitchError
+          }}</p>
+          <div class="dlg-acts">
+            <UiButton
+              variant="secondary"
+              type="button"
+              :disabled="edgeSwitching"
+              @click="!edgeSwitching && (edgeSwitchOpen = false)"
+              >{{ t('common.cancel') }}</UiButton
+            >
+            <UiButton
+              variant="primary"
+              type="submit"
+              :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode"
+            >
+              {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
+            </UiButton>
+          </div>
+        </form>
+      </UiDialog>
     </Teleport>
   </div>
 </template>
@@ -1547,8 +1844,74 @@ onBeforeUnmount(() => {
   color: var(--ok, #2f9e63);
 }
 .upgrade-advisory-unavailable {
+  font-size: 12px;
+}
+.pu {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pu-state {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.pu-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pu-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+.pu-pct {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pu-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.pu-id {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.pu-log summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--t2);
+}
+.pu-log .update-log {
+  margin-top: 8px;
+}
+.pu-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   border-top: 1px solid var(--b1);
   padding-top: 12px;
+}
+.pu-channel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 12.5px;
+  color: var(--t2);
 }
 </style>
