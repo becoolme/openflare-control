@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
+import { edgeView } from '../admin/edgeSecurity.js'
 import { createApp } from '../routes.js'
 import { createPlaneStore } from '../store.js'
 import { resolvePlaneSigningKey } from '../signing.js'
@@ -213,8 +214,26 @@ maybe('traffic analytics e2e', () => {
       cellId: cell,
       generatedAtMs: Date.now(),
       windows: [],
+      securityCounts: [
+        { ...sample, count: 600 },
+        { ...sample, count: 5 },
+        { ...sample, count: 7, simulate: false },
+        { ...sample, count: 9, simulate: false, action: 'limit' },
+        { ...sample, count: 12, simulate: false, action: 'skip' },
+        { ...sample, count: 8, simulate: false, action: 'log', host: 'another.test' },
+        { ...sample, count: 25, time: Date.now() - 48 * 3600000 },
+        { ...sample, count: 10, team: teamB },
+        { ...sample, count: 10, time: Date.now() - 8 * 86400000 },
+        { ...sample, count: 10, time: Date.now() + 3600000 },
+      ],
       securityEvents: [sample, { ...sample, team: teamB }],
     }
+    const push = (body: unknown) =>
+      call('POST', '/api/internal/clusters/' + cell + '/of/traffic', body, cellHeaders)
+    expect((await push({ ...report, windows: [windowSnapshot(minute(-120000))] })).status).toBe(400)
+    expect(
+      (await push({ ...report, securityCounts: [{ ...sample, count: 2147483648 }] })).status
+    ).toBe(400)
     const res = await call(
       'POST',
       '/api/internal/clusters/' + cell + '/of/traffic',
@@ -222,6 +241,53 @@ maybe('traffic analytics e2e', () => {
       cellHeaders
     )
     expect(res.status).toBe(200)
+    const url = '/api/v1/teams/' + team + '/edge-security?window='
+    const analytics = async (path: string) =>
+      edgeView.parse((await call('GET', path)).body?.data).analytics
+    const rows = await analytics(
+      url + '24h&resource=' + encodeURIComponent(workerId) + '&host=' + hostname
+    )
+    expect(rows).toHaveLength(5)
+    for (const kind of ['hour', 'rule', 'host', 'asn', 'country']) {
+      expect(rows).toContainEqual(
+        expect.objectContaining({
+          kind,
+          hits: 633,
+          simulated: 605,
+          blocked: 7,
+          limited: 9,
+          skipped: 12,
+          logged: 0,
+        })
+      )
+    }
+    expect(await analytics(url + '7d')).toContainEqual(
+      expect.objectContaining({ kind: 'asn', key: '123', hits: 666, logged: 8 })
+    )
+    expect(await analytics(url + '24h&resource=other')).toEqual([])
+    expect(await analytics('/api/v1/teams/' + teamB + '/edge-security?window=7d')).toEqual([])
+    // A second host increments the same hour. The top ten must not cap the totals.
+    expect(
+      (
+        await push({
+          ...report,
+          securityEvents: [],
+          securityCounts: [
+            { ...sample, count: 2 },
+            ...Array.from({ length: 12 }, (_, i) => ({
+              ...sample,
+              rule: 'rule-' + i,
+              count: i + 1,
+            })),
+          ],
+        })
+      ).status
+    ).toBe(200)
+    const summary = await analytics(url + '24h')
+    expect(summary?.filter((r) => r.kind === 'rule')).toHaveLength(10)
+    expect(summary?.find((r) => r.kind === 'rule')).toMatchObject({ key: 'edge', hits: 643 })
+    expect(summary?.find((r) => r.kind === 'hour')).toMatchObject({ hits: 721 })
+    expect((await call('GET', url + '30d')).status).toBe(400)
     for (const target of [team, teamB]) {
       const result = await call('GET', '/api/v1/teams/' + target + '/edge-security')
       expect(result.body?.data).toMatchObject({ events: target === team ? [sample] : [] })

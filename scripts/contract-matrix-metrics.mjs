@@ -37,6 +37,7 @@ const fixturesSupported = new Set([
   'd1-worker',
   'queue-worker',
   'plain-worker',
+  'edge-worker',
   'error-worker',
   'live-recipe',
   'control-plane-unit',
@@ -257,8 +258,8 @@ async function setupQueue() {
   })
   return { ...deployed, team, worker, queueId: queue.queue_id, queueDelay: 4 }
 }
-async function setupPlain(errorWorker = false) {
-  const team = `${errorWorker ? 'mxe' : 'mxw'}-${suffix}`,
+async function setupPlain(errorWorker = false, edge = false) {
+  const team = `${errorWorker ? 'mxe' : edge ? 'mxedge' : 'mxw'}-${suffix}`,
     worker = team
   await api('POST', `/api/v1/teams`, { teamId: team, name: `metrics ${team}` })
   const deployed = await deployWorker({
@@ -274,6 +275,7 @@ async function setupPlain(errorWorker = false) {
 function endpoints(ctx) {
   const q = `windowMs=86400000`
   return {
+    edgeAnalytics: `/api/v1/teams/${ctx.team}/edge-security?window=24h`,
     d1Stats: `/api/v1/cells/${CELL}/d1/databases/${ctx.databaseId}/stats`,
     queueStats: `/api/v1/cells/${CELL}/queues/${ctx.queueId}/stats`,
     teamUsage: `/api/v1/teams/${ctx.team}/usage`,
@@ -465,7 +467,33 @@ async function runScenario(scenario) {
         ? await setupD1()
         : scenario.fixture === 'queue-worker'
           ? await setupQueue()
-          : await setupPlain(scenario.fixture === 'error-worker')
+          : await setupPlain(
+              scenario.fixture === 'error-worker',
+              scenario.fixture === 'edge-worker'
+            )
+  if (scenario.fixture === 'edge-worker') {
+    const rule = {
+      resource: '',
+      host: '',
+      port: '',
+      simulate: false,
+      enabled: true,
+      rate: 1,
+      period: 60,
+      burst: 1,
+      groups: [[{ field: 'path', op: 'is', name: '', value: '/probe' }]],
+    }
+    await api('PUT', `/api/v1/teams/${ctx.team}/edge-security`, {
+      revision: 0,
+      lists: [],
+      rules: [
+        { ...rule, name: 'Observe', id: 'observe', action: 'log' },
+        { ...rule, name: 'Simulate', id: 'simulate', action: 'block', simulate: true },
+        { ...rule, name: 'Exception', id: 'exception', action: 'skip', skipRules: ['deny'] },
+        { ...rule, name: 'Deny', id: 'deny', action: 'block' },
+      ],
+    })
+  }
   const eps = endpoints(ctx)
   const observations = {}
   if (scenario.fixture === 'error-worker') {
@@ -604,10 +632,32 @@ async function runScenario(scenario) {
       180_000
     )
   }
+  if (scenario.fixture === 'edge-worker') {
+    await waitFor(
+      async () => {
+        const { analytics } = await get(eps.edgeAnalytics)
+        if (
+          analytics.some(
+            (row) => row.kind === 'host' && row.logged > 0 && row.simulated > 0 && row.skipped > 0
+          )
+        )
+          return true
+        await ingress(ctx.host, '/probe')
+        return false
+      },
+      'edge security analytics from authenticated collector',
+      180_000
+    )
+  }
   const checks = []
   for (const assertion of scenario.assertions) {
     const body = await get(eps[assertion.endpoint])
-    const value = metricField(body, assertion.path, ctx.workerId)
+    const value =
+      assertion.endpoint === 'edgeAnalytics'
+        ? body.analytics.find((row) => row.kind === 'host')?.[
+            assertion.path.slice('analytics[].'.length)
+          ]
+        : metricField(body, assertion.path, ctx.workerId)
     try {
       if (assertion.op === 'counterDelta') {
         const before = metricField(

@@ -129,6 +129,17 @@ class PlaneCellTx {
       if (!projected) continue
       if ((row.capabilities as OfCellCapabilities | null)?.edgeSecurity !== true)
         throw new OfControlError(409, 'Cell lacks capability: edgeSecurity')
+      if (
+        projected.rules.some(
+          (r) =>
+            r.priority !== undefined ||
+            r.countBy !== undefined ||
+            r.mitigationSeconds !== undefined ||
+            r.action === 'skip'
+        ) &&
+        (row.capabilities as OfCellCapabilities | null)?.edgeSecurityV2 !== true
+      )
+        throw new OfControlError(409, 'Cell lacks capability: edgeSecurityV2')
       result.set(team, projected)
     }
     return result

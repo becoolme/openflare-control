@@ -4090,6 +4090,66 @@
           "proof": "observation"
         }
       ]
+    },
+    {
+      "id": "metrics.edge-security.analytics",
+      "fixture": "edge-worker",
+      "actions": [
+        {
+          "type": "ingress",
+          "path": "/probe"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].kind",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].key",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].hits",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].blocked",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].limited",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].simulated",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].skipped",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "edgeAnalytics",
+          "path": "analytics[].logged",
+          "op": "positive",
+          "proof": "observation"
+        }
+      ]
     }
   ]
 }
