@@ -37,6 +37,12 @@ describe('edge policy validation', () => {
   ])('rejects %s in lists and inline conditions', (ip) => {
     const listResult = edgeInput.safeParse({ ...body, lists: [{ ...list, entries: [ip] }] })
     expect(listResult.success).toBe(false)
+    expect(listResult.error?.issues[0]?.message).toContain('Invalid IP network')
+    const mixedList = edgeInput.safeParse({
+      ...body,
+      lists: [{ ...list, entries: ['192.0.2.0/24', ip] }],
+    })
+    expect(mixedList.success).toBe(false)
     const inlineResult = edgeInput.safeParse({
       ...body,
       rules: [
