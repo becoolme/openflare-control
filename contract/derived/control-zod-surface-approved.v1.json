@@ -9008,6 +9008,28 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "datasets[].dataset",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "datasets[].workers[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/analytics/ops",
       "typed": true,
       "bodyFields": [],
@@ -69783,6 +69805,28 @@
       ]
     },
     {
+      "key": "POST /api/v1/members/{login}/rotate",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "credential",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/metrics/alert-rules",
       "typed": true,
       "bodyFields": [
@@ -71125,6 +71169,63 @@
         },
         {
           "path": "dismissed",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/channel",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/edge-mode",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/scale-zero",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
           "type": "literal",
           "optional": false,
           "nullable": false,
