@@ -226,10 +226,11 @@ Members manage personal automation keys in Workspace → Security → **API keys
 Creation asks for the current member credential when the member has no second
 factor; with a factor it requires a verified session and may ask for the shared
 step-up confirmation. The plaintext `ofp_` key is shown once. Keys require an
-expiry and can be restricted to a subset of the member's teams and resource
-scopes. They never become broader than the member's current access, and
-revoking a key, removing a team, changing a role or disabling/resetting the
-member takes effect immediately.
+expiry and can be restricted to a subset of the member's teams and the
+member-usable resource scopes (see
+[management-api.md](management-api.md#member-api-keys)). They never become
+broader than the member's current access, and revoking a key, removing a team,
+changing a role or disabling/resetting the member takes effect immediately.
 
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 

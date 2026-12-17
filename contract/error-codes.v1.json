@@ -2142,6 +2142,11 @@
       "stability": "contract"
     },
     {
+      "code": "OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED",
+      "meaning": "Requested member API key scopes include a scope that member keys cannot use.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_MEMBER_API_KEY_SESSION_REQUIRED",
       "meaning": "Member API key management requires a console session.",
       "stability": "contract"

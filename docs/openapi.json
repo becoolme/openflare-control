@@ -953,12 +953,19 @@
                         },
                         "requiresPassword": {
                           "type": "boolean"
+                        },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "keys",
                         "policy",
-                        "requiresPassword"
+                        "requiresPassword",
+                        "availableScopes"
                       ]
                     }
                   },
@@ -992,7 +999,7 @@
       "post": {
         "operationId": "post_auth_member_api_keys",
         "summary": "Create a member API key",
-        "description": "The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.",
+        "description": "The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password. `scopes` accepts `*` (default) or the member-usable scopes; any other scope is rejected with 400 `OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED` naming the rejected values.",
         "tags": [
           "management"
         ],
@@ -1031,54 +1038,15 @@
                         "*",
                         "workers:read",
                         "workers:write",
-                        "kv:read",
-                        "kv:write",
-                        "d1:read",
-                        "d1:write",
-                        "r2:read",
-                        "r2:write",
-                        "queues:read",
-                        "queues:write",
-                        "k2:read",
-                        "k2:write",
-                        "hyperdrive:read",
-                        "hyperdrive:write",
-                        "pg:read",
-                        "pg:write",
-                        "workflows:read",
-                        "workflows:write",
-                        "durable-objects:read",
-                        "durable-objects:write",
-                        "domains:read",
-                        "domains:write",
-                        "cells:read",
-                        "cells:write",
-                        "teams:read",
-                        "teams:write",
-                        "backups:read",
-                        "backups:write",
-                        "edge:read",
-                        "edge:write",
-                        "git-deploy:read",
-                        "git-deploy:write",
-                        "assets:read",
-                        "assets:write",
-                        "projects:read",
-                        "projects:write",
                         "containers:read",
                         "containers:write",
-                        "browser-run:read",
-                        "browser-run:write",
+                        "teams:read",
+                        "teams:write",
+                        "projects:read",
+                        "projects:write",
                         "notifications:read",
                         "notifications:write",
-                        "observability:read",
-                        "observability:write",
-                        "vectorize:read",
-                        "vectorize:write",
-                        "flagship:read",
-                        "flagship:write",
-                        "system:read",
-                        "system:write"
+                        "observability:read"
                       ]
                     }
                   },

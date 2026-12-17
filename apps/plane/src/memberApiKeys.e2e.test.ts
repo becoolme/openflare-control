@@ -266,6 +266,66 @@ maybe('member api keys e2e', () => {
     expect(JSON.stringify(denied.rows[0].details)).not.toContain(token)
   })
 
+  it('rejects scopes a member key can never use and accepts usable scopes', async () => {
+    const member = await createMember('usable-scope')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+
+    const rejected = await createKey(
+      signed.token,
+      {
+        label: 'dead-scope',
+        expiresAt,
+        password: member.credential,
+        scopes: ['kv:write'],
+      },
+      400
+    )
+    expect(rejected.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED')
+    expect(rejected.body.error.message).toContain('kv:write')
+
+    const mixed = await createKey(
+      signed.token,
+      {
+        label: 'mixed-scope',
+        expiresAt,
+        password: member.credential,
+        scopes: ['containers:write', 'kv:write', 'r2:read'],
+      },
+      400
+    )
+    expect(mixed.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED')
+    expect(mixed.body.error.message).toContain('kv:write')
+    expect(mixed.body.error.message).toContain('r2:read')
+
+    // Neither rejected request minted or stored a key.
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_member_api_keys where login=$1',
+      [member.login]
+    )
+    expect(stored.rows[0].n).toBe(0)
+
+    const accepted = await createKey(signed.token, {
+      label: 'containers-write',
+      expiresAt,
+      password: member.credential,
+      scopes: ['containers:write'],
+    })
+    expect(accepted.body.data.key.scopes).toEqual(['containers:write'])
+    const token = accepted.body.data.key.token as string
+    expect(token).toMatch(/^ofp_[0-9a-f]{48}$/)
+    // The key list advertises the accepted scope vocabulary.
+    const listed = await call('GET', '/api/v1/auth/member-api-keys', session(signed.token))
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.availableScopes).toContain('containers:write')
+    expect(listed.body.data.availableScopes).not.toContain('kv:write')
+
+    // A containers:write membership key is unaffected and reaches its route.
+    expect(
+      (await call('GET', `/api/v1/teams/${teamA}/registry-credentials`, bearer(token))).status
+    ).toBe(200)
+  })
+
   it('bounds observability reads to the key team subset', async () => {
     const member = await createMember('obs-scope')
     const signed = await signIn(member.login, member.credential)
