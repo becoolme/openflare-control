@@ -157,7 +157,7 @@ function helperConfigMountDirs(configRoot, envFile) {
   return selected
 }
 
-function helperSigstoreFileMounts(sigstore) {
+async function helperSigstoreFileMounts(sigstore) {
   const files = []
   for (const [name, file] of [
     ['OPENFLARE_COSIGN_BIN', sigstore.cosignBin],
@@ -169,7 +169,22 @@ function helperSigstoreFileMounts(sigstore) {
         `${name} must not contain colons or control characters when it is mounted into the ofctl helper`
       )
     }
-    if (!files.includes(file)) files.push(file)
+    if (!files.includes(file)) {
+      let info
+      try {
+        info = await stat(file)
+      } catch {
+        throw new Error(
+          `${name} is not accessible and cannot be mounted into the ofctl helper: ${file}`
+        )
+      }
+      if (!info.isFile()) {
+        throw new Error(
+          `${name} must be a regular file before it is mounted into the ofctl helper: ${file}`
+        )
+      }
+      files.push(file)
+    }
   }
   return files
 }
@@ -2071,7 +2086,7 @@ export async function performUpdate(job, store, config) {
         // must be visible at the same path the updater uses. Mount exactly
         // those files — never the whole config root, which also carries
         // secrets and deployment state the fixed-operation helper does not need.
-        for (const mountFile of helperSigstoreFileMounts(sigstore)) {
+        for (const mountFile of await helperSigstoreFileMounts(sigstore)) {
           helperArgs.push('-v', `${mountFile}:${mountFile}:ro`)
         }
         helperArgs.push(

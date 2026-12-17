@@ -1199,6 +1199,42 @@ test('the ofctl helper mounts nothing from the config root when the verifier is 
   )
 })
 
+test('the ofctl helper refuses sigstore mount paths that are not regular files', async () => {
+  for (const shape of ['directory', 'missing']) {
+    const deployment = await makeDeployment()
+    const fixtureCosign = await sharedFixtureCosign()
+    const trustedRoot = join(
+      deployment.configRoot,
+      shape === 'directory' ? 'sigstore-trusted-root-dir' : 'missing-trusted-root.json'
+    )
+    if (shape === 'directory') await mkdir(trustedRoot)
+    const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+      sigstore: { ...fixtureCosign, trustedRoot },
+    })
+
+    assert.equal(finished.status, 'SUCCEEDED')
+    const ofctlHelper = mock.calls.find(
+      (call) =>
+        call.cmd === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+    )
+    assert.equal(
+      ofctlHelper,
+      undefined,
+      `${shape} trusted-root path must not be bind-mounted into the helper`
+    )
+    assert.ok(
+      finished.log.some(
+        (line) =>
+          line.includes('ofctl: replacement failed') &&
+          line.includes('OPENFLARE_SIGSTORE_TRUSTED_ROOT')
+      ),
+      `expected the ${shape} trusted-root refusal in the best-effort ofctl log`
+    )
+  }
+})
+
 test('an ofctl replacement failure is logged without failing the successful upgrade', async () => {
   const deployment = await makeDeployment({ ofctlPath: '/opt/openflare/bin/ofctl' })
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))

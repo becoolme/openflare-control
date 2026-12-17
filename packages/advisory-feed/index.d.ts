@@ -105,7 +105,7 @@ export function normalizeAdvisoryDigests(
 
 export interface ValidatedHttpsRedirectOptions {
   maxRedirects?: number
-  /** Exact lowercase URL hostnames permitted for the initial URL and every redirect hop. */
+  /** Exact URL hostnames permitted for the initial URL and every redirect hop. */
   allowedHosts?: readonly string[]
   /** Permit loopback HTTP for the initial drill URL only; redirect hops remain HTTPS-only. */
   allowLoopbackHttp?: boolean

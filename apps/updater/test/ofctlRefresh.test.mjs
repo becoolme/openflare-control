@@ -396,9 +396,9 @@ test('ofctl asset URLs stay in the release asset family', () => {
   assert.throws(() => ofctlAssetUrl('v1.2.3', '../ofctl', { template: TEMPLATE }))
 })
 
-test('an http redirect for the ofctl asset is refused before the target is requested', async () => {
+async function attemptRedirectedOfctlAsset({ suffix, finalBody, location, hops = 1 }) {
   const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
-  await withMount(async (dir) => {
+  return withMount(async (dir) => {
     const mountDir = join(dir, 'bin')
     await mkdir(mountDir, { recursive: true, mode: 0o755 })
     const destination = join(mountDir, 'ofctl')
@@ -406,93 +406,90 @@ test('an http redirect for the ofctl asset is refused before the target is reque
     await writeFile(destination, original, { mode: 0o755 })
     const cosign = await writeCosign(dir)
     const base = releaseFetch({ asset })
-    const redirect = redirectThenSuccessFetch({
-      location: 'http://169.254.169.254/latest/meta-data',
-      finalBody: asset,
-    })
-    let redirectedAsset = false
+    const redirect = redirectThenSuccessFetch({ location, finalBody, hops })
     const fetchImpl = async (url, init) => {
-      if (!redirectedAsset && String(url).endsWith('/ofctl')) {
-        redirectedAsset = true
+      if (String(url).endsWith(suffix) || String(url).endsWith('/redirect-next')) {
         return redirect.fetchImpl(url, init)
       }
       return base.fetchImpl(url, init)
     }
 
-    await assert.rejects(
-      applyOfctlRefresh({
-        tag: 'v1.2.3',
-        mountDir,
-        fetchImpl,
-        expectedOfctlSha256: sha256(asset),
-        execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
-        template: TEMPLATE,
-        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
-      }),
-      (error) => {
-        assert.equal(error.code, 'OFCTL_ASSET_UNAVAILABLE')
-        assert.match(error.message, /non-https/)
-        return true
-      }
+    const error = await applyOfctlRefresh({
+      tag: 'v1.2.3',
+      mountDir,
+      fetchImpl,
+      expectedOfctlSha256: sha256(asset),
+      execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
+      template: TEMPLATE,
+      sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
+    }).then(
+      () => null,
+      (caught) => caught
     )
 
-    assert.deepEqual(redirect.calls, [
-      { url: 'https://example.invalid/v1.2.3/ofctl', redirect: 'manual' },
-    ])
-    assert.equal(await readFile(destination, 'utf8'), original)
-  })
-})
-
-test('an ofctl asset redirect chain is bounded before the sixth target', async () => {
-  const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
-  await withMount(async (dir) => {
-    const mountDir = join(dir, 'bin')
-    await mkdir(mountDir, { recursive: true, mode: 0o755 })
-    const destination = join(mountDir, 'ofctl')
-    const original = 'old cli\n'
-    await writeFile(destination, original, { mode: 0o755 })
-    const cosign = await writeCosign(dir)
-    const base = releaseFetch({ asset })
-    const calls = []
-    const fetchImpl = async (url, init = {}) => {
-      const text = String(url)
-      const mode = init.redirect ?? 'follow'
-      if (text.endsWith('/ofctl')) {
-        calls.push({ url: text, redirect: mode })
-        if (mode === 'follow') {
-          for (let hop = 0; hop < 7; hop++) {
-            calls.push({
-              url: `https://example.invalid/v1.2.3/ofctl-hop`,
-              redirect: mode,
-              simulated: true,
-            })
-          }
-          return new Response(asset)
-        }
-        return new Response(null, { status: 302, headers: { location: 'ofctl-hop' } })
-      }
-      if (text.endsWith('/ofctl-hop')) {
-        calls.push({ url: text, redirect: mode })
-        return new Response(null, { status: 302, headers: { location: 'ofctl-hop' } })
-      }
-      return base.fetchImpl(url, init)
+    return {
+      error,
+      redirect,
+      destinationText: await readFile(destination, 'utf8'),
+      original,
     }
-
-    await assert.rejects(
-      applyOfctlRefresh({
-        tag: 'v1.2.3',
-        mountDir,
-        fetchImpl,
-        expectedOfctlSha256: sha256(asset),
-        execTextImpl: async () => ({ stdout: 'Verified OK\n', stderr: '' }),
-        template: TEMPLATE,
-        sigstore: { cosignBin: cosign.path, cosignSha256: cosign.sha256 },
-      }),
-      /redirect limit/
-    )
-
-    assert.equal(calls.length, 6)
-    assert.ok(calls.every((call) => call.redirect === 'manual'))
-    assert.equal(await readFile(destination, 'utf8'), original)
   })
-})
+}
+
+function assertRedirectedOfctlAssetRejected(result, matcher) {
+  assert.ok(result.error, 'the redirected ofctl download must fail closed')
+  assert.equal(result.error.code, 'OFCTL_ASSET_UNAVAILABLE')
+  assert.match(result.error.message, matcher)
+  assert.equal(result.destinationText, result.original)
+}
+
+const redirectedAssetCases = [
+  {
+    name: 'ofctl asset',
+    suffix: '/ofctl',
+    finalBody: (asset) => asset,
+  },
+  {
+    name: 'ofctl sha256 asset',
+    suffix: '/ofctl.sha256',
+    // Deliberately valid final content: if production delegates following to
+    // the runtime, the refresh would continue instead of failing for an
+    // unrelated checksum reason.
+    finalBody: (asset) => `${sha256(asset)}  ofctl\n`,
+  },
+  {
+    name: 'ofctl sigstore bundle',
+    suffix: '/ofctl.sigstore.json',
+    finalBody: () => BUNDLE,
+  },
+]
+
+for (const { name, suffix, finalBody } of redirectedAssetCases) {
+  test(`an http redirect for the ${name} is refused before the target is requested`, async () => {
+    const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
+    const result = await attemptRedirectedOfctlAsset({
+      suffix,
+      finalBody: finalBody(asset),
+      location: 'http://169.254.169.254/latest/meta-data',
+    })
+
+    assertRedirectedOfctlAssetRejected(result, /non-https/)
+    assert.deepEqual(result.redirect.calls, [
+      { url: `https://example.invalid/v1.2.3/${suffix.slice(1)}`, redirect: 'manual' },
+    ])
+  })
+
+  test(`a redirected ${name} chain is bounded before the sixth target`, async () => {
+    const asset = Buffer.from('#!/bin/sh\necho v1.2.3\n')
+    const result = await attemptRedirectedOfctlAsset({
+      suffix,
+      finalBody: finalBody(asset),
+      location: 'redirect-next',
+      hops: 7,
+    })
+
+    assertRedirectedOfctlAssetRejected(result, /redirect limit/)
+    assert.equal(result.redirect.calls.length, 6)
+    assert.ok(result.redirect.calls.every((call) => call.redirect === 'manual'))
+  })
+}

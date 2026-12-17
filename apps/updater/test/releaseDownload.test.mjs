@@ -50,3 +50,34 @@ test('canonical GitHub release downloads reject an off-host https redirect befor
     },
   ])
 })
+
+test('operator mirror downloads may redirect within the exact configured host', async () => {
+  const redirect = redirectOnce('https://mirror.example.test/releases/image-digests.txt')
+  const response = await fetchReleaseDownloadWithValidatedRedirects(
+    redirect.fetchImpl,
+    'https://mirror.example.test/download/image-digests.txt',
+    {},
+    { label: 'release download' }
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(redirect.calls, [
+    { url: 'https://mirror.example.test/download/image-digests.txt', redirect: 'manual' },
+    { url: 'https://mirror.example.test/releases/image-digests.txt', redirect: 'manual' },
+  ])
+})
+
+test('operator mirror downloads reject a cross-host https redirect before requesting it', async () => {
+  const redirect = redirectOnce('https://object-store.example.test/image-digests.txt')
+  await assert.rejects(
+    fetchReleaseDownloadWithValidatedRedirects(
+      redirect.fetchImpl,
+      'https://mirror.example.test/download/image-digests.txt',
+      {},
+      { label: 'release download' }
+    ),
+    /host allowlist/
+  )
+  assert.deepEqual(redirect.calls, [
+    { url: 'https://mirror.example.test/download/image-digests.txt', redirect: 'manual' },
+  ])
+})
