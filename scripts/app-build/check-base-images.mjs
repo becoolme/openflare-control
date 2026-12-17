@@ -93,6 +93,9 @@ async function main() {
   const json = args.includes('--json')
   const source = readFileSync(SOURCE_PATH, 'utf8')
   const entries = parseBaseImageSource(source)
+  if (Object.keys(entries).length === 0) {
+    throw new Error(`no base image digests found in ${SOURCE_PATH}`)
+  }
   const report = await checkBaseImages({ entries })
 
   if (json) console.log(JSON.stringify(report, null, 2))

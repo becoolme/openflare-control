@@ -175,13 +175,7 @@ export function normalizeImageBuildBaseImages(value: unknown): AppBaseImagePin[]
     seen.add(image)
     normalized.push({ image, digest })
   }
-  let encoded
-  try {
-    encoded = JSON.stringify(normalized)
-  } catch {
-    throw baseImagesInvalid('baseImages must be JSON-serializable')
-  }
-  if (Buffer.byteLength(encoded, 'utf8') > IMAGE_BUILD_BASE_IMAGES_BYTES) {
+  if (Buffer.byteLength(JSON.stringify(normalized), 'utf8') > IMAGE_BUILD_BASE_IMAGES_BYTES) {
     throw new OfControlError(
       413,
       `baseImages exceeds the ${IMAGE_BUILD_BASE_IMAGES_BYTES}-byte limit`,
