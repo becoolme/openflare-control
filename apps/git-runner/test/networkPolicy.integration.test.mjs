@@ -103,20 +103,21 @@ else server.bind(53)
 
 /**
  * Trusted pre-policy control executed inside the holder. It proves the
- * gateway HTTP/DNS fixture is really reachable before nftables is installed;
- * otherwise the negative gateway assertions below could pass vacuously.
+ * public, metadata, private-range and gateway HTTP/DNS fixtures are really
+ * reachable before nftables is installed; otherwise the negative assertions
+ * below could pass vacuously.
  *
  * @param {string} gateway
  * @returns {string}
  */
-function gatewayControlScript(gateway) {
+function prePolicyControlScript(gateway) {
   return `
 const http = require('node:http')
 const dns = require('node:dns').promises
 const gateway = ${JSON.stringify(gateway)}
-function reach() {
+function reach(host, port = 80) {
   return new Promise((resolve) => {
-    const request = http.get({ host: gateway, port: 80, timeout: 1200 }, (response) => {
+    const request = http.get({ host, port, timeout: 1200 }, (response) => {
       response.resume()
       response.on('end', () => resolve(true))
     })
@@ -145,10 +146,17 @@ function dnsQuery() {
   })
 }
 ;(async () => {
-  const tcp = await reach()
-  const udpDns = await dnsQuery()
-  if (!tcp || !udpDns) {
-    console.error('gateway fixture control failed', JSON.stringify({ tcp, udpDns }))
+  const result = {
+    publicTcp80: await reach('198.51.100.10', 80),
+    publicTcp443: await reach('198.51.100.10', 443),
+    publicTcp8080: await reach('198.51.100.10', 8080),
+    metadata: await reach('169.254.169.254'),
+    internal: await reach('10.20.30.5'),
+    gatewayTcp: await reach(gateway),
+    gatewayDns: await dnsQuery(),
+  }
+  if (Object.values(result).some((reachable) => reachable !== true)) {
+    console.error('pre-policy fixture control failed', JSON.stringify(result))
     process.exit(1)
   }
 })().catch((error) => {
@@ -331,7 +339,7 @@ test(
             for (let attempt = 0; attempt < 5; attempt += 1) {
               try {
                 await docker(
-                  ['exec', holderName, 'node', '-e', gatewayControlScript(gatewayAddress)],
+                  ['exec', holderName, 'node', '-e', prePolicyControlScript(gatewayAddress)],
                   { timeoutMs: 10_000 }
                 )
                 controlError = null
