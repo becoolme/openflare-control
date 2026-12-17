@@ -364,6 +364,63 @@ test('a heartbeat lease loss aborts the executing backup with the typed reason',
   assert.match(posts[0].error, /backup lease lost/)
 })
 
+test('a heartbeat lease loss stops waiting for destination revalidation', async () => {
+  const posts = []
+  const api = async (method, path, body) => {
+    if (method === 'GET' && path === '/api/internal/backup/destinations') {
+      return { destinations: [DEST] }
+    }
+    if (method === 'POST' && path.endsWith('/complete')) {
+      posts.push(body)
+      return { completed: true }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }
+  let leaseLost = null
+  let finishRevalidation = null
+  let markRevalidationStarted = null
+  const revalidationStarted = new Promise((resolve) => {
+    markRevalidationStarted = resolve
+  })
+  let uploads = 0
+  const execution = executeBackupJob({
+    config: { backupDir: '/backups' },
+    job: job(),
+    api,
+    sweepAfterAttempt: async () => {},
+    executeBackupImpl: async () => artifact,
+    reportDoneImpl: async () => ({ reported: true }),
+    uploadToS3Impl: async () => {
+      uploads += 1
+      return { key: 'unused', bytes: 1 }
+    },
+    destinationStillEnabledImpl: async () => {
+      markRevalidationStarted()
+      return await new Promise((resolve) => {
+        finishRevalidation = resolve
+      })
+    },
+    throttledDestinationCheckImpl: () => async () => true,
+    startHeartbeatImpl: ({ onLeaseLost }) => {
+      leaseLost = onLeaseLost
+      return { stop() {} }
+    },
+    logger: silent,
+  })
+
+  await revalidationStarted
+  leaseLost()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const reportedBeforeRevalidation = posts.length === 1
+  finishRevalidation(true)
+  await execution
+
+  assert.equal(reportedBeforeRevalidation, true)
+  assert.equal(posts[0].outcome, 'failed')
+  assert.match(posts[0].error, /backup lease lost/)
+  assert.equal(uploads, 0)
+})
+
 test('a heartbeat lease loss aborts an offsite upload and reports lease loss rather than done', async () => {
   const posts = []
   const api = async (method, path, body) => {

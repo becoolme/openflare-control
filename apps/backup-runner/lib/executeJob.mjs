@@ -91,24 +91,26 @@ export async function executeBackupJob({
         // endpoint, bucket, credentials, region and prefix, and fails
         // closed when it cannot be completed, so a changed or unconfirmed
         // destination is skipped or aborted rather than used as fetched.
-        const stillEnabled = (destination) => destinationStillEnabledImpl(api, destination)
+        const raceCancellation = async (operation) => {
+          if (cancellation.signal.aborted) return false
+          /** @type {(() => void) | null} */
+          let onAbort = null
+          const aborted = new Promise((resolve) => {
+            onAbort = () => resolve(false)
+            cancellation.signal.addEventListener('abort', onAbort, { once: true })
+          })
+          try {
+            const verdict = await Promise.race([Promise.resolve().then(operation), aborted])
+            return cancellation.signal.aborted ? false : verdict
+          } finally {
+            if (onAbort) cancellation.signal.removeEventListener('abort', onAbort)
+          }
+        }
+        const stillEnabled = (destination) =>
+          raceCancellation(() => destinationStillEnabledImpl(api, destination))
         const throttledContinue = (destination) => {
           const check = throttledDestinationCheckImpl(api, destination)
-          return async () => {
-            if (cancellation.signal.aborted) return false
-            /** @type {(() => void) | null} */
-            let onAbort = null
-            const aborted = new Promise((resolve) => {
-              onAbort = () => resolve(false)
-              cancellation.signal.addEventListener('abort', onAbort, { once: true })
-            })
-            try {
-              const verdict = await Promise.race([Promise.resolve().then(check), aborted])
-              return cancellation.signal.aborted ? false : verdict
-            } finally {
-              if (onAbort) cancellation.signal.removeEventListener('abort', onAbort)
-            }
-          }
+          return () => raceCancellation(check)
         }
         uploads = await Promise.all(
           destinations.map(async (dest) => {

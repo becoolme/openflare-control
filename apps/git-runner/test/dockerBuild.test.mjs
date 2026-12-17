@@ -1055,6 +1055,16 @@ test('executor creates and removes per-job docker resources and never passes sec
     runner.calls.some((call) => call.args[0] === 'volume' && call.args[1] === 'rm'),
     true
   )
+  const createdResources = runner.calls.filter(
+    (call) =>
+      call.args[0] === 'run' ||
+      (call.args[0] === 'network' && call.args[1] === 'create') ||
+      (call.args[0] === 'volume' && call.args[1] === 'create')
+  )
+  assert.equal(createdResources.length, 4)
+  for (const call of createdResources) {
+    assert.equal(call.args.includes('openflare.runner=runner-test'), true)
+  }
 })
 
 test('failed stale-container reconciliation still attempts every resource cleanup', async () => {
