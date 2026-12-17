@@ -670,13 +670,20 @@ function queryInput(
   }
 }
 
-async function resolveApps(deps: AdminDeps, values: unknown): Promise<string[]> {
+async function resolveApps(
+  deps: AdminDeps,
+  values: unknown,
+  teamIds?: readonly string[]
+): Promise<string[]> {
   const requested = names(values)
   if (!requested.length) return []
   const found = await rows(
     deps,
-    `select container_id from plane_containers where container_id=any($1::text[]) or name=any($1::text[])`,
-    [requested]
+    `select container_id from plane_containers
+      where deleted_at is null
+        and (container_id=any($1::text[]) or name=any($1::text[]))
+        and ($2::text[] is null or team_id = any($2::text[]))`,
+    [requested, teamIds ?? null]
   )
   return found.map((row) => `ctr:${String(row.container_id)}`)
 }
@@ -907,7 +914,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const q = parse(baseQuery, c.req.query())
     validateBaseQuery(q)
     const scope = await scopeFor(c, deps, q)
-    const appWorkers = c.get('workerToken') ? [] : await resolveApps(deps, q.apps)
+    const appWorkers = c.get('workerToken') ? [] : await resolveApps(deps, q.apps, scope.teamIds)
     const workers = [...(scope.workerIds ?? []), ...appWorkers]
     try {
       const page = deps.logstore.query({
