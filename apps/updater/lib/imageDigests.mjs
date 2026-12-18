@@ -124,7 +124,8 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
       stdout = result.stdout
     } catch (error) {
       throw new Error(
-        `unable to inspect image digest evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+        `unable to inspect image digest evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       )
     }
     const repoDigests = parseRepoDigests(stdout, image)
@@ -169,7 +170,8 @@ export async function inspectImagePlatformEvidence(images, execTextImpl, execOpt
       stdout = result.stdout
     } catch (error) {
       throw new Error(
-        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       )
     }
     const line = String(stdout ?? '').trim()

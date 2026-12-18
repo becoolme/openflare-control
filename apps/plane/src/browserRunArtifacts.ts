@@ -131,7 +131,7 @@ export class DirBrowserRunArtifactStore implements BrowserRunArtifactStore {
 
   async list(): Promise<{ cellId: string; opId: string; digest: string }[]> {
     const out: { cellId: string; opId: string; digest: string }[] = []
-    let cells: string[] = []
+    let cells: string[]
     try {
       cells = await readdir(this.root)
     } catch {
@@ -140,7 +140,7 @@ export class DirBrowserRunArtifactStore implements BrowserRunArtifactStore {
     for (const cellId of cells) {
       if (!cellShape.test(cellId)) continue
       const dir = join(this.root, cellId)
-      let files: string[] = []
+      let files: string[]
       try {
         if (!(await stat(dir)).isDirectory()) continue
         files = await readdir(dir)

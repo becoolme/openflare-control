@@ -157,9 +157,10 @@ class PlaneCellTx {
     return planeCellActivateVersion(this.client, workerId, versionId)
   }
 
-  /** Reference-plane-only: revalidate queue/tail references against the
-   * current rows while holding share locks, so a concurrent delete/suspend
-   * cannot race activation. Kept off OfCellTx (reference-only hardening). */
+  /** Reference-plane-only: revalidate catalog-backed binding targets plus
+   * queue/tail references against the current rows while holding share locks,
+   * so a concurrent delete/suspend cannot race activation. Kept off OfCellTx
+   * (reference-only hardening). */
   async assertVersionReferences(
     teamId: string,
     workerIdToActivate: string,

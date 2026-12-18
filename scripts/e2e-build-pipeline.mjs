@@ -649,7 +649,7 @@ async function assertImageHasNoSentinel(ref, sentinels, label) {
   // (secret rotation keeps `secret: present`) can pass before that rollout,
   // so wait for the digest to land instead of racing it.
   let inspected = null
-  let lastError = null
+  let lastError
   const deadline = Date.now() + 180_000
   while (inspected === null) {
     try {
@@ -661,7 +661,8 @@ async function assertImageHasNoSentinel(ref, sentinels, label) {
       lastError = error
       if (Date.now() > deadline) {
         throw new Error(
-          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`
+          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`,
+          { cause: error }
         )
       }
       await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -875,7 +876,7 @@ console.log(
   `ok metrics: loopback endpoint reports steps/builds/entries counters (${entryCount} entries)`
 )
 
-let hostReachedMetrics = false
+let hostReachedMetrics
 try {
   const res = await fetch('http://127.0.0.1:9496/metrics', {
     signal: AbortSignal.timeout(3000),

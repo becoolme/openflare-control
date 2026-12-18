@@ -249,7 +249,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // lock every upload path takes, so an upload that commits cannot slip in
     // between the collection and the row delete and leak its bytes.
     let assetRows: { manifests: { digest: string }[]; objects: { digest: string }[] } | null = null
-    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[] = []
+    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[]
     const client = await deps.pool.connect()
     try {
       await client.query('begin')

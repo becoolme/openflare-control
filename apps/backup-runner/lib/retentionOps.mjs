@@ -143,7 +143,7 @@ export async function pruneOffsite({
   deleteImpl = deleteFromS3,
   deleteKeyImpl = deleteKeyFromS3,
 }) {
-  let destinations = []
+  let destinations
   try {
     destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations
   } catch (error) {

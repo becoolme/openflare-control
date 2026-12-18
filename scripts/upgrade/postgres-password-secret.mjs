@@ -16,7 +16,8 @@ export function assertPostgresPasswordSecretMaterialized({ configRoot, expectedP
     info = lstatSync(path)
   } catch (error) {
     throw new Error(
-      `postgres_password secret was not materialized at ${path}: ${error instanceof Error ? error.message : String(error)}`
+      `postgres_password secret was not materialized at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     )
   }
   if (info.isSymbolicLink() || !info.isFile()) {

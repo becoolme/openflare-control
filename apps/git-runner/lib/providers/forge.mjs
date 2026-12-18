@@ -241,7 +241,7 @@ class TokenForgeProvider {
       throw fail('commit status input has an invalid shape')
     }
     if (status.targetUrl) {
-      let target = null
+      let target
       try {
         target = new URL(status.targetUrl)
       } catch {

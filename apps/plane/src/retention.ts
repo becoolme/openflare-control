@@ -331,7 +331,7 @@ export async function pruneAuditEventsBatched(
   let deleted = 0
   for (;;) {
     const client = await pool.connect()
-    let count = 0
+    let count: number
     try {
       await client.query('begin')
       await client.query("select set_config('openflare.audit_prune', 'on', true)")

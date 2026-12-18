@@ -160,7 +160,7 @@ try {
     try {
       bytes = gunzipSync(buf, { maxOutputLength: 256 * 1024 * 1024 })
     } catch (error) {
-      throw new Error(`release archive is not readable gzip: ${error.message}`)
+      throw new Error(`release archive is not readable gzip: ${error.message}`, { cause: error })
     }
   } else {
     const got = `sha512-${createHash('sha512').update(buf).digest('base64')}`

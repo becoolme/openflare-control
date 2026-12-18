@@ -60,7 +60,7 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
     const value = env[key]
     if (value === undefined) continue
     if (key !== 'NO_PROXY' && key !== 'no_proxy') {
-      let credentialed = false
+      let credentialed
       try {
         const proxy = new URL(value)
         credentialed = proxy.username !== '' || proxy.password !== ''

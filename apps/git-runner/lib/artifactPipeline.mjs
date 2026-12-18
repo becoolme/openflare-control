@@ -954,13 +954,13 @@ export class GitArtifactPipeline {
     const deadline = Date.now() + this.probeWindowMs
     let attempts = 0
     /** @type {number | null} */
-    let lastStatus = null
+    let lastStatus
     /** @type {string | null} */
     let lastMarker = null
     /** @type {string | null} */
-    let lastError = null
+    let lastError
     /** @type {string | null} */
-    let lastErrorClass = null
+    let lastErrorClass
 
     for (;;) {
       throwIfAborted(signal, 'DEPLOY_VERIFY_CANCELED', 'verify')
