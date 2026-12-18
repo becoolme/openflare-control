@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -75,6 +75,23 @@ describe('console template i18n guard', () => {
     expect(result.stderr).toContain('Save draft now')
     expect(result.stderr).toContain('Pause copying')
     expect(result.stderr).not.toContain('placeholder="Repository"')
+  })
+
+  it('reports multiline text nodes at the line where the copy starts', () => {
+    const root = fixture({
+      'components/Bad.vue': `<template>
+  <section>
+    <h2>
+      Source settings
+    </h2>
+  </section>
+</template>
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('components/Bad.vue:4: text "Source settings"')
+    expect(result.stderr).not.toContain('components/Bad.vue:3: text "Source settings"')
   })
 
   it('flags literal window.confirm and window.alert copy', () => {
@@ -263,5 +280,21 @@ export const alertText = confirmValue ? 'yes' : 'no'
     const result = runGuard(['--root', root, '--baseline', baseline])
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('components/New.vue: template count 1 exceeds baseline 0')
+  })
+
+  it('stays wired into lint-staged and the CI quality lane', () => {
+    const repoRoot = join(process.cwd(), '../..')
+    const packageJson = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+      'lint-staged'?: Record<string, string>
+    }
+    expect(packageJson.scripts?.['check:console-i18n']).toBe('node scripts/check-console-i18n.mjs')
+    expect(packageJson['lint-staged']?.['apps/console/app/**/*.vue']).toContain(
+      'check-console-i18n.mjs'
+    )
+
+    const workflow = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+    const quality = /^ {2}quality:\n([\s\S]*?)(?=^ {2}[A-Za-z][\w-]*:)/m.exec(workflow)?.[1] ?? ''
+    expect(quality).toContain('- run: pnpm check:console-i18n')
   })
 })

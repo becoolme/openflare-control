@@ -296,6 +296,7 @@ const LOCALIZED_SOURCES = [
   'app/pages/workers/[name]/variables.vue',
   'app/pages/workflows/index.vue',
   'app/pages/workflows/[name].vue',
+  'app/pages/apps/new.vue',
   'app/components/WorkerHostnames.vue',
   'app/components/DomainTable.vue',
   'app/components/GitPreviews.vue',

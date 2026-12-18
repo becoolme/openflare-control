@@ -256,6 +256,7 @@ function scanTemplate(source, addFinding) {
     }
 
     const textIndex = offset + i
+    let firstWordIndex = null
     let staticText = ''
     while (i < template.length && !isTagStart(template, i) && !template.startsWith('<!--', i)) {
       if (template.startsWith('{{', i)) {
@@ -271,6 +272,7 @@ function scanTemplate(source, addFinding) {
         staticText += ' '
         i = mustache.end
       } else {
+        if (firstWordIndex === null && /[A-Za-z]/.test(template[i])) firstWordIndex = offset + i
         staticText += template[i]
         i++
       }
@@ -279,7 +281,7 @@ function scanTemplate(source, addFinding) {
     if (sentenceLike(normalized)) {
       addFinding(findings, {
         kind: 'template',
-        sortIndex: textIndex,
+        sortIndex: firstWordIndex ?? textIndex,
         value: `text "${normalized}"`,
       })
     }

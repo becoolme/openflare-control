@@ -205,6 +205,20 @@ describe('new app source chooser', () => {
     })
   })
 
+  it('renders the source chooser in the selected locale', async () => {
+    useI18n().setLocale('zh-CN')
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const cards = w.findAll('[data-source-chooser] [data-source]')
+    expect(cards[0]!.text()).toContain(translate('zh-CN', 'appsNew.source.github.title'))
+    expect(cards[0]!.text()).toContain(translate('zh-CN', 'appsNew.recommended'))
+    expect(cards[0]!.text()).not.toContain('Import from GitHub')
+    expect(cards[1]!.text()).toContain(translate('zh-CN', 'appsNew.source.image.title'))
+    expect(cards[1]!.text()).not.toContain('Deploy an image')
+    expect(w.get('[data-upload-card]').text()).toContain(translate('zh-CN', 'appsNew.uploadTitle'))
+  })
+
   it('shows the upload card with the selected cell, team and CLI fallback', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
