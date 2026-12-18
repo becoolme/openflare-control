@@ -374,7 +374,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       // The confirmation is a modal teleported to the document body.
       await page.getByText('Create the missing project or environment?').waitFor()
       expect((await ok('GET', wpath(here) + '/environment')).project).toBeNull()
-      await page.getByRole('button', { name: 'Create and move' }).click()
+      await page.getByRole('button', { name: 'Create and move', exact: true }).click()
       await card.getByText('shop / staging').waitFor()
       await card.getByLabel('Project').waitFor({ state: 'detached' })
       const view = await ok('GET', wpath(here) + '/environment')
