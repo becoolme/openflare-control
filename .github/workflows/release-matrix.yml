@@ -386,14 +386,20 @@ jobs:
         # bind-mount mapping is the cause; this prints both sides.
         run: |
           set -uo pipefail
-          echo "--- host ---"
-          stat -c '%a %u:%g %n' "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" || true
-          echo "--- container ---"
-          docker compose exec -T build-runner sh -c \
-            'id; stat -c "%a %u:%g %n" "$BUILD_RUNNER_WORKSPACE_ROOT"; mount | grep -F "$BUILD_RUNNER_WORKSPACE_ROOT" || true' \
-            || echo "build-runner is not running (it exits on the workspace check)"
+          ws="${{ github.workspace }}/aio-bp-config/build-runner-workspace"
+          echo "--- host: $ws ---"
+          ls -ld "$ws"
+          stat -c 'mode=%a uid=%u gid=%g' "$ws"
+          echo "--- container view via the same bind source ---"
+          docker run --rm -u 1000:1000 -v "$ws:$ws" -w "$ws" \
+            --entrypoint sh node:26-bookworm-slim -c 'id; stat -c "mode=%a uid=%u gid=%g" .; ls -ld .' \
+            || echo "container probe failed"
+          echo "--- compose-resolved bind for build-runner ---"
+          docker compose config --format json 2>/dev/null \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const b=(j.services||{})["build-runner"]||{};console.log(JSON.stringify({volumes:b.volumes||[],env:{BUILD_RUNNER_WORKSPACE_ROOT:(b.environment||{}).BUILD_RUNNER_WORKSPACE_ROOT}},null,1))})' \
+            || echo "compose config read failed"
           echo "--- last build-runner log lines ---"
-          docker compose logs --no-color --tail 20 build-runner || true
+          docker compose logs --no-color --tail 10 build-runner || true
       - name: Real build pipeline e2e
         run: node scripts/e2e-build-pipeline.mjs
       - name: Framework fixtures build and boot through upload and GitHub sources
