@@ -24,8 +24,10 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@peculiar/asn1-schema": "3.1.1",
     "@peculiar/x509": "3.1.0",
     "@simplewebauthn/server": "14.2.0",
+    "asn1js": "4.1.0",
     "hono": "^5.0.2",
     "nodemailer": "^10.6.7",
     "openflare-advisory-feed": "workspace:*",
