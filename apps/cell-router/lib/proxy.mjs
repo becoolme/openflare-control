@@ -148,6 +148,13 @@ function writeError(res, status, message, extraHeaders = {}) {
 }
 
 const UPSTREAM_UNAVAILABLE = 'cell-router: upstream unavailable\n'
+// A worker resolved to a cell that registered no edge endpoint. Distinct from
+// UPSTREAM_UNAVAILABLE, which means an endpoint exists but did not answer: the
+// operator needs to tell "this cell was never wired" from "this cell is down".
+// The cell id stays in the log line only, so the response leaks no topology —
+// and the wording avoids the word "edge" so a cell named "edge" cannot show up
+// in the body either.
+const NO_EDGE_ENDPOINT = 'cell-router: no endpoint registered for this host\n'
 
 function logUnwiredCell(logger, cellId) {
   logger.error(`[cell-router] cell ${JSON.stringify(cellId)} has no edge endpoint`)
@@ -168,7 +175,7 @@ function resolveOrError(resolve, hostHeader, res, logger) {
   const resolution = resolve(host)
   if (resolution.kind === 'unwired') {
     logUnwiredCell(logger, resolution.cellId)
-    writeError(res, 503, UPSTREAM_UNAVAILABLE)
+    writeError(res, 503, NO_EDGE_ENDPOINT)
     return null
   }
   if (resolution.kind === 'denied') {
