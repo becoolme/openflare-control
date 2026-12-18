@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "cloudflare-dns",
+  "version": 1,
+  "owner": "cloudflare-tokens",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "fields": ["name", "token"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema.",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "fields": ["id", "name"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "fields": ["tokens[].id", "tokens[].name"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    },
+    {
+      "operation": "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+      "fields": ["deleted"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "fields": ["cloudflareDns"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "fields": ["cloudflareDns"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "fields": ["cloudflareDns"],
+      "owner": "cloudflare-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/hostnames.e2e.test.ts exercises token lifecycle and worker hostname binding with PostgreSQL and a recording provider. The App and R2 attach handlers reuse the same configureCloudflareDns result and cloudflareDnsStatus schema."
+    }
+  ]
+}
