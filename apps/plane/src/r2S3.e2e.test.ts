@@ -384,6 +384,50 @@ maybe('R2 S3-compatible endpoint e2e', () => {
     expect(opsAfter.rows[0].n).toBe(opsBefore.rows[0].n)
   })
 
+  it('treats a bucket with a pending storage purge as deleted and queues no ops for it', async () => {
+    const purgingBucket = `s3purging-${suffix}`
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/r2/buckets`, {
+          teamId: team,
+          bucketName: purgingBucket,
+        })
+      ).status
+    ).toBe(201)
+    const {
+      rows: [row],
+    } = await pool.query('select bucket_id from plane_r2_buckets where bucket_name=$1', [
+      purgingBucket,
+    ])
+    const purgeId = `purge-${suffix}`
+    await pool.query(
+      `insert into plane_cell_ops (id,cell_id,resource_key,kind,payload)
+       values ($1,$2,$3,'STORAGE_PURGE',$4::jsonb)`,
+      [purgeId, cell, row.bucket_id, { storage: 'r2', bucketId: row.bucket_id }]
+    )
+    try {
+      const countOps = async () =>
+        (
+          await pool.query(
+            "select count(*)::int as n from plane_cell_ops where cell_id=$1 and kind<>'STORAGE_PURGE'",
+            [cell]
+          )
+        ).rows[0].n as number
+      const before = await countOps()
+      const put = await s3('PUT', `/s3/${purgingBucket}/late.txt`, { body: 'late write' })
+      expect(put.status).toBe(404)
+      expect(await put.text()).toContain('<Code>NoSuchBucket</Code>')
+      const list = await s3('GET', '/')
+      expect(list.status).toBe(200)
+      const xml = await list.text()
+      expect(xml).toContain(`<Name>${bucket}</Name>`)
+      expect(xml).not.toContain(`<Name>${purgingBucket}</Name>`)
+      expect(await countOps()).toBe(before)
+    } finally {
+      await pool.query('delete from plane_cell_ops where id=$1', [purgeId])
+    }
+  })
+
   it('serves object PUT/GET/HEAD/LIST/DELETE with SigV4 and presigned URLs', async () => {
     const putBody = 'hello world'
     const put = await withCellOp('R2_PUT', { key: 'hello.txt' }, async () =>

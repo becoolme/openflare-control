@@ -580,6 +580,17 @@ async function loadBucket(
     throw new S3Error(403, 'AccessDenied', 'Access Denied')
   }
   const {
+    rows: [purging],
+  } = await deps.pool.query(
+    `select 1 from plane_cell_ops
+      where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+        and resource_key=$2 and payload->>'storage'='r2' limit 1`,
+    [bucket.cluster_id, bucket.bucket_id]
+  )
+  if (purging) {
+    throw new S3Error(404, 'NoSuchBucket', 'The specified bucket does not exist')
+  }
+  const {
     rows: [notReady],
   } = await deps.pool.query(
     `select 1 from plane_r2_mounts
@@ -602,22 +613,57 @@ async function callR2Op(
 ): Promise<unknown> {
   const cellPayload = r2CellPayload(kind, payload)
   const opId = randomUUID()
-  await deps.pool.query(
-    `insert into plane_cell_ops
-       (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,
-        submitter_kind,submitter_id,submitter_label)
-     values ($1,$2,null,$3,$4,$5::jsonb,now()+interval '5 minutes',$6,'r2_token',$7,$8)`,
-    [
-      opId,
-      bucket.cluster_id,
-      bucket.bucket_id,
-      kind,
-      { ...cellPayload, tenantId: bucket.team_id, bucketId: bucket.bucket_id },
-      bucket.team_id,
-      token.id,
-      token.label,
-    ]
-  )
+  // Admit the op under the same bucket-name lock and purge/mount predicates
+  // as the management R2 ops route, so a request racing bucket deletion can
+  // never queue behind STORAGE_PURGE and write into a retired bucket.
+  const client = await deps.pool.connect()
+  let admitted: boolean
+  try {
+    await client.query('begin')
+    await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+      'r2:' + bucket.bucket_name,
+    ])
+    const inserted = await client.query(
+      `with b as (
+         select bucket_id from plane_r2_buckets
+          where bucket_id=$3 and cluster_id=$2 and team_id=$6 for share)
+       insert into plane_cell_ops
+         (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,
+          submitter_kind,submitter_id,submitter_label)
+       select $1,$2,null,b.bucket_id,$4,$5::jsonb,now()+interval '5 minutes',$6,'r2_token',$7,$8
+         from b
+        where not exists (
+                select 1 from plane_r2_mounts m
+                 where m.bucket_id=$3 and (not m.initialized or m.detach_op is not null))
+          and not exists (
+                select 1 from plane_cell_ops purge
+                 where purge.cell_id=$2 and purge.kind='STORAGE_PURGE' and purge.status='PENDING'
+                   and purge.resource_key=$3 and purge.payload->>'storage'='r2')`,
+      [
+        opId,
+        bucket.cluster_id,
+        bucket.bucket_id,
+        kind,
+        { ...cellPayload, tenantId: bucket.team_id, bucketId: bucket.bucket_id },
+        bucket.team_id,
+        token.id,
+        token.label,
+      ]
+    )
+    admitted = (inserted.rowCount ?? 0) > 0
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback')
+    throw error
+  } finally {
+    client.release()
+  }
+  if (!admitted) {
+    // Deleted or purge-pending buckets are gone from the S3 client's view;
+    // anything else is a backend mount that is not ready yet.
+    await loadBucket(deps, token, bucket.bucket_name)
+    throw new S3Error(503, 'ServiceUnavailable', 'The bucket backend is not ready; retry shortly.')
+  }
   const deadline = Date.now() + OP_WAIT_MS
   const signal = c.req.raw.signal
   let delayMs = 25
@@ -1005,6 +1051,12 @@ async function listBuckets(
         and not exists (
           select 1 from plane_r2_mounts m
            where m.bucket_id=b.bucket_id and (not m.initialized or m.detach_op is not null)
+        )
+        and not exists (
+          select 1 from plane_cell_ops purge
+           where purge.cell_id=b.cluster_id and purge.kind='STORAGE_PURGE'
+             and purge.status='PENDING' and purge.resource_key=b.bucket_id
+             and purge.payload->>'storage'='r2'
         )
       order by b.bucket_name`,
     [token.team_id, token.bucket_id]
