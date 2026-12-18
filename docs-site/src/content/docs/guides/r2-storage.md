@@ -130,12 +130,14 @@ First remove the bucket from every worker that binds it and deploy again — whi
 `DELETE /api/v1/cells/{cell}/r2/buckets/{name}`:
 
 - Returns `409` while an active version of any worker in the team still references the bucket. Remove the binding and deploy first.
+- For a local bucket, returns `202` with `status: "PURGE_PENDING"`, an `opId` and the channel `cell`. Follow `statusUrl` with `GET .../ops/{opId}`. The bucket row remains visible but readonly while the cell deletes the objects in bounded passes, and disappears after the final successful acknowledgement.
 - For a connected proxy bucket, returns `202` with an `opId` and the channel `cell`. Follow it with `GET .../ops/{opId}`.
-- For a bucket that was never connected, the record is deleted immediately.
+- For a proxy bucket that was never connected, the record is deleted immediately.
+- Returns `409` and leaves the bucket intact when the cell does not advertise both storage-purge support and a wired R2 backend.
 
 In the console the action is labelled **Detach** for proxy buckets and **Delete** for the others.
 
-Detaching removes OpenFlare's mapping only. It does not delete the objects in the remote bucket.
+Detaching a proxy removes OpenFlare's mapping only. It does not delete the objects in the remote bucket.
 
 ## Choosing a backend
 

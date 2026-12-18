@@ -118,6 +118,10 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       for (const k of p.keys) if (kvStore(p.namespaceId).delete(k)) deleted++
       return { status: 'DONE', result: { deleted } }
     },
+    STORAGE_PURGE: (op) => {
+      kvStores.delete(String((op.payload as { storageId?: string }).storageId))
+      return { status: 'DONE', result: { complete: true } }
+    },
     // D1 delete purges storage through a cell DROP op; success retires the row
     DROP: () => ({ status: 'DONE', result: { success: true } }),
   }
@@ -347,7 +351,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await h.pool.query(
       `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb
         where cell_id=$2`,
-      [JSON.stringify({ d1: true, d1CellOps: true }), cellId]
+      [JSON.stringify({ d1: true, d1CellOps: true, kv: true, storagePurge: true }), cellId]
     )
     cell = await startFakeCell(h, cellId, kvHandlers, { d1Handlers, intervalMs: 100 })
   }, 60_000)
@@ -403,7 +407,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const confirm = page.getByRole('alertdialog')
     await shown(confirm.getByText(`Delete beta-kv-${suffix}?`))
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await shown(toast(page, 'namespace deleted'))
+    await shown(toast(page, 'namespace deletion started'))
     await gone(page.getByRole('link', { name: `beta-kv-${suffix}` }))
     await shown(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
     expect((await listKv()).map((n) => n.title)).not.toContain(`beta-kv-${suffix}`)

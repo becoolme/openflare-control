@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
@@ -576,12 +577,14 @@ async function copyId() {
   }
 }
 const confirmNsDelete = ref(false)
+const purges = usePendingPurges('kv')
 async function submitNsDelete() {
   const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), {
-    success: () => t('kv.deleted'),
+    success: () => t('kv.deleteStarted'),
   })
   if (done !== undefined) {
     confirmNsDelete.value = false
+    purges.mark(nsId.value)
     await router.push('/kv')
   }
 }

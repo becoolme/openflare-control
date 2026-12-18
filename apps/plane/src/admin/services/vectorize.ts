@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
   type AdminDeps,
   generatedId,
@@ -13,7 +13,9 @@ import {
   rows,
   teamId,
   withAdvisoryLocks,
+  opSubmitter,
 } from '../context.js'
+import { enqueueStoragePurge } from './storagePurge.js'
 
 const metric = z.enum(['cosine', 'euclidean', 'dot-product'])
 const indexName = z
@@ -115,66 +117,25 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         [cell, indexId]
       )
       if (referenced) throw new OfControlError(409, 'Vectorize index is referenced by a version')
-      // Purge is a runtime storage operation. A cell that cannot prove both
-      // the storage-purge channel and a Vectorize store must not lose the
-      // metadata (which would orphan the data with no retry path).
-      const [capabilityRow] = await rows(
+      const op = await enqueueStoragePurge(
+        cell,
+        {
+          kind: 'vectorize',
+          id: indexId,
+          tenantId: String(index.team_id),
+        },
         lockClient,
-        'select capabilities from plane_cells where cluster_id=$1',
-        [cell]
-      )
-      const caps = capabilityRow?.capabilities as {
-        storagePurge?: boolean
-        vectorizePurge?: boolean
-      } | null
-      if (!caps?.storagePurge || !caps.vectorizePurge) {
-        throw new OfControlError(409, 'Cell does not support Vectorize storage purge')
-      }
-      const [pending] = await rows(
-        lockClient,
-        `select id, seq
-         from plane_cell_ops
-        where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
-          and resource_key=$2 and payload->>'storage'='vectorize'
-          and payload->>'storageId'=$2 and payload->>'tenantId'=$3
-        order by seq limit 1`,
-        [cell, indexId, String(index.team_id)]
-      )
-      if (pending) {
-        return c.json(
-          {
-            data: {
-              opId: pending.id,
-              seq: Number(pending.seq),
-              channel: 'cell',
-              status: 'PURGE_PENDING',
-              statusUrl: opStatusUrl(cell, String(pending.id)),
-            },
-          },
-          202
-        )
-      }
-      const opId = randomUUID()
-      const payload = {
-        storage: 'vectorize',
-        storageId: indexId,
-        tenantId: String(index.team_id),
-      }
-      const inserted = await lockClient.query(
-        `insert into plane_cell_ops
-         (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,'',$3,'STORAGE_PURGE',$4,now() + interval '1 hour')
-       returning seq`,
-        [opId, cell, indexId, payload]
+        undefined,
+        opSubmitter(c)
       )
       return c.json(
         {
           data: {
-            opId,
-            seq: Number(inserted.rows[0]!.seq),
+            opId: op.opId,
+            seq: op.seq,
             channel: 'cell',
             status: 'PURGE_PENDING',
-            statusUrl: opStatusUrl(cell, opId),
+            statusUrl: opStatusUrl(cell, op.opId),
           },
         },
         202

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import {
@@ -1241,6 +1242,7 @@ const bucketDeleteLabel = computed(() =>
 function syncBucketInfo(updated: R2BucketInfo) {
   bucketInfo.value = { ...updated }
 }
+const purges = usePendingPurges('r2')
 function openBucketDelete() {
   bucketDeleteTyped.value = ''
   confirmBucketDelete.value = true
@@ -1249,10 +1251,12 @@ async function submitBucketDelete() {
   if (bucketDeleteTyped.value !== bucket.value) return
   const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
-    success: () => (remote ? t('r2.detachRequested') : t('r2.bucketDeleted')),
+    success: (result) =>
+      remote ? t('r2.detachRequested') : result?.opId ? t('r2.deleteStarted') : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmBucketDelete.value = false
+    if (!remote && done?.opId) purges.mark(bucket.value)
     await router.push('/r2')
   }
 }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
@@ -21,6 +23,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.namespaces ?? [])
+const purges = usePendingPurges('kv')
+const purgePending = computed(() => purges.anyListed(items.value.map((n) => n.namespaceId)))
+useVisiblePolling(() => refresh(), 3000, purgePending)
 
 const query = useResourceListFilter('kv', activeCell)
 const filtered = computed(() => {
@@ -74,9 +79,10 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleted') })
+  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleteStarted') })
   if (done !== undefined) {
     confirmDelete.value = false
+    purges.mark(it.namespaceId)
     await refresh()
   }
 }

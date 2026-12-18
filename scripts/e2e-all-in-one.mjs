@@ -23,6 +23,7 @@ import { verifyD1Metrics } from './verify-d1-metrics.mjs'
 import { verifyD1TimeTravelMigrations } from './verify-d1-time-travel-migrations.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { verifyR2 } from './verify-r2.mjs'
+import { verifyKvPurge } from './verify-kv-purge.mjs'
 import { verifyR2Public } from './verify-r2-public.mjs'
 import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
@@ -763,6 +764,15 @@ await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: A
 await verifyCronRun({ api, waitFor, ingress, cell: CELL, team, name: 'cr-' + suffix })
 // Vectorize restarts of-provider for its persistence proof; keep it last so
 // that backend restart cannot perturb any other verifier's in-flight state.
+await verifyKvPurge({
+  api,
+  waitFor,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: `kv-purge-${suffix}`,
+})
+
 await verifyVectorize({
   api,
   waitFor,

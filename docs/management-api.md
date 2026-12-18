@@ -1346,8 +1346,8 @@ reads (recent ops for that resource); there is no per-resource GET-by-id alias
 | Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`; S3-compatible endpoint (`/s3/...` or root path style) with team token routes `GET/POST/DELETE /api/v1/teams/{teamId}/r2/tokens`                                                                                                      |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`; cell-local DELETE queues `STORAGE_PURGE` and returns `202 {opId}`; S3-compatible endpoint (`/s3/...` or root path style) with team token routes `GET/POST/DELETE /api/v1/teams/{teamId}/r2/tokens`                                   |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                               |
 | Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
 | K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
@@ -1371,7 +1371,7 @@ must be updated to the new name; references by id are unaffected.
 
 The plane exposes a path-style S3 API for R2 buckets on the plane origin. Use
 `--endpoint-url https://<plane>/s3` (or the plane origin directly); only
-`GET/HEAD/PUT/DELETE` are accepted and every request must be signed with AWS
+`GET/HEAD/PUT/DELETE` (plus `POST ?delete` for DeleteObjects) are accepted and every request must be signed with AWS
 Signature Version 4 over the `s3` service. The credential scope region is
 accepted as signed (`auto` works for AWS CLI with `--region auto`). Supported
 operations are ListBuckets (`GET /`), HeadBucket (`HEAD /{bucket}`),
@@ -1439,6 +1439,21 @@ and target, and the Worker keeps serving its current version. Shared-storage
 KV/R2 activation validates the version's pinned physical incarnation, so a
 same-name replacement is never substituted for the deleted resource.
 
+Deleting a cell-local KV namespace or R2 bucket is asynchronous. After the
+reference check the plane submits `STORAGE_PURGE` for the server-minted
+physical id and returns `202 {opId, seq, channel:"cell",
+status:"PURGE_PENDING", statusUrl}`. Repeated deletes reuse the pending op.
+The catalog row stays visible until the cell reports `complete:true`, but it
+is already retired: pending data operations are canceled once, new data
+operations and new bindings are rejected, and activation of an inactive
+version that points at the resource fails closed. An incomplete purge ack is
+requeued with backoff; a failed, expired, or permanently incomplete purge
+leaves the catalog row so a later DELETE can submit a fresh pass. A cell
+without both `storagePurge` and the relevant `kv`/`r2` backend capability
+returns 409 and leaves the resource intact. R2 proxy buckets remain the
+exception documented above: detaching the OpenFlare mapping never deletes
+objects in the remote bucket.
+
 Legacy rows return `shared_storage: false`. Existing versions keep their
 original addresses, and the compatibility identity is narrower than the
 shared-storage one: a legacy KV binding is valid only by its logical
@@ -1447,7 +1462,10 @@ physical ids are not catalog aliases. Legacy rows are not tombstoned when
 deleted, so a later deploy to one takes the same 400 never-declared path
 rather than the shared-storage 409. A name-based R2 binding or a logical
 KV binding can contain different data from the management browser. Inspect
-both stores before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
+both stores before migrating. Because one legacy catalog row can represent
+both keyspaces while `STORAGE_PURGE` can attest only the physical one,
+deleting such a KV namespace or cell-local R2 bucket returns 409 rather than
+pretending the whole resource was removed. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,

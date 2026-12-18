@@ -14633,6 +14633,7 @@
       "delete": {
         "operationId": "delete_cells_by_cellId_kv_namespaces_by_namespaceId",
         "summary": "Delete a KV namespace",
+        "description": "Asynchronous storage purge. The catalog row is retired after the cell acknowledges that the physical namespace is empty; a referenced namespace or a cell without KV purge support answers 409.",
         "tags": [
           "cells",
           "kv"
@@ -14656,7 +14657,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "description": "Success",
             "content": {
               "application/json": {
@@ -14666,13 +14667,32 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "deleted": {
-                          "type": "boolean",
-                          "const": true
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
-                        "deleted"
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -17882,7 +17902,7 @@
       "delete": {
         "operationId": "delete_cells_by_cellId_r2_buckets_by_bucketName",
         "summary": "Delete an R2 bucket",
-        "description": "A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.",
+        "description": "A cell-local bucket queues a bounded storage purge and returns 202; the catalog row is retired after the cell acknowledges completion. A bucket with an initialized remote proxy backend instead queues `R2_PROXY_DETACH` (remote objects are not deleted), while a proxy mount that never initialized is removed synchronously with 200.",
         "tags": [
           "cells",
           "r2"
@@ -17918,13 +17938,32 @@
                         {
                           "type": "object",
                           "properties": {
-                            "deleted": {
-                              "type": "boolean",
-                              "const": true
+                            "opId": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "PURGE_PENDING"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "deleted"
+                            "opId",
+                            "seq",
+                            "channel",
+                            "status",
+                            "statusUrl"
                           ]
                         },
                         {
@@ -17945,6 +17984,18 @@
                             "opId",
                             "channel",
                             "statusUrl"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
                           ]
                         }
                       ]
@@ -17969,13 +18020,32 @@
                         {
                           "type": "object",
                           "properties": {
-                            "deleted": {
-                              "type": "boolean",
-                              "const": true
+                            "opId": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "PURGE_PENDING"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "deleted"
+                            "opId",
+                            "seq",
+                            "channel",
+                            "status",
+                            "statusUrl"
                           ]
                         },
                         {
@@ -17996,6 +18066,18 @@
                             "opId",
                             "channel",
                             "statusUrl"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
                           ]
                         }
                       ]

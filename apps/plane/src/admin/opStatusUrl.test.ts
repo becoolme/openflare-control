@@ -41,6 +41,8 @@ const CAPS = {
   d1Transfer: true,
   storagePurge: true,
   vectorizePurge: true,
+  kv: true,
+  r2: true,
 }
 const QUEUE_ROW = {
   queue_id: RESOURCE_ID,
@@ -61,6 +63,9 @@ function respond(sql: string, values: unknown[] = []): QueryResult {
   if (s === 'begin' || s === 'commit' || s === 'rollback') return { rows: [], rowCount: 0 }
   if (s.includes('select capabilities from plane_cells')) {
     return { rows: [{ capabilities: CAPS }], rowCount: 1 }
+  }
+  if (s.includes('select bucket_id from plane_r2_buckets')) {
+    return { rows: [{ bucket_id: 'bucket-1' }], rowCount: 1 }
   }
   if (s.includes('select * from plane_r2_buckets')) {
     return {
@@ -90,6 +95,12 @@ function respond(sql: string, values: unknown[] = []): QueryResult {
   if (s.includes('from plane_teams')) return { rows: [{ team_id: TEAM }], rowCount: 1 }
   if (s.includes('from plane_workflows')) return { rows: [{}], rowCount: 1 }
   if (s.includes('from plane_k2_streams')) return { rows: [{ team_id: TEAM }], rowCount: 1 }
+  if (s.includes('select physical_id,team_id,shared_storage from plane_kv_namespaces')) {
+    return {
+      rows: [{ physical_id: `ofkv_${NAMESPACE_ID}`, team_id: TEAM, shared_storage: true }],
+      rowCount: 1,
+    }
+  }
   if (s.includes('from plane_vectorize_indexes')) {
     return { rows: [{ index_id: values[0], team_id: TEAM }], rowCount: 1 }
   }
@@ -240,6 +251,7 @@ describe('op-acceptance responses carry a statusUrl', () => {
     expectStatusUrl(await call(app, 'DELETE', `${base}/queues/${RESOURCE_ID}`))
     expectStatusUrl(await call(app, 'DELETE', `${base}/d1/databases/${DATABASE_ID}`))
     expectStatusUrl(await call(app, 'DELETE', `${base}/k2/streams/${STREAM_ID}`))
+    expectStatusUrl(await call(app, 'DELETE', `${base}/kv/namespaces/${NAMESPACE_ID}`))
     expectStatusUrl(await call(app, 'DELETE', `${base}/vectorize/indexes/${RESOURCE_ID}`))
   })
 

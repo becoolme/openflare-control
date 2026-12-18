@@ -273,6 +273,12 @@ describe('vectorize scope', () => {
     expect(
       opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'vectorize' } })
     ).toBe('vectorize:write')
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'kv' } })).toBe(
+      'kv:write'
+    )
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'r2' } })).toBe(
+      'r2:write'
+    )
     // Unknown/other storage discriminators stay unclassifiable (fail closed).
     expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'other' } })).toBe(
       null

@@ -23263,6 +23263,23 @@
           "basis": {
             "kind": "status-quo"
           },
+          "evidence": "The production KV lifecycle handler in apps/plane/src/admin/services/kv.ts returns these asynchronous purge fields (including statusUrl; apps/plane/src/admin/opStatusUrl.test.ts asserts it is the unified ops URL for the returned opId); apps/plane/src/storagePurge.e2e.test.ts exercises purge enqueue idempotency, blocked data/version admission, incomplete-ack retry and final catalog retirement.",
+          "fields": [
+            "channel",
+            "opId",
+            "seq",
+            "status",
+            "statusUrl"
+          ],
+          "method": "DELETE",
+          "operation": "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}",
+          "owner": "kv",
+          "path": "/api/v1/cells/{cellId}/kv/namespaces/{namespaceId}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
           "evidence": "Production schemas createPgTenantInput/patchPgTenantInput in apps/plane/src/admin/services/pg.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts creates, binds, rotates and deletes PG tenants while asserting credential material is not returned.",
           "fields": [
             "deleted"
@@ -23293,7 +23310,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/services.e2e.test.ts exercises bucket deletion lifecycle, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
+          "evidence": "Production schemas in apps/plane/src/admin/services/r2.ts and apps/plane/src/admin/r2Public.ts are shared by handlers and the OpenAPI registry; apps/plane/src/storagePurge.e2e.test.ts exercises local bucket purge enqueue idempotency, blocked data/version admission, incomplete-ack retry and final catalog retirement, apps/plane/src/api.e2e.test.ts exercises backend tests and probes, and apps/plane/src/r2PublicDomains.e2e.test.ts exercises public-access reconciliation, domain attachment, verification and removal.",
           "fields": [
             "<root>"
           ],
