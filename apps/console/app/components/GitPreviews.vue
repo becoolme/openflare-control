@@ -11,6 +11,7 @@ import {
 } from '~/composables/useConsoleApi'
 import { useCopy as moduleUseCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 import { safeHttpUrl } from '~/utils/safeHttpUrl'
 
@@ -182,6 +183,7 @@ function formSnapshot() {
 const dirty = computed(
   () => settings.value !== null && baseline.value !== '' && formSnapshot() !== baseline.value
 )
+useDirtyGuard(dirty)
 
 function pluralUnit(value: number, unit: 'day' | 'hour') {
   const key =

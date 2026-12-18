@@ -2,17 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
-
-const routeGuards = vi.hoisted(() => ({ leave: [] as Array<() => unknown> }))
-vi.mock('vue-router', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-router')>()
-  return {
-    ...actual,
-    onBeforeRouteLeave: (guard: () => unknown) => {
-      routeGuards.leave.push(guard)
-    },
-  }
-})
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const consoleApi = vi.fn()
 const toastOk = vi.fn()
@@ -53,7 +43,6 @@ function buttonContaining(wrapper: ReturnType<typeof mount>, text: string) {
 }
 
 beforeEach(() => {
-  routeGuards.leave.length = 0
   failSourceLoads = false
   consoleApi.mockReset()
   apiDeploySource.mockReset()
@@ -217,9 +206,11 @@ describe('worker files page', () => {
     const save = buttonContaining(wrapper, 'Save & deploy')
     expect(save).toBeDefined()
     expect(save!.attributes('disabled')).toBeUndefined()
+    expect(dirtyGuardActive.value).toBe(true)
     await save!.trigger('click')
     await flushPromises()
 
+    expect(dirtyGuardActive.value).toBe(false)
     expect(apiDeploySource).toHaveBeenCalledTimes(1)
     expect(apiDeploySource).toHaveBeenCalledWith(
       'local',
@@ -241,7 +232,7 @@ describe('worker files page', () => {
     expect(refresh).toHaveBeenCalled()
   })
 
-  it('asks in an alert dialog before leaving with unsaved file edits', async () => {
+  it('registers unsaved file edits with the shared dirty guard', async () => {
     const wrapper = mount(FilesPage, {
       global: {
         stubs: {
@@ -249,42 +240,18 @@ describe('worker files page', () => {
           UiButton: ButtonStub,
           UiSkeleton: true,
           UiSkeletonPage: true,
-          teleport: true,
         },
       },
     })
     await flushPromises()
-    const guard = routeGuards.leave.at(-1)!
-    expect(await guard()).toBe(true)
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(dirtyGuardActive.value).toBe(false)
 
     await wrapper.get('textarea.editor-stub').setValue('export default { edited: true }\n')
     await flushPromises()
-    const declined = guard()
-    await flushPromises()
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain('Discard unsaved changes?')
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain(
-      'Leaving this page discards your unsaved file edits.'
-    )
-    await wrapper
-      .get('[role="alertdialog"]')
-      .findAll('button')
-      .find((button) => button.text() === 'Cancel')!
-      .trigger('click')
-    await flushPromises()
-    expect(await declined).toBe(false)
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(dirtyGuardActive.value).toBe(true)
 
-    const accepted = guard()
-    await flushPromises()
-    await wrapper
-      .get('[role="alertdialog"]')
-      .findAll('button')
-      .find((button) => button.text() === 'Discard changes')!
-      .trigger('click')
-    await flushPromises()
-    expect(await accepted).toBe(true)
     wrapper.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('stops edge-convergence polling and toasts after leaving the page', async () => {

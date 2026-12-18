@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
 import { isValidWorkerName } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
@@ -133,6 +134,10 @@ const rotateUser = ref('')
 const rotatePassword = ref('')
 const rotateShow = ref(false)
 const rotateError = ref<string | null>(null)
+const rotateDirty = computed(
+  () => rotateOpen.value && (rotateUser.value !== '' || rotatePassword.value !== '')
+)
+useDirtyGuard(rotateDirty)
 watch(rotateOpen, () => {
   // reset on open and on close (cancel / Esc) so the password never lingers
   rotateUser.value = ''

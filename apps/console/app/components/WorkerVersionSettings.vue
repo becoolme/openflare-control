@@ -11,6 +11,7 @@ const props = defineProps<{
 }>()
 const edits = defineModel<Record<string, unknown>>({ required: true })
 const invalid = defineModel<boolean>('invalid', { required: true })
+const emit = defineEmits<{ dirty: [value: boolean] }>()
 const fieldInvalid = ref(false)
 const containerInvalid = ref(false)
 const fields = [
@@ -37,6 +38,7 @@ onMounted(() => {
 })
 const input = ref('')
 const error = ref('')
+const jsonEditorDirty = ref(false)
 const defaults: Record<string, unknown> = {
   quotas: null,
   jsonVars: {},
@@ -82,6 +84,8 @@ const conflicts = computed(() => {
   }
   return result
 })
+const localDirty = computed(() => jsonEditorDirty.value || !!error.value)
+watchEffect(() => emit('dirty', localDirty.value))
 const compatibilityError = computed(() => {
   if (!date.value) return 'Choose a compatibility date'
   const p = policy.value
@@ -575,6 +579,7 @@ function addBinding() {
             :values="jsonValues"
             @change="edits = { ...edits, jsonVars: $event }"
             @editing="fieldInvalid = $event"
+            @dirty="jsonEditorDirty = $event"
           />
           <WorkerExecutionLimits
             v-else-if="field === 'quotas'"

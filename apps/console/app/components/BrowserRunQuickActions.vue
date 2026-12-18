@@ -22,6 +22,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import type { BrowserRunQuickActionResult } from '~/composables/useConsoleApi'
 import { quickActionErrorGuidance } from '~/utils/browserRun'
 import { detectCodeLang } from '~/utils/codeHighlight'
@@ -61,6 +62,10 @@ onBeforeUnmount(() => clearTimeout(provisionTimer))
 const quickAction = ref<'content' | 'screenshot' | 'pdf'>('content')
 const quickUrl = ref('https://example.com')
 const quickHtml = ref('')
+useDirtyGuard(
+  computed(() => quickHtml.value !== ''),
+  { contextSensitive: false }
+)
 const quickError = ref<string | null>(null)
 const quickStatus = ref<string | null>(null)
 const quickResult = ref<BrowserRunQuickActionResult | null>(null)

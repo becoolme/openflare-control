@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -116,6 +117,16 @@ const url = ref('')
 const recipients = ref('')
 const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
+const createDirty = computed(
+  () =>
+    showCreate.value &&
+    (kind.value !== 'webhook' ||
+      name.value !== '' ||
+      url.value !== '' ||
+      recipients.value !== '' ||
+      Object.values(picked).some(Boolean))
+)
+useDirtyGuard(createDirty, { contextSensitive: false })
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
 const URL_PLACEHOLDERS: Record<string, string> = {

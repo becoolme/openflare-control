@@ -2,6 +2,8 @@
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
 definePageMeta({
@@ -52,12 +54,36 @@ const remote = reactive({
   secretAccessKey: '',
 })
 const rotate = ref<R2BucketInfo | null>(null)
+const writeTest = ref(false)
+function createSnapshot() {
+  return {
+    createName: createName.value,
+    backendType: backendType.value,
+    writeTest: writeTest.value,
+    remote: JSON.parse(JSON.stringify(remote)) as typeof remote,
+  }
+}
+const createBaseline = ref(createSnapshot())
+const r2FormDirty = computed(
+  () =>
+    (createOpen.value && !sameVersionValue(createSnapshot(), createBaseline.value)) ||
+    (rotate.value !== null && (remote.accessKeyId !== '' || remote.secretAccessKey !== ''))
+)
+useDirtyGuard(r2FormDirty)
 const clearCredentials = () => {
   remote.accessKeyId = ''
   remote.secretAccessKey = ''
 }
+function openCreate() {
+  createBaseline.value = createSnapshot()
+  createError.value = null
+  createOpen.value = true
+}
 watch(createOpen, (open) => {
-  if (!open) clearCredentials()
+  if (open) return
+  clearCredentials()
+  // Never let the comparison snapshot retain a secret after the dialog closes.
+  createBaseline.value = createSnapshot()
 })
 watch(rotate, (item) => {
   if (!item) clearCredentials()
@@ -106,7 +132,6 @@ async function probe(it: R2BucketInfo, update = false) {
   }
 }
 
-const writeTest = ref(false)
 const probeMessage = ref('')
 const testing = ref(false)
 function closeCreate() {
@@ -184,8 +209,8 @@ async function submitCreate() {
     { success: t('r2.bucketCreated') }
   )
   if (done !== undefined) {
-    createOpen.value = false
     createName.value = ''
+    createOpen.value = false
 
     await refresh()
   } else createError.value = action.error.value ?? t('r2.createFailed')
@@ -269,7 +294,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('r2.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('r2.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('r2.create') }}</UiButton>
+      <UiButton variant="primary" @click="openCreate"><UiIcon name="plus" />{{ t('r2.create') }}</UiButton>
     </div>
 
     <section class="card" style="padding: 0">

@@ -24,10 +24,13 @@ import StoragePage from '~/pages/storage.vue'
 import ProjectPage from '~/pages/projects/[project].vue'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import WorkerDetailPage from '~/pages/workers/[name].vue'
+import DirtyGuardDialog from '~/components/DirtyGuardDialog.vue'
+import UiButton from '~/components/ui/Button.vue'
 import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { zhCN } from '~/locales/zh-CN'
 
 enableAutoUnmount(afterEach)
@@ -1428,7 +1431,11 @@ describe('worker deploy discard confirmation', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('asks in an alert dialog before closing a dirty deploy dialog', async () => {
+  it('asks in the shared alert dialog before closing a dirty deploy dialog', async () => {
+    const guard = mount(DirtyGuardDialog, {
+      attachTo: document.body,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
     const wrapper = mount(WorkerDetailPage, {
       global: {
         stubs: {
@@ -1452,33 +1459,39 @@ describe('worker deploy discard confirmation', () => {
     await buttonWith(wrapper, 'Deploy')!.trigger('click')
     await flushPromises()
     const deployDialog = () => wrapper.get('[role="dialog"]')
-    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const alertDialog = () => guard.get('[role="alertdialog"]')
     const dialogButton = (kind: 'dialog' | 'alertdialog', text: string) => {
       const root =
-        kind === 'dialog' ? wrapper.get('[role="dialog"]') : wrapper.get('[role="alertdialog"]')
+        kind === 'dialog' ? wrapper.get('[role="dialog"]') : guard.get('[role="alertdialog"]')
       return root.findAll('button').find((button) => button.text() === text)!
     }
     const source = deployDialog().get('textarea')
+    expect(dirtyGuardActive.value).toBe(false)
     await source.setValue('export default { edited: true }')
     await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
 
     await dialogButton('dialog', 'Cancel').trigger('click')
     await flushPromises()
     expect(alertDialog().text()).toContain('Discard unsaved changes?')
-    expect(alertDialog().text()).toContain('Discard unsaved source and version-setting changes?')
+    expect(alertDialog().text()).toContain(
+      'You have unsaved changes. Leaving now will discard them.'
+    )
     expect(deployDialog().exists()).toBe(true)
 
     await dialogButton('alertdialog', 'Cancel').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(guard.find('[role="alertdialog"]').exists()).toBe(false)
     expect(deployDialog().exists()).toBe(true)
+    expect(dirtyGuardActive.value).toBe(true)
 
     await dialogButton('dialog', 'Cancel').trigger('click')
     await flushPromises()
-    await dialogButton('alertdialog', 'Discard changes').trigger('click')
+    await dialogButton('alertdialog', 'Discard').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(guard.find('[role="alertdialog"]').exists()).toBe(false)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(dirtyGuardActive.value).toBe(false)
   })
 })
 

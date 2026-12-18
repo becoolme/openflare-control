@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { paramText } from '~/utils/routeParam'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
@@ -90,6 +91,7 @@ const isDirty = computed(
     !!container.value &&
     JSON.stringify(draft.value) !== JSON.stringify(specDraftFrom(container.value))
 )
+useDirtyGuard(isDirty)
 const resetOpen = ref(false)
 function reset() {
   resetOpen.value = false

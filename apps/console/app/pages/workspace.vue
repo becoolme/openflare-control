@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { confirmDirtyDiscard, dirtyGuardActive } from '~/composables/useDirtyGuard'
+
 definePageMeta({ layout: false })
 const auth = useConsoleAuth()
 const toasts = useToasts()
@@ -38,6 +40,19 @@ const selectedTeam=ref('')
 watch(data, (value)=>{
   if(!value?.teams?.some(t=>t.teamId===selectedTeam.value))selectedTeam.value=value?.teams?.[0]?.teamId ?? ''
 },{immediate:true})
+// Switching workers remounts the editor (keyed by workerId), so picking
+// another worker discards unsaved edits exactly like a team/cell switch.
+function guardWorkerSelection(value: unknown) {
+  const selected = typeof value === 'string' ? value : ''
+  if (selected === id.value) return true
+  if (!dirtyGuardActive.value) return true
+  const previous = id.value
+  void confirmDirtyDiscard().then((confirmed) => {
+    if (!confirmed || id.value !== previous) return
+    if (data.value?.workers.some((w) => w.workerId === selected)) id.value = selected
+  })
+  return false
+}
 </script>
 <template>
   <main class="wrap workspace">
@@ -51,6 +66,7 @@ watch(data, (value)=>{
         <UiSelect
           v-if="!error && data?.workers.length"
           v-model="id"
+          :before-change="guardWorkerSelection"
           aria-label="Worker"
           style="min-width: 260px"
           ><option v-for="w in data.workers" :key="w.workerId" :value="w.workerId"

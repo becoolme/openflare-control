@@ -2,6 +2,8 @@
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
@@ -45,6 +47,7 @@ import {
   type CatalogTemplateSummary,
   type ContainerTemplateInfo,
   type ContainerValidationError,
+  type CreateDraft,
   type ImageBuildSettings,
   type ProjectInfo,
   type StandaloneContainer,
@@ -136,6 +139,10 @@ const uploadItems = ref<readonly DataTransferItemLike[] | null>(null)
 const uploadFiles = ref<readonly BuildContextFileInput[] | null>(null)
 const uploadBusy = ref(false)
 const uploadPackedContext = ref(false)
+const uploadDirty = computed(
+  () => uploadOpen.value && uploadPackedContext.value && !uploadBusy.value
+)
+useDirtyGuard(uploadDirty, { querySensitive: false })
 const gitImportBusy = ref(false)
 const composeImportBusy = ref(false)
 
@@ -193,16 +200,13 @@ async function closeUpload() {
 async function leaveCreateFlow() {
   if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
     return false
-  if (uploadOpen.value && uploadPackedContext.value) {
-    if (!(await askDiscardUpload())) return false
-    if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
-      return false
-    resetUploadState()
-  }
   return true
 }
 onBeforeRouteLeave(leaveCreateFlow)
 onBeforeRouteUpdate(leaveCreateFlow)
+// In-page source and query moves keep every wizard draft and the packed
+// upload alive in this reused component, so they are not treated as exits
+// and nothing is reset when they complete.
 
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
@@ -214,7 +218,17 @@ onMounted(() => {
   if (!teams.value.length) void refreshTeams().catch(() => undefined)
 })
 
+function draftSnapshot<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+function draftDirty<T>(current: T, pristine: T, submitted: T | null): boolean {
+  if (sameVersionValue(current, pristine)) return false
+  if (submitted !== null && sameVersionValue(current, submitted)) return false
+  return true
+}
+
 const draft = reactive(emptyCreateDraft())
+const customSubmittedDraft = ref<CreateDraft | null>(null)
 const submitted = ref(false)
 const serverError = ref<string | null>(null)
 const unsupported = ref(false)
@@ -302,16 +316,21 @@ const templatesErrorMessage = computed(() =>
     ? requestErrorMessage(templatesError.value, tr('appsNew.requestFailed'))
     : null
 )
-const tdraft = reactive<TemplateDraft>({
-  name: '',
-  project: '',
-  environment: '',
-  templateId: '',
-  major: '',
-  database: '',
-  volumeGb: 1,
-  persistence: true,
-})
+function emptyTemplateDraft(): TemplateDraft {
+  return {
+    name: '',
+    project: '',
+    environment: '',
+    templateId: '',
+    major: '',
+    database: '',
+    volumeGb: 1,
+    persistence: true,
+  }
+}
+const tdraft = reactive<TemplateDraft>(emptyTemplateDraft())
+const templateBaseline = ref<TemplateDraft>(emptyTemplateDraft())
+const templateSubmittedDraft = ref<TemplateDraft | null>(null)
 const selectedTemplate = computed(
   () => templates.value.find((t) => t.id === tdraft.templateId) ?? null
 )
@@ -329,6 +348,9 @@ function pickTemplate(t: ContainerTemplateInfo) {
       environment: tdraft.environment,
     })
   )
+  // Compare against the untouched defaults of the newly selected template.
+  // A custom name/project carried into it remains user-authored dirty state.
+  templateBaseline.value = templateDraftFor(t)
 }
 watch(
   templates,
@@ -445,6 +467,8 @@ const catalogDetailPending = ref(false)
 const catalogDetailError = ref<string | null>(null)
 const catalogDetailEl = useTemplateRef<HTMLElement>('catalogDetailEl')
 const ddraft = reactive<CatalogDraft>(emptyCatalogDraft())
+const catalogBaseline = ref<CatalogDraft>(emptyCatalogDraft())
+const catalogSubmittedDraft = ref<CatalogDraft | null>(null)
 let catalogDetailRequest = 0
 
 async function pickCatalogTemplate(template: CatalogTemplateSummary) {
@@ -476,6 +500,7 @@ async function pickCatalogTemplate(template: CatalogTemplateSummary) {
         environment: draft.environment,
       })
     )
+    catalogBaseline.value = catalogDraftFor(response.template)
   } catch (error) {
     if (request !== catalogDetailRequest) return
     catalogDetailError.value =
@@ -550,6 +575,24 @@ function envNameAria(secret: boolean, index: number): string {
 function envValueAria(secret: boolean, index: number): string {
   return tr(secret ? 'appsNew.secretValueAria' : 'appsNew.variableValueAria', { index })
 }
+const customCreateDirty = computed(() =>
+  draftDirty(draft, emptyCreateDraft(), customSubmittedDraft.value)
+)
+const templateCreateDirty = computed(() =>
+  draftDirty(tdraft, templateBaseline.value, templateSubmittedDraft.value)
+)
+const catalogCreateDirty = computed(() =>
+  draftDirty(ddraft, catalogBaseline.value, catalogSubmittedDraft.value)
+)
+// Source switching is a query-only move inside this reused page component;
+// every draft lives in page-level state and survives it, so these moves are
+// not exits. The git/compose import panels register their own state: they
+// unmount with their source section and stay query-sensitive.
+useDirtyGuard(
+  computed(() => customCreateDirty.value || templateCreateDirty.value || catalogCreateDirty.value),
+  { querySensitive: false }
+)
+
 function catalogSettingPlaceholder(setting: {
   generated: boolean
   sensitive: boolean
@@ -625,6 +668,7 @@ async function submitCatalog() {
     unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
     return
   }
+  catalogSubmittedDraft.value = draftSnapshot(ddraft)
   created.value = {
     ...res,
     container: {
@@ -662,6 +706,7 @@ async function submitTemplate() {
     return
   }
   // The password is shown once: stay on this page until the user leaves.
+  templateSubmittedDraft.value = draftSnapshot(tdraft)
   created.value = {
     ...res,
     container: {
@@ -701,6 +746,7 @@ async function submit() {
     unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
     return
   }
+  customSubmittedDraft.value = draftSnapshot(draft)
   void router.push(
     standalonePath({
       name: res.container?.name ?? draft.name,

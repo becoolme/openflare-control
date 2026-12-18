@@ -5,6 +5,7 @@ import RegistryCredentialsPage from '~/pages/apps/registry-credentials.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
+import { contextDirtyGuardActive, dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const api = vi.fn()
 const activeTeam = ref('team-1')
@@ -124,4 +125,69 @@ it('deletes a registry credential only after an alert dialog names the consequen
   await flushPromises()
   expect(deletes()).toBe(1)
   expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+function mountPage() {
+  return mount(RegistryCredentialsPage, {
+    global: {
+      components: { UiButton, UiIcon },
+      stubs: {
+        UiSelect: { template: '<select><slot /></select>' },
+        UiSkeletonRows: true,
+        teleport: true,
+      },
+    },
+  })
+}
+
+it('tracks create-form input as dirty but not context-sensitive', async () => {
+  api.mockResolvedValue({ credentials: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(dirtyGuardActive.value).toBe(false)
+
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Add credential')!
+    .trigger('click')
+  await wrapper.get('input[aria-label="Password"]').setValue('token')
+  expect(dirtyGuardActive.value).toBe(true)
+  expect(contextDirtyGuardActive.value).toBe(false)
+
+  await wrapper.get('input[aria-label="Password"]').setValue('')
+  expect(dirtyGuardActive.value).toBe(false)
+  wrapper.unmount()
+  expect(dirtyGuardActive.value).toBe(false)
+})
+
+it('tracks rotate password input as dirty but not context-sensitive', async () => {
+  api.mockResolvedValue({
+    credentials: [
+      {
+        credentialRef: 'cred-1',
+        name: 'ghcr-acme',
+        registry: 'ghcr.io',
+        username: 'acme',
+        repositoryPrefix: 'acme/',
+        revision: '1',
+        usedBy: [],
+      },
+    ],
+  })
+  const wrapper = mountPage()
+  await flushPromises()
+
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Rotate')!
+    .trigger('click')
+  await wrapper.get('input[aria-label="New password"]').setValue('new-token')
+  expect(dirtyGuardActive.value).toBe(true)
+  expect(contextDirtyGuardActive.value).toBe(false)
+
+  await wrapper.get('input[aria-label="New password"]').setValue('')
+  expect(dirtyGuardActive.value).toBe(false)
+  wrapper.unmount()
+  expect(dirtyGuardActive.value).toBe(false)
 })

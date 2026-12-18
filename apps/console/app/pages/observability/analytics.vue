@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 definePageMeta({
   nav: 'Analytics',
@@ -24,6 +25,8 @@ const EXAMPLE_DATASET = 'my_dataset'
 const exampleSql = (name: string) => `SELECT blob1, double1\nFROM ${name}\nLIMIT 100`
 const dataset = ref(EXAMPLE_DATASET)
 const sql = ref(exampleSql(EXAMPLE_DATASET))
+const sqlDirty = computed(() => sql.value !== exampleSql(dataset.value))
+useDirtyGuard(sqlDirty, { contextSensitive: false })
 const rows = ref<Record<string, unknown>[]>([])
 const columns = ref<string[]>([])
 const running = ref(false)

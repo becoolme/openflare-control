@@ -3,6 +3,8 @@
  *  multi-row grid with CSV/JSON paste. Writes are parameterized statements
  *  through the same audited query path as the SQL console; client validation
  *  and SQLite errors stay inline so the entered values survive a failure. */
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
 import type { D1OpResult } from '../utils/d1'
 import {
@@ -55,6 +57,11 @@ const guard = computed(() =>
 const mode = ref<'single' | 'multiple'>('single')
 const single = ref<InsertField[]>(initialInsertFields(props.columns))
 const grid = ref<InsertField[][]>([])
+const singleBaseline = ref<InsertField[]>([])
+const gridBaseline = ref<InsertField[][]>([])
+function cloneInsertRows(rows: InsertField[][]): InsertField[][] {
+  return rows.map((row) => row.map((field) => ({ ...field })))
+}
 const fieldErrors = ref<Record<string, string>>({})
 const gridErrors = ref<Record<string, string>>({})
 /** Rows the user edited, even if the edit left every value empty. */
@@ -97,7 +104,9 @@ function resetForms() {
   insertKeyPrints.value = []
   busy.value = false
   single.value = initialInsertFields(props.columns)
+  singleBaseline.value = cloneInsertRows([single.value])[0]!
   grid.value = makeGrid()
+  gridBaseline.value = cloneInsertRows(grid.value)
   fieldErrors.value = {}
   gridErrors.value = {}
   gridTouched.value = {}
@@ -295,6 +304,8 @@ async function runStatements(
   emit('inserted', committed)
   single.value = clearInsertValues(single.value)
   grid.value = grid.value.map(clearInsertValues)
+  singleBaseline.value = cloneInsertRows([single.value])[0]!
+  gridBaseline.value = cloneInsertRows(grid.value)
   gridTouched.value = {}
   fieldErrors.value = {}
   gridErrors.value = {}
@@ -406,6 +417,14 @@ function applyPaste() {
   success.value = null
   pasteOpen.value = false
 }
+const insertDirty = computed(
+  () =>
+    !sameVersionValue(single.value, singleBaseline.value) ||
+    !sameVersionValue(grid.value, gridBaseline.value) ||
+    (pasteOpen.value && pasteText.value !== '')
+)
+useDirtyGuard(insertDirty)
+
 const pasteCell = (row: InsertField[], column: D1Column) => {
   const field = row.find((f) => f.column === column.name)
   if (!field || field.mode === 'default') return ''

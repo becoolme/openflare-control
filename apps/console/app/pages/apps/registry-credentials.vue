@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import {
   focusControlById,
   focusFirstInvalidControl,
@@ -57,6 +58,15 @@ const blank = () => ({
 })
 const form = reactive(blank())
 const showCreate = ref(false)
+const createDirty = computed(
+  () =>
+    showCreate.value &&
+    (form.name !== '' ||
+      form.registry !== 'ghcr.io' ||
+      form.username !== '' ||
+      form.password !== '' ||
+      form.repositoryPrefix !== '')
+)
 const createForm = ref<HTMLFormElement | null>(null)
 const createFormError = ref('')
 const fieldErrors = reactive({
@@ -155,6 +165,12 @@ async function create() {
 const rotating = ref<string | null>(null)
 const rotatePassword = ref('')
 const rotateError = ref('')
+const rotateDirty = computed(() => rotating.value !== null && rotatePassword.value !== '')
+useDirtyGuard(computed(() => createDirty.value || rotateDirty.value), {
+  // The page owns its team selector, so a shell team/cell switch does not
+  // replace or reload these forms.
+  contextSensitive: false,
+})
 function startRotate(c: RegistryCredential) {
   rotating.value = c.credentialRef
   rotatePassword.value = ''

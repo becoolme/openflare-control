@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{
   team: string
   resource?: string
@@ -74,7 +75,9 @@ const tabs = computed(() =>
   props.resource ? ['firewall', 'limits', 'events'] : ['firewall', 'limits', 'lists', 'events']
 )
 const edit = ref<Rule>()
+const editBaseline = ref('')
 const list = ref<List>()
+const listBaseline = ref('')
 const addresses = ref('')
 const removing = ref('')
 const failed = ref(false)
@@ -151,7 +154,9 @@ function newId() {
 function close(force = false) {
   if (action.pending.value && !force) return
   edit.value = undefined
+  editBaseline.value = ''
   list.value = undefined
+  listBaseline.value = ''
   removing.value = ''
   action.error.value = null
 }
@@ -209,6 +214,7 @@ function start(rule?: Rule) {
         burst: 10,
         groups: [],
       }
+  editBaseline.value = ruleDraft(edit.value)
 }
 function editList(item?: List) {
   if (action.pending.value) return
@@ -217,6 +223,7 @@ function editList(item?: List) {
     ? { id: item.id, name: item.name, entries: [...item.entries] }
     : { id: newId(), name: '', entries: [] }
   addresses.value = item?.entries.join('\n') ?? ''
+  listBaseline.value = listDraft(list.value)
 }
 function ruleDraft(rule: Rule | undefined) {
   return rule ? JSON.stringify(rule) : ''
@@ -224,6 +231,12 @@ function ruleDraft(rule: Rule | undefined) {
 function listDraft(item: List | undefined) {
   return item ? JSON.stringify({ item, addresses: addresses.value }) : ''
 }
+const dirty = computed(
+  () =>
+    (edit.value !== undefined && ruleDraft(edit.value) !== editBaseline.value) ||
+    (list.value !== undefined && listDraft(list.value) !== listBaseline.value)
+)
+useDirtyGuard(dirty)
 function condition(): Match {
   return { field: 'path', op: 'prefix', value: '', name: '' }
 }

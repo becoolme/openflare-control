@@ -278,7 +278,6 @@ describe('translate and useI18n', () => {
       'worker.hostnames.dnsLeadAfter',
       'workerSettings.redeploymentQueued',
       'teamMembers.confirmRevokeBody',
-      'worker.files.discardBody',
       'workflows.deleteTitle',
       'workflowDetail.inspectSection',
     ]
