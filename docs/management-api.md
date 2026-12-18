@@ -777,18 +777,18 @@ request previews per team (default 10).
 
 Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
 
-| Method | Path                                               | Purpose                                                  |
-| ------ | -------------------------------------------------- | -------------------------------------------------------- |
-| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                             |
-| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`           |
-| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames       |
-| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings        |
-| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`               |
-| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames) |
-| GET    | `.../versions`                                     | version history                                          |
-| POST   | `.../versions`                                     | create a version (see below)                             |
-| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)          |
-| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call   |
+| Method | Path                                               | Purpose                                                                           |
+| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                      |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                    |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                 |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                        |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics) |
+| GET    | `.../versions`                                     | version history                                                                   |
+| POST   | `.../versions`                                     | create a version (see below)                                                      |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                   |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                            |
 
 Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row
@@ -1673,7 +1673,10 @@ log records timestamped before that retention window are refused at ingest.
 Deleting a team also purges its log rows immediately in both stores — log rows
 key on the deterministic worker id (`team:name`), so without the purge a
 recreated team id with a same-named worker would inherit the dead tenant's
-retained logs.
+retained logs. Deleting a worker (including preview teardown) purges that
+worker's log rows in both stores for the same reason: a worker recreated with
+the same name starts with a clean log view instead of interleaving the dead
+instance's retained entries.
 A single ingest batch may open at most 8 day files (the newest days win) and
 the store keeps at most 16 day databases open at once, evicting the
 least-recently-used handle.

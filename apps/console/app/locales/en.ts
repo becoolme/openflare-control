@@ -1023,7 +1023,7 @@ export const en = {
   'r2.legacy': 'Legacy bucket. Name-based Worker bindings use separate storage.',
   'r2.deleteTitle': 'Delete {name}?',
   'r2.detachTitle': 'Detach {name}?',
-  'r2.deleteBody': 'Delete this bucket?',
+  'r2.deleteBody': 'All objects in the bucket are lost. This cannot be undone.',
   'r2.detachBody': 'Detach this bucket and keep the remote objects.',
   'r2.open': 'Open',
   'r2.testConnection': 'Test connection',
@@ -2625,7 +2625,8 @@ export const en = {
   'workflows.deleteWorkflow': 'Delete workflow',
   'workflows.deleted': 'workflow {name} deleted',
   'workflows.deleteTitle': 'Delete {name}?',
-  'workflows.deleteBody': 'This removes the workflow declaration and its management operations.',
+  'workflows.deleteBody':
+    'This removes the workflow declaration and its management operations. This cannot be undone.',
   'workflows.deleteConflictRefreshed':
     'The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
   'workflows.deleteConflictRefreshFailed':
@@ -2740,7 +2741,8 @@ export const en = {
   'notifications.secretRotated': 'Signing secret rotated',
   'notifications.rotateSecretConfirm':
     "Rotate the signing secret for '{name}'? The old secret stops working immediately.",
-  'notifications.deleteConfirm': "Delete channel '{name}'? Pending deliveries are dropped.",
+  'notifications.deleteConfirm':
+    "Delete channel '{name}'? Pending deliveries are dropped. This cannot be undone.",
   'notifications.channelDeleted': '{name} deleted',
   'notifications.copyFailed': 'copy failed — clipboard unavailable',
   'notifications.table.channel': 'Channel',
@@ -3091,6 +3093,7 @@ export const en = {
   'kvDetail.editor.metadataJson': 'Metadata (JSON)',
   'kvDetail.editor.writeKey': 'Write key',
   'kvDetail.deleteKey.title': 'Delete key?',
+  'kvDetail.deleteKey.body': 'This key and its value are removed. This cannot be undone.',
   'kvDetail.deleteSelected.titleOne': 'Delete {count} key?',
   'kvDetail.deleteSelected.titleMany': 'Delete {count} keys?',
   'kvDetail.deleteSelected.body':
@@ -3209,6 +3212,7 @@ export const en = {
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
   'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
+  'r2Objects.delete.permanentHintOne': 'This permanently deletes the object; it cannot be undone.',
   'r2Objects.delete.typeFolderBefore': 'Type',
   'r2Objects.delete.typeFolderAfter': 'to confirm deleting the folder',
   'r2Objects.delete.folderPrefixAria': 'Folder prefix',

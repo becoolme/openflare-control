@@ -15,6 +15,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { containerLock } from './containerLocks.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -512,5 +513,314 @@ maybe('deploy hook e2e', () => {
       )
     ).rows
     expect(failedAudit?.outcome).toBe('failed')
+  })
+
+  it('revokes a Worker hook on delete and rejects it after same-name recreation', async () => {
+    const name = `recreated-${suffix}`
+    const firstVersion = `v-first-${suffix}`
+    const secondVersion = `v-second-${suffix}`
+    await createWorker(name)
+    await deploySource(name, firstVersion, 'before-delete')
+
+    const created = await call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+    const hookId = created.body.data.hook.id as string
+
+    const live = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(live.status).toBe(200)
+    await live.json()
+
+    const deleted = await call('DELETE', `${workers}/${name}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+
+    await createWorker(name)
+    await deploySource(name, secondVersion, 'after-recreate')
+    const beforeTrigger = await latestPublicationRevision(name)
+    const resurrected = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(resurrected.status).toBe(401)
+    expect(((await resurrected.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+    expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
+  })
+
+  it('rejects a Worker hook when delete and same-name recreation interleave with the trigger', async () => {
+    const name = `trigger-race-${suffix}`
+    const firstVersion = `v-race-first-${suffix}`
+    const secondVersion = `v-race-second-${suffix}`
+    await createWorker(name)
+    await deploySource(name, firstVersion, 'race-before-delete')
+    const created = await call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+
+    const original = store.getVersionByVersionId
+    let releasePause!: () => void
+    const pause = new Promise<void>((resolve) => {
+      releasePause = resolve
+    })
+    let barrierUsed = false
+    store.getVersionByVersionId = async (workerId, versionId) => {
+      const version = await original.call(store, workerId, versionId)
+      if (!barrierUsed && workerId === `${team}:${name}` && versionId === firstVersion) {
+        barrierUsed = true
+        await pause
+      }
+      return version
+    }
+
+    try {
+      const triggered = app.request(`${path}?build=current`, { method: 'POST' })
+      await vi.waitFor(() => expect(barrierUsed).toBe(true), { timeout: 5000, interval: 20 })
+      expect((await call('DELETE', `${workers}/${name}`)).status).toBe(200)
+      await createWorker(name)
+      await deploySource(name, secondVersion, 'race-after-recreate')
+      const beforeTrigger = await latestPublicationRevision(name)
+      releasePause()
+
+      const response = await triggered
+      expect(response.status).toBe(401)
+      expect(((await response.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+      expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
+    } finally {
+      releasePause()
+      store.getVersionByVersionId = original
+    }
+  })
+
+  it('cannot mint a Worker hook while deletion holds the target row lock', async () => {
+    const name = `mintrace-${suffix}`
+    await createWorker(name)
+    const locker = await pool.connect()
+    let committed = false
+    try {
+      await locker.query('begin')
+      await locker.query('select id from plane_workers where id=$1 and cluster_id=$2 for update', [
+        `${team}:${name}`,
+        cell,
+      ])
+      const pending = call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+      await vi.waitFor(
+        async () => {
+          const [waiting] = (
+            await pool.query(
+              `select count(*)::int as n from pg_stat_activity
+                where pid<>pg_backend_pid() and wait_event_type='Lock'
+                  and query like '%select 1 from plane_workers%for update%'`
+            )
+          ).rows
+          expect(waiting.n).toBeGreaterThan(0)
+        },
+        { timeout: 5000, interval: 20 }
+      )
+      await locker.query('delete from plane_workers where id=$1 and cluster_id=$2', [
+        `${team}:${name}`,
+        cell,
+      ])
+      await locker.query('commit')
+      committed = true
+
+      const minted = await pending
+      expect(minted.status, JSON.stringify(minted.body)).toBe(404)
+      expect(minted.body.error.code).toBe('OF_WORKER_NOT_FOUND')
+      const [stored] = (
+        await pool.query(
+          'select count(*)::int as n from plane_deploy_hooks where target_kind=$1 and target_id=$2',
+          ['worker', `${team}:${name}`]
+        )
+      ).rows
+      expect(stored.n).toBe(0)
+    } finally {
+      if (!committed) await locker.query('rollback').catch(() => undefined)
+      locker.release()
+    }
+  })
+
+  it('revokes a container hook on delete and does not attach it to a recreated namesake', async () => {
+    const name = `delapp-${suffix}`
+    const createdContainer = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(createdContainer.status, JSON.stringify(createdContainer.body)).toBe(201)
+
+    const createdHook = await call('POST', `${containers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(createdHook.status, JSON.stringify(createdHook.body)).toBe(201)
+    const { path } = createdHook.body.data
+    const hookId = createdHook.body.data.hook.id as string
+    const live = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(live.status).toBe(201)
+    await live.json()
+
+    const deleted = await call('DELETE', `${containers}/${name}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+    const after = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(after.status).toBe(401)
+
+    const recreated = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(recreated.status, JSON.stringify(recreated.body)).toBe(201)
+    const inherited = await call('GET', `${containers}/${name}/deploy-hooks`)
+    expect(inherited.status).toBe(200)
+    expect(inherited.body.data.hooks).toEqual([])
+    const stillDead = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(stillDead.status).toBe(401)
+  })
+
+  it('rejects a container hook when delete and same-name recreation interleave with the trigger', async () => {
+    const name = `apprace-${suffix}`
+    const createdContainer = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(createdContainer.status, JSON.stringify(createdContainer.body)).toBe(201)
+    const createdHook = await call('POST', `${containers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(createdHook.status, JSON.stringify(createdHook.body)).toBe(201)
+    const { path } = createdHook.body.data
+    const hookId = String(createdHook.body.data.hook.id)
+    const [target] = (
+      await pool.query(
+        `select container_id, environment_id, active_deployment_id from plane_containers
+          where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
+        [team, cell, name]
+      )
+    ).rows
+    const originalContainerId = String(target.container_id)
+    const replacementContainerId = `ctr_${randomBytes(10).toString('hex')}`
+    const replacementDeploymentId = `dep_${randomBytes(10).toString('hex')}`
+
+    const locker = await pool.connect()
+    let committed = false
+    try {
+      await locker.query('begin')
+      // Hold the same advisory lock as every container mutation. The trigger
+      // blocks before it starts its target-row SELECT, so the replacement
+      // committed below is guaranteed to be visible when it wakes.
+      await containerLock(team, cell, name)(locker)
+      const triggered = app.request(`${path}?build=current`, { method: 'POST' })
+      await vi.waitFor(
+        async () => {
+          const [waiting] = (
+            await pool.query(
+              `select count(*)::int as n from pg_stat_activity
+                where pid<>pg_backend_pid() and wait_event_type='Lock'
+                  and query like '%pg_advisory_xact_lock(hashtext($1))%'`
+            )
+          ).rows
+          expect(waiting.n).toBeGreaterThan(0)
+        },
+        { timeout: 5000, interval: 20 }
+      )
+
+      // Complete the delete plus same-name recreate while the trigger is
+      // blocked. Give the replacement its own active deployment so the test
+      // would deploy it if the hook lost its generation check.
+      await locker.query(
+        `update plane_containers
+            set deleted_at=now(), status='DELETED', environment_id=null, updated_at=now()
+          where container_id=$1`,
+        [originalContainerId]
+      )
+      await locker.query('update plane_deploy_hooks set revoked_at=now() where id=$1', [hookId])
+      await locker.query(
+        `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,$5,'ACTIVE')`,
+        [replacementContainerId, team, cell, String(target.environment_id), name]
+      )
+      await locker.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, freeze_state, env_keys)
+         select $1,$2,spec,'DEPLOY',freeze_state,env_keys
+           from plane_container_deployments where deployment_id=$3`,
+        [replacementDeploymentId, replacementContainerId, String(target.active_deployment_id)]
+      )
+      await locker.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [replacementContainerId, replacementDeploymentId]
+      )
+      await locker.query('commit')
+      committed = true
+
+      const response = await triggered
+      expect(response.status).toBe(401)
+      expect(((await response.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+      const [deployments] = (
+        await pool.query(
+          `select count(*)::int as n from plane_container_deployments
+            where container_id=$1 and deployment_id<>$2`,
+          [replacementContainerId, replacementDeploymentId]
+        )
+      ).rows
+      expect(deployments.n).toBe(0)
+    } finally {
+      if (!committed) await locker.query('rollback').catch(() => undefined)
+      locker.release()
+    }
+  })
+
+  it('revokes legacy orphan hooks when their team is deleted', async () => {
+    const orphanTeam = `hook-team-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: orphanTeam, name: 'hook-team' })).status
+    ).toBe(201)
+    const hookId = `dh-orphan-${suffix}`
+    await pool.query(
+      `insert into plane_deploy_hooks (id, target_kind, target_id, team_id, cell_id, label, token_hash)
+       values ($1,'worker',$2,$3,$4,'legacy orphan',$5)`,
+      [hookId, `${orphanTeam}:gone`, orphanTeam, cell, randomBytes(32).toString('hex')]
+    )
+
+    const deleted = await call('DELETE', `/api/v1/teams/${orphanTeam}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+  })
+
+  it('revokes hooks when cell deletion removes their workers', async () => {
+    const deletedCell = `hookcell-${suffix}`
+    const name = `cellworker-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: deletedCell })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${deletedCell}/workers`, { teamId: team, name })).status
+    ).toBe(201)
+    const created = await call(
+      'POST',
+      `/api/v1/cells/${deletedCell}/teams/${team}/workers/${name}/deploy-hooks`,
+      { label: 'ci' }
+    )
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+    const hookId = created.body.data.hook.id as string
+
+    const deleted = await call('DELETE', `/api/v1/cells/${deletedCell}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+
+    expect((await call('POST', '/api/v1/cells', { cellId: deletedCell })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${deletedCell}/workers`, { teamId: team, name })).status
+    ).toBe(201)
+    const resurrected = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(resurrected.status).toBe(401)
   })
 })

@@ -831,6 +831,7 @@ watch([activeCell, nsId], () => {
       <template #title>{{ t('kvDetail.deleteKey.title') }}</template>
       <div class="dlg-body">
         <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteKey.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>

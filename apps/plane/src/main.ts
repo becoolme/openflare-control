@@ -1157,7 +1157,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
         // Each sweep runs on its own so a pull request preview sweep failure
         // never stops saved-version preview expiry, and vice versa.
         try {
-          const report = await sweepPreviews({ pool, signing, metrics })
+          const report = await sweepPreviews({ pool, signing, metrics, logstore })
           if (report.marked || report.idleStopped || report.tornDown || report.failed) {
             logPlaneEvent('info', 'preview sweep', {
               details: {
@@ -1172,7 +1172,7 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
           reportError(error, { exporter: errorExporter })
         }
         try {
-          const report = await sweepVersionPreviews({ pool, signing, metrics })
+          const report = await sweepVersionPreviews({ pool, signing, metrics, logstore })
           if (report.marked || report.tornDown || report.failed) {
             logPlaneEvent('info', 'version preview sweep', {
               details: {

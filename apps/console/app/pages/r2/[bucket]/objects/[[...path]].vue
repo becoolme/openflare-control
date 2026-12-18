@@ -1812,6 +1812,17 @@ const publicObjectLinks = computed(() => {
             t('r2Objects.delete.andMore', { count: confirmDelete.keys.length - 8 })
           }}</li>
         </ul>
+        <p
+          v-if="!confirmDelete.folder && confirmDelete.keys.length"
+          class="dlg-hint"
+          style="margin: 0"
+        >{{
+          t(
+            confirmDelete.keys.length === 1
+              ? 'r2Objects.delete.permanentHintOne'
+              : 'r2Objects.delete.permanentHint'
+          )
+        }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton

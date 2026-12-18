@@ -585,6 +585,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/logsLifecycle.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to delete workers and verify their SQLite and legacy plane_logs rows are purged; the unit-only lane must not pretend this ran"
+    },
+    {
       "file": "apps/plane/src/mcp.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
