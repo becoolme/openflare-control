@@ -15,6 +15,7 @@ import {
 } from 'vue'
 import AppsNewPage from '~/pages/apps/new.vue'
 import D1ListPage from '~/pages/d1/index.vue'
+import I18nText from '~/components/I18nText.vue'
 
 enableAutoUnmount(afterEach)
 
@@ -94,6 +95,7 @@ const pageComponents = {
   UiSkeleton: simple(),
   UiSkeletonRows: simple('tr'),
   UiLinkRow: LinkRowStub,
+  I18nText,
   AppGitImport: simple(),
   AppUploadDropZone: simple(),
   AppUploadPanel: simple(),

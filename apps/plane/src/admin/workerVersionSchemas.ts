@@ -9,6 +9,13 @@ import {
 } from 'openflare-control'
 import { bindingsSchema } from './bindingSchema.js'
 import { digest, key, quotas } from './context.js'
+import { MAX_SOURCE_MAP_BYTES } from '../sourceMaps.js'
+
+export const sourceMapInput = z
+  .object({
+    text: z.string().min(1).max(MAX_SOURCE_MAP_BYTES),
+  })
+  .strict()
 
 export const versionBody = z
   .object({
@@ -48,6 +55,8 @@ export const versionBody = z
         ])
       )
       .default({}),
+    keepVars: z.boolean().optional(),
+    expectedVarsRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
     bindings: bindingsSchema,
     observability: z
       .object({
@@ -187,6 +196,10 @@ export const versionBody = z
       )
       .max(32)
       .optional(),
+    // Optional source map artifact for the uploaded bundle. It is stored
+    // privately with the bundle and used only to remap exception stack traces
+    // at log ingest; it is never served through worker ingress.
+    sourceMap: sourceMapInput.nullable().optional(),
   })
   .strict()
 

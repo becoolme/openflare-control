@@ -15,6 +15,7 @@ const global = {
     GitBuildVariables: true,
     UiIcon: true,
     UiSelect: { template: '<select><slot /></select>' },
+    teleport: true,
   },
 }
 
@@ -180,15 +181,14 @@ describe('Pull request previews panel', () => {
     expect(panel.text()).toContain('Saved')
   })
 
-  it('confirms before reloading or closing dirty preview settings', async () => {
+  it('confirms in alert dialogs before reloading or closing dirty preview settings', async () => {
     respond([])
     const panel = await open()
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
+    const alertDialog = () => panel.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
     const settingsGets = () =>
       api.mock.calls.filter(
         ([path, options]) =>
@@ -204,43 +204,63 @@ describe('Pull request previews panel', () => {
       .trigger('click')
     await flushPromises()
     expect(settingsGets()).toBe(getsBefore)
+    expect(alertDialog().text()).toContain(
+      'Reload preview settings and discard the unsaved changes?'
+    )
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
+
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(panel.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(settingsGets()).toBe(getsBefore)
 
     const details = panel.get('details')
     const summary = details.get('summary')
     const declinedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(declinedClose)
+    await flushPromises()
     expect(declinedClose.defaultPrevented).toBe(true)
-    expect(confirmDialog).toHaveBeenCalled()
+    expect(alertDialog().text()).toContain('Close and discard the unsaved preview setting changes?')
     expect((details.element as HTMLDetailsElement).open).toBe(true)
 
-    confirmDialog.mockReturnValue(true)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(panel.find('[role="alertdialog"]').exists()).toBe(false)
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
     const acceptedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(acceptedClose)
-    expect(acceptedClose.defaultPrevented).toBe(true)
-    expect((details.element as HTMLDetailsElement).open).toBe(false)
     await flushPromises()
+    expect(acceptedClose.defaultPrevented).toBe(true)
+    await dialogButton('Discard and close').trigger('click')
+    await flushPromises()
+    expect(panel.find('[role="alertdialog"]').exists()).toBe(false)
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
 
     ;(details.element as HTMLDetailsElement).open = true
     await details.trigger('toggle')
     await flushPromises()
-    confirmDialog.mockReturnValue(false)
     await panel.get('input[name="ttl"]').setValue(3)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    expect(alertDialog().text()).toContain(
+      'Reload preview settings and discard the unsaved changes?'
+    )
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('3')
-    confirmDialog.mockReturnValue(true)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    await dialogButton('Reload').trigger('click')
+    await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('7')
-    confirmDialog.mockReset()
   })
 
   it('rejects an out-of-range lifetime on its field without saving', async () => {

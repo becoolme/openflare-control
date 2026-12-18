@@ -73,13 +73,14 @@ sudo -E bash install.sh --non-interactive \
 
 The three App inputs are optional as a set: omit all of them and create or connect the App in the console (Settings → GitHub App) instead. If any one of the three is supplied (flag or environment), all three become required. The webhook host is still required so the console-created App has a public webhook URL.
 
-For the legacy installer-supplied App, the installer copies the key and secret into `$OPENFLARE_CONFIG_ROOT/secrets` (mode `0600`) and mounts them as compose secrets (`/run/secrets/github_app_private_key`, `/run/secrets/github_webhook_secret`); with a console-created App those files are not written and the plane holds the credentials instead. Either way the installer generates a runner token at `secrets/git_runner_token` (at least 32 characters). That token is never rotated automatically.
+For the legacy installer-supplied App, the installer copies the key and secret into `$OPENFLARE_CONFIG_ROOT/secrets` (mode `0640`, fixed state group `10002`) and mounts them as compose secrets (`/run/secrets/github_app_private_key`, `/run/secrets/github_webhook_secret`); with a console-created App those files are not written and the plane holds the credentials instead. Either way the installer generates a runner token at `secrets/git_runner_token` (at least 32 characters). That token is never rotated automatically.
 
 Tuning inputs (all optional):
 
 | Input | Persisted key | Default | Allowed |
 |---|---|---|---|
 | `OPENFLARE_GIT_VERIFY_PROBE` (`--git-verify-probe`) | `GIT_RUNNER_VERIFY_PROBE` | `public` | `public` or `off` |
+| `OPENFLARE_GIT_RUNNER_ID` | `GIT_RUNNER_ID` | `all-in-one` | alphanumeric first character plus at most 127 letters, digits, underscores, dots, colons or dashes; keep it stable across runner recreation and unique among concurrent runners |
 | `OPENFLARE_GIT_BUILDER_EGRESS` | `GIT_BUILDER_EGRESS` | `internal` | `internal` or `bridge` |
 | `OPENFLARE_GIT_BUILDER_CPUS` | `GIT_BUILDER_CPUS` | `1` | positive decimal, at most 16 |
 | `OPENFLARE_GIT_BUILDER_MEMORY` | `GIT_BUILDER_MEMORY` | `512m` | for example `1g` |
@@ -87,7 +88,7 @@ Tuning inputs (all optional):
 | `OPENFLARE_GIT_BUILDER_TIMEOUT_MS` | `GIT_BUILDER_TIMEOUT_MS` | `600000` | 1000 to 3600000 |
 | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `GIT_RUNNER_WORKSPACE_ROOT` | `/var/lib/openflare-gitrunner/workspace` | absolute path outside `/opt/openflare` and `/var/lib/openflare` |
 
-The workspace directory is created with mode `0700` and is mounted at the **same absolute path** on the host and in the runner, because the Docker daemon resolves the builder's mounts on the host.
+The workspace directory is created with mode `0700`, owned by the runner uid `1000`, and is mounted at the **same absolute path** on the host and in the runner, because the Docker daemon resolves the builder's mounts on the host.
 
 :::tip
 Re-running the installer without `--reconfigure` resets optional inputs. To keep git deploy enabled while changing something else, use `bash install.sh --reconfigure`.

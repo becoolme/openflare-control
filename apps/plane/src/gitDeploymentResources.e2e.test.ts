@@ -158,6 +158,27 @@ maybe('trusted-runner resource resolution API', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null, text }
   }
 
+  // Storage deletion is asynchronous: the plane returns 202 with the purge
+  // op, and the catalog row retires only when the cell acknowledges
+  // completion. These tests play the cell's half so the tombstone state the
+  // deploy closure distinguishes actually exists.
+  async function completeStoragePurge(
+    cell: string,
+    started: { status: number; body: any }
+  ): Promise<void> {
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    const ack = await api('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(started.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
+  }
+
   async function createFixture(): Promise<Fixture> {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
     const cell = `ra${suffix}`
@@ -184,8 +205,14 @@ maybe('trusted-runner resource resolution API', () => {
           serviceProps: true,
           analyticsEngine: true,
           tailConsumers: true,
+          storagePurge: true,
         },
       ]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell, createHash('sha256').update(TOKEN).digest('hex')]
     )
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
       team,
@@ -1211,6 +1238,73 @@ maybe('trusted-runner resource resolution API', () => {
       )
     ).rows
     expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
+  })
+
+  it('keeps the KV tombstone error ahead of the artifact missing-resource closure', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`retired-kv-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { kv: { CACHE: 'retired-cache' } },
+    })
+    expect(resolved.status).toBe(200)
+    const cache = resolved.body.data.bindings.find((binding: any) => binding.type === 'KV')
+    await transition(fixture.jobId, 'DEPLOYING')
+    await completeStoragePurge(
+      fixture.cell,
+      await api('DELETE', `/api/v1/cells/${fixture.cell}/kv/namespaces/${cache.resourceId}`)
+    )
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.message).toBe('KV namespace no longer exists')
+    expect(deployed.body.error.code).not.toBe('OF_GIT_ARTIFACT_RESOURCE_MISSING')
+  })
+
+  it('keeps the R2 tombstone error ahead of the artifact missing-resource closure', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`retired-r2-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    const bucketName = `retired-bucket-${fixture.suffix}`
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { r2: { BUCKET: bucketName } },
+    })
+    expect(resolved.status).toBe(200)
+    await transition(fixture.jobId, 'DEPLOYING')
+    await completeStoragePurge(
+      fixture.cell,
+      await api('DELETE', `/api/v1/cells/${fixture.cell}/r2/buckets/${bucketName}`)
+    )
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.message).toBe('R2 bucket no longer exists')
+    expect(deployed.body.error.code).not.toBe('OF_GIT_ARTIFACT_RESOURCE_MISSING')
+  })
+
+  it('keeps generic admission errors ahead of the artifact closure for other resource types', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`unresolved-d1-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, {
+        bindings: [{ name: 'DB', type: 'D1', resourceId: id26() }],
+      })
+    )
+    expect(deployed.status).toBe(400)
+    expect(deployed.body.error.message).toBe('D1 database is not declared')
   })
 
   it('rejects quota values outside the version schema at the deploy boundary after resolution', async () => {

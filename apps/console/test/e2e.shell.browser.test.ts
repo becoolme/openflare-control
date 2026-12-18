@@ -875,7 +875,9 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     const credential = (created.body.data as never as { credential: string }).credential
     await ok('PUT', `/api/v1/teams/${meterTeam}/members/${login}`, { role: 'viewer' })
     const workerId = `${team}:${memberWorker}`
-    h.seedLogs(cellA, [{ workerId, seq: 1, tsMs: Date.now(), message: 'first-activity-' + suffix }])
+    await h.seedLogs(cellA, [
+      { workerId, seq: 1, tsMs: Date.now(), message: 'first-activity-' + suffix },
+    ])
     const ctx = await signedInContext(browser, h.consolePort, {
       login,
       password: credential,
@@ -890,7 +892,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.getByText('first-activity-' + suffix, { exact: true }).waitFor()
 
       // Refresh activity re-reads logs
-      h.seedLogs(cellA, [
+      await h.seedLogs(cellA, [
         { workerId, seq: 2, tsMs: Date.now(), message: 'second-activity-' + suffix },
       ])
       expect(await page.getByText('second-activity-' + suffix).count()).toBe(0)

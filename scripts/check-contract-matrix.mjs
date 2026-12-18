@@ -13,6 +13,12 @@ import {
 } from '../contract/lib/surface.mjs'
 
 import { compileResources, loadResourceInputs } from '../contract/lib/resources.mjs'
+import {
+  ERROR_CODES_FILE,
+  scanErrorCodes,
+  summarizeErrorCodes,
+  validateErrorCodeRegistry,
+} from '../contract/lib/error-codes.mjs'
 import { checkBasisDocs } from './lib/basis-docs.mjs'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 
@@ -54,6 +60,7 @@ if (!existsSync(generated) || readFileSync(generated, 'utf8') !== renderPlan(mat
 const surfaceFile = path.join(root, 'contract/generated/surface.json')
 let surfaceSummary = null
 let resourceSummary = null
+let errorCodesSummary = null
 if (!existsSync(surfaceFile)) {
   fail('contract/generated/surface.json is stale or missing; run pnpm contract:matrix:generate')
 } else {
@@ -378,6 +385,29 @@ let metricsSummary = null
   }
 }
 
+// OF_* error codes live in a reviewed registry. New codes must be registered
+// with a non-empty meaning; legacy blank meanings are grandfathered.
+{
+  const registryPath = path.join(root, ERROR_CODES_FILE)
+  if (!existsSync(registryPath)) {
+    fail(`${ERROR_CODES_FILE} missing; run node scripts/check-error-codes.mjs --init and review it`)
+  } else {
+    try {
+      const discovered = scanErrorCodes(root)
+      const registry = JSON.parse(readFileSync(registryPath, 'utf8'))
+      const checked = validateErrorCodeRegistry(registry, discovered.codes)
+      errors.push(...checked.errors)
+      warnings.push(...checked.warnings)
+      errorCodesSummary = {
+        ...summarizeErrorCodes(registry, discovered.codes),
+        sourcesScanned: discovered.filesScanned,
+      }
+    } catch (error) {
+      fail(`error code registry validation failed: ${error.message}`)
+    }
+  }
+}
+
 const report = {
   schemaVersion: 1,
   ok: errors.length === 0,
@@ -391,6 +421,7 @@ const report = {
   surface: surfaceSummary,
   resources: resourceSummary,
   metrics: metricsSummary,
+  errorCodes: errorCodesSummary,
   errors,
   warnings,
 }

@@ -285,7 +285,7 @@ of kv bulk put|delete [json-file|-] (--namespace-id <id> | --namespace <title|id
 ```
 
 - `--namespace` resolves a unique title or id and fails when it is ambiguous. `--namespace-id` uses the id directly.
-- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. Values must be UTF-8 and at most 1 MiB through the control plane. `--expiration-ttl` must be at least 60 seconds and cannot be combined with `--expiration`.
+- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. Values must be UTF-8 and at most 1 MiB through the control plane. `--expiration-ttl` must be at least 60 seconds, `--expiration` must be at least 60 seconds in the future, and they cannot be combined.
 - `get` returns a UTF-8 `value` view and a lossless `valueBase64`.
 - `bulk put` reads a JSON array of 1-1000 objects with string `key` and `value` (plus optional expiration and metadata); `bulk delete` reads 1-1000 keys. Each value is at most 1 MiB and decoded values total at most 8 MiB. Duplicate keys are rejected up front. Batches are validated as a whole, but they are not atomic once writes start.
 - Every command also accepts `--wait-ms` and `--profile`.

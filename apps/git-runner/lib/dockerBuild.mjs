@@ -10,9 +10,20 @@ import {
   chownTree,
   sampleFileSystemSpace,
   fileSystemSpaceExceeded,
+  buildEgressRuleset,
+  buildNetworkInspectArguments,
+  buildNetworkRulesExecArguments,
+  buildNetworkVerifyExecArguments,
+  parseDnsServers,
+  parseDenyCidrs,
+  parseNetworkGatewayAddresses,
+  validateNetworkImage,
+  verifyEgressRuleset,
 } from 'openflare-runner-core'
+import { hostname } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { dockerMemoryBytesWithinCeiling } from './memoryLimit.mjs'
+import { validRunnerId } from './runnerId.mjs'
 import {
   DEFAULT_WORKSPACE_LIMIT_BYTES,
   measureWorkspaceUsage,
@@ -92,6 +103,7 @@ export function artifactScanScript(outputPath, artifactPath) {
  * @typedef {object} DockerBuildSpec
  * @property {string} containerName
  * @property {string} networkName
+ * @property {string} networkHolderName
  * @property {string} scannerName
  * @property {string} volumeName
  * @property {string} containerWorkspaceRoot
@@ -106,6 +118,7 @@ export function artifactScanScript(outputPath, artifactPath) {
  * @property {string} script
  * @property {DockerBuildResources} resources
  * @property {string} deploymentId
+ * @property {string} runnerId
  */
 
 /**
@@ -201,7 +214,7 @@ function validateHostTransferPath(path, name) {
  * Construct the complete declarative boundary for one untrusted build. No
  * caller-controlled environment or mounts are accepted here by design.
  *
- * @param {{ image: string, resources: DockerBuildResources }} options
+ * @param {{ image: string, resources: DockerBuildResources, runnerId: string }} options
  * @param {{ job: import('openflare-runner-core').GitDeploymentJob, repoDir: string, artifactDir: string }} request
  * @returns {DockerBuildSpec}
  */
@@ -218,6 +231,9 @@ export function createDockerBuildSpec(options, request) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'builder image reference is invalid', {
       step: 'build',
     })
+  }
+  if (!validRunnerId(options.runnerId)) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'runner id is invalid', { step: 'build' })
   }
   const resources = options.resources
   if (
@@ -256,6 +272,7 @@ export function createDockerBuildSpec(options, request) {
   return {
     containerName: `ofgb-${deploymentId}`,
     networkName: `ofgb-net-${deploymentId}`,
+    networkHolderName: `ofgb-netpol-${deploymentId}`,
     scannerName: `ofgb-scan-${deploymentId}`,
     volumeName: `ofgb-vol-${deploymentId}`,
     containerWorkspaceRoot: workspace.workspaceRoot,
@@ -266,6 +283,7 @@ export function createDockerBuildSpec(options, request) {
     artifactDir: request.artifactDir,
     image: options.image,
     deploymentId,
+    runnerId: options.runnerId,
     env: {
       CI: 'true',
       HOME: '/tmp',
@@ -362,9 +380,11 @@ export function dockerRunArguments(spec) {
     '--detach',
     '--rm',
     `--name=${spec.containerName}`,
-    `--network=${spec.networkName}`,
+    `--network=${spec.resources.networkEgress === 'bridge' ? `container:${spec.networkHolderName}` : spec.networkName}`,
     '--label',
     'openflare.component=git-build',
+    '--label',
+    `openflare.runner=${spec.runnerId}`,
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
     `--user=${spec.resources.user}`,
@@ -448,6 +468,8 @@ export function dockerVolumeCreateArguments(spec) {
     '--label',
     'openflare.component=git-build',
     '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
     `openflare.deployment=${spec.deploymentId}`,
     spec.volumeName,
   ]
@@ -471,6 +493,8 @@ export function dockerScannerRunArguments(spec) {
     '--network=none',
     '--label',
     'openflare.component=git-build',
+    '--label',
+    `openflare.runner=${spec.runnerId}`,
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
     `--user=${spec.resources.user}`,
@@ -542,11 +566,78 @@ export function dockerNetworkCreateArguments(spec) {
     '--label',
     'openflare.component=git-build',
     '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
     `openflare.deployment=${spec.deploymentId}`,
   ]
-  if (spec.resources.networkEgress === 'internal') args.push('--internal')
+  if (spec.resources.networkEgress === 'internal') {
+    args.push('--internal')
+  } else {
+    // The holder is the only container with its own interface on this bridge;
+    // the untrusted build later shares the holder namespace. No peer container
+    // is legitimate, so disable inter-container communication as in the image
+    // build network rather than relying only on the per-job network name.
+    args.push('--opt', 'com.docker.network.bridge.enable_icc=false')
+  }
   args.push(spec.networkName)
   return args
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerNetworkInspectArguments(spec) {
+  return buildNetworkInspectArguments(spec.networkName)
+}
+
+/**
+ * Docker CLI argv for the trusted network-policy holder. The holder owns the
+ * build network namespace in bridge mode: the policy is installed and verified
+ * before the untrusted build container joins that namespace. It runs as root
+ * only because nftables needs NET_ADMIN, executes no build input and no shell,
+ * and receives the pinned public resolvers the inherited Docker resolver
+ * configuration may use.
+ *
+ * @param {DockerBuildSpec} spec
+ * @param {string} image
+ * @param {string[]} dnsServers
+ * @returns {string[]}
+ */
+export function dockerNetworkHolderRunArguments(spec, image, dnsServers) {
+  return [
+    'run',
+    '--detach',
+    `--name=${spec.networkHolderName}`,
+    '--label',
+    'openflare.component=git-build',
+    '--label',
+    `openflare.runner=${spec.runnerId}`,
+    '--label',
+    `openflare.deployment=${spec.deploymentId}`,
+    `--network=${spec.networkName}`,
+    ...parseDnsServers(dnsServers, 'GIT_RUNNER_DNS_SERVERS').map((server) => `--dns=${server}`),
+    '--user=0:0',
+    '--read-only',
+    '--cap-drop=ALL',
+    '--cap-add=NET_ADMIN',
+    '--security-opt=no-new-privileges',
+    '--pids-limit=64',
+    '--memory=64m',
+    '--cpus=0.25',
+    '--log-driver=none',
+    '--stop-timeout=5',
+    '--entrypoint=/bin/sleep',
+    validateNetworkImage(image),
+    'infinity',
+  ]
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerNetworkRulesExecArguments(spec) {
+  return buildNetworkRulesExecArguments(spec.networkHolderName)
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerNetworkVerifyExecArguments(spec) {
+  return buildNetworkVerifyExecArguments(spec.networkHolderName)
 }
 
 /**
@@ -622,13 +713,20 @@ export function buildWorkspaceBudget(spec) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, runnerId: string, networkImage?: string | null, dnsServers?: string[], denyCidrs?: string[], redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void>, measureWorkspace?: typeof measureWorkspaceUsage, sampleFilesystem?: typeof sampleFileSystemSpace }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
     this.dockerBinary = options.dockerBinary ?? 'docker'
     this.image = options.image
     this.resources = options.resources
+    this.runnerId = options.runnerId
+    this.networkImage =
+      options.networkImage === undefined || options.networkImage === null
+        ? null
+        : validateNetworkImage(options.networkImage)
+    this.dnsServers = parseDnsServers(options.dnsServers, 'GIT_RUNNER_DNS_SERVERS')
+    this.denyCidrs = parseDenyCidrs(options.denyCidrs)
     this.redactor = options.redactor
     this.hostEnv = options.hostEnv
     this.chown = options.chown ?? chownTree
@@ -696,6 +794,136 @@ export class DockerBuildExecutor {
       })
     }
     return result
+  }
+
+  /**
+   * Run one Docker operation in the bridge network-policy path. Every setup
+   * failure is closed: untrusted input must never start on an unfiltered
+   * bridge. These operations are part of the security boundary rather than
+   * ordinary build infrastructure, so they keep the policy error type.
+   *
+   * @param {readonly string[]} args
+   * @param {string} operation
+   * @param {number} timeoutMs
+   * @param {AbortSignal} [signal]
+   * @param {{stdin?:string}} [input]
+   */
+  async requiredNetworkPolicyDocker(args, operation, timeoutMs, signal, input = {}) {
+    /** @type {import('openflare-runner-core').ProcessResult} */
+    let result
+    try {
+      result = await this.runDocker(args, timeoutMs, signal, input)
+    } catch (cause) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', `${operation} could not be executed`, {
+        cause,
+        step: 'build',
+      })
+    }
+    if (result.aborted) {
+      throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+        step: 'build',
+      })
+    }
+    if (result.timedOut) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', `${operation} timed out`, {
+        step: 'build',
+      })
+    }
+    if (result.code !== 0) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', this.failureDetail(result, operation), {
+        step: 'build',
+      })
+    }
+    return result
+  }
+
+  /**
+   * Resolve the image used for the policy holder. The default is the running
+   * git-runner image, which carries the pinned nftables userspace; an explicit
+   * trusted operator override skips this lookup.
+   *
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<string>}
+   */
+  async resolveNetworkImage(signal) {
+    if (this.networkImage !== null) return this.networkImage
+    const inspect = await this.requiredNetworkPolicyDocker(
+      ['inspect', '--format', '{{.Image}}', hostname()],
+      'git-runner network holder image lookup',
+      10_000,
+      signal
+    )
+    return validateNetworkImage(inspect.stdout.trim())
+  }
+
+  /**
+   * Install and verify the bridge egress policy before any untrusted build
+   * process exists. The holder starts directly on the per-job bridge and the
+   * build container later joins `container:<holder>`; there is therefore no
+   * window in which repository code can use an unfiltered bridge.
+   *
+   * @param {DockerBuildSpec} spec
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<void>}
+   */
+  async installBridgeNetworkPolicy(spec, signal) {
+    const inspect = await this.requiredNetworkPolicyDocker(
+      dockerNetworkInspectArguments(spec),
+      'git build network inspect',
+      15_000,
+      signal
+    )
+    const gatewayAddresses = parseNetworkGatewayAddresses(inspect.stdout)
+    if (gatewayAddresses.length === 0) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'the git build network did not expose a gateway address to deny',
+        { step: 'build' }
+      )
+    }
+    const image = await this.resolveNetworkImage(signal)
+    // An explicit holder image can require a first local pull just like the
+    // build image, so startup shares the bounded build timeout. The common
+    // self-image path is already local and returns immediately.
+    await this.requiredNetworkPolicyDocker(
+      dockerNetworkHolderRunArguments(spec, image, this.dnsServers),
+      'git build network holder startup',
+      this.resources.timeoutMs,
+      signal
+    )
+    const ruleset = buildEgressRuleset({
+      denyCidrs: this.denyCidrs,
+      resolvers: this.dnsServers,
+      gatewayAddresses,
+      publicTcpPorts: [80, 443],
+    })
+    await this.requiredNetworkPolicyDocker(
+      dockerNetworkRulesExecArguments(spec),
+      'git build network rule installation',
+      15_000,
+      signal,
+      { stdin: ruleset }
+    )
+    const verify = await this.requiredNetworkPolicyDocker(
+      dockerNetworkVerifyExecArguments(spec),
+      'git build network rule verification',
+      15_000,
+      signal
+    )
+    if (
+      !verifyEgressRuleset(verify.stdout, {
+        denyCidrs: this.denyCidrs,
+        resolvers: this.dnsServers,
+        gatewayAddresses,
+        publicTcpPorts: [80, 443],
+      })
+    ) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'the installed git build network ruleset did not match the requested policy',
+        { step: 'build' }
+      )
+    }
   }
 
   /**
@@ -960,7 +1188,10 @@ export class DockerBuildExecutor {
    * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
    */
   async execute(request) {
-    const spec = createDockerBuildSpec({ image: this.image, resources: this.resources }, request)
+    const spec = createDockerBuildSpec(
+      { image: this.image, resources: this.resources, runnerId: this.runnerId },
+      request
+    )
     const networkArgs = dockerNetworkCreateArguments(spec)
     const volumeArgs = dockerVolumeCreateArguments(spec)
     const copyInputArgs = dockerCopyInputArguments(spec)
@@ -1034,6 +1265,9 @@ export class DockerBuildExecutor {
       if (reconciliationError) throw reconciliationError
 
       await this.requiredDocker(networkArgs, 'docker network creation', 15_000, request.signal)
+      if (spec.resources.networkEgress === 'bridge') {
+        await this.installBridgeNetworkPolicy(spec, request.signal)
+      }
       await this.requiredDocker(
         volumeArgs,
         'docker workspace volume creation',
@@ -1153,10 +1387,16 @@ const missingDockerResource = /no such container|no such network|no such volume|
 
 /** @param {DockerBuildSpec} spec */
 function dockerCleanupOperations(spec) {
-  return [
+  const operations = [
     { args: ['rm', '--force', spec.containerName], resource: 'container' },
     { args: ['rm', '--force', spec.scannerName], resource: 'scanner container' },
-    { args: ['network', 'rm', spec.networkName], resource: 'network' },
-    { args: ['volume', 'rm', '--force', spec.volumeName], resource: 'workspace volume' },
   ]
+  if (spec.resources.networkEgress === 'bridge') {
+    operations.push({ args: ['rm', '--force', spec.networkHolderName], resource: 'network holder' })
+  }
+  operations.push(
+    { args: ['network', 'rm', spec.networkName], resource: 'network' },
+    { args: ['volume', 'rm', '--force', spec.volumeName], resource: 'workspace volume' }
+  )
+  return operations
 }

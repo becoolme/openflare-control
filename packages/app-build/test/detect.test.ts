@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectApp } from '../src/index.js'
+import { detectApp, detectAppWithFramework, parseNodeVersionBuildArg } from '../src/index.js'
 import { SCENARIOS, readContext } from './scenarios.js'
 
 const scenario = (name: string) => {
@@ -381,10 +381,33 @@ describe('framework detection', () => {
           ? JSON.stringify({ dependencies: { express: '^4.0.0' }, engines: { node: 'lts/*' } })
           : 'lts/*\n',
     })
-    expect(detection.runtimeVersion).toBe('22')
+    expect(detection.runtimeVersion).toBe('26')
     expect(detection.evidence).toContain(
-      'no supported Node version declared; defaulting to Node 22'
+      'no supported Node version declared; defaulting to Node 26'
     )
+  })
+
+  it('lets a NODE_VERSION build argument win over repository declarations', async () => {
+    const read = async (path: string) =>
+      path === 'package.json'
+        ? JSON.stringify({ dependencies: { express: '^4.0.0' }, engines: { node: '>=18' } })
+        : '20\n'
+    const files = ['package.json', '.nvmrc']
+    const fromFiles = await detectAppWithFramework({ files, read }, null)
+    expect(fromFiles.runtimeVersion).toBe('20')
+    const fromArg = await detectAppWithFramework({ files, read }, null, { nodeVersion: '24' })
+    expect(fromArg.runtimeVersion).toBe('24')
+    expect(fromArg.evidence).toContain('NODE_VERSION build argument selects Node 24')
+    expect(fromArg.evidence).not.toContain('.nvmrc selects Node 20')
+  })
+
+  it('parses NODE_VERSION build arguments to a supported major', () => {
+    expect(parseNodeVersionBuildArg('26')).toBe('26')
+    expect(parseNodeVersionBuildArg('24.11.1')).toBe('24')
+    expect(parseNodeVersionBuildArg('v22')).toBe('22')
+    for (const raw of ['', 'lts/*', 'latest', '27', '25', '14']) {
+      expect(parseNodeVersionBuildArg(raw)).toBeNull()
+    }
   })
 
   it('only reads allowlisted files that are present', async () => {

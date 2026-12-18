@@ -460,6 +460,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id'],
     ],
     [
+      'r2.s3_token.create',
+      'high',
+      'Create an R2 S3 access key',
+      ['POST /api/v1/teams/:teamId/r2/tokens'],
+    ],
+    [
+      'r2.s3_token.revoke',
+      'medium',
+      'Revoke an R2 S3 access key',
+      ['DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId'],
+    ],
+    [
       'registry_credentials.create',
       'high',
       'Add a container registry credential',
@@ -476,6 +488,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Delete a container registry credential',
       ['DELETE /api/v1/teams/:teamId/registry-credentials/:ref'],
+    ],
+    [
+      'mtls_certificates.create',
+      'high',
+      'Add an mTLS client certificate',
+      ['POST /api/v1/teams/:teamId/mtls-certificates'],
+    ],
+    [
+      'mtls_certificates.rotate',
+      'high',
+      'Rotate an mTLS client certificate',
+      ['PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
+    ],
+    [
+      'mtls_certificates.delete',
+      'medium',
+      'Delete an mTLS client certificate',
+      ['DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
     ],
     [
       'git.connection.create',
@@ -547,6 +577,27 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       "Rotate a team notification channel's signing secret",
       ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
+    ],
+    // A log export is both destination credential material and a control that
+    // can redirect copies of a team's Worker logs, so changing it is protected
+    // like other secret-bearing destination configuration.
+    [
+      'teams.log_export.create',
+      'high',
+      'Add a team worker-log export',
+      ['POST /api/v1/teams/:teamId/log-exports'],
+    ],
+    [
+      'teams.log_export.update',
+      'high',
+      'Change a team worker-log export',
+      ['PATCH /api/v1/teams/:teamId/log-exports/:exportId'],
+    ],
+    [
+      'teams.log_export.delete',
+      'medium',
+      'Delete a team worker-log export',
+      ['DELETE /api/v1/teams/:teamId/log-exports/:exportId'],
     ],
   ],
   installation: [

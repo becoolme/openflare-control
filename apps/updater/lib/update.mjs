@@ -24,6 +24,11 @@ import {
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
+import {
+  DEFAULT_DOCKER_SOCKET_PATH,
+  DOCKER_SOCKET_GID_ENV,
+  resolveDockerSocketGid,
+} from './dockerSocket.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
 import {
   assertPullableImageReference,
@@ -125,6 +130,9 @@ const CONTAINER_REMOVE_TIMEOUT_MS = 60_000
 // replaces the host file. Download plus keyless verification is normally
 // seconds; five minutes bounds a wedged registry/network path.
 const OFCTL_REFRESH_TIMEOUT_MS = 300_000
+// The rollback permission helper only fchown/fchmods the mounted config
+// root/env parent tree; a short bounded container run is generous.
+const ROLLBACK_PERMISSIONS_TIMEOUT_MS = 60_000
 const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -155,6 +163,38 @@ function helperConfigMountDirs(configRoot, envFile) {
     if (!selected.some((parent) => pathWithin(candidate, parent))) selected.push(candidate)
   }
   return selected
+}
+
+async function helperSigstoreFileMounts(sigstore) {
+  const files = []
+  for (const [name, file] of [
+    ['OPENFLARE_COSIGN_BIN', sigstore.cosignBin],
+    ['OPENFLARE_SIGSTORE_TRUSTED_ROOT', sigstore.trustedRoot],
+  ]) {
+    if (!file) continue
+    if (/[:\n\r\0]/.test(file)) {
+      throw new Error(
+        `${name} must not contain colons or control characters when it is mounted into the ofctl helper`
+      )
+    }
+    if (!files.includes(file)) {
+      let info
+      try {
+        info = await stat(file)
+      } catch {
+        throw new Error(
+          `${name} is not accessible and cannot be mounted into the ofctl helper: ${file}`
+        )
+      }
+      if (!info.isFile()) {
+        throw new Error(
+          `${name} must be a regular file before it is mounted into the ofctl helper: ${file}`
+        )
+      }
+      files.push(file)
+    }
+  }
+  return files
 }
 
 /** The host CLI to replace after a successful upgrade. Only an absolute path
@@ -329,6 +369,74 @@ function validateDeclaredLocations({ envText, envFile, configRoot }) {
       )
     }
   }
+}
+
+const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+
+/** Whether the checked-out release ships storage-init (#2000), whose reconcile
+ *  hook accepts the state-group config modes. */
+async function releaseShipsStorageInit(repo) {
+  try {
+    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
+/** Restore the legacy config ownership/modes a pre-#2000 release's reconcile
+ *  hook validates before rollback runs it. A pre-#2000 reconcile refuses the
+ *  storage-init group modes (0640 files, 0770/0750 directories) and requires
+ *  config directories owned by the current updater uid, which the
+ *  unprivileged updater cannot change itself. Run the same narrow one-shot
+ *  root helper pattern as the self-refresh handoff. */
+async function restoreRollbackConfigPermissions({
+  hostname,
+  execTextImpl,
+  configRoot,
+  envFile,
+  log,
+}) {
+  const selfImage = (
+    await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname], {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+  ).stdout.trim()
+  if (!selfImage) {
+    throw new Error('could not resolve updater container image for the rollback permissions helper')
+  }
+  const helperArgs = [
+    'run',
+    '--rm',
+    // The helper only mutates mounted filesystem metadata; no network is
+    // needed. Root is required to restore ownership/modes on root-owned host
+    // bind mounts the updater uid cannot change itself.
+    '--network',
+    'none',
+    '--user',
+    '0:0',
+    '--entrypoint',
+    'node',
+  ]
+  for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
+    helperArgs.push('-v', `${mountDir}:${mountDir}`)
+  }
+  const updaterUid = typeof process.getuid === 'function' ? process.getuid() : 1000
+  helperArgs.push(
+    '-e',
+    `OPENFLARE_ROLLBACK_CONFIG_ROOT=${configRoot}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_ENV_FILE=${envFile}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_UID=${updaterUid}`,
+    selfImage,
+    '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  const result = await execTextImpl('docker', helperArgs, {
+    timeoutMs: ROLLBACK_PERMISSIONS_TIMEOUT_MS,
+  })
+  const summary = lines(result.stdout ?? '').at(-1)
+  await log(`rollback: ${summary ?? 'restored legacy config permissions'}`)
 }
 
 async function runReconcileHook({
@@ -1002,6 +1110,7 @@ async function restoreRelease({
   execTextImpl,
   compose,
   composeEnv,
+  hostname,
   hostRepo,
   envFile,
   configRoot,
@@ -1037,6 +1146,25 @@ async function restoreRelease({
     await log(
       `rollback: generated missing shared secret(s) in ${envFile}: ${detail.join(', ')}; existing values were not overwritten`
     )
+  }
+  // Older reconcile hooks require the legacy owner-only modes and directory
+  // ownership restored by a root one-shot before they run in this
+  // unprivileged container. Only a release predating #2000 needs that: a
+  // release that ships storage-init accepts the group modes and normalizes
+  // the tree again on compose up, so handing the operator's config tree to
+  // the updater uid there would only take it away from the operator.
+  if (await releaseShipsStorageInit(hostRepo)) {
+    await log(
+      `rollback: ${previousVersion} ships storage-init; legacy config permission restore not needed`
+    )
+  } else {
+    await restoreRollbackConfigPermissions({
+      hostname,
+      execTextImpl,
+      configRoot,
+      envFile,
+      log,
+    })
   }
   await runReconcileHook({
     repo: hostRepo,
@@ -1181,6 +1309,8 @@ export async function performUpdate(job, store, config) {
     updateChannel = 'stable',
     sigstore = sigstoreConfigFromEnv(),
     sleepImpl = sleep,
+    dockerSocketPath = DEFAULT_DOCKER_SOCKET_PATH,
+    dockerSocketStatImpl = stat,
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -1219,6 +1349,7 @@ export async function performUpdate(job, store, config) {
   let expectedOfctlSha256 = null
   let backupAgeRecipients = []
   let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
+  let dockerSocketGid = null
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -1356,6 +1487,30 @@ export async function performUpdate(job, store, config) {
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+    // The target release's socket consumers (updater, git-runner,
+    // build-runner) run unprivileged and join the Docker socket group from
+    // the env file. Resolve it before any mutation so a host without a
+    // detectable socket fails here instead of after compose recreated the
+    // services with the compose fallback group.
+    try {
+      dockerSocketGid = await resolveDockerSocketGid(envText, {
+        socketPath: dockerSocketPath,
+        statImpl: dockerSocketStatImpl,
+      })
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
+    }
+    if (dockerSocketGid.persisted) {
+      if (dockerSocketGid.socketGid !== null && dockerSocketGid.socketGid !== dockerSocketGid.gid) {
+        await log(
+          `preflight: warning: ${DOCKER_SOCKET_GID_ENV}=${dockerSocketGid.gid} differs from the group of ${dockerSocketPath} (${dockerSocketGid.socketGid}); keeping the recorded value`
+        )
+      }
+    } else {
+      await log(
+        `preflight: ${DOCKER_SOCKET_GID_ENV} is not recorded; detected group ${dockerSocketGid.gid} from ${dockerSocketPath}`
+      )
+    }
     try {
       await assertStandaloneTrustRequirements({
         envText,
@@ -1404,10 +1559,10 @@ export async function performUpdate(job, store, config) {
     await retryPendingContainerCleanups({ store, compose, composeEnv, execTextImpl, log })
 
     await log('preflight: checking git deployment checkout')
-    // The updater runs as root inside its container while the bind-mounted
-    // checkout belongs to the host user. Git >=2.35 refuses such "dubious
-    // ownership" repositories outright; scoping safe.directory to this one
-    // path per invocation avoids a global container config mutation.
+    // The updater runs as an unprivileged user while the bind-mounted
+    // checkout may be owned by another host uid. Git >=2.35 refuses such
+    // "dubious ownership" repositories outright; scoping safe.directory to
+    // this one path per invocation avoids a global container config mutation.
     const git = (args) =>
       execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
         timeoutMs: GIT_OPERATION_TIMEOUT_MS,
@@ -1768,7 +1923,16 @@ export async function performUpdate(job, store, config) {
     const generated = provisionGeneratedSecrets(currentEnvText, targetRequirements, {
       activeProfiles: profiles,
     })
-    await writeEnvAtomic(envFile, upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', target))
+    let nextEnvText = upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', target)
+    // Persist the detected socket group in the same atomic replacement so
+    // compose never recreates a socket consumer with the fallback group.
+    if (!dockerSocketGid.persisted) {
+      nextEnvText = upsertEnvValue(nextEnvText, DOCKER_SOCKET_GID_ENV, String(dockerSocketGid.gid))
+    }
+    await writeEnvAtomic(envFile, nextEnvText)
+    if (!dockerSocketGid.persisted) {
+      await log(`env: recorded ${DOCKER_SOCKET_GID_ENV}=${dockerSocketGid.gid} in ${envFile}`)
+    }
     if (generated.added.length) {
       const detail = generated.added.map((entry) => `${entry.key} (${entry.length} hex chars)`)
       await log(
@@ -2045,15 +2209,21 @@ export async function performUpdate(job, store, config) {
         const helperArgs = [
           'run',
           '--rm',
+          // Narrow fixed-purpose helper container; root is required to
+          // atomically replace the host-root-owned CLI in the bind mount.
+          '--user',
+          '0:0',
           '--entrypoint',
           'node',
           '-v',
           `${ofctl.directory}:/run/openflare-ofctl`,
         ]
         // Air-gap operator configuration (pre-staged verifier or trusted root)
-        // must be visible at the same path the updater uses.
-        for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
-          helperArgs.push('-v', `${mountDir}:${mountDir}:ro`)
+        // must be visible at the same path the updater uses. Mount exactly
+        // those files — never the whole config root, which also carries
+        // secrets and deployment state the fixed-operation helper does not need.
+        for (const mountFile of await helperSigstoreFileMounts(sigstore)) {
+          helperArgs.push('-v', `${mountFile}:${mountFile}:ro`)
         }
         helperArgs.push(
           '-e',
@@ -2158,6 +2328,7 @@ export async function performUpdate(job, store, config) {
           execTextImpl,
           compose,
           composeEnv,
+          hostname,
           hostRepo: composeEnvHostRepo,
           envFile,
           configRoot,
@@ -2339,6 +2510,10 @@ export async function performUpdate(job, store, config) {
         'run',
         '-d',
         '--rm',
+        // Narrow fixed-purpose helper container; root is required to write
+        // the completion marker and drive the host compose recreate.
+        '--user',
+        '0:0',
         '--entrypoint',
         'node',
         '-v',
@@ -2654,6 +2829,7 @@ export async function performRollback(job, store, config) {
       execTextImpl,
       compose,
       composeEnv,
+      hostname,
       hostRepo: repo,
       envFile,
       configRoot,

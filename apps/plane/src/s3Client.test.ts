@@ -11,6 +11,7 @@ import {
   prefixedKey,
   presignUploadPart,
   presignUrl,
+  putObject,
   rfc3986,
   S3RequestError,
   signRequest,
@@ -82,6 +83,62 @@ describe('S3 SigV4', () => {
     expect(part.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/)
     expect(prefixedKey({ ...dest, prefix: '' }, 'a')).toBe('a')
     expect(rfc3986("a!'()*b")).toBe('a%21%27%28%29%2Ab')
+  })
+})
+
+describe('putObject', () => {
+  it('PUTs the complete NDJSON body to the encoded object path with SigV4 headers', async () => {
+    let seen:
+      | {
+          method?: string
+          url?: string
+          headers: import('node:http').IncomingHttpHeaders
+          body: string
+        }
+      | undefined
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        seen = {
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        }
+        res.writeHead(200, { etag: '"object-etag"' }).end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const dest: S3Destination = {
+      endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      bucket: 'logs',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      region: 'auto',
+      prefix: '',
+    }
+    try {
+      const result = await putObject(
+        dest,
+        'archive/team/a b.ndjson',
+        '{"message":"line"}\n',
+        'application/x-ndjson',
+        { addressGuard: () => true }
+      )
+      expect(result.etag).toBe('"object-etag"')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    expect(seen?.method).toBe('PUT')
+    expect(seen?.url).toBe('/logs/archive/team/a%20b.ndjson')
+    expect(seen?.body).toBe('{"message":"line"}\n')
+    expect(seen?.headers['content-type']).toBe('application/x-ndjson')
+    expect(seen?.headers['x-amz-content-sha256']).toBe(
+      createHash('sha256').update('{"message":"line"}\n').digest('hex')
+    )
+    expect(String(seen?.headers.authorization)).toMatch(/^AWS4-HMAC-SHA256 Credential=ak\//)
   })
 })
 

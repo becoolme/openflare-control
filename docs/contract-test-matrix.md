@@ -29,6 +29,9 @@ The gate verifies:
   legacy route/variant/schema field must either be in pilot contract coverage or be named
   there, and newly added surface items cannot be added to that baseline;
 - the public metric inventory in `contract/metrics.v1.json`, including exact runtime gaps;
+- the error code registry in `contract/error-codes.v1.json`: every `OF_*` literal in
+  `apps/**` and `packages/**` must be registered, new entries need a non-empty meaning,
+  and `*_UNKNOWN` / `*_NOT_FOUND` stem collisions warn;
 - regression-anchor registrations and pinned-runtime revision consistency evidence.
 
 The legacy baseline is not an allow-list for future drift. Removing or migrating an item is
@@ -106,7 +109,7 @@ rather than treating CPU telemetry as request-synchronous. Both scenarios write
 `contract/reports/integrated-report.json`; skipped or absent integrated evidence is not a pass
 when `--require` is used.
 
-## Derived parser, sentinel, fixture-replay, and state-model pilots
+## Derived parser, sentinel, fixture-replay, and state-model checks
 
 Control-plane derived parser cases are generated from the approved Zod surface snapshot:
 
@@ -132,12 +135,12 @@ cargo test -p vrt-config --test render sentinel_registry_values_reach_final_work
 cargo test -p vrt-sql --test queue_model_clock --offline
 ```
 
-The bidirectional wire-fixture replay pilot runs from the control worktree. Point the two
-directories at the pinned runtime source and the runtime harness checkout explicitly when they
-differ:
+The bidirectional wire-fixture replay gate runs from the control worktree. Point
+`OPENFLARE_RUNTIME_DIR` at a full runtime checkout; the replay extracts the pinned, main and
+release runtime revisions from that checkout explicitly:
 
 ```sh
-OPENFLARE_PINNED_SOURCE_DIR=/path/to/pinned-runtime-source OPENFLARE_RUNTIME_DIR=/path/to/openflare-runtime pnpm check:contract-wire-replay
+OPENFLARE_RUNTIME_DIR=/path/to/openflare-runtime pnpm check:contract-wire-replay
 ```
 
 It compares canonical fixture bytes, replays Rust producer fixtures, replays the control-plane
@@ -211,23 +214,23 @@ on a selected branch/tag, without publication. See
 
 ## Runtime convergence regression verification
 
-The runtime source changes isolate tenant render-input fingerprints and refresh
+The pinned Runtime source isolates tenant render-input fingerprints and refreshes
 render inputs before desired-state reconciliation. The host regression suite
 checks that another tenant's vars/secrets do not rekey an unchanged tenant.
 A planted cross-tenant fingerprint mutation must fail that regression.
 
-The fixed control pin uses renamed crates. For a source-built integration stack,
-archive the exact OPENFLARE_CONTRACT_REV into a fresh build directory, apply
-contract/runtime-patches/render-input-isolation.patch with git apply, and supply
-the pinned workerd binary as required by the existing dev compose overlay.
-The adjacent JSON records the base revision and patch SHA-256. Keep the source
-checkout and the extracted build context distinct.
+For a source-built integration stack, archive the exact OPENFLARE_CONTRACT_REV
+into a fresh build directory and supply the pinned workerd binary as required
+by the existing dev compose overlay. Do not apply local Runtime source patches:
+the pinned revision already contains the render-input isolation fix. Keep the
+source checkout and the extracted build context distinct.
 
-Set OPENFLARE_RUNTIME_PATCH_SHA256 to that patch digest and
-OPENFLARE_IMAGE_PROVENANCE to the inspected image identities when running
+Leave OPENFLARE_RUNTIME_PATCH_SHA256 unset for pinned-revision verification and
+set OPENFLARE_IMAGE_PROVENANCE to the inspected image identities when running
 the binding/integrated probes. Both reports record these alongside the SUT
-revision and harness digest. A source-only regression pass does not establish
-a rebuilt-image result.
+revision and harness digest; the patch provenance must be null for an unmodified
+pinned Runtime. A source-only regression pass does not establish a rebuilt-image
+result.
 
 ## First-batch acceptance and decisions
 
@@ -249,10 +252,14 @@ the observed behavior until an explicit policy decision updates `basis` and
 | CLI handling invalid delay values                        | Existing normalization may omit invalid values                                                              | Pending owner decision |
 | Deployment inheritance from queue-row delay into binding | The explicit binding-delay end-to-end case is covered; implicit row inheritance is not an approved contract | Pending owner decision |
 
-The pilot matrix CI step is advisory (`continue-on-error`) and uploads its
-reports even on failure. Existing repository quality checks retain their own
-policies. GitHub branch protection settings are documented separately; this
-change does not claim those external settings were applied.
+The wire-replay CI step is blocking as part of the required `control` job and
+uploads its reports even on failure. Its negative controls deliberately mutate
+wire input and must be rejected, so a wire-incompatible fixture change fails the
+check rather than only being reported. Post-release incompatibilities in the
+versioned replay are enumerated as exact rejection issues, so a new incompatibility
+cannot hide inside a broadly expected failure. Existing repository quality checks
+retain their own policies. GitHub branch protection settings are documented
+separately; this change does not claim those external settings were applied.
 
 R2/usage and metric runners register a team only after a successful new-team
 creation, remove its workers and resources after both passing and failing

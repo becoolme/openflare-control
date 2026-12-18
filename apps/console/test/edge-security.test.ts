@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref, watch, computed } from 'vue'
 import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -55,10 +56,13 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     .findAll('button')
     .find((b) => b.text().includes('New rule'))!
     .trigger('click')
+  expect(dirtyGuardActive.value).toBe(false)
   await w.get('input[maxlength="80"]').setValue('Test')
+  expect(dirtyGuardActive.value).toBe(true)
   await w.get('select').setValue('web')
   await w.get('form').trigger('submit')
   await flushPromises()
+  expect(dirtyGuardActive.value).toBe(false)
   expect(api.mock.calls[1]?.[1]).toMatchObject({
     method: 'PUT',
     body: {
@@ -125,5 +129,421 @@ it('discards stale team responses, filters app ports by host and clears data on 
   expect(w.find('button').exists()).toBe(false)
   expect(w.text()).not.toContain('Rule api')
   expect(api).toHaveBeenCalledTimes(2)
+  w.unmount()
+})
+
+it('shows the server error and keeps the list form open when a CIDR is rejected', async () => {
+  for (const [key, val] of Object.entries({ ref, watch, computed })) vi.stubGlobal(key, val)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  const error = ref<string | null>(null)
+  const run = vi.fn(async (fn: () => Promise<unknown>) => {
+    try {
+      return await fn()
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+      return undefined
+    }
+  })
+  vi.stubGlobal('useAction', () => ({ pending: ref(false), error, run }))
+  const view = { revision: 1, rules: [], lists: [], events: [], resources: [] }
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(view)
+    .mockRejectedValueOnce(
+      new Error(
+        'Invalid request: Invalid IP network: use a canonical CIDR without host bits or IPv4-mapped IPv6'
+      )
+    )
+  vi.stubGlobal('consoleApi', api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('IP lists'))!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('New list'))!
+    .trigger('click')
+  await w.get('input[maxlength="80"]').setValue('Office')
+  await w.get('textarea').setValue('192.0.2.5/24')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(api.mock.calls[1]?.[1]).toMatchObject({
+    method: 'PUT',
+    body: { revision: 1, rules: [], lists: [{ name: 'Office', entries: ['192.0.2.5/24'] }] },
+  })
+  expect(w.get('[role="alert"]').text()).toContain('Invalid IP network')
+  expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('192.0.2.5/24')
+  w.unmount()
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function securityView(overrides: Record<string, unknown> = {}) {
+  return {
+    revision: 1,
+    rules: [],
+    lists: [],
+    events: [],
+    resources: [],
+    ...overrides,
+  }
+}
+
+function stubSecurityGlobals(api: unknown, toast?: { ok: (message: string) => void }) {
+  for (const [key, val] of Object.entries({ ref, watch, computed })) vi.stubGlobal(key, val)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const run = vi.fn(
+    async (
+      fn: () => Promise<unknown>,
+      opts: { success?: string | ((result: unknown) => string) } = {}
+    ) => {
+      if (pending.value) return undefined
+      pending.value = true
+      error.value = null
+      try {
+        const result = await fn()
+        const message = typeof opts.success === 'function' ? opts.success(result) : opts.success
+        if (message) toast?.ok(message)
+        return result
+      } catch (e) {
+        error.value = e instanceof Error ? e.message : String(e)
+        return undefined
+      } finally {
+        pending.value = false
+      }
+    }
+  )
+  vi.stubGlobal('useAction', () => ({ pending, error, run }))
+  vi.stubGlobal('consoleApi', api)
+  return { pending, error, run }
+}
+
+it('disables the rule editor while publishing and preserves a newer local draft', async () => {
+  const put = deferred<{ revision: number }>()
+  const toasts: string[] = []
+  const view = securityView()
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  const name = w.get('input[maxlength="80"]')
+  expect((name.element as HTMLInputElement).value).toBe('Sensitive files')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('input[maxlength="80"]').attributes('disabled')).toBeDefined()
+  expect(
+    w
+      .get('form')
+      .findAll('input, select, textarea, button')
+      .every((el) => (el.element as HTMLInputElement).disabled)
+  ).toBe(true)
+  const nameEl = name.element as HTMLInputElement
+  nameEl.value = 'Second draft'
+  nameEl.dispatchEvent(new Event('input', { bubbles: true }))
+  await flushPromises()
+  expect(api).toHaveBeenCalledTimes(2)
+  expect(api.mock.calls[1]?.[1]).toMatchObject({
+    method: 'PUT',
+    body: { rules: [{ name: 'Sensitive files' }] },
+  })
+  put.resolve({ revision: 2 })
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Second draft')
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).disabled).toBe(false)
+  expect(toasts).toEqual(['Policy published: Sensitive files'])
+  expect(api.mock.calls.filter((call) => call[1]?.method === 'PUT')).toHaveLength(1)
+  w.unmount()
+})
+
+it('closes a rule editor after a delayed success only when its draft is unchanged', async () => {
+  const put = deferred<{ revision: number }>()
+  const toasts: string[] = []
+  const view = securityView()
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(view)
+    .mockReturnValueOnce(put.promise)
+    .mockResolvedValue({ ...view, revision: 2 })
+  stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  await w.get('input[maxlength="80"]').setValue('First draft')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('input[maxlength="80"]').attributes('disabled')).toBeDefined()
+  expect(
+    w
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .attributes('disabled')
+  ).toBeDefined()
+  put.resolve({ revision: 2 })
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(false)
+  expect(toasts).toEqual(['Policy published: First draft'])
+  expect(api.mock.calls.filter((call) => call[1]?.method === 'PUT')).toHaveLength(1)
+  w.unmount()
+})
+
+it('keeps the rule editor open with its draft and re-enables editing after a delayed failure', async () => {
+  const put = deferred<{ revision: number }>()
+  const view = securityView()
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  const name = w.get('input[maxlength="80"]')
+  await name.setValue('Keep draft')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(name.attributes('disabled')).toBeDefined()
+  put.reject(new Error('Revision conflict'))
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).disabled).toBe(false)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Keep draft')
+  expect(w.get('[role="alert"]').text()).toContain('Revision conflict')
+  w.unmount()
+})
+
+it('disables the list editor while publishing and preserves a newer local draft', async () => {
+  const put = deferred<{ revision: number }>()
+  const toasts: string[] = []
+  const view = securityView()
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'IP lists')!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('New list'))!
+    .trigger('click')
+  await w.get('input[maxlength="80"]').setValue('Office')
+  await w.get('textarea').setValue('192.0.2.1')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('input[maxlength="80"]').attributes('disabled')).toBeDefined()
+  expect(w.get('textarea').attributes('disabled')).toBeDefined()
+  expect(
+    w
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .attributes('disabled')
+  ).toBeDefined()
+  const addressEl = w.get('textarea').element as HTMLTextAreaElement
+  addressEl.value = '192.0.2.2'
+  addressEl.dispatchEvent(new Event('input', { bubbles: true }))
+  await flushPromises()
+  put.resolve({ revision: 2 })
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Office')
+  expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('192.0.2.2')
+  expect(toasts).toEqual(['Policy published: Office'])
+  expect(api.mock.calls.filter((call) => call[1]?.method === 'PUT')).toHaveLength(1)
+  w.unmount()
+})
+
+it('keeps the list editor open with its draft and re-enables editing after a delayed failure', async () => {
+  const put = deferred<{ revision: number }>()
+  const view = securityView()
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'IP lists')!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('New list'))!
+    .trigger('click')
+  await w.get('input[maxlength="80"]').setValue('Office')
+  await w.get('textarea').setValue('192.0.2.5/24')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('textarea').attributes('disabled')).toBeDefined()
+  put.reject(new Error('Invalid CIDR'))
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('192.0.2.5/24')
+  expect((w.get('textarea').element as HTMLTextAreaElement).disabled).toBe(false)
+  expect(w.get('[role="alert"]').text()).toContain('Invalid CIDR')
+  w.unmount()
+})
+
+it('does not let cancel or tab switches discard an in-flight draft', async () => {
+  const put = deferred<{ revision: number }>()
+  const view = securityView({
+    resources: [
+      {
+        id: 'app',
+        hosts: ['a.example', 'b.example'],
+        ports: [],
+        kind: 'App',
+        name: 'app',
+        cell: 'a',
+      },
+    ],
+  })
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha', resource: 'app', hostname: 'a.example' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  await w.get('input[maxlength="80"]').setValue('Draft')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  const cancel = w.findAll('button').find((b) => b.text() === 'Cancel')!
+  expect(cancel.attributes('disabled')).toBeDefined()
+  await cancel.trigger('click')
+  const limitsTab = w.findAll('button').find((b) => b.text() === 'Rate limiting')!
+  expect(limitsTab.attributes('disabled')).toBeDefined()
+  await limitsTab.trigger('click')
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Draft')
+  await w.setProps({ hostname: 'b.example' })
+  expect(w.find('form').exists()).toBe(true)
+  expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Draft')
+  put.resolve({ revision: 2 })
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(false)
+  w.unmount()
+})
+
+it('disables list row actions while a removal is pending', async () => {
+  const put = deferred<{ revision: number }>()
+  const rule = {
+    id: 'rule-1',
+    name: 'Rule one',
+    action: 'block',
+    enabled: true,
+    simulate: false,
+    resource: '',
+    host: '',
+    port: '',
+    rate: 60,
+    period: 60,
+    burst: 10,
+    groups: [],
+  }
+  const view = securityView({ rules: [rule, { ...rule, id: 'rule-2', name: 'Rule two' }] })
+  const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Remove')!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Confirm removal')!
+    .trigger('click')
+  await flushPromises()
+  const edit = w.findAll('button').find((b) => b.text() === 'Edit')!
+  expect(edit.attributes('disabled')).toBeDefined()
+  const remove = w.findAll('button').find((b) => b.text() === 'Remove')!
+  expect(remove.attributes('disabled')).toBeDefined()
+  const cancel = w.findAll('button').find((b) => b.text() === 'Cancel')!
+  expect(cancel.attributes('disabled')).toBeDefined()
+  await edit.trigger('click')
+  expect(w.find('form').exists()).toBe(false)
+  put.resolve({ revision: 2 })
+  await flushPromises()
+  expect(api.mock.calls.filter((call) => call[1]?.method === 'PUT')).toHaveLength(1)
+  w.unmount()
+})
+
+it('discards a stale failure message after the team context changes', async () => {
+  const put = deferred<{ revision: number }>()
+  const view = securityView()
+  const next = securityView({ revision: 7 })
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(view)
+    .mockReturnValueOnce(put.promise)
+    .mockResolvedValue(next)
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  await w.setProps({ team: 'beta' })
+  put.reject(new Error('Old team failure'))
+  await flushPromises()
+  expect(w.text()).not.toContain('Old team failure')
+  expect(w.get('button').exists()).toBe(true)
   w.unmount()
 })

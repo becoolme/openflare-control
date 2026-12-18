@@ -21,10 +21,19 @@
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   fetchReleaseImageDigests,
   fixtureFromCheckout,
@@ -34,6 +43,11 @@ import {
 import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
 import { assertZeroRestarts, probePlaneBootSecrets } from './lib/plane-boot-secrets.mjs'
+import { verifyBackupDrill } from './verify-backup-drill.mjs'
+import {
+  assertPostgresPasswordSecretMaterialized,
+  postgresPasswordSecretPath,
+} from './upgrade/postgres-password-secret.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -48,6 +62,7 @@ function parseArgs(argv) {
     candidate: null,
     keep: false,
     gitDeploy: false,
+    rollback: false,
     root: null,
     repo: RELEASE_REPO,
   }
@@ -55,6 +70,7 @@ function parseArgs(argv) {
     const arg = argv[index]
     if (arg === '--keep') options.keep = true
     else if (arg === '--git-deploy') options.gitDeploy = true
+    else if (arg === '--rollback') options.rollback = true
     else if (arg === '--baseline') options.baseline = argv[++index]
     else if (arg === '--candidate') options.candidate = argv[++index]
     else if (arg === '--root') options.root = argv[++index]
@@ -72,6 +88,9 @@ function usage() {
                 GitHub App), make its key root-owned before the upgrade,
                 and assert the candidate plane boots with zero restarts
                 and no rollback (issue #812)
+  --rollback    after the upgrade checks, request the operator rollback to
+                the baseline through the updater API, verify it converges
+                back to the baseline release and that seeded data survived
   --root DIR    use a specific temp root (default: a fresh directory below $TMPDIR)
   --repo URL    release repository (default: ${RELEASE_REPO})
 `)
@@ -159,7 +178,7 @@ class Deployment {
       () => {
         const states = this.ps()
         if (states.length === 0) throw new Error('no compose containers found')
-        const oneShots = new Set(['cell-init', 'silo-init'])
+        const oneShots = new Set(['cell-init', 'silo-init', 'storage-init'])
         const pending = []
         for (const state of states) {
           if (oneShots.has(state.Service)) {
@@ -242,7 +261,7 @@ function tryChown(file, owner) {
   }
 }
 
-function materializeDeploymentEnv({
+export function materializeDeploymentEnv({
   fixture,
   checkoutDir,
   configRoot,
@@ -287,6 +306,15 @@ function materializeDeploymentEnv({
   text = setEnvValue(text, 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT', '1')
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
+  // The updater and git-runner run unprivileged and use the socket group;
+  // keep the workspace inside the harness temp root so cleanup stays local.
+  const socketGid = statSync('/var/run/docker.sock').gid
+  text = setEnvValue(text, 'OF_DOCKER_SOCKET_GID', String(socketGid))
+  const workspaceDir = join(dirname(configRoot), 'git-runner-workspace')
+  mkdirSync(workspaceDir, { recursive: true, mode: 0o700 })
+  chmodSync(workspaceDir, 0o700)
+  text = setEnvValue(text, 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE', workspaceDir)
+  text = setEnvValue(text, 'GIT_RUNNER_WORKSPACE_ROOT', workspaceDir)
   // The updater replaces this exact host file through a dedicated mount after
   // a verified upgrade. Seeding it beside the deployment keeps the harness
   // independent of /usr/local/bin on the runner.
@@ -352,8 +380,12 @@ function materializeDeploymentEnv({
   )
   if (gitDeploy) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    /** @type {Array<[string, string]>} */
     const gitFiles = [
-      ['github_app_private_key', privateKey.export({ type: 'pkcs8', format: 'pem' })],
+      [
+        'github_app_private_key',
+        /** @type {string} */ (privateKey.export({ type: 'pkcs8', format: 'pem' })),
+      ],
       ['github_webhook_secret', `${randomBytes(32).toString('hex')}\n`],
       ['git_runner_token', `${randomBytes(32).toString('hex')}\n`],
     ]
@@ -393,6 +425,11 @@ function checkoutRelease(tag, directory, repo) {
  *  tag is still the observable difference. */
 function seedInstalledOfctl({ checkoutDir, tag, binDir }) {
   mkdirSync(binDir, { recursive: true, mode: 0o755 })
+  // A baseline updater predating the explicit helper --user flag invokes the
+  // target image's non-root ofctl helper without a user override. Keep the
+  // fixture directory writable by the container uid so the upgrade lane
+  // exercises the CLI replacement rather than permissions of the temp dir.
+  chmodSync(binDir, 0o777)
   const destination = join(binDir, 'ofctl')
   if (!existsSync(join(checkoutDir, 'scripts', 'ofctl'))) {
     writeFileSync(
@@ -783,7 +820,7 @@ async function apiSnapshot(seedData) {
   }
 }
 
-function observedReleaseImages(deployment, candidateFixture) {
+function observedReleaseImages(deployment, fixture) {
   const services = [
     ['plane', 'openflare-plane'],
     ['console', 'openflare-console'],
@@ -802,7 +839,7 @@ function observedReleaseImages(deployment, candidateFixture) {
     const digests = JSON.parse(
       run('docker', ['image', 'inspect', imageId, '--format', '{{json .RepoDigests}}']).trim()
     )
-    const expected = candidateFixture.imageDigests.images[imageName]
+    const expected = fixture.imageDigests.images[imageName]
     const repository = `ghcr.io/becoolme/${imageName}@${expected}`
     observed[service] = {
       image: configImage,
@@ -811,6 +848,69 @@ function observedReleaseImages(deployment, candidateFixture) {
     }
   }
   return observed
+}
+
+/** Read the restored config-tree modes from inside the updater container: the
+ *  rollback helper hands the tree to the unprivileged updater uid, so the
+ *  host harness process may not be able to traverse it. */
+function assertLegacyConfigModes({ deployment, configRoot, envFile }) {
+  const code = `const fs = require('node:fs');
+const path = require('node:path');
+const configRoot = ${JSON.stringify(configRoot)};
+const envFile = ${JSON.stringify(envFile)};
+const mode = (target) => (fs.statSync(target).mode & 0o777).toString(8).padStart(4, '0');
+const result = { envFile: mode(envFile) };
+for (const [key, target] of [
+  ['configRoot', configRoot],
+  ['secrets', path.join(configRoot, 'secrets')],
+  ['config', path.join(configRoot, 'config')],
+  ['dynamic', path.join(configRoot, 'config', 'traefik-dynamic')],
+  ['acmeCa', path.join(configRoot, 'acme-ca')],
+]) {
+  if (fs.existsSync(target)) result[key] = mode(target);
+}
+const secretsDir = path.join(configRoot, 'secrets');
+if (fs.existsSync(secretsDir)) {
+  result.secretFiles = {};
+  for (const name of fs.readdirSync(secretsDir)) {
+    const entry = path.join(secretsDir, name);
+    if (fs.lstatSync(entry).isFile()) result.secretFiles[name] = mode(entry);
+  }
+}
+process.stdout.write(JSON.stringify(result));`
+  const modes = JSON.parse(deployment.exec('updater', ['node', '-e', code], { timeout: 60_000 }))
+  const expected = {
+    configRoot: '0700',
+    secrets: '0700',
+    config: '0755',
+    envFile: '0600',
+  }
+  if (modes.dynamic !== undefined) expected.dynamic = '0755'
+  if (modes.acmeCa !== undefined) expected.acmeCa = '0700'
+  for (const [key, value] of Object.entries(expected)) {
+    if (modes[key] !== value) {
+      throw new Error(
+        `legacy rollback config mode ${key} is ${modes[key] ?? '(missing)'}, expected ${value}`
+      )
+    }
+  }
+  for (const [name, value] of Object.entries(modes.secretFiles ?? {})) {
+    if (value !== '0600') {
+      throw new Error(`legacy rollback secret file ${name} mode is ${value}, expected 0600`)
+    }
+  }
+  return modes
+}
+
+function removeTempRoot(root) {
+  try {
+    rmSync(root, { recursive: true, force: true })
+  } catch (error) {
+    // The root permissions helper hands the config tree to the updater uid;
+    // CI runners clean up with passwordless sudo when the host uid differs.
+    const result = spawnSync('sudo', ['-n', 'rm', '-rf', root], { stdio: 'ignore' })
+    if (result.error || result.status !== 0) throw error
+  }
 }
 
 async function main() {
@@ -852,6 +952,7 @@ async function main() {
 
   let seedData = null
   let succeeded = false
+  let rollbackOutcome = null
   try {
     process.stdout.write(
       `upgrade e2e: baseline ${options.baseline} -> candidate ${options.candidate}\n`
@@ -946,6 +1047,16 @@ async function main() {
       )
     }
 
+    rmSync(postgresPasswordSecretPath(configRoot), { force: true })
+    if (existsSync(postgresPasswordSecretPath(configRoot))) {
+      throw new Error(
+        'unable to remove secrets/postgres_password before the upgrade; the run would not exercise the legacy-install migration'
+      )
+    }
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret file is absent before upgrade; candidate reconcile must create it\n'
+    )
+
     process.stdout.write(`upgrade e2e: requesting updater upgrade to ${options.candidate}\n`)
     const started = deployment.updaterApi('POST', '/v1/update', {
       targetVersion: options.candidate,
@@ -1037,6 +1148,13 @@ async function main() {
     if (after.rollback.backupFiles.length === 0) {
       throw new Error('updater succeeded without a rollback backup point under /state/backups')
     }
+    assertPostgresPasswordSecretMaterialized({
+      configRoot,
+      expectedPassword: env.secretValues.get('POSTGRES_PASSWORD'),
+    })
+    process.stdout.write(
+      'upgrade e2e: postgres_password secret exists with mode 0600 (or 0640 state group) and matches POSTGRES_PASSWORD\n'
+    )
     if (options.gitDeploy) {
       // No rollback is the point of the drill: the candidate plane must
       // have booted on the root-owned App key without crash-looping. The
@@ -1108,17 +1226,188 @@ async function main() {
         )
       }
     }
+    // The candidate backup-runner must still run both its scheduled cadence
+    // and a manual backup after the upgrade, including through the
+    // file-backed Postgres password secret.
+    const runnerStartedAt = Date.parse(
+      run('docker', [
+        'inspect',
+        '--format',
+        '{{.State.StartedAt}}',
+        deployment.serviceContainer('backup-runner'),
+      ]).trim()
+    )
+    const scheduledBackup = await waitFor(
+      async () => {
+        const { backups } = await seedData.data('GET', '/api/v1/backups')
+        const job = backups.find(
+          (backup) =>
+            backup.kind === 'scheduled' &&
+            backup.requestedAt &&
+            Date.parse(backup.requestedAt) >= runnerStartedAt
+        )
+        if (!job) return null
+        if (job.status === 'failed') {
+          throw new Error(`candidate scheduled backup failed: ${job.error ?? 'no error reported'}`)
+        }
+        return job.status === 'done' ? job : null
+      },
+      'candidate scheduled backup done',
+      240_000,
+      2_000
+    )
+    if (!(scheduledBackup.artifactBytes > 0)) {
+      throw new Error('candidate scheduled backup produced no artifact')
+    }
+    process.stdout.write(
+      `upgrade e2e: candidate scheduled backup ${scheduledBackup.id} succeeded\n`
+    )
+    await verifyBackupDrill({
+      api: seedData.api,
+      waitFor,
+      composeArgs: deployment.baseArgs.slice(1),
+      plane: `http://127.0.0.1:${PLANE_PORT}`,
+      adminToken: env.planeAdminToken,
+    })
+    process.stdout.write('upgrade e2e: candidate backup drill succeeded\n')
+    if (options.rollback) {
+      process.stdout.write(`upgrade e2e: requesting updater rollback to ${options.baseline}\n`)
+      const rollbackStarted = deployment.updaterApi('POST', '/v1/rollback', {
+        targetVersion: options.baseline,
+        confirmTarget: options.baseline,
+      })
+      if (
+        rollbackStarted.status === 409 &&
+        rollbackStarted.json?.error?.code === 'ROLLBACK_REQUIRES_BACKUP'
+      ) {
+        const reason = rollbackStarted.json.error.message ?? 'the plane schema changed'
+        process.stdout.write(`upgrade e2e: rollback not applicable: ${reason}\n`)
+        rollbackOutcome = { skipped: 'ROLLBACK_REQUIRES_BACKUP', reason }
+      } else if (rollbackStarted.status !== 202) {
+        throw new Error(
+          `rollback request failed: ${rollbackStarted.status} ${rollbackStarted.text}`
+        )
+      } else {
+        const rollbackJobId = rollbackStarted.json?.data?.job?.id
+        if (!rollbackJobId) {
+          throw new Error(`rollback response has no job id: ${rollbackStarted.text}`)
+        }
+        process.stdout.write(`upgrade e2e: rollback job ${rollbackJobId}\n`)
+        const rollbackJob = await waitFor(
+          async () => {
+            const result = deployment.updaterApi('GET', `/v1/jobs/${rollbackJobId}`)
+            if (result.status !== 200) {
+              throw new Error(`rollback job poll ${result.status}: ${result.text}`)
+            }
+            const current = result.json?.data?.job
+            if (!current) throw new Error('rollback job poll returned no job')
+            if (current.status === 'QUEUED' || current.status === 'RUNNING') return null
+            return current
+          },
+          'rollback job terminal',
+          20 * 60_000,
+          5_000
+        )
+        process.stdout.write(
+          `upgrade e2e: rollback job ${rollbackJob.id} ${rollbackJob.status} step=${rollbackJob.step}${
+            rollbackJob.error ? ` error=${rollbackJob.error}` : ''
+          }\n`
+        )
+        if (rollbackJob.status !== 'SUCCEEDED' || rollbackJob.rollback?.verified !== true) {
+          throw new Error(
+            `rollback job ended ${rollbackJob.status}${
+              rollbackJob.error ? `: ${rollbackJob.error}` : ''
+            }\n\n${deployment.logsTail(120)}`
+          )
+        }
+        try {
+          await deployment.waitHealthy(COMPOSE_WAIT_SECONDS * 1000, { afterDeploy: true })
+        } catch (error) {
+          throw new Error(
+            `rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`
+          )
+        }
+        await waitFor(
+          async () => (await fetch(`http://127.0.0.1:${PLANE_PORT}/healthz`)).ok,
+          'plane health after rollback',
+          180_000
+        )
+
+        const rolledBack = await apiSnapshot(seedData)
+        rolledBack.database = databaseSnapshot(deployment, seedData)
+        rolledBack.version = baselineFixture.version
+        rolledBack.rollback = { backupFiles: after.rollback.backupFiles }
+        try {
+          assertSurvived(
+            { ...before, version: baselineFixture.version, rollback: { backupFiles: [] } },
+            rolledBack,
+            { growth: ['database.audit.count'], ignored: ['rollback'] }
+          )
+        } catch (error) {
+          process.stderr.write(`${error.message}\n\n${deployment.logsTail(120)}\n`)
+          throw error
+        }
+
+        const rollbackImages = observedReleaseImages(deployment, baselineFixture)
+        for (const [service, evidence] of Object.entries(rollbackImages)) {
+          if (!evidence.digestPresent) {
+            throw new Error(
+              `${service} did not converge to the baseline digest ${evidence.expectedRepositoryDigest} (${evidence.image})`
+            )
+          }
+          if (!evidence.image.endsWith(`:${options.baseline}`)) {
+            throw new Error(
+              `${service} still runs ${evidence.image}, expected tag ${options.baseline}`
+            )
+          }
+        }
+
+        // A baseline predating #2000 has no storage-init: after rollback its
+        // reconcile hook depended on the helper restoring the legacy owner-only
+        // modes, so assert they are still in place. Newer baselines rerun
+        // storage-init on compose up and normalize the group modes again.
+        const baselineHasStorageInit = existsSync(
+          join(checkoutDir, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+        )
+        const restoredLegacyPermissions = (rollbackJob.log ?? []).some((line) =>
+          line.includes('rollback-permissions: restored legacy config permissions')
+        )
+        if (restoredLegacyPermissions === baselineHasStorageInit) {
+          throw new Error(
+            baselineHasStorageInit
+              ? 'rollback ran the legacy config permission helper for a baseline that ships storage-init'
+              : 'rollback job log has no legacy config permission restoration evidence'
+          )
+        }
+        if (!baselineHasStorageInit) {
+          assertLegacyConfigModes({ deployment, configRoot, envFile })
+          process.stdout.write(
+            'upgrade e2e: rollback restored legacy config ownership and modes for the pre-#2000 reconcile\n'
+          )
+        }
+        rollbackOutcome = { job: rollbackJob, images: rollbackImages }
+        process.stdout.write(
+          `upgrade e2e: rollback to ${options.baseline} verified healthy without data loss\n`
+        )
+      }
+    }
     process.stdout.write(
       `upgrade e2e: survived ${options.baseline} -> ${options.candidate} without data loss; rollback backup present\n`
     )
-    process.stdout.write(`${JSON.stringify({ job, images, rollback: after.rollback }, null, 2)}\n`)
+    process.stdout.write(
+      `${JSON.stringify(
+        { job, images, rollback: after.rollback, rollbackJob: rollbackOutcome },
+        null,
+        2
+      )}\n`
+    )
     succeeded = true
   } finally {
     if (options.keep) {
       process.stderr.write(`upgrade e2e: keeping ${root}\n`)
     } else {
       deployment.composeTry(['down', '-v', '--remove-orphans'], { timeout: 120_000 })
-      rmSync(root, { recursive: true, force: true })
+      removeTempRoot(root)
     }
     if (!succeeded && options.keep) {
       process.stderr.write('upgrade e2e: run failed; deployment retained for inspection\n')
@@ -1126,7 +1415,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
-  process.exit(1)
-})
+const invokedAsScript =
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+if (invokedAsScript) {
+  main().catch((error) => {
+    process.stderr.write(`upgrade e2e FAILED: ${error instanceof Error ? error.message : error}\n`)
+    process.exit(1)
+  })
+}

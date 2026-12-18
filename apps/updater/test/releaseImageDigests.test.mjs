@@ -17,6 +17,7 @@ import {
   RELEASE_TRAIN_IMAGE_NAMES,
 } from '../lib/releaseImageDigests.mjs'
 import { HttpResponseTooLargeError } from '../lib/httpResponse.mjs'
+import { redirectThenSuccessFetch } from './redirectFetchHelpers.mjs'
 
 const hex = (seed) => createHash('sha256').update(seed).digest('hex')
 
@@ -551,4 +552,45 @@ test('fetchReleaseImageDigests rejects an oversized streamed record without buff
   // 64 KiB cap / 4 KiB chunks; the stream may pre-pull one chunk but the
   // remaining chunks are never read.
   assert.ok(body.pulls() <= 22, `pulled ${body.pulls()} chunks`)
+})
+
+test('fetchReleaseImageDigests refuses an http redirect before requesting its target', async () => {
+  const redirect = redirectThenSuccessFetch({
+    location: 'http://169.254.169.254/latest/meta-data',
+    finalBody: record(),
+  })
+
+  await assert.rejects(
+    fetchReleaseImageDigests('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: fixtureTemplate,
+    }),
+    /non-https/
+  )
+
+  assert.deepEqual(redirect.calls, [
+    {
+      url: 'https://example.invalid/v1.2.3/image-digests.txt',
+      redirect: 'manual',
+    },
+  ])
+})
+
+test('fetchReleaseImageDigests bounds redirect chains before the sixth target', async () => {
+  const redirect = redirectThenSuccessFetch({
+    location: '/redirect-next',
+    finalBody: record(),
+    hops: 7,
+  })
+
+  await assert.rejects(
+    fetchReleaseImageDigests('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: fixtureTemplate,
+    }),
+    /redirect limit/
+  )
+
+  assert.equal(redirect.calls.length, 6)
+  assert.ok(redirect.calls.every((call) => call.redirect === 'manual'))
 })

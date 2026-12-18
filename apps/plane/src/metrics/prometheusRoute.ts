@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
-import { renderPrometheus } from './prometheus.js'
+import { renderPrometheus, type IngestWriterSnapshot } from './prometheus.js'
 import type { MetricsStore } from './store.js'
 
 export interface PrometheusRouteConfig {
@@ -21,7 +21,11 @@ const secretsEqual = (got: string, expected: string): boolean => {
  * Standalone `/metrics` app. The plane mounts it only when a token is
  * configured; a stock installation therefore has no scrape surface at all.
  */
-export function createPrometheusApp(store: MetricsStore, config: PrometheusRouteConfig): Hono {
+export function createPrometheusApp(
+  store: MetricsStore,
+  config: PrometheusRouteConfig,
+  ingestWriters: () => IngestWriterSnapshot[] = () => []
+): Hono {
   const app = new Hono()
   app.onError((error, c) => {
     if (error instanceof OfControlError) {
@@ -44,11 +48,15 @@ export function createPrometheusApp(store: MetricsStore, config: PrometheusRoute
     c.header('content-type', 'text/plain; version=0.0.4; charset=utf-8')
     c.header('cache-control', 'no-store')
     return c.body(
-      renderPrometheus(store, {
-        now: Date.now(),
-        ...(config.windowMs !== undefined ? { windowMs: config.windowMs } : {}),
-        ...(config.maxSeries !== undefined ? { maxSeries: config.maxSeries } : {}),
-      })
+      renderPrometheus(
+        store,
+        {
+          now: Date.now(),
+          ...(config.windowMs !== undefined ? { windowMs: config.windowMs } : {}),
+          ...(config.maxSeries !== undefined ? { maxSeries: config.maxSeries } : {}),
+        },
+        ingestWriters()
+      )
     )
   })
   return app

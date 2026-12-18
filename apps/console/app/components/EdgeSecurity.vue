@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{
   team: string
   resource?: string
@@ -8,6 +9,8 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const tr = (key: string) => t('edge.' + key)
+const edgeMessage = (key: string, params?: Record<string, string | number>) =>
+  t('edge.' + key, params)
 const fields = [
   'ip',
   'list',
@@ -72,7 +75,9 @@ const tabs = computed(() =>
   props.resource ? ['firewall', 'limits', 'events'] : ['firewall', 'limits', 'lists', 'events']
 )
 const edit = ref<Rule>()
+const editBaseline = ref('')
 const list = ref<List>()
+const listBaseline = ref('')
 const addresses = ref('')
 const removing = ref('')
 const failed = ref(false)
@@ -102,6 +107,7 @@ const rules = computed(
     ) ?? []
 )
 function changeTab(key: string) {
+  if (action.pending.value) return
   close()
   tab.value = key
 }
@@ -121,6 +127,7 @@ function removeMatch(rule: Rule, i: number, j: number) {
   if (!group.length) rule.groups.splice(i, 1)
 }
 function template(key: string) {
+  if (action.pending.value) return
   start()
   const r = edit.value!
   r.name = tr(key)
@@ -144,9 +151,12 @@ function newId() {
     n.toString(16).padStart(2, '0')
   ).join('')
 }
-function close() {
+function close(force = false) {
+  if (action.pending.value && !force) return
   edit.value = undefined
+  editBaseline.value = ''
   list.value = undefined
+  listBaseline.value = ''
   removing.value = ''
   action.error.value = null
 }
@@ -170,7 +180,7 @@ watch(
     generation++
     loading.value = false
     data.value = undefined
-    close()
+    close(true)
     void refresh()
   },
   { immediate: true }
@@ -178,7 +188,7 @@ watch(
 watch(
   () => props.hostname,
   (host) => {
-    close()
+    if (!action.pending.value) close()
     selectedHost.value = host || ''
   }
 )
@@ -186,6 +196,7 @@ watch(selectedHost, () => {
   removing.value = ''
 })
 function start(rule?: Rule) {
+  if (action.pending.value) return
   close()
   edit.value = rule
     ? JSON.parse(JSON.stringify(rule))
@@ -203,12 +214,29 @@ function start(rule?: Rule) {
         burst: 10,
         groups: [],
       }
+  editBaseline.value = ruleDraft(edit.value)
 }
 function editList(item?: List) {
+  if (action.pending.value) return
   close()
-  list.value = item ? { ...item } : { id: newId(), name: '', entries: [] }
+  list.value = item
+    ? { id: item.id, name: item.name, entries: [...item.entries] }
+    : { id: newId(), name: '', entries: [] }
   addresses.value = item?.entries.join('\n') ?? ''
+  listBaseline.value = listDraft(list.value)
 }
+function ruleDraft(rule: Rule | undefined) {
+  return rule ? JSON.stringify(rule) : ''
+}
+function listDraft(item: List | undefined) {
+  return item ? JSON.stringify({ item, addresses: addresses.value }) : ''
+}
+const dirty = computed(
+  () =>
+    (edit.value !== undefined && ruleDraft(edit.value) !== editBaseline.value) ||
+    (list.value !== undefined && listDraft(list.value) !== listBaseline.value)
+)
+useDirtyGuard(dirty)
 function condition(): Match {
   return { field: 'path', op: 'prefix', value: '', name: '' }
 }
@@ -226,24 +254,64 @@ function scope(r: Rule) {
 async function publish(rule?: Rule, group?: List, remove = '') {
   if (!data.value || loading.value || !allowed.value || action.pending.value) return
   const request = generation
-  if (rule?.action === 'log') rule = { ...rule, simulate: false }
+  const submittedEdit = edit.value
+  const submittedEditDraft = ruleDraft(edit.value)
+  const submittedList = list.value
+  const submittedListDraft = listDraft(list.value)
+  const submittedRule = rule ? (JSON.parse(JSON.stringify(rule)) as Rule) : undefined
+  if (submittedRule?.action === 'log') submittedRule.simulate = false
+  const submittedGroup = group ? (JSON.parse(JSON.stringify(group)) as List) : undefined
+  const submittedName =
+    submittedRule?.name.trim() ||
+    submittedGroup?.name.trim() ||
+    (remove
+      ? [...data.value.rules, ...data.value.lists].find((x) => x.id === remove)?.name?.trim()
+      : '')
   const { rules, lists, revision } = data.value
   function update<T extends { id: string }>(items: T[], item?: T) {
     const kept = items.filter((x) => x.id !== remove)
     if (item && !kept.some((x) => x.id === item.id)) return [...kept, item]
     return kept.map((x) => (item && x.id === item.id ? item : x))
   }
-  const body = { revision, rules: update(rules, rule), lists: update(lists, group) }
-  const result = await action.run(() => consoleApi(endpoint.value, { method: 'PUT', body }), {
-    success: tr('published'),
-  })
+  const body = {
+    revision,
+    rules: update(rules, submittedRule),
+    lists: update(lists, submittedGroup),
+  }
+  const result = await action.run(
+    () => consoleApi<{ revision?: number }>(endpoint.value, { method: 'PUT', body }),
+    {
+      success: submittedName
+        ? edgeMessage('publishedNamed', { name: submittedName })
+        : tr('published'),
+    }
+  )
   if (request !== generation) {
+    action.error.value = null
     if (allowed.value && !data.value) await refresh()
     return
   }
-  if (result !== undefined) {
+  if (result === undefined) return
+  if (data.value) {
+    const nextRevision =
+      typeof result?.revision === 'number' ? result.revision : data.value.revision + 1
+    data.value = {
+      ...data.value,
+      revision: nextRevision,
+      rules: body.rules,
+      lists: body.lists,
+    }
+  }
+  const sameEditor = rule
+    ? edit.value === submittedEdit && ruleDraft(edit.value) === submittedEditDraft
+    : group
+      ? list.value === submittedList && listDraft(list.value) === submittedListDraft
+      : edit.value === submittedEdit && list.value === submittedList
+  if (sameEditor) {
     close()
     await refresh()
+  } else if (!rule && !group) {
+    removing.value = ''
   }
 }
 function saveList() {
@@ -252,6 +320,12 @@ function saveList() {
       ...list.value,
       entries: [...new Set(addresses.value.split(/[\s,]+/).filter(Boolean))],
     })
+}
+function armRemove(id: string) {
+  if (!action.pending.value) removing.value = id
+}
+function cancelRemove() {
+  if (!action.pending.value) removing.value = ''
 }
 </script>
 <template>
@@ -273,6 +347,7 @@ function saveList() {
           v-if="current?.hosts.length && !edit"
           v-model="selectedHost"
           :aria-label="tr('host')"
+          :disabled="action.pending.value"
         >
           <option value="">{{ tr('host') }} / {{ tr('any') }}</option>
           <option v-for="h in current.hosts" :key="h">{{ h }}</option>
@@ -308,6 +383,7 @@ function saveList() {
             v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
             :key="key"
             size="sm"
+            :disabled="action.pending.value"
             @click="template(key)"
             >{{ tr(key) }}</UiButton
           >
@@ -315,11 +391,20 @@ function saveList() {
         <form v-if="edit" @submit.prevent="publish(edit)">
           <div class="row">
             <label
-              >{{ tr('name') }}<input v-model.trim="edit.name" required maxlength="80"
+              >{{ tr('name')
+              }}<input
+                v-model.trim="edit.name"
+                required
+                maxlength="80"
+                :disabled="action.pending.value"
             /></label>
             <label v-if="!resource"
               >{{ tr('scope')
-              }}<select v-model="edit.resource" @change="resetScope(edit)">
+              }}<select
+                v-model="edit.resource"
+                :disabled="action.pending.value"
+                @change="resetScope(edit)"
+              >
                 <option value="">{{ tr('all') }}</option>
                 <option v-for="x in data.resources" :key="x.id" :value="x.id"
                   >{{ x.kind }} / {{ x.name }} / {{ x.cell }}</option
@@ -328,14 +413,14 @@ function saveList() {
             >
             <label v-if="target?.hosts.length && !edit.port"
               >{{ tr('host')
-              }}<select v-model="edit.host"
+              }}<select v-model="edit.host" :disabled="action.pending.value"
                 ><option value="">{{ tr('any') }}</option
                 ><option v-for="h in target.hosts" :key="h">{{ h }}</option></select
               ></label
             >
             <label v-if="target?.ports.length && !edit.host"
               >{{ tr('port')
-              }}<select v-model="edit.port"
+              }}<select v-model="edit.port" :disabled="action.pending.value"
                 ><option value="">{{ tr('any') }}</option
                 ><option v-for="p in target.ports" :key="p">{{ p }}</option></select
               ></label
@@ -345,7 +430,11 @@ function saveList() {
             <strong v-if="i">{{ tr('or') }}</strong>
             <div v-for="(m, j) in group" :key="j" class="row">
               <span v-if="j">{{ tr('and') }}</span>
-              <select v-model="m.field" :aria-label="tr('field')" @change="resetMatch(m)"
+              <select
+                v-model="m.field"
+                :aria-label="tr('field')"
+                :disabled="action.pending.value"
+                @change="resetMatch(m)"
                 ><option v-for="f in fields" :key="f" :value="f">{{ tr(f) }}</option></select
               >
               <input
@@ -354,13 +443,23 @@ function saveList() {
                 required
                 :placeholder="tr('header')"
                 :aria-label="tr('header')"
+                :disabled="action.pending.value"
               />
-              <select v-model="m.op" :aria-label="tr('operator')" @change="m.value = ''"
+              <select
+                v-model="m.op"
+                :aria-label="tr('operator')"
+                :disabled="action.pending.value"
+                @change="m.value = ''"
                 ><option v-for="op in operators(m.field)" :key="op" :value="op">{{
                   tr(op)
                 }}</option></select
               >
-              <select v-if="m.field === 'list'" v-model="m.value" required :aria-label="tr('list')"
+              <select
+                v-if="m.field === 'list'"
+                v-model="m.value"
+                required
+                :aria-label="tr('list')"
+                :disabled="action.pending.value"
                 ><option disabled value="">{{ tr('list') }}</option
                 ><option v-for="l in data.lists" :key="l.id" :value="l.id">{{
                   l.name
@@ -372,6 +471,7 @@ function saveList() {
                 required
                 maxlength="256"
                 :aria-label="tr('value')"
+                :disabled="action.pending.value"
                 :placeholder="
                   m.field === 'country' ? 'US' : m.field === 'asn' ? '13335' : tr('value')
                 "
@@ -380,6 +480,7 @@ function saveList() {
                 type="button"
                 size="sm"
                 :aria-label="tr('remove')"
+                :disabled="action.pending.value"
                 @click="removeMatch(edit, i, j)"
                 >&#215;</UiButton
               >
@@ -388,6 +489,7 @@ function saveList() {
               v-if="group.length < 8"
               size="sm"
               type="button"
+              :disabled="action.pending.value"
               @click="group.push(condition())"
               >+ {{ tr('and') }}</UiButton
             >
@@ -398,6 +500,7 @@ function saveList() {
               v-if="edit.groups.length < 8"
               size="sm"
               type="button"
+              :disabled="action.pending.value"
               @click="edit.groups.push([condition()])"
               >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
@@ -406,47 +509,86 @@ function saveList() {
             <template v-if="edit.action === 'limit'">
               <label
                 >{{ tr('rate')
-                }}<input v-model.number="edit.rate" required type="number" min="1" max="1000000"
+                }}<input
+                  v-model.number="edit.rate"
+                  required
+                  type="number"
+                  min="1"
+                  max="1000000"
+                  :disabled="action.pending.value"
               /></label>
               <label
                 >{{ tr('period')
-                }}<input v-model.number="edit.period" required type="number" min="1" max="86400"
+                }}<input
+                  v-model.number="edit.period"
+                  required
+                  type="number"
+                  min="1"
+                  max="86400"
+                  :disabled="action.pending.value"
               /></label>
               <label
                 >{{ tr('burst')
-                }}<input v-model.number="edit.burst" required type="number" min="1" max="1000000"
+                }}<input
+                  v-model.number="edit.burst"
+                  required
+                  type="number"
+                  min="1"
+                  max="1000000"
+                  :disabled="action.pending.value"
               /></label>
             </template>
             <label v-else
               >{{ tr('action')
-              }}<select v-model="edit.action"
+              }}<select v-model="edit.action" :disabled="action.pending.value"
                 ><option value="block">{{ tr('block') }}</option
                 ><option value="log">{{ tr('log') }}</option></select
               ></label
             >
             <label v-if="edit.action !== 'log'"
-              ><input v-model="edit.simulate" type="checkbox" /> {{ tr('simulate') }}</label
+              ><input v-model="edit.simulate" type="checkbox" :disabled="action.pending.value" />
+              {{ tr('simulate') }}</label
             >
-            <label><input v-model="edit.enabled" type="checkbox" /> {{ tr('enabled') }}</label>
+            <label
+              ><input v-model="edit.enabled" type="checkbox" :disabled="action.pending.value" />
+              {{ tr('enabled') }}</label
+            >
           </div>
           <div class="row"
             ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
               tr('save')
             }}</UiButton
-            ><UiButton size="sm" type="button" @click="close">{{ tr('cancel') }}</UiButton></div
+            ><UiButton size="sm" type="button" :disabled="action.pending.value" @click="close">{{
+              tr('cancel')
+            }}</UiButton></div
           >
         </form>
         <form v-else-if="list" @submit.prevent="saveList">
-          <label>{{ tr('name') }}<input v-model.trim="list.name" maxlength="80" required /></label>
+          <label
+            >{{ tr('name')
+            }}<input
+              v-model.trim="list.name"
+              maxlength="80"
+              required
+              :disabled="action.pending.value"
+          /></label>
           <label
             >{{ tr('ip')
-            }}<textarea v-model="addresses" required rows="6" placeholder="192.0.2.0/24" />
+            }}<textarea
+              v-model="addresses"
+              required
+              rows="6"
+              placeholder="192.0.2.0/24"
+              :disabled="action.pending.value"
+            />
           </label>
           <div class="row"
             ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
               tr('save')
             }}</UiButton
-            ><UiButton size="sm" type="button" @click="close">{{ tr('cancel') }}</UiButton></div
+            ><UiButton size="sm" type="button" :disabled="action.pending.value" @click="close">{{
+              tr('cancel')
+            }}</UiButton></div
           >
         </form>
         <template v-else-if="tab === 'events'">
@@ -490,15 +632,23 @@ function saveList() {
                   size="sm"
                   :disabled="action.pending.value"
                   @click="publish(undefined, undefined, item.id)"
-                  >{{ tr('confirm') }}</UiButton><UiButton size="sm" @click="removing = ''">{{
-                  tr('cancel')
-                }}</UiButton>
+                  >{{ tr('confirm') }}</UiButton><UiButton
+                  size="sm"
+                  :disabled="action.pending.value"
+                  @click="cancelRemove"
+                  >{{ tr('cancel') }}</UiButton
+                >
               </template>
               <template v-else>
-                <UiButton size="sm" @click="'action' in item ? start(item) : editList(item)">{{
-                  tr('edit')
+                <UiButton
+                  size="sm"
+                  :disabled="action.pending.value"
+                  @click="'action' in item ? start(item) : editList(item)"
+                  >{{ tr('edit') }}</UiButton
+                >
+                <UiButton size="sm" :disabled="action.pending.value" @click="armRemove(item.id)">{{
+                  tr('remove')
                 }}</UiButton>
-                <UiButton size="sm" @click="removing = item.id">{{ tr('remove') }}</UiButton>
               </template>
             </template>
           </div>

@@ -685,6 +685,8 @@ The exact SQL is part of implementation, but the shape is fixed here:
 - `strategy`, `strategy_version`, `dockerfile_path`, `target`,
   `build_args` (JSON object, bounded)
 - `effective_dockerfile` (text, bounded; null until the runner reports it)
+- `base_images` (JSON array, bounded; the generated Dockerfile's base image
+  digest pins, empty for repository Dockerfiles)
 - `source_kind` (`upload`), `source_ref` (context SHA-256), `source_bytes`
 - `status`, `error_code`, `error_message`
 - `runner_id`, `attempt_count`, `lease_expires_at`, `heartbeat_at`,
@@ -955,6 +957,12 @@ Dockerfile:
   deployment.
 - `detection`: for generated strategies, the detected framework and version
   metadata, stored as bounded JSON (16 KiB).
+- `baseImages`: for generated strategies, the `image:tag` and sha256 digest of
+  every base image pinned in the rendered Dockerfile, stored as bounded JSON.
+  Each `FROM` reference uses `image:tag@sha256:...` from the maintained
+  `openflare-app-build` digest map, so the same inputs select the same base
+  image content over time. Repository Dockerfiles own their own references and
+  report an empty list.
 
 The runner is the authoritative detector: after extracting the context it runs
 `planAppBuild` from `openflare-app-build` with the requested
@@ -969,9 +977,9 @@ For `generated`, the rendered Dockerfile and the default ignore file (written
 as the BuildKit `<filename>.dockerignore`, the generated equivalent of the
 repository's `.dockerignore`) go into a runner-private directory outside the
 extracted context. The runner reports `resolvedStrategy`, `framework`,
-`templateId`, `detection` (evidence included) and the exact
-`effectiveDockerfile` in a `PREPARING` `plan` state report before it enters
-`BUILDING`. A build step can therefore never read or copy its generated
+`templateId`, `detection` (evidence included), `baseImages` (the resolved
+base-image digests) and the exact `effectiveDockerfile` in a `PREPARING`
+`plan` state report before it enters `BUILDING`. A build step can therefore never read or copy its generated
 Dockerfile or default ignore file, and the plane records the resolution before
 BuildKit starts.
 

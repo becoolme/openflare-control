@@ -2,6 +2,7 @@
 import { nextTick, watch } from 'vue'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 const props = defineProps<{
   cell: string
@@ -37,6 +38,7 @@ const dirty = computed(
     modules.value.length > 0 &&
     JSON.stringify({ modules: modules.value, main: main.value }) !== snapshot.value
 )
+useDirtyGuard(dirty, { contextSensitive: false })
 const confirmReload = ref(false)
 const confirmPublish = ref(false)
 const busy = ref(false)

@@ -603,8 +603,8 @@ const requiredTokens = [
     why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
     tokens: [
       "redirect: 'manual'",
-      'advisory feed redirected to a non-https URL',
-      'advisory feed redirect target must not embed credentials',
+      '${label} redirected to a non-https URL',
+      '${label} redirect target must not embed credentials',
       'maxRedirects',
     ],
   },

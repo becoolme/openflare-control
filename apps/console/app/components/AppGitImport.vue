@@ -25,6 +25,8 @@ import {
   serverErrorField,
 } from '~/utils/formValidation'
 import { isValidGitRootDirectory } from '~/utils/gitDeploy'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import {
   APPS_PAGE,
   DNS_LABEL,
@@ -264,6 +266,33 @@ watch(
   }
 )
 
+interface GitImportDraftSnapshot {
+  appName: string
+  rootDirectory: string
+  port: number
+  overrides: AppBuildOverrides
+}
+const submittedSnapshot = ref<GitImportDraftSnapshot | null>(null)
+const gitImportDirty = computed(() => {
+  const submitted = submittedSnapshot.value
+  if (submitted) {
+    return (
+      appName.value !== submitted.appName ||
+      normalizedRoot.value !== submitted.rootDirectory ||
+      port.value !== submitted.port ||
+      !sameVersionValue(overrides.value, submitted.overrides)
+    )
+  }
+  const defaultName = selectedSource.value ? defaultAppName(selectedSource.value.repository) : ''
+  return (
+    appName.value !== defaultName ||
+    normalizedRoot.value !== '.' ||
+    portEdited.value ||
+    Object.keys(overrides.value).length > 0
+  )
+})
+useDirtyGuard(gitImportDirty)
+
 function onPortInput() {
   fieldErrors.port = ''
   portEdited.value = true
@@ -362,6 +391,12 @@ async function submit() {
       },
     })
     submitting.value = false
+    submittedSnapshot.value = {
+      appName: appName.value,
+      rootDirectory: normalizedRoot.value,
+      port: port.value,
+      overrides: JSON.parse(JSON.stringify(overrides.value)) as AppBuildOverrides,
+    }
     await router.push(
       standalonePath(
         {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
 import { declaredContainerClasses } from '~/utils/containers'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { useI18n } from '~/composables/useI18n'
+import { confirmDirtyDiscard, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
@@ -92,6 +94,8 @@ const activate = ref(true)
 const currentConfig = ref<Record<string, unknown>>({})
 const configEdits = ref<Record<string, unknown>>({})
 const invalidConfig = ref(false)
+const assetDirectoryDirty = ref(false)
+const versionSettingsDirty = ref(false)
 const unsupportedJson = computed(() => {
   const json = configEdits.value.jsonVars ?? currentConfig.value.jsonVars
   return !!json && typeof json === 'object' && Object.keys(json).length > 0 &&
@@ -106,16 +110,29 @@ const deployDirty = computed(
     ((initialModulesJson.value !== null &&
         JSON.stringify(modules.value) !== initialModulesJson.value) ||
       (initialMainModule.value !== null && mainModule.value !== initialMainModule.value) ||
-      Object.keys(configEdits.value).length > 0)
+      Object.entries(configEdits.value).some(
+        ([key, value]) => !sameVersionValue(value, currentConfig.value[key])
+      ) ||
+      assetDirectoryDirty.value ||
+      versionSettingsDirty.value)
 )
+useDirtyGuard(deployDirty)
 function closeDeploy() {
   if (action.pending.value) return
-  if (deployDirty.value && !window.confirm(t('worker.discardDeployChanges'))) return
-  deployOpen.value = false
+  if (!deployDirty.value) {
+    deployOpen.value = false
+    return
+  }
+  void confirmDirtyDiscard().then((confirmed) => {
+    if (confirmed) deployOpen.value = false
+  })
 }
 const assetDirectory = useTemplateRef('assetDirectory')
 let editorGeneration = 0
-watch([name, activeCell, () => route.query.team], () => { editorGeneration++; deployOpen.value = false })
+watch([name, activeCell, () => route.query.team], () => {
+  editorGeneration++
+  deployOpen.value = false
+})
 const deployError = ref<string | null>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
@@ -130,6 +147,8 @@ async function openDeploy(field?: string) {
   currentConfig.value = {}
   configEdits.value = {}
   invalidConfig.value = false
+  assetDirectoryDirty.value = false
+  versionSettingsDirty.value = false
   loadingModule.value = false
   deployError.value = null
   initialModulesJson.value = null
@@ -335,8 +354,8 @@ async function submitDelete() {
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
-            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" />
-            <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
+            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" @dirty="versionSettingsDirty = $event" />
+            <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" @dirty="assetDirectoryDirty = $event" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{ cell: string; team: string; worker: string }>()
 const path =
   '/api/v1/cells/' +
@@ -31,6 +32,14 @@ const secretId = ref('')
 const confirm = ref('')
 const pending = ref(false)
 const error = ref('')
+const tokenDirty = computed(
+  () =>
+    label.value !== '' ||
+    days.value !== 30 ||
+    selected.value.length !== 1 ||
+    selected.value[0] !== 'logs:read'
+)
+useDirtyGuard(tokenDirty)
 const { copy } = useCopy()
 async function load() {
   const result = await consoleApi<{ tokens: RecordInfo[] }>(path)

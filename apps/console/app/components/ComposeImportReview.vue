@@ -7,6 +7,7 @@ import {
   type ComposePreview,
   type ComposePreviewService,
 } from '~/utils/standaloneContainers'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 /**
  * Compose import review screen. The plane compiles the file and returns an
@@ -40,6 +41,12 @@ const warnings = computed(
   () => preview.value?.issues.filter((issue) => issue.severity === 'warning') ?? []
 )
 const canReview = computed(() => !!props.cell && !!props.team && text.value.trim().length > 0)
+const composeDirty = computed(
+  () =>
+    deployed.value === null &&
+    (text.value !== '' || project.value !== '' || environment.value !== 'production')
+)
+useDirtyGuard(composeDirty)
 
 function resetReview() {
   preview.value = null

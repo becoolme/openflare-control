@@ -970,6 +970,93 @@ test('every image leg uploads the per-leg artifacts the downstream jobs download
   assert.ok(downloads.includes('sboms-*'), 'release assets must download sboms-*')
 })
 
+test('release images build cells from the pinned runtime revision', () => {
+  const doc = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const pin = readFileSync(join(root, 'OPENFLARE_CONTRACT_REV'), 'utf8').trim()
+  assert.match(pin, /^[0-9a-f]{40}$/, 'the runtime pin must be an exact immutable commit')
+
+  assert.equal(
+    doc.jobs.prepare.outputs.contract_rev,
+    '${{ steps.contract.outputs.rev }}',
+    'prepare must expose the exact runtime revision read from the pin file'
+  )
+  const contractStep = doc.jobs.prepare.steps.find((step) => step.id === 'contract')
+  assert.ok(contractStep, 'prepare must read the pinned runtime revision')
+  assert.match(
+    contractStep.run,
+    /cat OPENFLARE_CONTRACT_REV/,
+    'the runtime revision must come from OPENFLARE_CONTRACT_REV'
+  )
+
+  const images = doc.jobs.images
+  assert.equal(
+    images.env.CONTRACT_REV,
+    '${{ needs.prepare.outputs.contract_rev }}',
+    'image legs must receive the prepared runtime revision'
+  )
+  const runtimeCheckout = images.steps.find(
+    (step) =>
+      String(step.uses ?? '').startsWith('actions/checkout@') && step.if === "matrix.leg == 'cells'"
+  )
+  assert.ok(runtimeCheckout, 'cell legs must check out the runtime source')
+  assert.equal(runtimeCheckout.with.repository, 'becoolme/openflare')
+  assert.equal(runtimeCheckout.with.path, 'openflare')
+  assert.equal(
+    runtimeCheckout.with.ref,
+    '${{ needs.prepare.outputs.contract_rev }}',
+    'cell legs must check out the exact pinned runtime revision, not a moving branch'
+  )
+
+  const workerdFetch = images.steps.find(
+    (step) =>
+      step.if === "matrix.leg == 'cells'" && String(step.run ?? '').includes('of-fetch-workerd.mjs')
+  )
+  assert.ok(workerdFetch, 'cell legs must fetch the workerd binary pinned by the runtime checkout')
+  assert.equal(
+    workerdFetch.env?.OPENFLARE_DIR,
+    'openflare',
+    'the workerd fetch must read the lock in the pinned runtime checkout'
+  )
+  assert.match(
+    workerdFetch.run,
+    /of-fetch-workerd\.mjs --arch/,
+    'the workerd fetch must select the architecture for the image platform'
+  )
+
+  const cellBuild = images.steps.find(
+    (step) =>
+      step.if === "matrix.leg == 'cells'" &&
+      String(step.run ?? '').includes('./scripts/of-build-images.sh')
+  )
+  assert.ok(cellBuild, 'cell image build step missing')
+  assert.equal(
+    cellBuild.env?.OPENFLARE_DIR,
+    'openflare',
+    'the cell image bake must use the pinned runtime checkout as its build context'
+  )
+  assert.match(
+    cellBuild.run,
+    /of-build-images\.sh/,
+    'cell images must build through the bake script'
+  )
+
+  const bake = readFileSync(join(root, 'scripts', 'of-build-images.sh'), 'utf8')
+  for (const expected of [
+    'CTX="${OPENFLARE_DIR:-../openflare}"',
+    'git -C "$CTX" rev-parse HEAD',
+    '[ "$SOURCE_SHA" != "$CONTRACT_REV" ]',
+    'context: ctx',
+    "'openflare.contract_rev': sha,",
+  ]) {
+    assert.ok(
+      bake.includes(expected),
+      `the cell image bake must consume and record the pinned runtime checkout: ${expected}`
+    )
+  }
+})
+
 test('release-images.yml publishes the installer asset contract after the images', () => {
   const source = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
   const doc = parseYaml(source)

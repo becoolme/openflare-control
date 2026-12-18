@@ -368,6 +368,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const manage = dialog.getByRole('link', { name: 'Manage GitHub installations' })
     expect(await manage.getAttribute('href')).toBe('/settings#github')
     await manage.click()
+    // Switching the source to git is unsaved create-dialog work, so leaving
+    // for settings asks first.
+    const guard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    await guard.getByRole('button', { name: 'Discard', exact: true }).click()
     await page.waitForURL('**/settings#github')
     await page.locator('#github').waitFor()
     await page.context().close()
@@ -544,15 +548,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
-    // Cancel with edited source asks before discarding; accept to discard.
-    let discardPrompt = ''
-    page.once('dialog', (d) => {
-      discardPrompt = d.message()
-      void d.accept()
-    })
+    // Cancel with edited source asks in an alert dialog before discarding.
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    let discard = page.getByRole('alertdialog')
+    await expect
+      .poll(() => discard.textContent())
+      .toContain('You have unsaved changes. Leaving now will discard them.')
+    await discard.getByRole('button', { name: 'Cancel' }).click()
+    await discard.waitFor({ state: 'detached' })
+    expect(await dialog.isVisible()).toBe(true)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    discard = page.getByRole('alertdialog')
+    await discard.getByRole('button', { name: 'Discard' }).click()
     await dialog.waitFor({ state: 'detached' })
-    expect(discardPrompt).toContain('Discard unsaved')
+    await discard.waitFor({ state: 'detached' })
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits
@@ -957,7 +966,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
-      h.seedLogs(cell, [
+      await h.seedLogs(cell, [
         {
           workerId,
           bootId: 'b',

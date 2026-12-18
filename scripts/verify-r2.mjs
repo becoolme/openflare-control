@@ -1054,7 +1054,64 @@ export async function verifyR2({ api, waitFor, ingressBase, composeArgs, cell, t
   const durableList = await listAll({ prefix: 'lp/' })
   assert.deepEqual(names(durableList), treeKeys, 'listings are exact after the backend restart')
 
+  // Bucket lifecycle is part of the same physical contract. Deleting the
+  // first bucket must enqueue STORAGE_PURGE, the cell executor must remove
+  // every object below exactly that bucket prefix in the backend, and the
+  // second bucket's same-key object must survive untouched.
+  const bucketRows = await data('GET', root + '/r2/buckets')
+  const physical1 = bucketRows.buckets.find((row) => row.bucket_name === bucket1)?.bucket_id
+  const physical2 = bucketRows.buckets.find((row) => row.bucket_name === bucket2)?.bucket_id
+  assert.ok(physical1 && physical2, 'both physical bucket ids are cataloged before deletion')
+  const deletedWorker = await data('DELETE', path)
+  assert.equal(deletedWorker.deleted, true)
+  await applied(deletedWorker.revision)
+
+  const purgeStartedResponse = await api('DELETE', root + '/r2/buckets/' + bucket1)
+  assert.equal(purgeStartedResponse.status, 202, JSON.stringify(purgeStartedResponse.body))
+  const purgeStarted = purgeStartedResponse.body.data
+  assert.equal(purgeStarted.status, 'PURGE_PENDING')
+  assert.equal(purgeStarted.channel, 'cell')
+  assert.equal(typeof purgeStarted.opId, 'string')
+  const purgeOp = await waitFor(
+    async () => {
+      const found = await data('GET', root + '/ops/' + purgeStarted.opId)
+      if (found.op.status === 'FAILED') {
+        throw new Error('r2 purge failed: ' + (found.op.error ?? 'no error'))
+      }
+      return found.op.status !== 'PENDING' && found.op
+    },
+    'r2 storage purge terminal',
+    180000,
+    1000
+  )
+  assert.equal(purgeOp.status, 'DONE')
+  assert.equal(purgeOp.result?.complete, true)
+  assert.ok(
+    Number(purgeOp.result?.deletedKeys) >= 1,
+    'r2 purge must delete physical objects: ' + JSON.stringify(purgeOp.result)
+  )
+  const afterPurgeKeys = mc('mc ls --recursive --json local/of-r2/of/')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line).key)
+  assert.deepEqual(
+    afterPurgeKeys.filter((key) => key.startsWith(`${team}/${physical1}/`)),
+    [],
+    'the backend retains no objects under the purged bucket prefix'
+  )
+  assert.ok(
+    afterPurgeKeys.some(
+      (key) => key.startsWith(`${team}/${physical2}/`) && key.endsWith('/same-key')
+    ),
+    'the unpurged sibling bucket keeps its physical objects'
+  )
+  const bucketsAfterPurge = await data('GET', root + '/r2/buckets')
+  assert.ok(
+    !bucketsAfterPurge.buckets.some((row) => row.bucket_name === bucket1),
+    'the catalog row is retired after the completed purge'
+  )
+
   console.log(
-    'verify-r2: byte-exact binary (all byte values/empty/1B/256KiB/10MiB multipart), key exactness, metadata, isolation, backend-independent bytes, listing pagination/prefix/delimiter exactness, delete exactness, conditionals, typed negatives, provider+backend restart durability OK'
+    'verify-r2: byte-exact binary (all byte values/empty/1B/256KiB/10MiB multipart), key exactness, metadata, isolation, backend-independent bytes, listing pagination/prefix/delimiter exactness, delete exactness, conditionals, typed negatives, provider+backend restart durability, storage purge physical removal OK'
   )
 }

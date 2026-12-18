@@ -580,6 +580,87 @@ export async function getObjectSha256(
   return { sha256: hash.digest('hex'), bytes }
 }
 
+/** Read at most `maxBytes` of a response body, then cancel the rest. S3
+ * errors only need enough XML to extract `Code` and `Message`; a broken or
+ * malicious destination must not be able to turn one failed PUT into an
+ * unbounded plane-memory allocation. */
+async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      const remaining = maxBytes - total
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+      const chunk = value.byteLength > remaining ? value.slice(0, remaining) : value
+      chunks.push(chunk)
+      total += chunk.byteLength
+      if (chunk.byteLength < value.byteLength || total >= maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+    }
+  } catch {
+    // ignore: error detail is best-effort; the status code is the authoritative part.
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8')
+}
+
+/** Write one complete object. Log export batches are small enough for a
+ * single PUT; multipart remains the large volume-backup path. */
+export async function putObject(
+  dest: S3Destination,
+  key: string,
+  body: string,
+  contentType: string,
+  options?: S3TransportOptions
+): Promise<{ etag: string | null }> {
+  const url = objectUrl(dest, key)
+  const signed = signRequest({
+    method: 'PUT',
+    url,
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+    body,
+  })
+  let res: Response
+  try {
+    res = await pinnedRequest(
+      signed.url,
+      {
+        method: 'PUT',
+        headers: { ...signed.headers, 'content-type': contentType },
+        body,
+        signal: AbortSignal.timeout(30_000),
+      },
+      options
+    )
+  } catch (error) {
+    throw new S3RequestError(
+      `S3 PUT failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const text = await readBoundedResponseText(res, 16 * 1024)
+    throw s3Error('PutObject', res.status, text)
+  }
+  // PutObject success carries no XML the caller needs. Do not let a broken
+  // endpoint keep the batch open by streaming an unnecessary success body.
+  await res.body?.cancel().catch(() => undefined)
+  return { etag: res.headers.get('etag') }
+}
+
 export async function deleteObject(
   dest: S3Destination,
   key: string,

@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenFlare management API",
     "version": "v1",
-    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}, \"errorId\"}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions)."
+    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}, \"errorId\"}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions).\n\nEvery GET operation in this document carries `x-openflare-pagination` (`kind`: single,\ncomplete, cursor, page, stream or capped; capped operations also report `cap` and\n`signal`). See the Pagination section of docs/management-api.md for the collection contract."
   },
   "tags": [
     {
@@ -157,6 +157,11 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        },
         "x-mcp": false
       },
       "post": {
@@ -228,12 +233,16 @@
                         "browser-run:write",
                         "notifications:read",
                         "notifications:write",
+                        "log-exports:read",
+                        "log-exports:write",
                         "observability:read",
                         "observability:write",
                         "vectorize:read",
                         "vectorize:write",
                         "flagship:read",
-                        "flagship:write"
+                        "flagship:write",
+                        "system:read",
+                        "system:write"
                       ]
                     }
                   },
@@ -484,12 +493,16 @@
                         "browser-run:write",
                         "notifications:read",
                         "notifications:write",
+                        "log-exports:read",
+                        "log-exports:write",
                         "observability:read",
                         "observability:write",
                         "vectorize:read",
                         "vectorize:write",
                         "flagship:read",
-                        "flagship:write"
+                        "flagship:write",
+                        "system:read",
+                        "system:write"
                       ]
                     }
                   },
@@ -627,7 +640,8 @@
                 "cell",
                 "git_runner",
                 "system",
-                "deploy_hook"
+                "deploy_hook",
+                "r2_token"
               ]
             }
           },
@@ -736,6 +750,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        },
         "x-mcp": false
       },
       "post": {
@@ -941,12 +958,19 @@
                         },
                         "requiresPassword": {
                           "type": "boolean"
+                        },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "keys",
                         "policy",
-                        "requiresPassword"
+                        "requiresPassword",
+                        "availableScopes"
                       ]
                     }
                   },
@@ -970,12 +994,17 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        },
         "x-mcp": false
       },
       "post": {
         "operationId": "post_auth_member_api_keys",
         "summary": "Create a member API key",
-        "description": "The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.",
+        "description": "The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password. `scopes` accepts `*` (default) or the member-usable scopes; any other scope is rejected with 400 `OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED` naming the rejected values.",
         "tags": [
           "management"
         ],
@@ -1014,52 +1043,17 @@
                         "*",
                         "workers:read",
                         "workers:write",
-                        "kv:read",
-                        "kv:write",
-                        "d1:read",
-                        "d1:write",
-                        "r2:read",
-                        "r2:write",
-                        "queues:read",
-                        "queues:write",
-                        "k2:read",
-                        "k2:write",
-                        "hyperdrive:read",
-                        "hyperdrive:write",
-                        "pg:read",
-                        "pg:write",
-                        "workflows:read",
-                        "workflows:write",
-                        "durable-objects:read",
-                        "durable-objects:write",
-                        "domains:read",
-                        "domains:write",
-                        "cells:read",
-                        "cells:write",
-                        "teams:read",
-                        "teams:write",
-                        "backups:read",
-                        "backups:write",
-                        "edge:read",
-                        "edge:write",
-                        "git-deploy:read",
-                        "git-deploy:write",
-                        "assets:read",
-                        "assets:write",
-                        "projects:read",
-                        "projects:write",
                         "containers:read",
                         "containers:write",
-                        "browser-run:read",
-                        "browser-run:write",
+                        "teams:read",
+                        "teams:write",
+                        "projects:read",
+                        "projects:write",
                         "notifications:read",
                         "notifications:write",
-                        "observability:read",
-                        "observability:write",
-                        "vectorize:read",
-                        "vectorize:write",
-                        "flagship:read",
-                        "flagship:write"
+                        "log-exports:read",
+                        "log-exports:write",
+                        "observability:read"
                       ]
                     }
                   },
@@ -1380,6 +1374,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -2811,6 +2808,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "patch": {
@@ -3081,6 +3081,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -3126,6 +3129,11 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "unreported"
+        },
         "x-mcp": false
       }
     },
@@ -3503,6 +3511,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -3546,6 +3557,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "put": {
@@ -4094,12 +4108,23 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "unreported"
+        },
         "x-mcp": true
       },
       "post": {
@@ -4200,11 +4225,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -4262,11 +4293,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       },
@@ -4371,11 +4408,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": false
       }
@@ -4514,6 +4557,11 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        },
         "x-mcp": true
       },
       "post": {
@@ -4813,6 +4861,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -4865,6 +4916,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -4921,6 +4975,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       },
       "put": {
@@ -5032,7 +5089,7 @@
       "get": {
         "operationId": "get_backups_volumes",
         "summary": "List container volumes with backup policy and latest backup",
-        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.",
+        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.",
         "tags": [
           "backups"
         ],
@@ -5052,6 +5109,9 @@
                           "items": {
                             "$ref": "#/components/schemas/BackupableVolume"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         },
                         "readiness": {
                           "type": "object",
@@ -5086,6 +5146,7 @@
                       },
                       "required": [
                         "volumes",
+                        "truncated",
                         "readiness"
                       ]
                     }
@@ -5116,6 +5177,11 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 2000,
+          "signal": "truncated"
+        },
         "x-mcp": true
       }
     },
@@ -5605,6 +5671,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        },
         "x-mcp": false
       }
     },
@@ -5612,6 +5681,7 @@
       "get": {
         "operationId": "get_backups_volumes_by_volumeId_restores",
         "summary": "List staged restores of a container volume",
+        "description": "Newest first, at most 100 rows. `truncated` is true when older staged restores exist.",
         "tags": [
           "backups"
         ],
@@ -5641,10 +5711,14 @@
                           "items": {
                             "$ref": "#/components/schemas/VolumeRestore"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "restores"
+                        "restores",
+                        "truncated"
                       ]
                     }
                   },
@@ -5674,6 +5748,11 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        },
         "x-mcp": true
       }
     },
@@ -5748,6 +5827,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -6224,7 +6306,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells",
@@ -6531,13 +6616,17 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/analytics/datasets": {
       "get": {
         "operationId": "get_cells_by_cellId_analytics_datasets",
-        "summary": "List datasets",
+        "summary": "List declared Analytics Engine datasets of a team",
+        "description": "Datasets the team declares through `ANALYTICS_ENGINE` bindings on its active Worker versions in one cell, with the Workers that bind each dataset. Inactive versions and other teams are excluded; a declared dataset may hold no data yet.",
         "tags": [
           "cells",
           "analytics"
@@ -6554,7 +6643,48 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "datasets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "dataset": {
+                                "type": "string"
+                              },
+                              "workers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "dataset",
+                              "workers"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "datasets"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6574,14 +6704,17 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/analytics/ops": {
       "get": {
         "operationId": "get_cells_by_cellId_analytics_ops",
         "summary": "List Analytics Engine query operations of a cell",
-        "description": "`teamId` filters to one team; at most 100 rows, newest first.",
+        "description": "`teamId` filters to one team; at most 100 rows, newest first. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "analytics"
@@ -6620,10 +6753,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -6652,7 +6789,12 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/analytics/ops/{opId}": {
@@ -6726,7 +6868,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/analytics/query": {
@@ -7076,7 +7221,10 @@
           "browser-run:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/bundles/{digest}": {
@@ -7135,7 +7283,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_bundles_by_digest",
@@ -7233,7 +7384,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_cell_ops",
         "summary": "List cell channel operations of a cell",
-        "description": "`status` filters to one operation status; at most 200 rows, oldest first.",
+        "description": "`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.",
         "tags": [
           "cells"
         ],
@@ -7272,10 +7423,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -7346,7 +7501,12 @@
           "vectorize:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_cell_ops",
@@ -7740,7 +7900,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/containers/{className}": {
@@ -7976,14 +8139,17 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1-ops": {
       "get": {
         "operationId": "get_cells_by_cellId_d1_ops",
         "summary": "List D1 channel operations of a cell",
-        "description": "`status` filters to one operation status; at most 200 rows, oldest first.",
+        "description": "`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.",
         "tags": [
           "cells"
         ],
@@ -8022,10 +8188,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -8056,7 +8226,12 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_d1_ops",
@@ -8257,7 +8432,10 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases",
@@ -8540,7 +8718,10 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_d1_databases_by_databaseId",
@@ -9311,7 +9492,12 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings": {
@@ -9526,7 +9712,12 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 10000,
+          "signal": "unreported"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_migrations",
@@ -9851,7 +10042,12 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": "10000 applied / 50 pending / 50 failed",
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/ops": {
@@ -9892,6 +10088,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "truncated": {
+                          "type": "boolean"
+                        },
                         "ops": {
                           "type": "array",
                           "items": {
@@ -9974,6 +10173,7 @@
                         }
                       },
                       "required": [
+                        "truncated",
                         "ops"
                       ]
                     }
@@ -10005,7 +10205,12 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/promote": {
@@ -10141,6 +10346,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_d1_databases_by_databaseId_promotions",
         "summary": "List writer promotions of one D1 database",
+        "description": "Newest first, at most 50 rows. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "d1"
@@ -10213,11 +10419,15 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "writer",
-                        "promotions"
+                        "promotions",
+                        "truncated"
                       ]
                     }
                   },
@@ -10246,7 +10456,12 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query": {
@@ -10574,7 +10789,10 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel": {
@@ -10770,7 +10988,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/do-alarms": {
@@ -10867,7 +11088,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/durable-object-classes": {
@@ -10971,7 +11195,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/durable-objects/{className}/instances": {
@@ -11106,7 +11333,10 @@
           "durable-objects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/durable-objects/{className}/stats": {
@@ -11290,7 +11520,10 @@
           "durable-objects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/endpoint": {
@@ -11526,7 +11759,12 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 500,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/hostnames/external": {
@@ -11619,7 +11857,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/hyperdrive": {
@@ -11696,7 +11937,10 @@
           "hyperdrive:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_hyperdrive",
@@ -11961,7 +12205,10 @@
           "hyperdrive:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding": {
@@ -12057,7 +12304,10 @@
           "hyperdrive:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/connection": {
@@ -12347,7 +12597,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/k2/streams": {
@@ -12424,7 +12677,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_k2_streams",
@@ -12707,7 +12963,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_k2_streams_by_streamId",
@@ -12895,7 +13154,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/k2/streams/{streamId}/config": {
@@ -13034,7 +13296,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_k2_streams_by_streamId_config",
@@ -13285,7 +13550,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_k2_streams_by_streamId_subscriptions",
@@ -13642,7 +13910,10 @@
           "k2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack": {
@@ -14268,7 +14539,10 @@
           "kv:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_kv_namespaces",
@@ -14365,6 +14639,7 @@
       "delete": {
         "operationId": "delete_cells_by_cellId_kv_namespaces_by_namespaceId",
         "summary": "Delete a KV namespace",
+        "description": "Asynchronous storage purge. The catalog row is retired after the cell acknowledges that the physical namespace is empty; a referenced namespace or a cell without KV purge support answers 409.",
         "tags": [
           "cells",
           "kv"
@@ -14388,7 +14663,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "description": "Success",
             "content": {
               "application/json": {
@@ -14398,13 +14673,32 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "deleted": {
-                          "type": "boolean",
-                          "const": true
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PURGE_PENDING"
+                        },
+                        "statusUrl": {
+                          "type": "string"
                         }
                       },
                       "required": [
-                        "deleted"
+                        "opId",
+                        "seq",
+                        "channel",
+                        "status",
+                        "statusUrl"
                       ]
                     }
                   },
@@ -14440,6 +14734,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_kv_namespaces_by_namespaceId_ops",
         "summary": "List operations of one KV namespace",
+        "description": "Newest first, at most 100 rows. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "kv"
@@ -14478,10 +14773,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -14512,7 +14811,12 @@
           "kv:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_kv_namespaces_by_namespaceId_ops",
@@ -14807,14 +15111,17 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/metrics": {
       "get": {
         "operationId": "get_cells_by_cellId_metrics",
         "summary": "Read aggregated request metrics of a cell",
-        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId` and `windowMs` narrow the read. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
+        "description": "Counters come from the periodic cell report, falling back to ingested logs when no report exists (the fallback is marked `source: \"logs\"`). `workerId`, `teamId` and `windowMs` narrow the read. Team-scoped reads include worker and tenant-CPU series for that team; pod/cell-scoped wakes, launches and hibernation are null because they cannot be attributed to one team. `sampledAt`, `sampleIntervalMs` and `nextExpectedSampleAt` state how fresh the runtime sample is and when the next report is due (`null` when the cadence is not yet observed).",
         "tags": [
           "cells"
         ],
@@ -14835,6 +15142,14 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -14884,7 +15199,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/ops/{id}": {
@@ -14954,7 +15272,10 @@
         ],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "op-kind",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/pg": {
@@ -15031,7 +15352,10 @@
           "pg:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_pg",
@@ -15287,7 +15611,10 @@
           "pg:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_pg_by_pgId",
@@ -15480,7 +15807,10 @@
           "pg:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/pg/{pgId}/credential": {
@@ -15700,7 +16030,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/publications/{revision}": {
@@ -15774,7 +16107,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/publish": {
@@ -15944,7 +16280,10 @@
           "queues:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_queues",
@@ -17055,7 +17394,10 @@
           "queues:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/r2/backend-tests": {
@@ -17349,7 +17691,10 @@
           "r2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets",
@@ -17563,7 +17908,7 @@
       "delete": {
         "operationId": "delete_cells_by_cellId_r2_buckets_by_bucketName",
         "summary": "Delete an R2 bucket",
-        "description": "A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.",
+        "description": "A cell-local bucket queues a bounded storage purge and returns 202; the catalog row is retired after the cell acknowledges completion. A bucket with an initialized remote proxy backend instead queues `R2_PROXY_DETACH` (remote objects are not deleted), while a proxy mount that never initialized is removed synchronously with 200.",
         "tags": [
           "cells",
           "r2"
@@ -17599,13 +17944,32 @@
                         {
                           "type": "object",
                           "properties": {
-                            "deleted": {
-                              "type": "boolean",
-                              "const": true
+                            "opId": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "PURGE_PENDING"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "deleted"
+                            "opId",
+                            "seq",
+                            "channel",
+                            "status",
+                            "statusUrl"
                           ]
                         },
                         {
@@ -17626,6 +17990,18 @@
                             "opId",
                             "channel",
                             "statusUrl"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
                           ]
                         }
                       ]
@@ -17650,13 +18026,32 @@
                         {
                           "type": "object",
                           "properties": {
-                            "deleted": {
-                              "type": "boolean",
-                              "const": true
+                            "opId": {
+                              "type": "string"
+                            },
+                            "seq": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "PURGE_PENDING"
+                            },
+                            "statusUrl": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "deleted"
+                            "opId",
+                            "seq",
+                            "channel",
+                            "status",
+                            "statusUrl"
                           ]
                         },
                         {
@@ -17677,6 +18072,18 @@
                             "opId",
                             "channel",
                             "statusUrl"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "deleted": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "deleted"
                           ]
                         }
                       ]
@@ -18106,6 +18513,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_r2_buckets_by_bucketName_ops",
         "summary": "List operations of one R2 bucket",
+        "description": "Newest first, at most 100 rows. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "r2"
@@ -18144,10 +18552,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -18178,7 +18590,12 @@
           "r2:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_r2_buckets_by_bucketName_ops",
@@ -18696,7 +19113,10 @@
           "r2:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/services": {
@@ -19286,7 +19706,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/status": {
@@ -19486,7 +19909,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/app-catalog/{templateId}": {
@@ -19594,7 +20020,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}": {
@@ -20091,7 +20520,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_browser_run_runs",
         "summary": "List control-plane Browser Run quick-action operations of a team",
-        "description": "Summaries only: captured content stays in the operation result or its artifact. Tenant Workers opening CDP sessions themselves are not inventoried.",
+        "description": "Summaries only: captured content stays in the operation result or its artifact. Tenant Workers opening CDP sessions themselves are not inventoried. At most 50 rows; `truncated` is true when older runs exist.",
         "tags": [
           "cells",
           "teams",
@@ -20128,6 +20557,9 @@
                       "properties": {
                         "scope": {
                           "type": "string"
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         },
                         "runs": {
                           "type": "array",
@@ -20242,6 +20674,7 @@
                       },
                       "required": [
                         "scope",
+                        "truncated",
                         "runs"
                       ]
                     }
@@ -20271,7 +20704,12 @@
           "browser-run:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs/{opId}/artifact": {
@@ -20340,7 +20778,10 @@
           "browser-run:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge": {
@@ -20480,7 +20921,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_cache_purges",
         "summary": "List cache purge operations of a team",
-        "description": "`workerName` filters to purges targeting one Worker. `target` is the validated purge payload the operation was enqueued with.",
+        "description": "`workerName` filters to purges targeting one Worker. `target` is the validated purge payload the operation was enqueued with. At most 20 rows; `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "teams",
@@ -20524,6 +20965,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "truncated": {
+                          "type": "boolean"
+                        },
                         "purges": {
                           "type": "array",
                           "items": {
@@ -20607,6 +21051,7 @@
                         }
                       },
                       "required": [
+                        "truncated",
                         "purges"
                       ]
                     }
@@ -20636,7 +21081,12 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 20,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy": {
@@ -21297,7 +21747,10 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers": {
@@ -21377,7 +21830,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers",
@@ -22030,7 +22486,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_teams_by_teamId_containers_by_name",
@@ -22216,7 +22675,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_build_environment",
@@ -22768,6 +23230,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -23050,7 +23515,12 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "unreported"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments",
@@ -23692,7 +24162,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs": {
@@ -23789,7 +24262,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}": {
@@ -23899,7 +24375,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains": {
@@ -24074,7 +24553,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_domains",
@@ -24457,7 +24939,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check": {
@@ -24727,7 +25212,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_exec",
         "summary": "List recent mediated exec operations of a container",
-        "description": "Returns the 50 most recent operations without their output; read one operation to get its bounded output.",
+        "description": "Returns the 50 most recent operations without their output; read one operation to get its bounded output. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "teams",
@@ -24775,10 +25260,14 @@
                           "items": {
                             "$ref": "#/components/schemas/ContainerExecSummary"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "execs"
+                        "execs",
+                        "truncated"
                       ]
                     }
                   },
@@ -24809,7 +25298,12 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_exec",
@@ -24994,7 +25488,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding": {
@@ -25163,7 +25660,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
@@ -25451,7 +25951,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
@@ -25757,7 +26260,12 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}": {
@@ -25948,7 +26456,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/previews/{previewId}/approve": {
@@ -26488,7 +26999,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs": {
@@ -26677,7 +27191,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics": {
@@ -26813,7 +27330,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations": {
@@ -27073,7 +27593,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover": {
@@ -27375,7 +27898,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports": {
@@ -27463,7 +27989,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports",
@@ -28328,7 +28857,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets": {
@@ -28418,6 +28950,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       },
       "put": {
@@ -29241,7 +29776,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars": {
@@ -29341,7 +29879,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_vars",
@@ -29842,7 +30383,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations": {
@@ -29946,7 +30490,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "page"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog": {
@@ -30073,7 +30620,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "page"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/detection-preview": {
@@ -30189,7 +30739,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps": {
@@ -30280,7 +30833,10 @@
           "flagship:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}": {
@@ -30576,7 +31132,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store": {
@@ -30673,6 +31232,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       }
     },
@@ -31000,6 +31562,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       }
     },
@@ -31102,7 +31667,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name",
         "summary": "Get a worker with its versions and configuration",
-        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.",
+        "description": "Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The embedded version list is capped at 50 newest rows (plus the active version when outside that window); `versionsTruncated` is true when the cap hid rows. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.",
         "tags": [
           "cells",
           "teams",
@@ -31154,6 +31719,9 @@
                             "$ref": "#/components/schemas/WorkerVersionState"
                           }
                         },
+                        "versionsTruncated": {
+                          "type": "boolean"
+                        },
                         "vars": {
                           "type": "array",
                           "items": {
@@ -31171,6 +31739,11 @@
                               "value"
                             ]
                           }
+                        },
+                        "varsRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
                         },
                         "secretKeys": {
                           "type": "array",
@@ -31280,7 +31853,9 @@
                       "required": [
                         "worker",
                         "versions",
+                        "versionsTruncated",
                         "vars",
+                        "varsRevision",
                         "secretKeys",
                         "defaultHostname",
                         "bindings",
@@ -31313,7 +31888,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_cells_by_cellId_teams_by_teamId_workers_by_name",
@@ -31559,6 +32137,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -32018,7 +32599,10 @@
           "assets:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects": {
@@ -32236,7 +32820,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding": {
@@ -32891,13 +33478,17 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy",
         "summary": "Create and (by default) activate a version",
+        "description": "Creates the version and activates it by default. `keepVars` keeps remote-only text variables at activation while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is checked before version creation and returns 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.",
         "tags": [
           "cells",
           "teams",
@@ -33058,6 +33649,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -33469,6 +34068,27 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "sourceMap": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8388608
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "activate": {
                     "default": true,
@@ -33934,6 +34554,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -34134,7 +34757,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_deploy_source",
         "summary": "Deploy raw module sources",
-        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
+        "description": "Builds the canonical bundle server-side from `modules`, then runs the same create/activate/publish pipeline as `deploy`. Omitted configuration fields inherit from the `baseVersionId` version when one is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` and cannot be combined with `vars`. `keepVars` and `expectedVarsRevision` have the same merge and optimistic-concurrency semantics as `deploy`. Member and worker-token callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, `sourceMap`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.",
         "tags": [
           "cells",
           "teams",
@@ -34270,6 +34893,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -34681,6 +35312,27 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "sourceMap": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8388608
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "versionId": {
                     "type": "string",
@@ -35137,7 +35789,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes": {
@@ -35246,7 +35901,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes",
@@ -35640,7 +36298,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_migrations",
@@ -36220,7 +36881,10 @@
           "durable-objects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment": {
@@ -36462,7 +37126,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_environment",
@@ -36658,7 +37325,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
@@ -36939,7 +37609,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_build_environment",
@@ -37191,7 +37864,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}": {
@@ -37335,7 +38011,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel": {
@@ -37593,7 +38272,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}": {
@@ -37737,7 +38419,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings": {
@@ -37821,7 +38506,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_preview_settings",
@@ -38086,7 +38774,12 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}": {
@@ -38275,7 +38968,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve": {
@@ -38764,7 +39460,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames",
@@ -39122,7 +39821,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check": {
@@ -39717,7 +40419,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs": {
@@ -39905,7 +40610,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics": {
@@ -39989,7 +40697,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets": {
@@ -40077,6 +40788,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       },
       "put": {
@@ -40820,7 +41534,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars": {
@@ -40918,7 +41635,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_vars",
@@ -41391,7 +42111,12 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}": {
@@ -41578,7 +42303,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}/link": {
@@ -41684,7 +42412,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
         "summary": "List worker versions",
-        "description": "Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.",
+        "description": "Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The list is capped at the 100 newest versions (plus the active version when it falls outside that window); `truncated` is true when the cap hid older versions.",
         "tags": [
           "cells",
           "teams",
@@ -41732,10 +42460,14 @@
                           "items": {
                             "$ref": "#/components/schemas/WorkerVersionState"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "versions"
+                        "versions",
+                        "truncated"
                       ]
                     }
                   },
@@ -41764,12 +42496,17 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions",
         "summary": "Create a version from an uploaded bundle",
-        "description": "Idempotent on `versionId`: an existing identical version returns 200.",
+        "description": "Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.",
         "tags": [
           "cells",
           "teams",
@@ -41930,6 +42667,14 @@
                         }
                       ]
                     }
+                  },
+                  "keepVars": {
+                    "type": "boolean"
+                  },
+                  "expectedVarsRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "bindings": {
                     "default": [],
@@ -42341,6 +43086,27 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "sourceMap": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 8388608
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -42766,7 +43532,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows": {
@@ -42972,7 +43741,10 @@
           "workflows:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_workflows",
@@ -43250,7 +44022,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName_instances",
         "summary": "List observed instances of one workflow",
-        "description": "Logical instance ids observed in successful operations, newest first (at most 100); `status` filters to one instance status.",
+        "description": "Logical instance ids observed in successful operations, newest first (at most 100); `status` filters to one instance status; `truncated` is true when older instances exist.",
         "tags": [
           "cells",
           "teams",
@@ -43311,6 +44083,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "truncated": {
+                          "type": "boolean"
+                        },
                         "instances": {
                           "type": "array",
                           "items": {
@@ -43338,6 +44113,7 @@
                         }
                       },
                       "required": [
+                        "truncated",
                         "instances"
                       ]
                     }
@@ -43367,13 +44143,19 @@
           "workflows:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName_ops",
         "summary": "List operations of one workflow",
+        "description": "Newest first, at most 100 rows. `truncated` is true when older rows exist.",
         "tags": [
           "cells",
           "teams",
@@ -43430,10 +44212,14 @@
                           "items": {
                             "$ref": "#/components/schemas/OperationRecord"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "ops"
+                        "ops",
+                        "truncated"
                       ]
                     }
                   },
@@ -43464,7 +44250,12 @@
           "workflows:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 100,
+          "signal": "truncated"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName_ops",
@@ -43895,7 +44686,10 @@
           "workflows:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/token": {
@@ -44110,7 +44904,10 @@
           "cells:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/vectorize/indexes": {
@@ -44187,7 +44984,10 @@
           "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_vectorize_indexes",
@@ -44521,7 +45321,10 @@
           "vectorize:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/workers": {
@@ -44598,7 +45401,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_cells_by_cellId_workers",
@@ -44968,7 +45774,10 @@
           "workflows:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/certificates": {
@@ -45028,6 +45837,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       }
     },
@@ -45418,6 +46230,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -45542,12 +46357,21 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -46052,6 +46876,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -46219,12 +47046,21 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -46304,7 +47140,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "page"
+        }
       }
     },
     "/api/v1/git-deploy/connections": {
@@ -46362,7 +47201,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_git_deploy_connections",
@@ -46538,7 +47380,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_git_deploy_connections_by_connectionId",
@@ -46709,7 +47554,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/git-deploy/github-app/{appId}/key": {
@@ -46963,7 +47811,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/git-deploy/github-app/installations/start": {
@@ -47200,7 +48051,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/git-deploy/installations": {
@@ -47258,7 +48112,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/git-deploy/installations/{installationId}": {
@@ -47323,7 +48180,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_git_deploy_installations_by_installationId",
@@ -47590,7 +48450,10 @@
           "git-deploy:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "page"
+        }
       }
     },
     "/api/v1/identity": {
@@ -47633,7 +48496,10 @@
         ],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "any-key",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/identity/workers": {
@@ -47736,7 +48602,10 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/image-builds/settings": {
@@ -47806,7 +48675,10 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/invites": {
@@ -47945,6 +48817,11 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "unreported"
+        },
         "x-mcp": false
       },
       "post": {
@@ -48637,11 +49514,17 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:write"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:write"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-mcp": true
       }
@@ -48707,6 +49590,11 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 500,
+          "signal": "unreported"
+        },
         "x-mcp": false
       }
     },
@@ -48818,6 +49706,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "put": {
@@ -48971,6 +49862,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -49213,7 +50107,8 @@
     "/api/v1/members/{login}/rotate": {
       "post": {
         "operationId": "post_members_by_login_rotate",
-        "summary": "Create rotate",
+        "summary": "Rotate a member credential",
+        "description": "Replaces the credential of an active member and revokes its member API keys and console sessions. Returns the new plaintext `ofm_` credential once; the plane stores only its hash.",
         "tags": [
           "members"
         ],
@@ -49229,7 +50124,34 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "credential": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "credential"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -49243,7 +50165,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -49298,6 +50220,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       },
       "post": {
@@ -49726,6 +50651,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       }
     },
@@ -49823,12 +50751,21 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "observability:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "observability:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -49879,7 +50816,10 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_notifications_channels",
@@ -50523,7 +51463,10 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_notifications_channels_by_channelId",
@@ -50680,7 +51623,12 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/notifications/channels/{channelId}/reveal-secret": {
@@ -50998,7 +51946,10 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/observability/fields": {
@@ -51111,7 +52062,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       }
     },
     "/api/v1/observability/invocations": {
@@ -51401,7 +52355,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/observability/invocations/{id}": {
@@ -51490,7 +52447,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/observability/logs": {
@@ -51771,7 +52731,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/observability/logs/stats": {
@@ -52072,7 +53035,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/observability/operations": {
@@ -52426,7 +53392,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/observability/settings": {
@@ -52493,6 +53462,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -52631,7 +53603,10 @@
           "observability:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "stream"
+        }
       }
     },
     "/api/v1/openapi.json": {
@@ -52667,7 +53642,10 @@
         ],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "any-key",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/setup": {
@@ -52713,6 +53691,9 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       }
     },
@@ -53154,6 +54135,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     },
@@ -53405,12 +54389,21 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "system:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "put": {
@@ -53573,6 +54566,64 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "system:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/update/channel": {
+      "post": {
+        "operationId": "post_system_update_channel",
+        "summary": "Authorize switching the installation update channel",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-channel policy was satisfied; the actual update is performed by the console/updater path.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
           }
         ],
         "x-openflare-scope": [],
@@ -53582,43 +54633,41 @@
         "x-mcp": false
       }
     },
-    "/api/v1/system/update/channel": {
-      "post": {
-        "operationId": "post_system_update_channel",
-        "summary": "Create channel",
-        "tags": [
-          "management"
-        ],
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "adminToken": []
-          }
-        ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
-        "x-openflare-typed": false,
-        "x-mcp": false
-      }
-    },
     "/api/v1/system/update/edge-mode": {
       "post": {
         "operationId": "post_system_update_edge_mode",
-        "summary": "Create edge mode",
+        "summary": "Authorize switching the installation edge DNS mode",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the edge-mode policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53632,20 +54681,45 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
     "/api/v1/system/update/scale-zero": {
       "post": {
         "operationId": "post_system_update_scale_zero",
-        "summary": "Create scale zero",
+        "summary": "Authorize enabling or disabling tenant scale-to-zero",
+        "description": "Step-up authorization hook used by the console updater flow. Reaching this handler only proves the scale-to-zero policy was satisfied; the actual update is performed by the console/updater path.",
         "tags": [
           "management"
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -53659,7 +54733,7 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false,
+        "x-openflare-typed": true,
         "x-mcp": false
       }
     },
@@ -53770,7 +54844,10 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_teams",
@@ -53983,7 +55060,10 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_teams_by_teamId",
@@ -54286,7 +55366,12 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/teams/{teamId}/analytics/settings": {
@@ -54359,7 +55444,10 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "put": {
         "operationId": "put_teams_by_teamId_analytics_settings",
@@ -54532,6 +55620,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -55036,6 +56127,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "put": {
@@ -55282,6 +56376,609 @@
         "x-mcp": false
       }
     },
+    "/api/v1/teams/{teamId}/log-exports": {
+      "get": {
+        "operationId": "get_teams_by_teamId_log_exports",
+        "summary": "List team worker-log exports",
+        "description": "Team-owned batched NDJSON log exports. Destination secrets are never returned; delivery state fields (`consecutiveFailures`, `lastError`, cursor and timestamps) are the primary failure observability surface.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "exports": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/LogExport"
+                          }
+                        }
+                      },
+                      "required": [
+                        "exports"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "log-exports:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "log-exports:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_teams_by_teamId_log_exports",
+        "summary": "Create a team worker-log export",
+        "description": "Creates an at-least-once batched NDJSON export to a signed HTTPS webhook or S3-compatible object storage. Omit `workerName` for all current and future Workers in the team. If the webhook secret is omitted, the plane generates one and returns it once as `webhookSigningSecret`.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "workerName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  },
+                  "destination": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "webhook"
+                          },
+                          "url": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "secret": {
+                            "type": "string",
+                            "minLength": 32,
+                            "maxLength": 256
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "s3"
+                          },
+                          "endpoint": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "format": "uri"
+                          },
+                          "bucket": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "accessKeyId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "secretAccessKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "region": {
+                            "default": "auto",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "maxLength": 200,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_=.~-]*$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "endpoint",
+                          "bucket",
+                          "accessKeyId",
+                          "secretAccessKey"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "format": {
+                    "default": "ndjson",
+                    "type": "string",
+                    "const": "ndjson"
+                  },
+                  "batchIntervalMs": {
+                    "default": 60000,
+                    "type": "integer",
+                    "minimum": 5000,
+                    "maximum": 3600000
+                  },
+                  "batchSize": {
+                    "default": 100,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "enabled": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "startAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "name",
+                  "destination"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "export": {
+                          "$ref": "#/components/schemas/LogExport"
+                        },
+                        "webhookSigningSecret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "export"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "log-exports:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "log-exports:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/teams/{teamId}/log-exports/{exportId}": {
+      "delete": {
+        "operationId": "delete_teams_by_teamId_log_exports_by_exportId",
+        "summary": "Delete a team worker-log export",
+        "description": "Deletes the durable export row. Future sweeps cannot claim it; an already in-flight delivery can complete, after which no retry loop remains.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "log-exports:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "log-exports:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "get": {
+        "operationId": "get_teams_by_teamId_log_exports_by_exportId",
+        "summary": "Read a team worker-log export",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "export": {
+                          "$ref": "#/components/schemas/LogExport"
+                        }
+                      },
+                      "required": [
+                        "export"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "log-exports:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "log-exports:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
+      },
+      "patch": {
+        "operationId": "patch_teams_by_teamId_log_exports_by_exportId",
+        "summary": "Update a team worker-log export",
+        "description": "Changes cadence, enablement or the complete destination. The delivery cursor is not reset. For a webhook destination, omitting `secret` preserves the existing webhook secret; when changing from S3 to webhook without a secret, a new secret is generated and returned once.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "destination": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "webhook"
+                          },
+                          "url": {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          "secret": {
+                            "type": "string",
+                            "minLength": 32,
+                            "maxLength": 256
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "s3"
+                          },
+                          "endpoint": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "format": "uri"
+                          },
+                          "bucket": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "accessKeyId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "secretAccessKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "region": {
+                            "default": "auto",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60
+                          },
+                          "prefix": {
+                            "type": "string",
+                            "maxLength": 200,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_=.~-]*$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "endpoint",
+                          "bucket",
+                          "accessKeyId",
+                          "secretAccessKey"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "batchIntervalMs": {
+                    "type": "integer",
+                    "minimum": 5000,
+                    "maximum": 3600000
+                  },
+                  "batchSize": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "export": {
+                          "$ref": "#/components/schemas/LogExport"
+                        },
+                        "webhookSigningSecret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "export"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "log-exports:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "log-exports:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams/{teamId}/members/{login}": {
       "delete": {
         "operationId": "delete_teams_by_teamId_members_by_login",
@@ -55448,6 +57145,381 @@
         "x-mcp": false
       }
     },
+    "/api/v1/teams/{teamId}/mtls-certificates": {
+      "get": {
+        "operationId": "get_teams_by_teamId_mtls_certificates",
+        "summary": "List team mTLS client certificates",
+        "description": "Master-only metadata for outbound client certificates. Private keys and certificate PEM bodies are write-only and never returned; expiry is visible in `notAfter` and `status`.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "certificates": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MtlsCertificate"
+                          }
+                        }
+                      },
+                      "required": [
+                        "certificates"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_teams_by_teamId_mtls_certificates",
+        "summary": "Upload a team mTLS client certificate",
+        "description": "Validates that the PEM chain is leaf-first, internally signed and matches the PEM private key, then seals the key at rest. The response is metadata only. Worker binding injection and outbound-fetch integration are part of the runtime follow-up.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+                  },
+                  "certificatePem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "name",
+                  "certificatePem",
+                  "privateKeyPem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}": {
+      "delete": {
+        "operationId": "delete_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Delete a team mTLS client certificate",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "get": {
+        "operationId": "get_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Get one team mTLS client certificate",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
+      },
+      "put": {
+        "operationId": "put_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Rotate a team mTLS client certificate",
+        "description": "Replaces the certificate chain and private key under the stable certificate id and bumps `revision`. The replacement is validated before anything is written; the private key remains write-only.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+                  },
+                  "certificatePem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "name",
+                  "certificatePem",
+                  "privateKeyPem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/teams/{teamId}/notifications/channels": {
       "get": {
         "operationId": "get_teams_by_teamId_notifications_channels",
@@ -55505,7 +57577,10 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels",
@@ -56175,7 +58250,10 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_teams_by_teamId_notifications_channels_by_channelId",
@@ -56348,7 +58426,12 @@
           "notifications:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 50,
+          "signal": "unreported"
+        }
       }
     },
     "/api/v1/teams/{teamId}/notifications/channels/{channelId}/reveal-secret": {
@@ -56673,7 +58756,10 @@
           "projects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_teams_by_teamId_projects",
@@ -56928,7 +59014,10 @@
           "projects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_teams_by_teamId_projects_by_project",
@@ -57097,7 +59186,10 @@
           "projects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        }
       },
       "post": {
         "operationId": "post_teams_by_teamId_projects_by_project_environments",
@@ -57359,7 +59451,10 @@
           "projects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       },
       "patch": {
         "operationId": "patch_teams_by_teamId_projects_by_project_environments_by_env",
@@ -57606,7 +59701,423 @@
           "projects:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
+      }
+    },
+    "/api/v1/teams/{teamId}/r2/tokens": {
+      "get": {
+        "operationId": "get_teams_by_teamId_r2_tokens",
+        "summary": "List R2 S3 API tokens of a team",
+        "description": "Newest first, at most 200 rows. `truncated` is true when older tokens exist. Secret access keys are never returned after creation.",
+        "tags": [
+          "teams",
+          "r2"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "tokens": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "accessKeyId": {
+                                "type": "string"
+                              },
+                              "bucketId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bucketName": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "revokedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "lastUsedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label",
+                              "accessKeyId",
+                              "bucketId",
+                              "bucketName",
+                              "createdAt",
+                              "expiresAt",
+                              "revokedAt",
+                              "lastUsedAt"
+                            ]
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "tokens",
+                        "truncated"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
+        },
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_teams_by_teamId_r2_tokens",
+        "summary": "Create an R2 S3 API token",
+        "description": "Master-token only. Returns the secret access key once; only its sealed form is stored. Omit `bucketName` for a team-wide token or set it to scope the credential to one bucket.",
+        "tags": [
+          "teams",
+          "r2"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "bucketName": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 63
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "accessKeyId": {
+                              "type": "string"
+                            },
+                            "bucketId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "bucketName": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "secretAccessKey": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "accessKeyId",
+                            "bucketId",
+                            "bucketName",
+                            "createdAt",
+                            "expiresAt",
+                            "revokedAt",
+                            "lastUsedAt",
+                            "secretAccessKey"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "token"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/teams/{teamId}/r2/tokens/{tokenId}": {
+      "delete": {
+        "operationId": "delete_teams_by_teamId_r2_tokens_by_tokenId",
+        "summary": "Revoke an R2 S3 API token",
+        "description": "Idempotently revokes the token; revocation takes effect on the next S3 request.",
+        "tags": [
+          "teams",
+          "r2"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tokenId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "accessKeyId": {
+                              "type": "string"
+                            },
+                            "bucketId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "bucketName": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "accessKeyId",
+                            "bucketId",
+                            "bucketName",
+                            "createdAt",
+                            "expiresAt",
+                            "revokedAt",
+                            "lastUsedAt"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "token"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/teams/{teamId}/registry-credentials": {
@@ -57678,6 +60189,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": true
       },
       "post": {
@@ -57922,6 +60436,9 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       },
       "patch": {
@@ -58297,7 +60814,10 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/users": {
@@ -58429,6 +60949,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
         "x-mcp": false
       },
       "post": {
@@ -58739,6 +61262,9 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": false
       },
       "patch": {
@@ -59238,12 +61764,21 @@
         "security": [
           {
             "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
           }
         ],
-        "x-openflare-scope": [],
-        "x-openflare-scope-check": "master-only",
-        "x-openflare-master-only": true,
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
         "x-mcp": true
       }
     }
@@ -61207,7 +63742,11 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DRAINING"
+            ]
           },
           "endpoints": {
             "anyOf": [
@@ -61857,6 +64396,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -61964,6 +64525,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -62403,6 +64965,28 @@
               "type": "string"
             }
           },
+          "baseImages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "image",
+                "digest"
+              ],
+              "additionalProperties": false
+            }
+          },
           "overrides": {
             "type": "object",
             "properties": {
@@ -62507,6 +65091,7 @@
           "templateId",
           "detection",
           "evidence",
+          "baseImages",
           "overrides",
           "dockerfilePath",
           "target",
@@ -65782,6 +68367,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -65794,7 +68401,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {
@@ -66314,7 +68922,11 @@
             "type": "string"
           },
           "provider": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "gitlab",
+              "gitea"
+            ]
           },
           "displayName": {
             "type": "string"
@@ -66333,7 +68945,12 @@
             "const": true
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "REMOVED"
+            ]
           },
           "webhookPath": {
             "type": "string"
@@ -66651,6 +69268,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "baseImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "image": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "digest"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -66663,7 +69302,8 @@
                   "templateId",
                   "detection",
                   "evidence",
-                  "port"
+                  "port",
+                  "baseImages"
                 ]
               },
               "error": {
@@ -66760,16 +69400,33 @@
             ]
           },
           "ownerType": {
-            "type": [
-              "string",
-              "null"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "User",
+                  "Organization"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "credentialSource": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "MANIFEST",
+              "CONNECTED",
+              "LEGACY"
+            ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "REMOVED"
+            ]
           },
           "hasPrivateKey": {
             "type": "boolean"
@@ -66840,10 +69497,19 @@
             "type": "string"
           },
           "accountType": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "User",
+              "Organization"
+            ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "REMOVED"
+            ]
           },
           "privateKeySecretRef": {
             "type": [
@@ -67312,6 +69978,242 @@
         ],
         "description": "One ingested log row. Ids are decimal strings because they exceed the safe integer range."
       },
+      "LogExport": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/LogExportDestination"
+          },
+          "format": {
+            "type": "string",
+            "const": "ndjson"
+          },
+          "batchIntervalMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "batchSize": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "startAtMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursorTsMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextAttemptAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leaseExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "consecutiveFailures": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastErrorAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastDeliveryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastBatchRecords": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastBatchBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exportId",
+          "teamId",
+          "workerId",
+          "workerName",
+          "name",
+          "enabled",
+          "destination",
+          "format",
+          "batchIntervalMs",
+          "batchSize",
+          "startAtMs",
+          "cursor",
+          "cursorTsMs",
+          "nextAttemptAt",
+          "leaseExpiresAt",
+          "consecutiveFailures",
+          "lastError",
+          "lastErrorAt",
+          "lastSuccessAt",
+          "lastDeliveryId",
+          "lastBatchRecords",
+          "lastBatchBytes",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "One team-owned batched worker-log export and its operator-visible delivery state."
+      },
+      "LogExportDestination": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "webhook"
+              },
+              "url": {
+                "type": "string"
+              },
+              "secretConfigured": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "type",
+              "url",
+              "secretConfigured"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "s3"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "bucket": {
+                "type": "string"
+              },
+              "accessKeyId": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "secretAccessKeyConfigured": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "type",
+              "endpoint",
+              "bucket",
+              "accessKeyId",
+              "region",
+              "prefix",
+              "secretAccessKeyConfigured"
+            ]
+          }
+        ],
+        "description": "Public destination metadata. Webhook URLs are masked when they carry query credentials; signing secrets and object-store secret keys are write-only."
+      },
       "LogPage": {
         "type": "object",
         "properties": {
@@ -67714,6 +70616,77 @@
         ],
         "description": "One metric time series with its label set."
       },
+      "MtlsCertificate": {
+        "type": "object",
+        "properties": {
+          "certificateId": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{26}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "chainCertificates": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "notBefore": {
+            "type": "string"
+          },
+          "notAfter": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not-yet-valid",
+              "active",
+              "expired"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificateId",
+          "name",
+          "fingerprint",
+          "subject",
+          "issuer",
+          "serialNumber",
+          "chainCertificates",
+          "notBefore",
+          "notAfter",
+          "status",
+          "revision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "Metadata for one team mTLS client certificate. The certificate chain and private key are never returned; expiry is explicit through `notAfter` and `status`."
+      },
       "NotificationChannel": {
         "type": "object",
         "properties": {
@@ -67893,6 +70866,29 @@
           "id": {
             "type": "string"
           },
+          "seq": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "databaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resourceKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -67905,14 +70901,32 @@
               "string",
               "null"
             ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
+          "seq",
+          "databaseId",
+          "workerId",
+          "resourceKey",
           "kind",
           "status",
           "result",
-          "error"
+          "error",
+          "expiresAt",
+          "createdAt"
         ],
         "description": "An asynchronous cell or D1 operation. Poll until `status` is terminal."
       },
@@ -68179,7 +71193,19 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
           },
           "statusReason": {
             "type": [
@@ -68284,10 +71310,17 @@
               "properties": {
                 "name": {
                   "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "type": "string"
                 }
               },
               "required": [
-                "name"
+                "name",
+                "secret"
               ]
             }
           },
@@ -68650,15 +71683,126 @@
           "bucket_name": {
             "type": "string"
           },
+          "bucket_id": {
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
+          },
+          "shared_storage": {
+            "type": "boolean"
+          },
+          "public_access": {
+            "type": "boolean"
+          },
+          "backend": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "s3"
+                      },
+                      "bucket": {
+                        "type": "string"
+                      },
+                      "prefix": {
+                        "type": "string"
+                      },
+                      "region": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "bucket",
+                      "prefix",
+                      "region"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "cloudflare-r2"
+                      },
+                      "bucket": {
+                        "type": "string"
+                      },
+                      "prefix": {
+                        "type": "string"
+                      },
+                      "accountId": {
+                        "type": "string"
+                      },
+                      "jurisdiction": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "bucket",
+                      "prefix",
+                      "accountId",
+                      "jurisdiction"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backend_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "ready",
+                  "failed",
+                  "detaching"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_probe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "team_id",
           "cluster_id",
           "bucket_name",
-          "created_at"
+          "bucket_id",
+          "created_at",
+          "shared_storage",
+          "public_access",
+          "backend",
+          "backend_state"
         ]
       },
       "RegistryCredential": {
@@ -69679,7 +72823,14 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "TEARDOWN_PENDING",
+              "DELETED",
+              "EXPIRED",
+              "ORPHANED"
+            ]
           },
           "statusReason": {
             "type": [
@@ -71764,6 +74915,9 @@
           "createdAt": {
             "type": "string"
           },
+          "keepVars": {
+            "type": "boolean"
+          },
           "bindings": {
             "type": "array",
             "items": {
@@ -71839,6 +74993,9 @@
           },
           "createdAt": {
             "type": "string"
+          },
+          "keepVars": {
+            "type": "boolean"
           },
           "bindings": {
             "type": "array",

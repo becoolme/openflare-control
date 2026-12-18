@@ -42,7 +42,7 @@ export interface CellInfo {
   clusterId: string
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
-  capabilities?: Record<string, boolean | CellPublicTcpCapability> | null
+  capabilities: Record<string, boolean | CellPublicTcpCapability> | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
@@ -1638,10 +1638,20 @@ export function apiCreateKv(cell: string, teamId: string, title: string) {
   })
 }
 
+export interface ResourceDeleteResponse {
+  deleted?: boolean
+  opId?: string
+  status?: string
+  statusUrl?: string
+}
+
 export function apiDeleteKv(cell: string, namespaceId: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
 export function apiCreateR2(
@@ -1657,9 +1667,12 @@ export function apiCreateR2(
 }
 
 export function apiDeleteR2(cell: string, bucketName: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
 export function apiCreateQueue(cell: string, teamId: string, name: string) {
@@ -1730,6 +1743,13 @@ export interface TeamInfo {
   }
 }
 
+export function apiCreateTeam(teamId: string, name: string) {
+  return consoleApi<{ team: TeamInfo }>('/api/v1/teams', {
+    method: 'POST',
+    body: { teamId, name },
+  })
+}
+
 /** Active team selection, mirroring useCellSelection: first team is the
  *  default and the choice persists in a cookie. */
 export function useTeamSelection() {
@@ -1741,6 +1761,7 @@ export function useTeamSelection() {
   const pending = useState('openflare-teams-pending', () => false)
   const error = useState<string | null>('openflare-teams-error', () => null)
   const activeRequests = useState('openflare-teams-active-requests', () => 0)
+  const loaded = useState('openflare-teams-loaded', () => false)
 
   async function refresh() {
     activeRequests.value += 1
@@ -1750,6 +1771,7 @@ export function useTeamSelection() {
       const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
       teams.value = data.teams
       error.value = null
+      loaded.value = true
       if (!teamId.value || !data.teams.some((t) => t.teamId === teamId.value)) {
         teamId.value = data.teams[0]?.teamId ?? null
       }
@@ -1762,7 +1784,7 @@ export function useTeamSelection() {
   }
 
   const activeTeam = computed(() => teamId.value ?? teams.value[0]?.teamId ?? '')
-  return { teamId, activeTeam, teams, pending, error, refresh }
+  return { teamId, activeTeam, teams, pending, error, loaded, refresh }
 }
 
 /** Worker detail aggregate — one call returns everything the tabs need. */

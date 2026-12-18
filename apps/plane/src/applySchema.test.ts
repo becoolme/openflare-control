@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { applySchema } from './applySchema.js'
@@ -365,6 +366,68 @@ maybe('applySchema', () => {
       // default or the rows into unrelated suites when assertions fail.
       await pool.query(`alter table plane_workers alter column runtime set default 'OF'`)
       await pool.query('delete from plane_workers where team_id=$1', [team])
+    }
+  })
+
+  it('revokes legacy deploy hooks whose worker or container target is already gone', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const team = `hook-mig-${suffix}`
+    const cell = `hook-mig-cell-${suffix}`
+    const liveWorkerId = `${team}:live`
+    const orphanWorkerId = `${team}:gone`
+    const containerId = `ctr_${suffix}`
+    const hookIds = {
+      live: `dh_live_${suffix}`,
+      orphanWorker: `dh_orphan_worker_${suffix}`,
+      softDeletedApp: `dh_soft_app_${suffix}`,
+    }
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [liveWorkerId, team, cell, 'live']
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, deleted_at)
+       values ($1,$2,$3,null,'gone',now())`,
+      [containerId, team, cell]
+    )
+    await pool.query(
+      `insert into plane_deploy_hooks (id, target_kind, target_id, team_id, cell_id, label, token_hash)
+       values
+         ($1,'worker',$4,$7,$8,'live',$9),
+         ($2,'worker',$5,$7,$8,'orphan worker',$10),
+         ($3,'app',$6,$7,$8,'soft-deleted app',$11)`,
+      [
+        hookIds.live,
+        hookIds.orphanWorker,
+        hookIds.softDeletedApp,
+        liveWorkerId,
+        orphanWorkerId,
+        containerId,
+        team,
+        cell,
+        randomBytes(32).toString('hex'),
+        randomBytes(32).toString('hex'),
+        randomBytes(32).toString('hex'),
+      ]
+    )
+    try {
+      await applySchema(pool)
+      const states = await pool.query(
+        `select id, revoked_at is not null as revoked
+           from plane_deploy_hooks where id = any($1::text[])`,
+        [Object.values(hookIds)]
+      )
+      expect(Object.fromEntries(states.rows.map((row) => [row.id, row.revoked]))).toEqual({
+        [hookIds.live]: false,
+        [hookIds.orphanWorker]: true,
+        [hookIds.softDeletedApp]: true,
+      })
+    } finally {
+      await pool.query('delete from plane_deploy_hooks where id = any($1::text[])', [
+        Object.values(hookIds),
+      ])
+      await pool.query('delete from plane_containers where container_id=$1', [containerId])
+      await pool.query('delete from plane_workers where id=$1', [liveWorkerId])
     }
   })
 })

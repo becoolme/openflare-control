@@ -1,3 +1,4 @@
+import type { IngestWriterStatus } from '../ingestWriter.js'
 import type { MetricsStore } from './store.js'
 import type { BucketName, Kind, Series } from './types.js'
 
@@ -11,6 +12,10 @@ export interface PrometheusRenderOptions {
   windowMs?: number
   /** Hard cap on exported samples; the result is marked truncated. */
   maxSeries?: number
+}
+
+export interface IngestWriterSnapshot extends IngestWriterStatus {
+  writer: string
 }
 
 interface MetricRow {
@@ -84,7 +89,11 @@ const formatValue = (value: number): string => (Object.is(value, -0) ? '0' : Str
  * compromised or buggy cell report cannot break the exposition format, and
  * every metric family is emitted as one contiguous group.
  */
-export function renderPrometheus(store: MetricsStore, options: PrometheusRenderOptions): string {
+export function renderPrometheus(
+  store: MetricsStore,
+  options: PrometheusRenderOptions,
+  ingestWriters: IngestWriterSnapshot[] = []
+): string {
   const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS
   const maxSeries = options.maxSeries ?? DEFAULT_MAX_SERIES
   const from = options.now - windowMs
@@ -96,6 +105,63 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
     samples: [],
   }
   families.set('openflare_metrics_store_series', storeSeries)
+
+  const ingestGauges: Array<[string, string, (writer: IngestWriterSnapshot) => number]> = [
+    [
+      'openflare_ingest_writer_pending',
+      'Ingest writes waiting in the writer queue, including the active write.',
+      (writer) => writer.pending,
+    ],
+    [
+      'openflare_ingest_writer_active',
+      'Ingest writes currently executing in the writer worker.',
+      (writer) => writer.active,
+    ],
+    [
+      'openflare_ingest_writer_max_pending',
+      'Maximum pending ingest writes accepted before overload is rejected.',
+      (writer) => writer.maxPending,
+    ],
+    [
+      'openflare_ingest_writer_crashes',
+      'Writer worker crashes since this plane process started.',
+      (writer) => writer.crashes,
+    ],
+    [
+      'openflare_ingest_writer_rejected_overflow',
+      'Ingest writes rejected because the writer queue was full since this plane process started.',
+      (writer) => writer.rejectedOverflow,
+    ],
+  ]
+  for (const [name, help, value] of ingestGauges) {
+    const samples = ingestWriters.map(
+      (writer) => `${name}{writer="${escapeLabel(writer.writer)}"} ${formatValue(value(writer))}`
+    )
+    if (samples.length > 0) families.set(name, { help, type: 'gauge', samples })
+  }
+  if (ingestWriters.length > 0) {
+    const states: Array<IngestWriterStatus['state']> = [
+      'idle',
+      'starting',
+      'running',
+      'restarting',
+      'stopped',
+    ]
+    const samples: string[] = []
+    for (const writer of ingestWriters) {
+      for (const state of states) {
+        samples.push(
+          `openflare_ingest_writer_state{state="${state}",writer="${escapeLabel(writer.writer)}"} ${writer.state === state ? 1 : 0}`
+        )
+      }
+    }
+    families.set('openflare_ingest_writer_state', {
+      help: 'Writer state as 1 for the current state and 0 otherwise.',
+      type: 'gauge',
+      samples,
+    })
+  }
+
   let emitted = 0
   let truncated = false
 

@@ -258,7 +258,9 @@ export const metricsQuery = z.object({
 /** HTTP query values arrive as strings; convert the numeric members before
  * the zod schema so bounds (and `null` rejection) stay authoritative. The
  * conversion is wire-equivalent to coercion for every string input. */
-export function numericMetricsQuery(raw: Record<string, string>): Record<string, unknown> {
+export function numericMetricsQuery(
+  raw: Record<string, string | undefined>
+): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw }
   for (const key of ['from', 'to', 'step'] as const) {
     if (raw[key] !== undefined) out[key] = Number(raw[key])
@@ -1238,6 +1240,7 @@ export function mapContainerBuild(r: Row) {
     templateId: r.template_id == null ? null : s(r.template_id),
     detection,
     evidence: detection?.evidence ?? [],
+    baseImages: Array.isArray(r.base_images) ? r.base_images : [],
     overrides: (r.build_overrides as AppBuildOverrides | null) ?? {},
     dockerfilePath: s(r.dockerfile_path),
     target: r.target == null ? null : s(r.target),
@@ -1641,6 +1644,10 @@ export interface EnqueueContainerBuildInput {
   /** Create the container with this build in the same transaction instead of
    * requiring an existing container (§9.3). */
   create?: CreateContainerWithBuild
+  /** Additional validation after the target row has been locked inside the
+   * enqueue transaction. Secret deploy hooks use this to pin the credential
+   * to the exact container incarnation being built. */
+  validateTarget?: (client: PoolClient, row: Row) => Promise<void>
 }
 
 /**
@@ -1896,6 +1903,7 @@ export async function enqueueContainerBuildWithClient(
   await assertMemberContainerDeployGrant(client, c, team, deps)
   if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
   const row = await loadContainer(client, team, cell, name, true)
+  if (input.validateTarget) await input.validateTarget(client, row)
   const containerId = s(row.container_id)
 
   if (!CONTAINER_UPLOAD_ID_SHAPE.test(input.uploadId)) {
@@ -2355,6 +2363,14 @@ async function deleteStandaloneContainer(
             set deleted_at=now(), status='DELETED',
                 build_environment=null, build_env_revision=null, updated_at=now()
           where container_id=$1`,
+        [id]
+      )
+      // Hook URLs are bearer credentials for this container incarnation.
+      // Revocation rides the delete transaction; retaining the row preserves
+      // the usage audit without leaving a live credential behind.
+      await client.query(
+        `update plane_deploy_hooks set revoked_at=now()
+          where target_kind='app' and target_id=$1 and revoked_at is null`,
         [id]
       )
       await client.query('delete from plane_hostnames where container_id=$1', [id])
@@ -4667,7 +4683,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     cause: string,
     action: string,
     input?: PatchContainerInput,
-    target?: { cell: string; team: string; name: string }
+    target?: { cell: string; team: string; name: string },
+    validateTarget?: (db: Db, row: Row) => Promise<void>
   ) {
     const params = c.req.param() as { cellId: string; teamId: string; name: string }
     const cell = target?.cell ?? params.cellId
@@ -4675,6 +4692,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const name = target?.name ?? params.name
     const patch = input ?? parse(patchContainerInput, await readJsonOrEmpty(c))
     const current = await loadContainer(deps, team, cell, name)
+    if (validateTarget) await validateTarget(deps, current)
     const currentSpec = current.spec as ContainerSpec | null
     if (
       patch.image !== undefined &&
@@ -4711,6 +4729,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       cause,
       async (spec, client, row) => {
+        // The outer reads happen before the mutation. Re-run the deploy-hook
+        // target/credential check only after this row lock is held, so a
+        // delete plus same-name recreate cannot slip between them.
+        if (validateTarget) await validateTarget(client, row)
         if (patch.env !== undefined) {
           const provenance = await rows(
             client,
@@ -4817,7 +4839,47 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     return runContainerDeployHook(c, params, current)
   })
 
-  async function runContainerDeployHook(c: Context, params: DeployHookParams, current: Row) {
+  async function assertSecretContainerDeployHookTarget(
+    db: Db,
+    row: Row,
+    expectedContainerId: string,
+    hookId: string
+  ): Promise<void> {
+    if (s(row.container_id) !== expectedContainerId) {
+      throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+    }
+    const [live] = await rows(
+      db,
+      'select 1 from plane_deploy_hooks where id=$1 and revoked_at is null for update',
+      [hookId]
+    )
+    if (!live) throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+  }
+
+  async function lockSecretContainerDeployHookTarget(
+    client: PoolClient,
+    cell: string,
+    team: string,
+    containerId: string,
+    hookId: string
+  ): Promise<void> {
+    const [row] = await rows(
+      client,
+      `select container_id from plane_containers
+        where container_id=$1 and team_id=$2 and cluster_id=$3 and deleted_at is null
+        for update`,
+      [containerId, team, cell]
+    )
+    if (!row) throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+    await assertSecretContainerDeployHookTarget(client, row, containerId, hookId)
+  }
+
+  async function runContainerDeployHook(
+    c: Context,
+    params: DeployHookParams,
+    current: Row,
+    secretTarget?: { containerId: string; hookId: string }
+  ) {
     const cell = s(current.cluster_id)
     const team = s(current.team_id)
     const name = s(current.name)
@@ -4825,7 +4887,17 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const currentEnv = current.environment_name == null ? null : s(current.environment_name)
     assertDeployHookEnv(currentEnv, params, `Container "${name}"`)
     const hook = deployHookEcho(params, currentEnv)
-    const containerId = s(current.container_id)
+    const containerId = secretTarget?.containerId ?? s(current.container_id)
+    const validateTarget = secretTarget
+      ? (db: Db, row: Row) =>
+          assertSecretContainerDeployHookTarget(
+            db,
+            row,
+            secretTarget.containerId,
+            secretTarget.hookId
+          )
+      : undefined
+    if (validateTarget) await validateTarget(deps, current)
     const noActive = () =>
       new OfControlError(
         409,
@@ -4835,7 +4907,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
     if (params.build === 'current') {
       if (!current.spec) throw noActive()
-      const data = await deployFromPatch(c, 'DEPLOY', 'container.deploy_hook', {}, hookTarget)
+      const data = await deployFromPatch(
+        c,
+        'DEPLOY',
+        'container.deploy_hook',
+        {},
+        hookTarget,
+        validateTarget
+      )
       return c.json({ data: { ...data, hook, action: 'redeploy-current', built: false } }, 201)
     }
 
@@ -4851,7 +4930,22 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const result = await redeployAppGitDeployment(
         deps.pool,
         containerId,
-        { deployHook: hook },
+        {
+          deployHook: hook,
+          ...(secretTarget
+            ? {
+                beforeEnqueue: async (client: PoolClient) => {
+                  await lockSecretContainerDeployHookTarget(
+                    client,
+                    cell,
+                    team,
+                    secretTarget.containerId,
+                    secretTarget.hookId
+                  )
+                },
+              }
+            : {}),
+        },
         deps.secrets
       )
       const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
@@ -4940,6 +5034,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             : null,
         createdBy: actorOf(c),
         cachePolicy: deployHookCachePolicy(params),
+        ...(validateTarget ? { validateTarget } : {}),
       })
       const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
       return c.json(
@@ -4970,7 +5065,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       {
         image: spec.imageRef ?? spec.image,
       },
-      hookTarget
+      hookTarget,
+      validateTarget
     )
     return c.json({ data: { ...data, hook, action: 'image-redeploy', built: false } }, 201)
   }
@@ -5056,7 +5152,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const resolved = await loadContainer(deps, s(byId.team_id), s(byId.cluster_id), s(byId.name))
     await deps.pool.query('update plane_deploy_hooks set last_used_at=now() where id=$1', [hook.id])
     c.set('auditActor', { kind: 'deploy_hook', id: hook.id })
-    return runContainerDeployHook(c, params, resolved)
+    return runContainerDeployHook(c, params, resolved, {
+      containerId: hook.targetId,
+      hookId: hook.id,
+    })
   })
 
   async function cancelDeploymentBuild(c: Context) {
@@ -5216,6 +5315,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               b.strategy as build_strategy, b.strategy_version as build_strategy_version,
               b.strategy_preference as build_strategy_preference, b.framework as build_framework,
               b.template_id as build_template_id, b.detection as build_detection,
+              b.base_images as build_base_images,
               b.build_overrides as build_overrides, b.dockerfile_path as build_dockerfile_path,
               b.target as build_target, b.build_args as build_build_args,
               b.source_kind as build_source_kind, b.source_ref as build_source_ref,
@@ -5264,6 +5364,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               framework: d.build_framework,
               template_id: d.build_template_id,
               detection: d.build_detection,
+              base_images: d.build_base_images,
               build_overrides: d.build_overrides,
               dockerfile_path: d.build_dockerfile_path,
               target: d.build_target,
@@ -5707,10 +5808,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               error, created_by, created_at, started_at, finished_at
          from plane_container_execs
         where container_id=$1 and created_by is distinct from 'system:container-migration-driver'
-        order by created_at desc, id desc limit 50`,
+        order by created_at desc, id desc limit 51`,
       [s(container.container_id)]
     )
-    return c.json({ data: { execs: list.map(mapContainerExecSummary) } })
+    const truncated = list.length > 50
+    const page = truncated ? list.slice(0, 50) : list
+    return c.json({ data: { execs: page.map(mapContainerExecSummary), truncated } })
   })
 
   app.get(`${base}/:name/exec/:execId`, async (c) => {

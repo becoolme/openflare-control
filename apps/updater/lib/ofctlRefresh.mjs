@@ -28,6 +28,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmod, chown, lstat, open, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { readBoundedResponseBody, readBoundedResponseText } from './httpResponse.mjs'
+import { fetchReleaseDownloadWithValidatedRedirects } from './releaseDownload.mjs'
 import {
   extractReleaseAssetSha256,
   extractReleaseRecordTag,
@@ -99,10 +100,14 @@ export function parseOfctlSha256Asset(text) {
 async function fetchReleaseAsset(url, { fetchImpl, maxBytes, label, optional = false } = {}) {
   let response
   try {
-    response = await fetchImpl(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(RELEASE_ASSET_FETCH_TIMEOUT_MS),
-    })
+    response = await fetchReleaseDownloadWithValidatedRedirects(
+      fetchImpl,
+      url,
+      {
+        signal: AbortSignal.timeout(RELEASE_ASSET_FETCH_TIMEOUT_MS),
+      },
+      { label }
+    )
   } catch (error) {
     throw new OfctlRefreshError(
       'OFCTL_ASSET_UNAVAILABLE',
@@ -136,10 +141,14 @@ async function fetchReleaseAsset(url, { fetchImpl, maxBytes, label, optional = f
 async function fetchReleaseAssetText(url, options) {
   let response
   try {
-    response = await options.fetchImpl(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(RELEASE_ASSET_FETCH_TIMEOUT_MS),
-    })
+    response = await fetchReleaseDownloadWithValidatedRedirects(
+      options.fetchImpl,
+      url,
+      {
+        signal: AbortSignal.timeout(RELEASE_ASSET_FETCH_TIMEOUT_MS),
+      },
+      { label: options.label }
+    )
   } catch (error) {
     throw new OfctlRefreshError(
       'OFCTL_ASSET_UNAVAILABLE',

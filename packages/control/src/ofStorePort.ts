@@ -87,6 +87,8 @@ export interface OfStoreVersion {
   readonly cache?: OfCacheDesired | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars: Readonly<Record<string, unknown>> | null
+  /** Activation keeps remote-only text vars when true; absent on legacy rows. */
+  readonly keepVars?: boolean
   readonly quotas: {
     cpuMs: number
     memoryMb: number
@@ -202,6 +204,8 @@ export interface OfCreateVersionInput {
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
+  /** Activation merge policy for worker-level text vars (absent ⇒ replace). */
+  readonly keepVars?: boolean
   /** CF `[observability]`: gates + sampling (absent ⇒ defaults). */
   readonly observability?: OfObservability | null
   /** Workers Cache (absent/`enabled:false` ⇒ disabled, no wire field). */

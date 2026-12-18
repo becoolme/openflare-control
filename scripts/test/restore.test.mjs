@@ -218,6 +218,7 @@ function fixture() {
   }
   exe('id', `if [ "\${1:-}" = -u ]; then printf '0\\n'; else /usr/bin/id "$@"; fi`)
   exe('chown', 'exit 0')
+  exe('chgrp', 'exit 0')
   exe(
     'docker',
     `echo "docker $*" >> ${JSON.stringify(dockerLog)}
@@ -290,8 +291,8 @@ test('restore uses the release compose template and drops the archive compose fi
     assert.match(result.stderr, /ignoring archived state\/docker-compose\.yml/)
     assert.equal(existsSync(join(f.configRoot, 'docker-compose.yml')), false)
     assert.equal(existsSync(join(f.configRoot, '.env')), true)
-    assert.equal(statSync(join(f.configRoot, '.env')).mode & 0o777, 0o600)
-    assert.equal(statSync(join(f.configRoot, 'secrets/database_url')).mode & 0o777, 0o600)
+    assert.equal(statSync(join(f.configRoot, '.env')).mode & 0o777, 0o640)
+    assert.equal(statSync(join(f.configRoot, 'secrets/database_url')).mode & 0o777, 0o640)
     const calls = readFileSync(f.dockerLog, 'utf8')
     assert.match(calls, /docker-compose\.all-in-one\.yml/)
     assert.match(calls, /docker-compose\.all-in-one\.containers\.yml/)

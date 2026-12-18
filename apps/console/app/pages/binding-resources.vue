@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const action = useAction()
-const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship'] as const
+const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship', 'mTLS'] as const
 const product = ref<typeof products[number]>('Vectorize')
 const base = computed(() => {
   const cell = '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   const team = cell + '/teams/' + encodeURIComponent(activeTeam.value)
-  return { Vectorize: cell + '/vectorize/indexes', K2: cell + '/k2/streams', 'Secrets Store': team + '/secrets-store', Flagship: team + '/flagship/apps' }[product.value]
+  return {
+    Vectorize: cell + '/vectorize/indexes',
+    K2: cell + '/k2/streams',
+    'Secrets Store': team + '/secrets-store',
+    Flagship: team + '/flagship/apps',
+    mTLS: '/api/v1/teams/' + encodeURIComponent(activeTeam.value) + '/mtls-certificates',
+  }[product.value]
 })
 interface Resource {
   id: string
@@ -20,8 +29,11 @@ interface Resource {
   config?: unknown
 }
 const listKey = computed(() => [base.value, activeTeam.value].join(':'))
+const scopeReady = computed(() =>
+  Boolean(activeTeam.value && (product.value === 'mTLS' || activeCell.value))
+)
 const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Promise<Resource[]> => {
-  if (!activeCell.value || !activeTeam.value) return []
+  if (!scopeReady.value) return []
   const scoped = base.value + '?teamId=' + encodeURIComponent(activeTeam.value)
   switch (product.value) {
     case 'Vectorize': {
@@ -40,6 +52,21 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
       const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
       return apps.map(a => ({ id: a.appId, name: a.appId, path: encodeURIComponent(a.appId), config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
     }
+    case 'mTLS': {
+      const { certificates } = await consoleApi<{ certificates: {
+        certificateId: string
+        name: string
+        notAfter: string
+        status: 'not-yet-valid' | 'active' | 'expired'
+        revision: number
+      }[] }>(base.value)
+      return certificates.map(c => ({
+        id: c.certificateId,
+        name: c.name,
+        path: encodeURIComponent(c.certificateId),
+        detail: `${c.status} · ${c.status === 'expired' ? 'expired' : 'expires'} ${new Date(c.notAfter).toLocaleString()} · revision ${c.revision}`,
+      }))
+    }
   }
 })
 const editing = ref(false)
@@ -48,10 +75,13 @@ const editingId = ref('')
 const name = ref('')
 const store = ref('')
 const secret = ref('')
+const certificatePem = ref('')
+const privateKeyPem = ref('')
 const dimensions = ref(3)
 const metric = ref('cosine')
 const config = ref('')
 const removing = ref<Resource | null>(null)
+const discardIntent = ref<'close' | { product: typeof products[number] } | null>(null)
 const notice = ref('')
 const secretEtag = ref('')
 const secretReferenced = ref(false)
@@ -73,12 +103,15 @@ function formSnapshot() {
     name: name.value,
     store: store.value,
     secret: secret.value,
+    certificatePem: certificatePem.value,
+    privateKeyPem: privateKeyPem.value,
     dimensions: dimensions.value,
     metric: metric.value,
     config: config.value,
   })
 }
 const formDirty = computed(() => editing.value && formSnapshot() !== editSnapshot.value)
+useDirtyGuard(formDirty)
 function loadedReferences(etag: string, referenced: boolean) {
   secretEtag.value = etag
   secretReferenced.value = referenced
@@ -90,17 +123,30 @@ function confirmDelete(row: Resource) {
 }
 function close(force = false) {
   if (!force && action.pending.value) return
-  if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
+  if (formDirty.value && !force) {
+    discardIntent.value = 'close'
+    return
+  }
   editing.value = false
   editingExisting.value = false
   editingId.value = ''
   secret.value = ''
+  certificatePem.value = ''
+  privateKeyPem.value = ''
   secretTouched.value = false
   secretSubmitAttempted.value = false
   config.value = ''
   removing.value = null
   secretConflict.value = ''
   editSnapshot.value = ''
+}
+
+function confirmDiscard() {
+  const intent = discardIntent.value
+  if (!intent) return
+  discardIntent.value = null
+  close(true)
+  if (intent !== 'close') product.value = intent.product
 }
 /** After a 412 on a Secrets Store save/delete, reload the secret's current
  *  etag (and referenced flag) from its references endpoint without touching
@@ -123,7 +169,10 @@ function conflictMessage(): string {
 watch(listKey, () => { close(true); notice.value = '' })
 function chooseProduct(next: typeof products[number]) {
   if (next === product.value) return
-  if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
+  if (formDirty.value) {
+    discardIntent.value = { product: next }
+    return
+  }
   close(true)
   product.value = next
 }
@@ -139,6 +188,8 @@ function edit(row?: Resource) {
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
   secret.value = ''
+  certificatePem.value = ''
+  privateKeyPem.value = ''
   secretTouched.value = false
   secretSubmitAttempted.value = false
   config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
@@ -165,6 +216,12 @@ async function save() {
         method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
       })
       case 'Flagship': return consoleApi(targetBase + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
+      case 'mTLS': {
+        const body = { name: name.value, certificatePem: certificatePem.value, privateKeyPem: privateKeyPem.value }
+        return editingExisting.value
+          ? consoleApi(targetBase + '/' + encodeURIComponent(editingId.value), { method: 'PUT', body })
+          : consoleApi(targetBase, { method: 'POST', body })
+      }
     }
   }, { success: 'Saved' })
   if (result !== undefined) { close(true); await refresh(); return }
@@ -223,18 +280,18 @@ async function remove() {
     <h1>Binding resources</h1>
     <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
     <section class="card" style="padding: 14px 16px">
-      <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
+      <header><h2>{{ product }}</h2><UiButton :disabled="!scopeReady" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
       <UiSkeleton v-else-if="pending && !data" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
-        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2' || product === 'mTLS'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit' }}</UiButton>
         <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
     <UiDialog :open="!!editing" :label="product" width="460px" :static="action.pending.value" @close="close()">
-      <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
+      <template #title>{{ editingExisting ? (product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
           <label>Name <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
@@ -265,6 +322,15 @@ async function remove() {
               >{{ secretError }}</span
             >
           </label>
+          <template v-if="product === 'mTLS'">
+            <label>{{ t('bindingResources.mtlsChainPem') }}
+              <textarea v-model="certificatePem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
+            </label>
+            <label>{{ t('bindingResources.mtlsPrivateKeyPem') }}
+              <textarea v-model="privateKeyPem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
+            </label>
+            <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
+          </template>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
@@ -277,13 +343,42 @@ async function remove() {
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
-            <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
+            <p v-else class="muted" style="font-size: 13px">This resource is removed. This cannot be undone.</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
             </div>
           </div>
+    </UiDialog>
+    <UiDialog
+      :open="!!discardIntent"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="action.pending.value"
+      @close="discardIntent = null"
+    >
+      <div class="dlg-body" data-test="binding-discard-dialog">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('bindingResources.discardBody')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="discardIntent = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="confirmDiscard"
+            >{{ t('common.discard') }}</UiButton
+          >
+        </div>
+      </div>
     </UiDialog>
   </div>
 </template>

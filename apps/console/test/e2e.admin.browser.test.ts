@@ -425,8 +425,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await row('workers').locator('select').selectOption('both')
     await row('kv').locator('select').selectOption('read')
     await row('backups').locator('select').selectOption('write')
+    await row('log-exports').locator('select').selectOption('write')
     await row('observability').locator('select').selectOption('read')
     await row('vectorize').locator('select').selectOption('write')
+    await row('system').locator('select').selectOption('read')
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
@@ -438,7 +440,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(scoped.scopes.sort()).toEqual([
       'backups:write',
       'kv:read',
+      'log-exports:write',
       'observability:read',
+      'system:read',
       'vectorize:write',
       'workers:read',
       'workers:write',
@@ -1204,7 +1208,6 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   // ---------------------------------------------------------------- team members
   it('team members: create, done, row select, change role, rotate, remove, revoke', async () => {
     const page = await openPage('/settings')
-    page.on('dialog', (d) => void d.accept())
     const card = page.locator('details.members')
     await card.locator('summary', { hasText: 'Team members' }).click()
     const teamSelect = card.getByLabel('Membership team')
@@ -1248,11 +1251,25 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => memberRow.textContent()).toContain(`${team} · viewer`)
     expect(await grants()).toEqual([{ team_id: team, role: 'viewer' }])
 
-    // ---- rotate credential (window.confirm accepted)
+    // ---- rotate credential (confirmed in an alert dialog)
     const hashBefore = (
       await h.pool.query('select credential_hash from plane_members where login=$1', [login])
     ).rows[0].credential_hash
     await card.getByRole('button', { name: 'Rotate credential' }).click()
+    let confirm = page.getByRole('alertdialog')
+    await expect
+      .poll(() => confirm.textContent())
+      .toContain(`Replace the login credential for ${login}?`)
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    await confirm.waitFor({ state: 'detached' })
+    expect(
+      (await h.pool.query('select credential_hash from plane_members where login=$1', [login]))
+        .rows[0].credential_hash
+    ).toBe(hashBefore)
+    await card.getByRole('button', { name: 'Rotate credential' }).click()
+    confirm = page.getByRole('alertdialog')
+    await confirm.getByRole('button', { name: 'Replace credential' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => secretBox.inputValue().catch(() => '')).toMatch(/^ofm_[0-9a-f]{64}$/)
     expect(await secretBox.inputValue()).not.toBe(firstSecret)
     const hashAfter = (
@@ -1264,12 +1281,20 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
     // ---- remove from team
     await card.getByRole('button', { name: 'Remove from team' }).click()
+    confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain(`Remove ${login} from ${team}?`)
+    await confirm.getByRole('button', { name: 'Remove from team' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => memberRow.textContent()).toContain('No teams')
     expect(await grants()).toEqual([])
     expect(await card.getByRole('button', { name: 'Remove from team' }).count()).toBe(0)
 
     // ---- revoke all access
     await card.getByRole('button', { name: 'Revoke all access' }).click()
+    confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain(`Revoke all access for ${login}?`)
+    await confirm.getByRole('button', { name: 'Revoke all access' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => memberRow.textContent()).toContain('Revoked')
     const revoked = (
       await h.pool.query('select revoked_at from plane_members where login=$1', [login])

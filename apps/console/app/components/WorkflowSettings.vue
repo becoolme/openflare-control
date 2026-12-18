@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ConsoleApiError, type ServiceCatalog, type WorkerInfo } from '~/composables/useConsoleApi'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{ cell: string; workflow: ServiceCatalog['workflows'][number] | null }>()
 const emit = defineEmits<{ close: []; saved: [number | null] }>()
 const existing = props.workflow
@@ -33,6 +34,30 @@ const concurrency = ref(existing?.concurrencyLimit?.toString() ?? '')
 const duration = (value: number | null | undefined) => (value == null ? '' : value + 'ms')
 const success = ref(duration(existing?.successRetentionMs))
 const failure = ref(duration(existing?.errorRetentionMs))
+const initialWorkflowDraft = {
+  name: name.value,
+  className: className.value,
+  owner: owner.value,
+  target: target.value,
+  bindingEdit: bindingEdit.value,
+  steps: steps.value,
+  concurrency: concurrency.value,
+  success: success.value,
+  failure: failure.value,
+}
+const workflowDirty = computed(
+  () =>
+    name.value !== initialWorkflowDraft.name ||
+    className.value !== initialWorkflowDraft.className ||
+    owner.value !== initialWorkflowDraft.owner ||
+    target.value !== initialWorkflowDraft.target ||
+    bindingEdit.value !== initialWorkflowDraft.bindingEdit ||
+    steps.value !== initialWorkflowDraft.steps ||
+    concurrency.value !== initialWorkflowDraft.concurrency ||
+    success.value !== initialWorkflowDraft.success ||
+    failure.value !== initialWorkflowDraft.failure
+)
+useDirtyGuard(workflowDirty)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')

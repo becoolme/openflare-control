@@ -45,6 +45,10 @@ root = "/data/objstore"
 # cross-pod delivery is impossible by design).
 path = "/run/of/pod-delivery/envelope.json"
 assignmentFile = "/run/of/pod-delivery/assignment.json"
+# Durable accepted-revision watermark on the host's persistent state
+# volume (not the pod-shared /run/of delivery emptyDir): survives an
+# of-host restart and is written atomically in the same directory.
+fenceFile = "/data/desired-fence.json"
 podId = "pod-0"
 reloadMs = 1000
 graceVersions = 1

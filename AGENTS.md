@@ -17,10 +17,6 @@ subcommands (`kv`/`r2`/`d1`/`queues`) over the plane REST API. Installable distr
 Existing base: deploy/check/dev/logs/rollback/hostnames/secret already exist in standalone
 mode, and `of deploy --url --token-file` already speaks HTTP to a remote target.
 
-Pending merges before CLI work: control#117 (wildcard DNS), openflare#189 (duplicateBundle),
-control#118 (default worker hostname — still needs e2e assertion + live verification).
-After openflare#189 merges: pin bump + runtime image rebuild.
-
 ## Resource contracts and test matrix
 
 For resource, API, binding, Runtime protocol, or public statistics changes, follow
@@ -45,6 +41,12 @@ For resource, API, binding, Runtime protocol, or public statistics changes, foll
   and reuse `scripts/lib/metric-endpoints.mjs` for endpoint identities. Preserve
   real environment blockers explicitly; never count blocked or missing evidence
   as passed.
+- Register every new `OF_*` error code literal under `apps/**` or `packages/**`
+  in `contract/error-codes.v1.json` with a non-empty `meaning` and a `stability`
+  classification (`contract`, `internal` or `undecided`); run
+  `pnpm check:error-codes`. Blank meanings are only for grandfathered legacy
+  entries, and the same check warns on `*_UNKNOWN` / `*_NOT_FOUND` stem
+  collisions.
 - For cross-repository changes, update the Runtime schema/tests and the Control
   catalog together; pin the committed Runtime revision through the existing
   `OPENFLARE_CONTRACT_REV` process. CI must use that revision, not local patches.
