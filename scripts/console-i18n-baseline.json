@@ -179,9 +179,6 @@
     "pages/apps/[name]/volumes.vue": {
       "template": 7
     },
-    "pages/apps/new.vue": {
-      "template": 142
-    },
     "pages/apps/registry-credentials.vue": {
       "template": 22
     },
