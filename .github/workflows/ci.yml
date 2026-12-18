@@ -180,7 +180,7 @@ jobs:
       - run: pnpm check:input-schemas
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
-      - run: node scripts/check-console-i18n.mjs
+      - run: pnpm check:console-i18n
       - run: pnpm check:catch-audit
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
