@@ -460,6 +460,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id'],
     ],
     [
+      'r2.s3_token.create',
+      'high',
+      'Create an R2 S3 access key',
+      ['POST /api/v1/teams/:teamId/r2/tokens'],
+    ],
+    [
+      'r2.s3_token.revoke',
+      'medium',
+      'Revoke an R2 S3 access key',
+      ['DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId'],
+    ],
+    [
       'registry_credentials.create',
       'high',
       'Add a container registry credential',
