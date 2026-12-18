@@ -1506,7 +1506,6 @@ export const en = {
   'envVars.pasteInto': 'Paste .env into {target}',
   'envVars.pasteContentsFor': 'Paste .env contents for {target}',
   'envVars.pastePlaceholder': 'KEY=value\nOTHER=some value\n# comments and blank lines are ignored',
-  'envVars.confirmDiscardPaste': 'Discard the pasted entries?',
   'envVars.targetVars': 'vars',
   'envVars.targetSecrets': 'secrets',
   'envVars.validEntriesDetected': '{count} valid entries detected',
@@ -2413,7 +2412,6 @@ export const en = {
   'worker.files.deploying': 'Deploying…',
   'worker.files.converging': 'Converging…',
   'worker.files.saveDeploy': 'Save & deploy',
-  'worker.files.discardConfirm': 'Discard unsaved file changes?',
   'worker.files.noDeployedVersion': 'No deployed version yet.',
   'worker.files.generatedTitle': '{name} · generated from the active version',
   'worker.files.generatedNote':

@@ -302,8 +302,6 @@ async function revealSecret(channel: Channel) {
   if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
 }
 
-
-
 const openDeliveries = ref<string | null>(null)
 const deliveries = ref<Delivery[]>([])
 async function showDeliveries(channel: Channel) {
