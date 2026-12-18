@@ -181,6 +181,7 @@ function resetUploadState() {
 async function closeUpload() {
   if (uploadBusy.value) return
   if (uploadPackedContext.value && !(await askDiscardUpload())) return
+  if (uploadBusy.value) return
   resetUploadState()
   if (route.query.source === 'upload') {
     const { source: _source, ...query } = route.query
@@ -193,6 +194,8 @@ async function leaveCreateFlow() {
     return false
   if (uploadOpen.value && uploadPackedContext.value) {
     if (!(await askDiscardUpload())) return false
+    if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
+      return false
     resetUploadState()
   }
   return true
