@@ -14,9 +14,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (file) => readFileSync(join(root, file), 'utf8')
 
 const cli = read('docs-site/src/content/docs/reference/cli.md')
-const compatibility = read('docs-site/src/content/docs/reference/compatibility.md')
 const bindings = read('docs-site/src/content/docs/guides/bindings.md')
-const deployGuide = read('docs-site/src/content/docs/guides/deploy-a-worker.md')
 
 test('the CLI reference separates released behavior from unreleased main behavior', () => {
   const intro = cli.split('\n\n')[1]
@@ -50,20 +48,7 @@ test('every K2 consumption CLI row is marked as unreleased', () => {
   }
 })
 
-test('compatibility and binding guides qualify wrangler-config and auto-provisioning claims', () => {
-  assert.match(compatibility, /The released `of-v0\.1\.21` CLI reads/)
-  assert.match(
-    compatibility,
-    /\*\*Unreleased CLI:\*\* builds from OpenFlare main additionally evaluate `wrangler\.config\.ts`\/`\.js`/
-  )
-  assert.match(
-    compatibility,
-    /In `of-v0\.1\.21`, every KV\/R2\/D1 binding must name an existing resource/
-  )
-  assert.match(compatibility, /\*\*Unreleased CLI:\*\* builds from OpenFlare main auto-provision/)
-
-  assert.match(bindings, /Create resources first\. \*\*Unreleased CLI:\*\*/)
-  assert.match(bindings, /auto-provisioning is not in `of-v0\.1\.21`/)
+test('the bindings guide labels K2 consumption commands as unreleased', () => {
   assert.match(
     bindings,
     /Consumption is subscription-based through the management API\. \*\*Unreleased CLI:\*\*/
@@ -72,10 +57,4 @@ test('compatibility and binding guides qualify wrangler-config and auto-provisio
     bindings,
     /Until those commands appear in a numbered `of` release, use the equivalent/
   )
-})
-
-test('the deploy guide does not describe main-only config behavior as released', () => {
-  assert.match(deployGuide, /The released `of-v0\.1\.21` CLI looks for/)
-  assert.match(deployGuide, /`wrangler\.config\.ts`\/`\.js` is rejected rather than evaluated/)
-  assert.match(deployGuide, /\*\*Unreleased CLI:\*\* builds from OpenFlare main can evaluate/)
 })

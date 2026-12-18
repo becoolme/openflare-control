@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import {
@@ -326,7 +328,19 @@ const uploadContentType = ref('text/plain')
 const uploadItems = ref<UploadItem[]>([])
 const customMetadata = ref('')
 const uploading = ref(false)
+const uploadDirty = computed(
+  () =>
+    uploadOpen.value &&
+    (uploadText.value !== '' ||
+      customMetadata.value !== '' ||
+      uploadItems.value.some((item) => item.status !== 'done'))
+)
+useDirtyGuard(uploadDirty)
 const dragOver = ref(false)
+watch([activeCell, bucket, prefixPath], () => {
+  uploadOpen.value = false
+  dragOver.value = false
+})
 const metadataCheck = computed(() =>
   parseCustomMetadata(customMetadata.value, {
     invalidJson: t('r2Objects.upload.errorMetadataJson'),
@@ -1241,6 +1255,7 @@ const bucketDeleteLabel = computed(() =>
 function syncBucketInfo(updated: R2BucketInfo) {
   bucketInfo.value = { ...updated }
 }
+const purges = usePendingPurges('r2')
 function openBucketDelete() {
   bucketDeleteTyped.value = ''
   confirmBucketDelete.value = true
@@ -1249,10 +1264,12 @@ async function submitBucketDelete() {
   if (bucketDeleteTyped.value !== bucket.value) return
   const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
-    success: () => (remote ? t('r2.detachRequested') : t('r2.bucketDeleted')),
+    success: (result) =>
+      remote ? t('r2.detachRequested') : result?.opId ? t('r2.deleteStarted') : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmBucketDelete.value = false
+    if (!remote && done?.opId) purges.mark(bucket.value)
     await router.push('/r2')
   }
 }
@@ -1808,6 +1825,17 @@ const publicObjectLinks = computed(() => {
             t('r2Objects.delete.andMore', { count: confirmDelete.keys.length - 8 })
           }}</li>
         </ul>
+        <p
+          v-if="!confirmDelete.folder && confirmDelete.keys.length"
+          class="dlg-hint"
+          style="margin: 0"
+        >{{
+          t(
+            confirmDelete.keys.length === 1
+              ? 'r2Objects.delete.permanentHintOne'
+              : 'r2Objects.delete.permanentHint'
+          )
+        }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton

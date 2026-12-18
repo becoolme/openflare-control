@@ -216,7 +216,15 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
     },
     {
       "method": "DELETE",
@@ -229,6 +237,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}"
     },
     {
       "method": "DELETE",
@@ -1028,6 +1040,26 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/edge-security"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels"
     },
     {
@@ -1057,6 +1089,10 @@
     {
       "method": "GET",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}/graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens"
     },
     {
       "method": "GET",
@@ -1141,6 +1177,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
     },
     {
       "method": "PATCH",
@@ -1413,6 +1453,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate"
     },
     {
       "method": "POST",
@@ -1756,6 +1800,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/teams/{teamId}/log-exports"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/teams/{teamId}/notifications/channels"
     },
     {
@@ -1777,6 +1829,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens"
     },
     {
       "method": "POST",
@@ -1952,7 +2008,15 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/edge-security"
+    },
+    {
+      "method": "PUT",
       "path": "/api/v1/teams/{teamId}/members/{login}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
     }
   ],
   "bindings": [
@@ -3992,15 +4056,51 @@
       "queryFields": [],
       "responseFields": [
         {
-          "path": "deleted",
+          "path": "channel",
           "type": "literal",
           "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": ["cell"]
           },
-          "values": [true]
+          "values": ["cell"]
+        },
+        {
+          "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["PURGE_PENDING"]
+          },
+          "values": ["PURGE_PENDING"]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -4093,15 +4193,51 @@
           "branches": [
             [
               {
-                "path": "deleted",
+                "path": "opId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "seq",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "channel",
                 "type": "literal",
                 "optional": false,
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": [true]
+                  "literalValues": ["cell"]
                 },
-                "values": [true]
+                "values": ["cell"]
+              },
+              {
+                "path": "status",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["PURGE_PENDING"]
+                },
+                "values": ["PURGE_PENDING"]
+              },
+              {
+                "path": "statusUrl",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
               }
             ],
             [
@@ -4129,6 +4265,19 @@
                 "optional": false,
                 "nullable": false,
                 "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "deleted",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [true]
+                },
+                "values": [true]
               }
             ]
           ]
@@ -4748,10 +4897,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -5240,10 +5415,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -5479,10 +5680,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -5939,6 +6144,25 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/teams/{teamId}/members/{login}",
       "typed": true,
       "bodyFields": [],
@@ -5946,6 +6170,25 @@
       "responseFields": [
         {
           "path": "removed",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
           "type": "literal",
           "optional": false,
           "nullable": false,
@@ -6018,6 +6261,77 @@
             "literalValues": [true]
           },
           "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "token.accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },
@@ -6141,7 +6455,8 @@
               "cell",
               "git_runner",
               "system",
-              "deploy_hook"
+              "deploy_hook",
+              "r2_token"
             ]
           },
           "values": [
@@ -6154,7 +6469,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         {
@@ -6345,6 +6661,13 @@
       "bodyFields": [],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "availableScopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "keys[].createdAt",
           "type": "string",
@@ -7472,6 +7795,13 @@
           "defaulted": false
         },
         {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].active",
           "type": "boolean",
           "optional": false,
@@ -8401,6 +8731,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -8767,10 +9104,14 @@
         },
         {
           "path": "cells[].status",
-          "type": "string",
+          "type": "enum",
           "optional": true,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "DRAINING"]
+          },
+          "values": ["ACTIVE", "DRAINING"]
         },
         {
           "path": "cells[].workerCount",
@@ -8922,6 +9263,28 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/analytics/datasets",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "datasets[].dataset",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "datasets[].workers[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/analytics/ops",
       "typed": true,
       "bodyFields": [],
@@ -9014,6 +9377,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -9394,6 +9764,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -9887,6 +10264,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -10546,6 +10930,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -10634,6 +11025,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -12102,6 +12500,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -12338,6 +12743,13 @@
       "typed": true,
       "bodyFields": [],
       "queryFields": [
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "windowMs",
           "type": "string",
@@ -12613,7 +13025,28 @@
       ],
       "responseFields": [
         {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "databaseId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "expiresAt",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -12634,6 +13067,13 @@
           "defaulted": false
         },
         {
+          "path": "resourceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "result",
           "type": "unknown",
           "optional": false,
@@ -12641,10 +13081,28 @@
           "defaulted": false
         },
         {
+          "path": "seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "status",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -13498,10 +13956,42 @@
       ],
       "responseFields": [
         {
+          "path": "buckets[].backend",
+          "type": "union",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].backend_state",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["pending", "ready", "failed", "detaching"]
+          },
+          "values": ["pending", "ready", "failed", "detaching"]
+        },
+        {
+          "path": "buckets[].bucket_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "buckets[].bucket_name",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].checked_at",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -13514,6 +14004,41 @@
         {
           "path": "buckets[].created_at",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].domains[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].domains[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].last_probe",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].public_access",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "buckets[].shared_storage",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -13612,6 +14137,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -15323,6 +15855,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -15430,6 +15969,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -15785,6 +16331,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "containers[].stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "containers[].stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "containers[].status",
@@ -16151,6 +16782,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -16349,6 +17065,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployments[].build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployments[].build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployments[].build.buildArgs.*",
@@ -17457,6 +18195,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -18246,10 +18991,36 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "previews[].statusReason",
@@ -18462,10 +19233,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -19586,6 +20383,28 @@
           "defaulted": false
         },
         {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "plan.plan.detection.build",
           "type": "string",
           "optional": false,
@@ -20197,6 +21016,28 @@
           "defaulted": false
         },
         {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "plan.plan.detection.build",
           "type": "string",
           "optional": false,
@@ -20596,6 +21437,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "plan.plan.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "plan.plan.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "plan.plan.detection.build",
@@ -21082,6 +21945,19 @@
           "defaulted": false
         },
         {
+          "path": "varsRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "versions[].bundleBytes",
           "type": "number",
           "optional": false,
@@ -21131,6 +22007,13 @@
           "defaulted": false
         },
         {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "versions[].mainModule",
           "type": "string",
           "optional": false,
@@ -21172,6 +22055,13 @@
         {
           "path": "versions[].workerId",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versionsTruncated",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -23578,6 +24468,20 @@
           "defaulted": false
         },
         {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "settings.previewDomain",
           "type": "string",
           "optional": false,
@@ -23783,10 +24687,36 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "previews[].statusReason",
@@ -23999,10 +24929,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -25123,10 +26079,14 @@
         },
         {
           "path": "previews[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "previews[].statusReason",
@@ -25261,10 +26221,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -25309,6 +26273,13 @@
       "bodyFields": [],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "versions[].bundleBytes",
           "type": "number",
@@ -25355,6 +26326,13 @@
           "path": "versions[].isActive",
           "type": "boolean",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "versions[].keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -25579,6 +26557,13 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -25667,6 +26652,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -26593,17 +27585,25 @@
         },
         {
           "path": "connections[].provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connections[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connections[].tokenUsername",
@@ -26686,17 +27686,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -26750,10 +27758,14 @@
         },
         {
           "path": "apps[].credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "apps[].hasClientSecret",
@@ -26785,10 +27797,14 @@
         },
         {
           "path": "apps[].ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "apps[].slug",
@@ -26799,10 +27815,14 @@
         },
         {
           "path": "apps[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "apps[].updatedAt",
@@ -26899,10 +27919,14 @@
         },
         {
           "path": "installations[].accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installations[].appId",
@@ -26959,10 +27983,14 @@
         },
         {
           "path": "installations[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installations[].updatedAt",
@@ -26995,10 +28023,14 @@
         },
         {
           "path": "installation.accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installation.appId",
@@ -27055,10 +28087,14 @@
         },
         {
           "path": "installation.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installation.updatedAt",
@@ -30681,6 +31717,1046 @@
       ]
     },
     {
+      "key": "GET /api/v1/teams/{teamId}/edge-security",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "events[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "events[].asn",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "events[].country",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 3
+          }
+        },
+        {
+          "path": "events[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "events[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "events[].rule",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "events[].simulate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].team",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "events[].time",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "lists[].entries[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 49
+          }
+        },
+        {
+          "path": "lists[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "lists[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "resources[].cell",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].hosts[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "resources[].ports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "rules[].burst",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].groups[]",
+          "type": "array",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "rules[].groups[][].field",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "list",
+              "country",
+              "asn",
+              "host",
+              "path",
+              "method",
+              "header",
+              "agent",
+              "query"
+            ]
+          },
+          "values": [
+            "ip",
+            "list",
+            "country",
+            "asn",
+            "host",
+            "path",
+            "method",
+            "header",
+            "agent",
+            "query"
+          ]
+        },
+        {
+          "path": "rules[].groups[][].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "rules[].groups[][].op",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["is", "not", "prefix", "contains", "missing"]
+          },
+          "values": ["is", "not", "prefix", "contains", "missing"]
+        },
+        {
+          "path": "rules[].groups[][].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "rules[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rules[].period",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].port",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "rules[].rate",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].simulate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/log-exports",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "exports[].batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "exports[].lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/mtls-certificates",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "certificates[].certificateId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]{26}$"
+          }
+        },
+        {
+          "path": "certificates[].chainCertificates",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "certificates[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "certificates[].issuer",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "certificates[].serialNumber",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["not-yet-valid", "active", "expired"]
+          },
+          "values": ["not-yet-valid", "active", "expired"]
+        },
+        {
+          "path": "certificates[].subject",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "certificateId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]{26}$"
+          }
+        },
+        {
+          "path": "chainCertificates",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "issuer",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "serialNumber",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["not-yet-valid", "active", "expired"]
+          },
+          "values": ["not-yet-valid", "active", "expired"]
+        },
+        {
+          "path": "subject",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/teams/{teamId}/notifications/channels",
       "typed": true,
       "bodyFields": [],
@@ -31444,6 +33520,84 @@
       ]
     },
     {
+      "key": "GET /api/v1/teams/{teamId}/r2/tokens",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "tokens[].accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/teams/{teamId}/registry-credentials",
       "typed": true,
       "bodyFields": [],
@@ -32167,12 +34321,16 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -32219,12 +34377,16 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         },
         {
@@ -32278,12 +34440,16 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -32330,12 +34496,16 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -33640,6 +35810,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -34380,17 +36635,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -35146,6 +37409,278 @@
       ]
     },
     {
+      "key": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "batchIntervalMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 5000,
+            "minimumInclusive": true,
+            "maximum": 3600000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "batchSize",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 500,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "destination",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "webhookSigningSecret",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PATCH /api/v1/teams/{teamId}/notifications/channels/{channelId}",
       "typed": true,
       "bodyFields": [
@@ -35896,12 +38431,16 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
               "vectorize:write",
               "flagship:read",
-              "flagship:write"
+              "flagship:write",
+              "system:read",
+              "system:write"
             ]
           },
           "values": [
@@ -35948,12 +38487,16 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
             "vectorize:write",
             "flagship:read",
-            "flagship:write"
+            "flagship:write",
+            "system:read",
+            "system:write"
           ]
         }
       ],
@@ -36176,104 +38719,34 @@
               "*",
               "workers:read",
               "workers:write",
-              "kv:read",
-              "kv:write",
-              "d1:read",
-              "d1:write",
-              "r2:read",
-              "r2:write",
-              "queues:read",
-              "queues:write",
-              "k2:read",
-              "k2:write",
-              "hyperdrive:read",
-              "hyperdrive:write",
-              "pg:read",
-              "pg:write",
-              "workflows:read",
-              "workflows:write",
-              "durable-objects:read",
-              "durable-objects:write",
-              "domains:read",
-              "domains:write",
-              "cells:read",
-              "cells:write",
-              "teams:read",
-              "teams:write",
-              "backups:read",
-              "backups:write",
-              "edge:read",
-              "edge:write",
-              "git-deploy:read",
-              "git-deploy:write",
-              "assets:read",
-              "assets:write",
-              "projects:read",
-              "projects:write",
               "containers:read",
               "containers:write",
-              "browser-run:read",
-              "browser-run:write",
+              "teams:read",
+              "teams:write",
+              "projects:read",
+              "projects:write",
               "notifications:read",
               "notifications:write",
-              "observability:read",
-              "observability:write",
-              "vectorize:read",
-              "vectorize:write",
-              "flagship:read",
-              "flagship:write"
+              "log-exports:read",
+              "log-exports:write",
+              "observability:read"
             ]
           },
           "values": [
             "*",
             "workers:read",
             "workers:write",
-            "kv:read",
-            "kv:write",
-            "d1:read",
-            "d1:write",
-            "r2:read",
-            "r2:write",
-            "queues:read",
-            "queues:write",
-            "k2:read",
-            "k2:write",
-            "hyperdrive:read",
-            "hyperdrive:write",
-            "pg:read",
-            "pg:write",
-            "workflows:read",
-            "workflows:write",
-            "durable-objects:read",
-            "durable-objects:write",
-            "domains:read",
-            "domains:write",
-            "cells:read",
-            "cells:write",
-            "teams:read",
-            "teams:write",
-            "backups:read",
-            "backups:write",
-            "edge:read",
-            "edge:write",
-            "git-deploy:read",
-            "git-deploy:write",
-            "assets:read",
-            "assets:write",
-            "projects:read",
-            "projects:write",
             "containers:read",
             "containers:write",
-            "browser-run:read",
-            "browser-run:write",
+            "teams:read",
+            "teams:write",
+            "projects:read",
+            "projects:write",
             "notifications:read",
             "notifications:write",
-            "observability:read",
-            "observability:write",
-            "vectorize:read",
-            "vectorize:write",
-            "flagship:read",
-            "flagship:write"
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read"
           ]
         },
         {
@@ -36287,104 +38760,34 @@
               "*",
               "workers:read",
               "workers:write",
-              "kv:read",
-              "kv:write",
-              "d1:read",
-              "d1:write",
-              "r2:read",
-              "r2:write",
-              "queues:read",
-              "queues:write",
-              "k2:read",
-              "k2:write",
-              "hyperdrive:read",
-              "hyperdrive:write",
-              "pg:read",
-              "pg:write",
-              "workflows:read",
-              "workflows:write",
-              "durable-objects:read",
-              "durable-objects:write",
-              "domains:read",
-              "domains:write",
-              "cells:read",
-              "cells:write",
-              "teams:read",
-              "teams:write",
-              "backups:read",
-              "backups:write",
-              "edge:read",
-              "edge:write",
-              "git-deploy:read",
-              "git-deploy:write",
-              "assets:read",
-              "assets:write",
-              "projects:read",
-              "projects:write",
               "containers:read",
               "containers:write",
-              "browser-run:read",
-              "browser-run:write",
+              "teams:read",
+              "teams:write",
+              "projects:read",
+              "projects:write",
               "notifications:read",
               "notifications:write",
-              "observability:read",
-              "observability:write",
-              "vectorize:read",
-              "vectorize:write",
-              "flagship:read",
-              "flagship:write"
+              "log-exports:read",
+              "log-exports:write",
+              "observability:read"
             ]
           },
           "values": [
             "*",
             "workers:read",
             "workers:write",
-            "kv:read",
-            "kv:write",
-            "d1:read",
-            "d1:write",
-            "r2:read",
-            "r2:write",
-            "queues:read",
-            "queues:write",
-            "k2:read",
-            "k2:write",
-            "hyperdrive:read",
-            "hyperdrive:write",
-            "pg:read",
-            "pg:write",
-            "workflows:read",
-            "workflows:write",
-            "durable-objects:read",
-            "durable-objects:write",
-            "domains:read",
-            "domains:write",
-            "cells:read",
-            "cells:write",
-            "teams:read",
-            "teams:write",
-            "backups:read",
-            "backups:write",
-            "edge:read",
-            "edge:write",
-            "git-deploy:read",
-            "git-deploy:write",
-            "assets:read",
-            "assets:write",
-            "projects:read",
-            "projects:write",
             "containers:read",
             "containers:write",
-            "browser-run:read",
-            "browser-run:write",
+            "teams:read",
+            "teams:write",
+            "projects:read",
+            "projects:write",
             "notifications:read",
             "notifications:write",
-            "observability:read",
-            "observability:write",
-            "vectorize:read",
-            "vectorize:write",
-            "flagship:read",
-            "flagship:write"
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read"
           ]
         },
         {
@@ -41338,10 +43741,42 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "bucket.backend",
+          "type": "union",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.backend_state",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["pending", "ready", "failed", "detaching"]
+          },
+          "values": ["pending", "ready", "failed", "detaching"]
+        },
+        {
+          "path": "bucket.bucket_id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "bucket.bucket_name",
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.checked_at",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -41354,6 +43789,41 @@
         {
           "path": "bucket.created_at",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.domains[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.domains[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.last_probe",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.public_access",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "bucket.shared_storage",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -42322,6 +44792,73 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "services[].container.status",
           "type": "enum",
           "optional": false,
@@ -42819,6 +45356,128 @@
         },
         {
           "path": "skippedServices[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "confirm",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "generated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rotated[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "rotated[].revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rotated[].service",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "stackId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "valueId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -44826,6 +47485,28 @@
           "defaulted": false
         },
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -45524,6 +48205,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -46517,6 +49283,73 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "services[].container.status",
           "type": "enum",
           "optional": false,
@@ -46918,6 +49751,28 @@
             "values": ["git-redeploy", "rebuild", "image-redeploy", "redeploy-current"]
           },
           "values": ["git-redeploy", "rebuild", "image-redeploy", "redeploy-current"]
+        },
+        {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "build.buildArgs.*",
@@ -47599,6 +50454,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -47678,6 +50618,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",
@@ -49288,6 +52250,28 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -49967,6 +52951,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -50046,6 +53115,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",
@@ -51709,10 +54800,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -51932,10 +55049,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -52148,10 +55291,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -54143,6 +57312,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -54819,6 +58073,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -55471,6 +58810,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -55844,6 +59268,91 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
         },
         {
           "path": "container.status",
@@ -56298,6 +59807,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -56765,6 +60281,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -56789,6 +60320,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -57060,6 +60598,17 @@
           }
         },
         {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
+          }
+        },
+        {
           "path": "streamingTailConsumers[]",
           "type": "string",
           "optional": false,
@@ -57228,6 +60777,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -58274,6 +61830,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -58308,6 +61879,13 @@
           "constraints": {
             "check:custom": true
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -58567,6 +62145,17 @@
             "minimumInclusive": true,
             "maximum": 10000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
           }
         },
         {
@@ -59830,10 +63419,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -60053,10 +63668,36 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "AWAITING_APPROVAL",
+              "QUOTA_BLOCKED",
+              "BLOCKED",
+              "ACTIVE",
+              "IDLE_STOPPED",
+              "TEARDOWN_PENDING",
+              "CLOSED",
+              "EXPIRED",
+              "DELETED",
+              "ORPHANED"
+            ]
+          },
+          "values": [
+            "AWAITING_APPROVAL",
+            "QUOTA_BLOCKED",
+            "BLOCKED",
+            "ACTIVE",
+            "IDLE_STOPPED",
+            "TEARDOWN_PENDING",
+            "CLOSED",
+            "EXPIRED",
+            "DELETED",
+            "ORPHANED"
+          ]
         },
         {
           "path": "preview.statusReason",
@@ -60945,10 +64586,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -61322,6 +64967,21 @@
           "defaulted": false
         },
         {
+          "path": "expectedVarsRevision",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "exportedClassNames[]",
           "type": "string",
           "optional": false,
@@ -61346,6 +65006,13 @@
             "stringFormat": "regex",
             "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
           }
+        },
+        {
+          "path": "keepVars",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "mainModule",
@@ -61609,6 +65276,17 @@
           }
         },
         {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
+          }
+        },
+        {
           "path": "streamingTailConsumers[]",
           "type": "string",
           "optional": false,
@@ -61741,6 +65419,13 @@
           "path": "version.id",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "version.keepVars",
+          "type": "boolean",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         },
@@ -61977,10 +65662,14 @@
         },
         {
           "path": "preview.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
+          },
+          "values": ["ACTIVE", "TEARDOWN_PENDING", "DELETED", "EXPIRED", "ORPHANED"]
         },
         {
           "path": "preview.statusReason",
@@ -63404,6 +67093,28 @@
           "values": ["git-redeploy", "rebuild", "image-redeploy", "redeploy-current"]
         },
         {
+          "path": "build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "build.buildArgs.*",
           "type": "string",
           "optional": false,
@@ -64083,6 +67794,91 @@
           "defaulted": false
         },
         {
+          "path": "container.stack.dependsOn[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].helper",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].references[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["env", "secret"]
+          },
+          "values": ["env", "secret"]
+        },
+        {
+          "path": "container.stack.sharedValues[].sensitive",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sharedValues[].valueId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.stack.sourceKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["catalog", "compose"]
+          },
+          "values": ["catalog", "compose"]
+        },
+        {
           "path": "container.status",
           "type": "enum",
           "optional": false,
@@ -64162,6 +67958,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployment.build.baseImages[].digest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "deployment.build.baseImages[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
         },
         {
           "path": "deployment.build.buildArgs.*",
@@ -65987,17 +69805,25 @@
         },
         {
           "path": "connection.provider",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["gitlab", "gitea"]
+          },
+          "values": ["gitlab", "gitea"]
         },
         {
           "path": "connection.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "connection.tokenUsername",
@@ -66115,10 +69941,14 @@
         },
         {
           "path": "app.credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "app.hasClientSecret",
@@ -66150,10 +69980,14 @@
         },
         {
           "path": "app.ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "app.slug",
@@ -66164,10 +69998,14 @@
         },
         {
           "path": "app.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "app.updatedAt",
@@ -67124,6 +70962,28 @@
           }
         }
       ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "credential",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/members/{login}/rotate",
+      "typed": true,
+      "bodyFields": [],
       "queryFields": [],
       "responseFields": [
         {
@@ -68497,6 +72357,63 @@
       ]
     },
     {
+      "key": "POST /api/v1/system/update/channel",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/edge-mode",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/scale-zero",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/system/update/start",
       "typed": true,
       "bodyFields": [],
@@ -68717,6 +72634,475 @@
         },
         {
           "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/log-exports",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "batchIntervalMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 60000,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 5000,
+            "minimumInclusive": true,
+            "maximum": 3600000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "batchSize",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 500,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": true
+        },
+        {
+          "path": "format",
+          "type": "literal",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "ndjson",
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "startAtMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "workerName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "webhookSigningSecret",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/mtls-certificates",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "certificatePem",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 65536
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "stringFormat": "regex",
+            "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+          }
+        },
+        {
+          "path": "privateKeyPem",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32768
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "certificateId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]{26}$"
+          }
+        },
+        {
+          "path": "chainCertificates",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "issuer",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "serialNumber",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["not-yet-valid", "active", "expired"]
+          },
+          "values": ["not-yet-valid", "active", "expired"]
+        },
+        {
+          "path": "subject",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -69692,6 +74078,119 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "bucketName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 3,
+            "maxLength": 63
+          }
+        },
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "token.accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.secretAccessKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -72981,6 +77480,20 @@
           "defaulted": false
         },
         {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "settings.previewDomain",
           "type": "string",
           "optional": false,
@@ -73230,10 +77743,14 @@
         },
         {
           "path": "app.credentialSource",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["MANIFEST", "CONNECTED", "LEGACY"]
+          },
+          "values": ["MANIFEST", "CONNECTED", "LEGACY"]
         },
         {
           "path": "app.hasClientSecret",
@@ -73265,10 +77782,14 @@
         },
         {
           "path": "app.ownerType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": true,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "app.slug",
@@ -73279,10 +77800,14 @@
         },
         {
           "path": "app.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "REMOVED"]
+          },
+          "values": ["ACTIVE", "REMOVED"]
         },
         {
           "path": "app.updatedAt",
@@ -73374,10 +77899,14 @@
         },
         {
           "path": "installation.accountType",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["User", "Organization"]
+          },
+          "values": ["User", "Organization"]
         },
         {
           "path": "installation.appId",
@@ -73434,10 +77963,14 @@
         },
         {
           "path": "installation.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
         },
         {
           "path": "installation.updatedAt",
@@ -73750,6 +78283,266 @@
       ]
     },
     {
+      "key": "PUT /api/v1/teams/{teamId}/edge-security",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "lists[].entries[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 49
+          }
+        },
+        {
+          "path": "lists[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "lists[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].action",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["block", "log", "limit"]
+          },
+          "values": ["block", "log", "limit"]
+        },
+        {
+          "path": "rules[].burst",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].groups[]",
+          "type": "array",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "rules[].groups[][].field",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "list",
+              "country",
+              "asn",
+              "host",
+              "path",
+              "method",
+              "header",
+              "agent",
+              "query"
+            ]
+          },
+          "values": [
+            "ip",
+            "list",
+            "country",
+            "asn",
+            "host",
+            "path",
+            "method",
+            "header",
+            "agent",
+            "query"
+          ]
+        },
+        {
+          "path": "rules[].groups[][].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "rules[].groups[][].op",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["is", "not", "prefix", "contains", "missing"]
+          },
+          "values": ["is", "not", "prefix", "contains", "missing"]
+        },
+        {
+          "path": "rules[].groups[][].value",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].host",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "rules[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rules[].period",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].port",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "rules[].rate",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "rules[].resource",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "rules[].simulate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/teams/{teamId}/members/{login}",
       "typed": true,
       "bodyFields": [
@@ -73777,6 +78570,162 @@
             "values": ["viewer", "deployer"]
           },
           "values": ["viewer", "deployer"]
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "certificatePem",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 65536
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "stringFormat": "regex",
+            "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+          }
+        },
+        {
+          "path": "privateKeyPem",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32768
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "certificateId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]{26}$"
+          }
+        },
+        {
+          "path": "chainCertificates",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "issuer",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "serialNumber",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["not-yet-valid", "active", "expired"]
+          },
+          "values": ["not-yet-valid", "active", "expired"]
+        },
+        {
+          "path": "subject",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     }
@@ -73862,7 +78811,8 @@
       "windowMs"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances": [
-      "instances"
+      "instances",
+      "truncated"
     ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats": [
       "className",

@@ -5,6 +5,8 @@ import GitBuildVariables from '~/components/GitBuildVariables.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.hoisted(() => vi.fn())
 const copy = vi.hoisted(() => vi.fn())
@@ -24,7 +26,7 @@ const base = apiPath + '/git-deploy'
 const sha = 'a'.repeat(40)
 const global = {
   components: { UiButton, UiBadge, GitBuildVariables },
-  stubs: { UiIcon: true },
+  stubs: { UiIcon: true, teleport: true },
 }
 
 const settings = {
@@ -111,7 +113,10 @@ beforeEach(() => {
   api.mockReset()
   copy.mockReset()
 })
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.clearAllMocks()
+  useI18n().setLocale('en')
+})
 
 describe('app pull request previews panel', () => {
   it('shows TTL with its bounds and saves opt-in, TTL and preview variables as a partial update', async () => {
@@ -186,15 +191,14 @@ describe('app pull request previews panel', () => {
     expect((saveCall![1] as { body: { ttlSeconds: number } }).body.ttlSeconds).toBe(90 * 86400)
   })
 
-  it('confirms before reloading or closing dirty app preview settings', async () => {
+  it('confirms in alert dialogs before reloading or closing dirty app preview settings', async () => {
     respond([])
     const panel = await open()
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
+    const alertDialog = () => panel.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
     const ttl = panel.get('input[name="ttl"]')
     await ttl.setValue(1)
     await panel
@@ -202,42 +206,55 @@ describe('app pull request previews panel', () => {
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    expect(alertDialog().text()).toContain(
+      'Reload preview settings and discard the unsaved changes?'
+    )
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('1')
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(panel.find('[role="alertdialog"]').exists()).toBe(false)
 
     const details = panel.get('details')
     const summary = details.get('summary')
     const declinedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(declinedClose)
+    await flushPromises()
     expect(declinedClose.defaultPrevented).toBe(true)
-    expect(confirmDialog).toHaveBeenCalled()
+    expect(alertDialog().text()).toContain('Close and discard the unsaved preview setting changes?')
     expect((details.element as HTMLDetailsElement).open).toBe(true)
-    confirmDialog.mockReturnValue(true)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
     const acceptedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(acceptedClose)
-    expect(acceptedClose.defaultPrevented).toBe(true)
-    expect((details.element as HTMLDetailsElement).open).toBe(false)
     await flushPromises()
+    expect(acceptedClose.defaultPrevented).toBe(true)
+    await dialogButton('Discard and close').trigger('click')
+    await flushPromises()
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('2')
 
     ;(details.element as HTMLDetailsElement).open = true
     await details.trigger('toggle')
     await flushPromises()
     await panel.get('input[name="ttl"]').setValue(1)
-    confirmDialog.mockReturnValue(false)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
+    await flushPromises()
+    await dialogButton('Cancel').trigger('click')
     await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('1')
-    confirmDialog.mockReturnValue(true)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    await dialogButton('Reload').trigger('click')
+    await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('2')
-    confirmDialog.mockReset()
   })
 
   it('lists live previews with status, URL, expiry and quota usage; terminal rows are opt-in', async () => {
@@ -271,6 +288,24 @@ describe('app pull request previews panel', () => {
 
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
+  })
+
+  it('renders a preview hostname as plain text when its URL is not http(s)', async () => {
+    respond([preview(7, 'ACTIVE', { url: 'javascript:alert(1)' })])
+    const panel = await open()
+
+    const row = panel.get('tr[data-preview="7"]')
+    expect(row.find('a').exists()).toBe(false)
+    expect(row.text()).toContain('pr-7--shop.preview.test')
+  })
+
+  it('allows an http preview URL for local installs', async () => {
+    respond([preview(7, 'ACTIVE', { url: 'http://pr-7--shop.preview.local/' })])
+    const panel = await open()
+
+    expect(panel.get('tr[data-preview="7"] a').attributes('href')).toBe(
+      'http://pr-7--shop.preview.local/'
+    )
   })
 
   it('approves the exact head SHA, copies a share link and deletes after confirmation', async () => {
@@ -330,5 +365,40 @@ describe('app pull request previews panel', () => {
     const panel = await open()
     expect(panel.get('[data-previews-unbound]').text()).toContain('Connect a Git repository')
     expect(panel.find('form').exists()).toBe(false)
+  })
+
+  it('renders the app preview settings and list in zh-CN without untranslated English copy', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      respond([preview(7, 'ACTIVE'), preview(9, 'AWAITING_APPROVAL', { isFork: true })])
+      const panel = await open()
+      const text = panel.text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['gitPreviews.title'])
+      expect(text).toContain(zhCN['gitPreviews.appSubtitle'])
+      expect(text).toContain(zhCN['gitPreviews.lifetime'])
+      expect(text).toContain(zhCN['gitPreviews.previewVariablesTitle'])
+      expect(text).toContain(zhCN['gitPreviews.status.ACTIVE'])
+      expect(text).toContain(zhCN['gitPreviews.status.AWAITING_APPROVAL'])
+      expect(text).toContain(zhCN['gitPreviews.url'])
+      expect(text).toContain(zhCN['gitPreviews.quotaUsage'].split('{')[0]!.trim())
+      for (const english of [
+        'Pull request previews',
+        'One isolated app container per open pull request',
+        'Lifetime',
+        'Preview variables',
+        'Status',
+        'Expires',
+        'Approve',
+        'Copy link',
+        'Delete',
+        'Save preview settings',
+        'Quota:',
+        'Show closed and expired previews',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 })

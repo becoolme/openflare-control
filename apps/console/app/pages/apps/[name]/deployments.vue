@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { paramText } from '~/utils/routeParam'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import GitStageLogs from '~/components/GitStageLogs.vue'
 import {
   IMAGE_BUILD_SETTINGS_PATH,
@@ -37,6 +38,9 @@ const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
 const buildsKnown = computed(
   () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
 )
+const uploadBusy = ref(false)
+const uploadPackedContext = ref(false)
+useDirtyGuard(computed(() => uploadPackedContext.value && !uploadBusy.value))
 const auth = useConsoleAuth()
 const deployments = ref<StandaloneDeployment[]>([])
 const loading = ref(false)
@@ -83,7 +87,9 @@ async function loadMemberRole() {
   }
 }
 watch(
-  [teamId, () => auth.principal.value, () => auth.legacyBasicAuth.value],
+  // A session refresh can replace the principal object during a retry.
+  // Only restart the lookup when the identity or team actually changes.
+  [teamId, () => auth.principal.value?.kind, () => auth.principal.value?.login, () => auth.legacyBasicAuth.value],
   () => void loadMemberRole(),
   { immediate: true }
 )
@@ -355,6 +361,8 @@ onBeforeUnmount(() => {
         :app-name="name"
         mode="deploy"
         :max-upload-bytes="buildSettings?.maxUploadBytes"
+        @busy-change="uploadBusy = $event"
+        @packed-context-change="uploadPackedContext = $event"
         @deployed="load()"
       />
       <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>

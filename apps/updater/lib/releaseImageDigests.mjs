@@ -4,6 +4,7 @@
 // it. There is deliberately no fallback to mutable-tag re-resolution.
 
 import { readBoundedResponseText } from './httpResponse.mjs'
+import { fetchReleaseDownloadWithValidatedRedirects } from './releaseDownload.mjs'
 
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
@@ -39,6 +40,7 @@ export const RELEASE_TRAIN_IMAGE_NAMES = Object.freeze([
 const DIGEST_PATTERN = /@sha256:[0-9a-f]{64}$/
 const REPOSITORY_DIGEST_PATTERN = /^[^\s@]+@sha256:[0-9a-f]{64}$/
 const DIGEST_VALUE_PATTERN = /^sha256:[0-9a-f]{64}$/
+const RELEASE_TAG_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$/
 const SUPPORTED_RELEASE_PLATFORMS = Object.freeze(['linux/amd64', 'linux/arm64'])
 const PLATFORMS_HEADER_PATTERN = /^#\s*platforms:\s*(\S+)$/
 const PLATFORM_DIGEST_PATTERN =
@@ -160,6 +162,59 @@ export function parseReleaseImageDigestRecord(text) {
   return entries
 }
 
+/** Extract the single release-tag header carried by signed digest evidence.
+ *  Callers that cannot resolve the tag in a checkout (for example the host CLI
+ *  refresh helper) use it to bind the evidence bytes to the requested tag.
+ *  Absent, duplicated or malformed headers fail closed. */
+export function extractReleaseRecordTag(text) {
+  if (typeof text !== 'string') throw new Error('release image digest evidence must be text')
+  const tags = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (line.startsWith('# tag: ')) tags.push(line.slice('# tag: '.length))
+  }
+  if (tags.length !== 1) {
+    throw new Error(
+      `release image digest evidence carries ${tags.length} tag headers; exactly one is required`
+    )
+  }
+  if (!RELEASE_TAG_PATTERN.test(tags[0])) {
+    throw new Error(
+      `release image digest evidence tag header is malformed: ${tags[0] || '<empty>'}`
+    )
+  }
+  return tags[0]
+}
+
+/** Extract exactly one signed sha256 binding for a release asset. The release
+ *  workflow records `# <asset>-sha256: <64 lowercase hex>` lines before
+ *  signing `image-digests.txt`, so the authenticated record pins the exact
+ *  asset bytes in addition to the image digests. Absent, duplicated or
+ *  malformed bindings fail closed. */
+export function extractReleaseAssetSha256(text, asset) {
+  if (typeof text !== 'string') throw new Error('release image digest evidence must be text')
+  if (typeof asset !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(asset)) {
+    throw new Error(`invalid release asset binding name: ${asset}`)
+  }
+  const prefix = `# ${asset}-sha256: `
+  const bindings = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (line.startsWith(prefix)) bindings.push(line.slice(prefix.length))
+  }
+  if (bindings.length !== 1) {
+    throw new Error(
+      `release image digest evidence carries ${bindings.length} ${asset} sha256 bindings; exactly one is required`
+    )
+  }
+  if (!/^[0-9a-f]{64}$/.test(bindings[0])) {
+    throw new Error(
+      `release image digest evidence ${asset} sha256 binding is malformed: ${bindings[0] || '<empty>'}`
+    )
+  }
+  return bindings[0]
+}
+
 /** Discovery-time completeness gate for the release train as this updater
  *  knows it. This is deliberately separate from the forward-compatible parser
  *  above: a record that omits a current train member is indistinguishable from
@@ -184,7 +239,7 @@ export function releaseImageDigestsUrl(
   tag,
   template = process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE
 ) {
-  if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$/.test(tag)) {
+  if (!RELEASE_TAG_PATTERN.test(tag)) {
     throw new Error(`release image digest evidence cannot be resolved for non-release tag: ${tag}`)
   }
   const effective =
@@ -208,15 +263,19 @@ export function releaseImageDigestsUrl(
 
 export async function fetchReleaseImageDigests(
   tag,
-  { fetchImpl = fetch, template, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
+  { fetchImpl = fetch, template = undefined, timeoutMs = RELEASE_FETCH_TIMEOUT_MS } = {}
 ) {
   const url = releaseImageDigestsUrl(tag, template)
   let response
   try {
-    response = await fetchImpl(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs > 0 ? timeoutMs : RELEASE_FETCH_TIMEOUT_MS),
-    })
+    response = await fetchReleaseDownloadWithValidatedRedirects(
+      fetchImpl,
+      url,
+      {
+        signal: AbortSignal.timeout(timeoutMs > 0 ? timeoutMs : RELEASE_FETCH_TIMEOUT_MS),
+      },
+      { label: 'release image digest evidence' }
+    )
   } catch (error) {
     throw new Error(
       `unable to download release image digest evidence for ${tag}: ${error instanceof Error ? error.message : String(error)}`

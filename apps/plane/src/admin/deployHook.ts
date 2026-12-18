@@ -42,6 +42,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type ImageBuildCachePolicy, DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
@@ -55,6 +56,7 @@ import {
   requireMasterToken,
   rows,
   teamId,
+  withTransaction,
   workerName,
 } from './context.js'
 import { activateVersionPreservingLiveVarsInTransaction } from './workerVersions.js'
@@ -235,7 +237,7 @@ export interface MintedDeployHook {
 /** Mint one hook token. The plaintext secret leaves the plane exactly once,
  * in this return value; only its hash is stored. */
 export async function mintDeployHook(
-  deps: AdminDeps,
+  db: AdminDeps | PoolClient,
   input: {
     targetKind: DeployHookTargetKind
     targetId: string
@@ -247,7 +249,8 @@ export async function mintDeployHook(
 ): Promise<MintedDeployHook> {
   const id = 'dh_' + randomBytes(12).toString('hex')
   const secret = 'dhk_' + randomBytes(32).toString('hex')
-  await deps.pool.query(
+  await rows(
+    db,
     `insert into plane_deploy_hooks (id, target_kind, target_id, team_id, cell_id, label, token_hash, created_by)
      values ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [
@@ -291,12 +294,12 @@ export function mapDeployHookRecord(r: Row): DeployHookRecord {
 }
 
 export async function listDeployHooks(
-  deps: AdminDeps,
+  db: AdminDeps | PoolClient,
   targetKind: DeployHookTargetKind,
   targetId: string
 ): Promise<DeployHookRecord[]> {
   const list = await rows(
-    deps,
+    db,
     `select * from plane_deploy_hooks
       where target_kind=$1 and target_id=$2
       order by revoked_at nulls first, created_at desc`,
@@ -395,11 +398,42 @@ async function readDeployHookActiveVersion(deps: AdminDeps, cell: string, worker
   return version
 }
 
+/** Recheck a secret hook while holding its exact worker row lock. The first
+ * secret/target lookup happens before deployment work; without this fence a
+ * delete plus same-name recreate could fit in between and let the revoked URL
+ * publish the new incarnation. Once this row lock is held, deletion cannot
+ * replace the incarnation until the deployment transaction finishes. */
+async function assertSecretWorkerDeployHookLiveAfterTargetLock(
+  client: PoolClient,
+  cell: string,
+  workerIdValue: string,
+  hookId: string
+): Promise<void> {
+  const target = await client.query(
+    'select 1 from plane_workers where id=$1 and cluster_id=$2 for update',
+    [workerIdValue, cell]
+  )
+  if ((target.rowCount ?? 0) === 0) {
+    throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+  }
+  // Take the hook row lock as well as the target lock. A manual revocation
+  // updates the same row, so it either commits before this check (and is
+  // visible) or waits until the authorized deployment transaction finishes.
+  const live = await client.query(
+    'select 1 from plane_deploy_hooks where id=$1 and revoked_at is null for update',
+    [hookId]
+  )
+  if ((live.rowCount ?? 0) === 0) {
+    throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+  }
+}
+
 async function republishDeployHookActiveVersion(
   deps: AdminDeps,
   cell: string,
   team: string,
-  workerIdValue: string
+  workerIdValue: string,
+  secretHookId?: string
 ): Promise<{ versionId: string; revision: number | null }> {
   let staleSelections = 0
   while (true) {
@@ -422,6 +456,14 @@ async function republishDeployHookActiveVersion(
           ),
         },
         async (client, tx) => {
+          if (secretHookId) {
+            await assertSecretWorkerDeployHookLiveAfterTargetLock(
+              client,
+              cell,
+              workerIdValue,
+              secretHookId
+            )
+          }
           const current = await client.query(
             'select active_version_id from plane_workers where id=$1 and cluster_id=$2 for update',
             [workerIdValue, cell]
@@ -473,6 +515,37 @@ export async function listDeployHookTokens(
   return c.json({ data: { hooks } })
 }
 
+/** Lock the exact live target row before inserting its bearer credential.
+ * Target deletion also takes that row lock before revoking hooks, so a mint
+ * either commits before the delete (and is revoked with it) or observes no
+ * live row. Without this ordering a hook resolved just before deletion could
+ * be inserted after the revocation pass and revive against a namesake. */
+async function lockLiveDeployHookTarget(
+  client: PoolClient,
+  targetKind: DeployHookTargetKind,
+  target: { targetId: string; teamId: string; cellId: string }
+): Promise<void> {
+  const locked =
+    targetKind === 'worker'
+      ? await client.query(
+          `select 1 from plane_workers
+            where id=$1 and team_id=$2 and cluster_id=$3
+            for update`,
+          [target.targetId, target.teamId, target.cellId]
+        )
+      : await client.query(
+          `select 1 from plane_containers
+            where container_id=$1 and team_id=$2 and cluster_id=$3 and deleted_at is null
+            for update`,
+          [target.targetId, target.teamId, target.cellId]
+        )
+  if ((locked.rowCount ?? 0) !== 0) return
+  if (targetKind === 'worker') {
+    throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+  }
+  throw new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
+}
+
 export async function createDeployHookToken(
   deps: AdminDeps,
   c: Context,
@@ -481,20 +554,24 @@ export async function createDeployHookToken(
 ) {
   requireMasterToken(c, deps)
   const body = parse(createDeployHookInput, await readJson(c, 1024))
-  const minted = await mintDeployHook(deps, {
-    targetKind,
-    targetId: target.targetId,
-    teamId: target.teamId,
-    cellId: target.cellId,
-    label: body.label,
-    createdBy: 'admin',
+  const { minted, hooks } = await withTransaction(deps, async (client) => {
+    await lockLiveDeployHookTarget(client, targetKind, target)
+    const minted = await mintDeployHook(client, {
+      targetKind,
+      targetId: target.targetId,
+      teamId: target.teamId,
+      cellId: target.cellId,
+      label: body.label,
+      createdBy: 'admin',
+    })
+    const hooks = await listDeployHooks(client, targetKind, target.targetId)
+    return { minted, hooks }
   })
   auditHint(c, {
     resourceKind: 'deploy_hook',
     resourceId: minted.id,
     details: { targetKind, targetId: target.targetId, label: body.label },
   })
-  const hooks = await listDeployHooks(deps, targetKind, target.targetId)
   return c.json(
     {
       data: {
@@ -574,7 +651,8 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     cell: string,
     team: string,
     picked: WorkerCandidate,
-    params: DeployHookParams
+    params: DeployHookParams,
+    secretHookId?: string
   ) {
     const hook = deployHookEcho(params, picked.environment)
 
@@ -589,7 +667,21 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
         const result = await redeployGitDeployment(
           deps.pool,
           picked.id,
-          { deployHook: hook },
+          {
+            deployHook: hook,
+            ...(secretHookId
+              ? {
+                  beforeEnqueue: async (client: PoolClient) => {
+                    await assertSecretWorkerDeployHookLiveAfterTargetLock(
+                      client,
+                      cell,
+                      picked.id,
+                      secretHookId
+                    )
+                  },
+                }
+              : {}),
+          },
           deps.secrets
         )
         return c.json(
@@ -612,7 +704,13 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     // `build=current`, and the no-git-binding `build=latest`: no new source
     // is available to a hook (it carries no code), so redeploy publishes a
     // fresh revision of the still-active version without restoring its vars.
-    const republished = await republishDeployHookActiveVersion(deps, cell, team, picked.id)
+    const republished = await republishDeployHookActiveVersion(
+      deps,
+      cell,
+      team,
+      picked.id,
+      secretHookId
+    )
     return c.json({
       data: {
         workerId: picked.id,
@@ -710,6 +808,6 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     // One candidate only: `?env=` can guard but never redirect the hook
     // onto a same-named Worker elsewhere.
     const chosen = pickDeployHookTarget([picked], params, `Worker "${picked.name}"`)
-    return executeWorkerDeployHook(c, hook.cellId, hook.teamId, chosen, params)
+    return executeWorkerDeployHook(c, hook.cellId, hook.teamId, chosen, params, hook.id)
   })
 }

@@ -299,7 +299,7 @@ doctor_check_containers() {
     [[ -n $service ]] || continue
     total=$((total + 1))
     case $service in
-      cell-init|silo-init)
+      cell-init|silo-init|storage-init)
         # One-shot initializers: a clean exit is their healthy end state.
         if [[ $state == exited && $status == 'Exited (0)'* ]]; then
           continue
@@ -972,7 +972,7 @@ doctor_check_builds_profile() {
     path=$(doctor_env "$source")
     if [[ -z $path || ! -s $path ]]; then
       doctor_report FAIL builds "$source does not point at a non-empty secret file" \
-        'write the secret file under the config-root secrets directory (mode 0600) and point the source variable at it'
+        'write the secret file under the config-root secrets directory (mode 0640, state group 10002) and point the source variable at it'
       problems=$((problems + 1))
     fi
   done
@@ -1005,6 +1005,52 @@ doctor_check_builds_profile() {
   fi
 }
 
+doctor_check_builds_runtime() {
+  local mode runtime runtimes problems=0
+
+  doctor_profile_enabled builds || return 0
+  mode=$(doctor_env OPENFLARE_TRUST_MODE single-owner)
+  runtime=$(doctor_env BUILD_RUNNER_RUNTIME auto)
+  case $mode in
+    single-owner|shared) ;;
+    *) mode=single-owner ;;
+  esac
+  case $runtime in
+    runsc|auto|runc) ;;
+    *)
+      doctor_report FAIL builds-runtime "BUILD_RUNNER_RUNTIME must be runsc, auto or runc (got $runtime)" \
+        'set BUILD_RUNNER_RUNTIME to runsc, auto or runc, then recreate build-runner'
+      problems=$((problems + 1))
+      ;;
+  esac
+  if [[ $mode == shared && $runtime != runsc ]]; then
+    doctor_report FAIL builds-runtime "shared trust mode requires BUILD_RUNNER_RUNTIME=runsc for image builds (got $runtime)" \
+      'set BUILD_RUNNER_RUNTIME=runsc in the env file, install gVisor, then recreate build-runner'
+    problems=$((problems + 1))
+  fi
+  runtimes=''
+  if ((DOCTOR_DOCKER_OK)); then
+    runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
+  fi
+  if [[ $runtimes != *'"runsc"'* ]]; then
+    if [[ $mode == shared ]]; then
+      doctor_report FAIL builds-runtime 'shared trust mode requires the gVisor runsc runtime for image builds, but dockerd has no runsc runtime' \
+        'install gVisor, register runsc with dockerd, then recreate build-runner'
+    else
+      doctor_report WARN builds-runtime 'dockerd has no runsc runtime; image builds fall back to runc with relaxed seccomp, AppArmor and masked /proc paths' \
+        'install gVisor and register runsc with dockerd, or use --trust-mode shared to require runsc'
+    fi
+    problems=$((problems + 1))
+  fi
+  if ((problems == 0)); then
+    if [[ $mode == shared ]]; then
+      doctor_report PASS builds-runtime "shared trust mode requires runsc and dockerd provides it (BUILD_RUNNER_RUNTIME=$runtime)"
+    else
+      doctor_report PASS builds-runtime "dockerd provides runsc (BUILD_RUNNER_RUNTIME=$runtime)"
+    fi
+  fi
+}
+
 # --------------------------------------------------------------------- main
 
 installer_doctor_run() {
@@ -1031,6 +1077,7 @@ installer_doctor_run() {
     doctor_check_runners_to_plane
     doctor_check_backup_destinations
     doctor_check_builds_profile
+    doctor_check_builds_runtime
   fi
   printf '\n%d passed, %d warnings, %d failed\n' "$DOCTOR_PASS" "$DOCTOR_WARN" "$DOCTOR_FAIL"
   ((DOCTOR_FAIL == 0))

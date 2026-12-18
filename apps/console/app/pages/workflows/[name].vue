@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { OpOutcomeUnknownError, type OpInfo } from '~/composables/useConsoleApi'
 /** Real workflow detail: instances are created/inspected/driven through
  *  workflow ops (WF_CREATE/WF_GET/WF_ACTION/WF_DELETE). The engine runs
@@ -154,6 +155,8 @@ function closeCreate() {
 }
 const instanceParams = ref('{}')
 const instanceParamsError = ref('')
+const instanceParamsDirty = computed(() => createOpen.value && instanceParams.value !== '{}')
+useDirtyGuard(instanceParamsDirty)
 const lastCreated = ref<string | null>(null)
 interface CreateOpState {
   opId: string

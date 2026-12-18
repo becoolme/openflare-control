@@ -116,7 +116,7 @@ Git 构建镜像锁定的 Rust `of` 已实现 profile 登录、开发、构建�
 
 ### 兼容日期与 flags
 
-管理端用 `GET /api/v1/worker-compatibility` 读取锁定的 workerd 版本、日期上限、稳定 flag 名单、数量上限和互斥关系。当前快照为 `1.20261123.1`，接受日期至 `2026-11-23`，列出 312 个稳定名称，每个版本最多显式指定 32 项。创建或更新 Worker 时校验默认日期，保存版本时校验最终的日期和 flags。回滚会按当前安装的规则重新校验旧版本。名单表示可声明的开关；具体 JavaScript 行为需按应用使用的方法实测。[兼容策略](../packages/control/src/workerCompatibility.ts) · [Cloudflare 兼容日期][cf-compat-dates]
+管理端用 `GET /api/v1/worker-compatibility` 读取锁定的 workerd 版本、日期上限、稳定 flag 名单、数量上限和互斥关系。当前快照为 `1.20261214.1`，接受日期至 `2026-12-14`，列出 322 个稳定名称，每个版本最多显式指定 32 项。创建或更新 Worker 时校验默认日期，保存版本时校验最终的日期和 flags。回滚会按当前安装的规则重新校验旧版本。名单表示可声明的开关；具体 JavaScript 行为需按应用使用的方法实测。[兼容策略](../packages/control/src/workerCompatibility.ts) · [Cloudflare 兼容日期][cf-compat-dates]
 
 ### 类型化变量与版本元数据
 

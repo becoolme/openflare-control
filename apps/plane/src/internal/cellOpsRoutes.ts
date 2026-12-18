@@ -36,7 +36,7 @@ type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
 
 /**
- * A Vectorize purge ack that reports leftover keys is retried, but not
+ * A storage purge ack that reports leftover keys is retried, but not
  * forever: a cell bug or a permission problem that makes every ack return
  * `complete:false` used to re-insert an immediately deliverable op on every
  * poll, so the op table grew without bound and the index could never be
@@ -44,33 +44,38 @@ type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
  * and the chain stops after this many attempts, leaving the index in place
  * for an operator to retry.
  */
-export const MAX_VECTORIZE_PURGE_ATTEMPTS = 6
-const VECTORIZE_PURGE_BASE_DELAY_MS = 60_000
-const VECTORIZE_PURGE_MAX_DELAY_MS = 30 * 60_000
-const VECTORIZE_PURGE_OP_TTL_MS = 60 * 60_000
+export const MAX_STORAGE_PURGE_ATTEMPTS = 6
+const STORAGE_PURGE_BASE_DELAY_MS = 60_000
+const STORAGE_PURGE_MAX_DELAY_MS = 30 * 60_000
+const STORAGE_PURGE_OP_TTL_MS = 60 * 60_000
 
 /**
- * Next retry for an incomplete vectorize purge, or null when the attempt cap
+ * Next retry for an incomplete storage purge, or null when the attempt cap
  * is reached. The delay doubles per attempt (1, 2, 4, 8, 16, then 30 minutes
  * at the cap); `expiresAt` stays an hour past delivery so the retry is not
  * born expired.
  */
-export function nextVectorizePurgeOp(
+export function nextStoragePurgeOp(
   payload: Record<string, unknown>,
   nowMs: number
 ): { payload: Record<string, unknown>; notBefore: Date; expiresAt: Date } | null {
   const raw = Number(payload.purgeAttempt ?? 0)
   const attempt = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0
-  if (attempt >= MAX_VECTORIZE_PURGE_ATTEMPTS) return null
-  const delayMs = Math.min(
-    VECTORIZE_PURGE_BASE_DELAY_MS * 2 ** attempt,
-    VECTORIZE_PURGE_MAX_DELAY_MS
-  )
+  if (attempt >= MAX_STORAGE_PURGE_ATTEMPTS) return null
+  const delayMs = Math.min(STORAGE_PURGE_BASE_DELAY_MS * 2 ** attempt, STORAGE_PURGE_MAX_DELAY_MS)
   return {
     payload: { ...payload, purgeAttempt: attempt + 1 },
     notBefore: new Date(nowMs + delayMs),
-    expiresAt: new Date(nowMs + delayMs + VECTORIZE_PURGE_OP_TTL_MS),
+    expiresAt: new Date(nowMs + delayMs + STORAGE_PURGE_OP_TTL_MS),
   }
+}
+
+export function storagePurgePayloadForCell(kind: string, payload: unknown): unknown {
+  if (kind !== 'STORAGE_PURGE' || !payload || typeof payload !== 'object' || Array.isArray(payload))
+    return payload
+  const wire = { ...(payload as Record<string, unknown>) }
+  delete wire.purgeAttempt
+  return wire
 }
 
 /** A FAILED volume backup ack carries `error: "<CODE>: <message>"` and
@@ -524,7 +529,10 @@ export function registerCellOpsReadRoutes(
             // Control-plane-attested tenant. D1 transfer ops require it for
             // signed of-sql quota attribution; a missing value fails the op.
             tenantId: r.team_id ?? null,
-            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id),
+            payload: storagePurgePayloadForCell(
+              r.kind,
+              browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id)
+            ),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },
@@ -564,11 +572,17 @@ export function registerCellOpsAckRoutes(
         }
         const [pendingLifecycle] = (
           await deps.pool.query(
-            `select id, kind, payload, resource_key from plane_cell_ops
+            `select id, kind, payload, resource_key, team_id from plane_cell_ops
               where cell_id=$1 and seq=$2 and status='PENDING'`,
             [cellId, seq]
           )
-        ).rows as { id: string; kind: string; payload: unknown; resource_key: string }[]
+        ).rows as {
+          id: string
+          kind: string
+          payload: unknown
+          resource_key: string
+          team_id: string | null
+        }[]
         const lifecyclePayload = (pendingLifecycle?.payload ?? null) as Record<
           string,
           unknown
@@ -582,11 +596,27 @@ export function registerCellOpsAckRoutes(
           if (lifecyclePayload.kind === 'queue')
             lifecycleKeys.push(`queue:${pendingLifecycle.resource_key}`)
         }
-        if (
-          pendingLifecycle?.kind === 'STORAGE_PURGE' &&
-          lifecyclePayload?.storage === 'vectorize'
-        ) {
-          lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
+        if (pendingLifecycle?.kind === 'STORAGE_PURGE') {
+          if (lifecyclePayload?.storage === 'vectorize') {
+            lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
+          } else if (lifecyclePayload?.storage === 'kv') {
+            const [namespace] = (
+              await deps.pool.query(
+                'select namespace_id from plane_kv_namespaces where physical_id=$1 and cluster_id=$2',
+                [pendingLifecycle.resource_key, cellId]
+              )
+            ).rows as { namespace_id?: string }[]
+            if (namespace?.namespace_id) lifecycleKeys.push(`kv:${namespace.namespace_id}`)
+          } else if (lifecyclePayload?.storage === 'r2') {
+            const [bucket] = (
+              await deps.pool.query(
+                'select bucket_name from plane_r2_buckets where bucket_id=$1 and cluster_id=$2',
+                [pendingLifecycle.resource_key, cellId]
+              )
+            ).rows as { bucket_name?: string }[]
+            if (bucket?.bucket_name) lifecycleKeys.push(`r2:${bucket.bucket_name}`)
+            lifecycleKeys.push(`r2:${pendingLifecycle.resource_key}`)
+          }
         }
         const artifactMaxBytes =
           deps.browserRunArtifactMaxBytes ?? DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES
@@ -901,30 +931,63 @@ export function registerCellOpsAckRoutes(
             }
             if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
               const p = done.payload as Record<string, unknown> | null
+              const storage = p?.storage
               if (
                 p &&
-                p.storage === 'vectorize' &&
+                (storage === 'vectorize' || storage === 'kv' || storage === 'r2') &&
                 typeof p.storageId === 'string' &&
+                p.storageId === done.resource_key &&
                 typeof p.tenantId === 'string'
               ) {
                 const result = (ack.result ?? {}) as Record<string, unknown>
                 if (result.complete === true) {
-                  await tx.query(
-                    `delete from plane_vectorize_indexes
-                    where index_id=$1 and team_id=$2 and cluster_id=$3`,
-                    [p.storageId, p.tenantId, cellId]
-                  )
-                } else if (result.complete === false) {
-                  const retry = nextVectorizePurgeOp(p, Date.now())
-                  if (!retry) {
-                    console.warn(
-                      `[openflare-plane] vectorize purge for ${p.storageId} still incomplete after ${MAX_VECTORIZE_PURGE_ATTEMPTS} attempts; leaving the index in place`
+                  if (storage === 'vectorize') {
+                    await tx.query(
+                      `delete from plane_vectorize_indexes
+                      where index_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                  } else if (storage === 'kv') {
+                    await tx.query(
+                      `insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id)
+                       select namespace_id,cluster_id,team_id from plane_kv_namespaces
+                        where physical_id=$1 and team_id=$2 and cluster_id=$3
+                       on conflict (namespace_id) do nothing`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                    await tx.query(
+                      `delete from plane_kv_namespaces
+                      where physical_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
                     )
                   } else {
                     await tx.query(
+                      `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+                       select bucket_id,bucket_name,cluster_id,team_id from plane_r2_buckets
+                        where bucket_id=$1 and team_id=$2 and cluster_id=$3
+                       on conflict (bucket_id) do nothing`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                    await tx.query(
+                      `delete from plane_r2_buckets
+                      where bucket_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                  }
+                } else if (result.complete === false) {
+                  const retry = nextStoragePurgeOp(p, Date.now())
+                  if (!retry) {
+                    console.warn(
+                      `[openflare-plane] ${storage} purge for ${p.storageId} still incomplete after ${MAX_STORAGE_PURGE_ATTEMPTS} attempts; leaving the resource in place`
+                    )
+                  } else {
+                    // The retry continues the tenant's original purge, so it
+                    // keeps the row's team attribution; the submitter columns
+                    // stay null because this pass is system-generated.
+                    await tx.query(
                       `insert into plane_cell_ops
-                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before)
-                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6)`,
+                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before, team_id)
+                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6,$7)`,
                       [
                         randomUUID(),
                         cellId,
@@ -932,6 +995,7 @@ export function registerCellOpsAckRoutes(
                         retry.payload,
                         retry.expiresAt,
                         retry.notBefore,
+                        pendingLifecycle!.team_id,
                       ]
                     )
                   }

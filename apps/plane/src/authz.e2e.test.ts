@@ -30,6 +30,10 @@ import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { clearSecondFactors } from './mfa/store.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { buildRegistryRevisionAccessToken } from './buildRegistryRevisionLookup.js'
+import { Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
+import { authorizeMemberRoute } from './admin/members.js'
+import type { AdminDeps } from './admin/context.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -291,6 +295,15 @@ maybe('authorization negative matrix e2e', () => {
       expect(imported.status).toBe(403)
     })
 
+    it('keeps edge security policies and samples off scoped keys', async () => {
+      for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
+        const auth = await key(scopes)
+        const path = '/api/v1/teams/authz-a/edge-security'
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('PUT', path, auth, {})).status).toBe(403)
+      }
+    })
+
     it('does not grant Cloudflare token administration to team or wildcard keys', async () => {
       const path = '/api/v1/teams/authz-a/cloudflare-tokens'
       for (const scopes of [['*'], ['teams:read', 'teams:write']]) {
@@ -298,6 +311,25 @@ maybe('authorization negative matrix e2e', () => {
         expect((await call('GET', path, auth)).status).toBe(403)
         expect((await call('POST', path, auth, {})).status).toBe(403)
         expect((await call('DELETE', path + '/missing', auth)).status).toBe(403)
+      }
+    })
+
+    it('team mTLS certificates are master-only before the handler, not teams:read/write', async () => {
+      const base = '/api/v1/teams/authz-a/mtls-certificates'
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${base}/missing`],
+        ['POST', base, {}],
+        ['PUT', `${base}/missing`, {}],
+        ['DELETE', `${base}/missing`],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(res.body.error.code).toBe('OF_API_KEY_SCOPE')
+        }
       }
     })
 
@@ -459,6 +491,110 @@ maybe('authorization negative matrix e2e', () => {
       // No denied attempt changed anything.
       expect((await ok('GET', `${base}/policy`)).data).toEqual(before)
       expect((await call('GET', `${base}/actions`, admin)).status).toBe(200)
+    })
+  })
+
+  describe('API keys: classified fallout uses resource scopes', () => {
+    it('backup destinations use backups:read and backups:write', async () => {
+      const path = '/api/v1/backup-destinations'
+      const destination = {
+        name: 'authz-destination',
+        endpoint: 'https://backup.example.test',
+        bucket: 'authz-backups',
+        accessKey: 'access',
+        secretKey: 'write-only-secret',
+      }
+      const read = await key(['backups:read'])
+      const write = await key(['backups:write'])
+      const other = await key(['workers:read'])
+      expect((await call('GET', path, other)).status).toBe(403)
+      expect((await call('POST', path, read, destination)).status).toBe(403)
+      expect((await call('POST', path, other, destination)).status).toBe(403)
+
+      const created = await call('POST', path, write, destination)
+      expect(created.status).toBe(201)
+      const id = created.body.data.destination.id as string
+      try {
+        const listed = await call('GET', path, read)
+        expect(listed.status).toBe(200)
+        expect(listed.body.data.destinations.map((d: any) => d.id)).toContain(id)
+        expect(JSON.stringify(listed.body)).not.toContain(destination.secretKey)
+        // Write does not imply read.
+        expect((await call('GET', path, write)).status).toBe(403)
+        expect((await call('PATCH', `${path}/${id}`, read, { enabled: false })).status).toBe(403)
+        expect((await call('PATCH', `${path}/${id}`, write, { enabled: false })).status).toBe(200)
+        expect((await call('DELETE', `${path}/${id}`, read)).status).toBe(403)
+      } finally {
+        await call('DELETE', `${path}/${id}`, admin)
+      }
+      expect((await call('DELETE', `${path}/${id}`, write)).status).toBe(404)
+    })
+
+    it('worker helpers need workers:read, host metrics need observability:read', async () => {
+      const workersRead = await key(['workers:read'])
+      const workersWrite = await key(['workers:write'])
+      for (const path of [
+        '/api/v1/cron/preview?expression=*/5%20*%20*%20*%20*',
+        '/api/v1/worker-compatibility',
+      ]) {
+        expect((await call('GET', path, workersRead)).status, path).toBe(200)
+        expect((await call('GET', path, workersWrite)).status, path).toBe(403)
+        expect((await call('GET', path, viewerA)).status, path).toBe(403)
+      }
+
+      const host = '/api/v1/metrics/host'
+      const observabilityRead = await key(['observability:read'])
+      const observabilityWrite = await key(['observability:write'])
+      expect((await call('GET', host, observabilityRead)).status).toBe(200)
+      expect((await call('GET', host, observabilityWrite)).status).toBe(403)
+      expect((await call('GET', host, workersRead)).status).toBe(403)
+      expect((await call('GET', host, viewerA)).status).toBe(403)
+    })
+
+    it('system administration needs system:read / system:write and keeps system hooks master-only', async () => {
+      const read = await key(['system:read'])
+      const write = await key(['system:write'])
+      const wildcard = await key(['*'])
+      const other = await key(['teams:read'])
+
+      expect((await call('GET', '/api/v1/enrollment-info', other)).status).toBe(403)
+      expect((await call('GET', '/api/v1/enrollment-info', read)).status).toBe(200)
+      expect((await call('GET', '/api/v1/enrollment-info', write)).status).toBe(403)
+
+      // Invalid prune input still proves admission: validation runs only after authz.
+      const badPrune = { keepPerCell: -1 }
+      expect((await call('POST', '/api/v1/maintenance/prune', read, badPrune)).status).toBe(403)
+      expect((await call('POST', '/api/v1/maintenance/prune', other, badPrune)).status).toBe(403)
+      expect((await call('POST', '/api/v1/maintenance/prune', write, badPrune)).status).toBe(400)
+
+      // System updater hooks stay master-only even for a wildcard key.
+      for (const suffix of ['start', 'channel', 'edge-mode', 'scale-zero']) {
+        for (const auth of [wildcard, write]) {
+          expect(
+            (await call('POST', `/api/v1/system/update/${suffix}`, auth, {})).status,
+            suffix
+          ).toBe(403)
+        }
+      }
+      // Release advisories are member-allow-listed console state, not a key surface.
+      expect((await call('GET', '/api/v1/system/advisories', wildcard)).status).toBe(403)
+      // Members and worker tokens are not admitted to system administration.
+      expect((await call('GET', '/api/v1/system/settings', viewerA)).status).toBe(403)
+      expect(
+        (await call('PUT', '/api/v1/system/settings', viewerA, { group: 'alerts' })).status
+      ).toBe(403)
+      const workerToken = bearer(
+        (
+          await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+            label: 'fallout-worker',
+            scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          })
+        ).data.token
+      )
+      expect((await call('GET', '/api/v1/system/settings', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/metrics/host', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/cron/preview', workerToken)).status).toBe(403)
     })
   })
 
@@ -2117,6 +2253,223 @@ maybe('authorization negative matrix e2e', () => {
         'update plane_teams set allow_member_container_deploy=false where team_id=$1',
         ['authz-b']
       )
+    })
+  })
+  describe('member route rules: decided on the routing path', () => {
+    const containers = (team: string) => `/api/v1/cells/${CELL}/teams/${team}/containers`
+    const upload = `upl_${'a'.repeat(24)}`
+    // Each write-like read, spelled plainly and with one percent-encoded
+    // unreserved character that the router decodes to the same route.
+    const writeLikeReads = (team: string) => [
+      [
+        `${containers(team)}/buildapp/uploads/${upload}/detection-preview`,
+        `${containers(team)}/buildapp/uploads/${upload}/%64etection-preview`,
+      ],
+      [
+        `${containers(team)}/git-deploy/installations`,
+        `${containers(team)}/git-deploy/%69nstallations`,
+      ],
+      [
+        `${containers(team)}/git-deploy/installations/900641001/catalog`,
+        `${containers(team)}/git-deploy/installations/900641001/%63atalog`,
+      ],
+      [
+        `${containers(team)}/git-deploy/installations/900641001/detection-preview`,
+        `${containers(team)}/git-deploy/installations/900641001/%64etection-preview`,
+      ],
+    ]
+    const setAllowA = (allowed: boolean) =>
+      pool.query('update plane_teams set allow_member_container_deploy=$2 where team_id=$1', [
+        'authz-a',
+        allowed,
+      ])
+    const session = (token: string): Headers => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+    })
+    async function signIn(login: string, credential: string): Promise<Headers> {
+      const res = await call(
+        'POST',
+        '/api/v1/auth/sign-in',
+        { 'content-type': 'application/json' },
+        { login, password: credential }
+      )
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      return session(res.body.data.token)
+    }
+
+    let viewerLogin = ''
+    let deployerLogin = ''
+    let viewerKey: Headers
+    let viewerSession: Headers
+    let deployerKey: Headers
+    let deployerSession: Headers
+
+    beforeAll(async () => {
+      const suffix = Date.now().toString(36)
+      viewerLogin = `route-viewer-${suffix}`
+      deployerLogin = `route-deployer-${suffix}`
+      const v = await ok('POST', '/api/v1/members', {
+        login: viewerLogin,
+        teamId: 'authz-a',
+        role: 'viewer',
+      })
+      const d = await ok('POST', '/api/v1/members', {
+        login: deployerLogin,
+        teamId: 'authz-a',
+        role: 'deployer',
+      })
+      viewerKey = bearer(v.data.credential)
+      deployerKey = bearer(d.data.credential)
+      viewerSession = await signIn(viewerLogin, v.data.credential)
+      deployerSession = await signIn(deployerLogin, d.data.credential)
+    })
+
+    afterAll(async () => {
+      await setAllowA(false)
+    })
+
+    it('team members are isolated on worker-log exports and only deployers write them', async () => {
+      const collectionA = '/api/v1/teams/authz-a/log-exports'
+      const destination = {
+        type: 's3',
+        endpoint: 'https://minio.example.com',
+        bucket: 'authz-logs',
+        accessKeyId: 'authz-access',
+        secretAccessKey: 'authz-secret',
+        region: 'auto',
+      }
+      const deployerMutation = { ...deployerSession, 'x-openflare-console-request': '1' }
+      const viewerMutation = { ...viewerSession, 'x-openflare-console-request': '1' }
+      const created = await call('POST', collectionA, deployerMutation, {
+        name: 'authz-log-export',
+        workerName: 'app',
+        destination,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const exportId = created.body.data.export.exportId as string
+      const detailA = `${collectionA}/${exportId}`
+      try {
+        expect((await call('GET', collectionA, viewerSession)).status).toBe(200)
+        expect((await call('PATCH', detailA, viewerMutation, { enabled: false })).status).toBe(403)
+        expect((await call('GET', '/api/v1/teams/authz-b/log-exports', viewerSession)).status).toBe(
+          403
+        )
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, viewerSession)).status
+        ).toBe(403)
+        // Even a master caller cannot use the id through the wrong team URL:
+        // ownership is part of the lookup, so existence does not leak across teams.
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, admin)).status
+        ).toBe(404)
+      } finally {
+        expect((await call('DELETE', detailA, deployerMutation)).status).toBe(200)
+      }
+    })
+
+    it('the API refuses a path that percent-encodes an unreserved character', async () => {
+      await setAllowA(false)
+      for (const [who, auth] of [
+        ['viewer-session', viewerSession],
+        ['viewer-key', viewerKey],
+        ['deployer-session', deployerSession],
+        ['deployer-key', deployerKey],
+      ] as [string, Headers][]) {
+        for (const [, encoded] of writeLikeReads('authz-a')) {
+          const res = await call('GET', encoded!, auth)
+          expect(res.status, `${who} ${encoded}`).toBe(400)
+        }
+      }
+    })
+
+    it('legitimately encoded reserved characters still route', async () => {
+      // `%2F` and `%20` are not unreserved: the request reaches authorization
+      // (and here the member's read grant), not the encoding refusal.
+      const res = await call(
+        'GET',
+        `${containers('authz-a')}/buildapp/uploads/${upload}%2Fx%20y/detection-preview`,
+        viewerKey
+      )
+      expect(res.status).not.toBe(400)
+    })
+
+    it('unencoded write-like reads keep their member authorization', async () => {
+      await setAllowA(false)
+      for (const [who, auth] of [
+        ['viewer-session', viewerSession],
+        ['viewer-key', viewerKey],
+        ['deployer-session', deployerSession],
+        ['deployer-key', deployerKey],
+      ] as [string, Headers][]) {
+        for (const [plain] of writeLikeReads('authz-a')) {
+          const res = await call('GET', plain!, auth)
+          expect(res.status, `${who} ${plain}`).toBe(403)
+        }
+      }
+      await setAllowA(true)
+      for (const auth of [deployerKey, deployerSession]) {
+        const res = await call('GET', `${containers('authz-a')}/git-deploy/installations`, auth)
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+      }
+      for (const auth of [viewerKey, viewerSession]) {
+        const res = await call('GET', `${containers('authz-a')}/git-deploy/installations`, auth)
+        expect(res.status).toBe(403)
+      }
+    })
+
+    // The rules themselves, without the encoding refusal in front of them:
+    // a bare router dispatching the same route templates to the member
+    // authorizer must reach the same decision for both spellings.
+    describe('authorizeMemberRoute on a bare router', () => {
+      let bare: Hono
+      beforeAll(() => {
+        bare = new Hono()
+        bare.onError((err, c) =>
+          c.json(
+            { error: err.message },
+            (err instanceof OfControlError ? err.status : 500) as 403 | 500
+          )
+        )
+        const handler = async (c: any) => {
+          await authorizeMemberRoute(c, { pool } as unknown as AdminDeps, {
+            login: c.req.header('x-login')!,
+            credentialHash: 'unused',
+          })
+          return c.json({ admitted: true })
+        }
+        const base = '/api/v1/cells/:cellId/teams/:teamId/containers'
+        bare.get(`${base}/:name/uploads/:uploadId/detection-preview`, handler)
+        bare.get(`${base}/git-deploy/installations`, handler)
+        bare.get(`${base}/git-deploy/installations/:installationId/catalog`, handler)
+        bare.get(`${base}/git-deploy/installations/:installationId/detection-preview`, handler)
+      })
+      const as = async (login: string, path: string) =>
+        (await bare.request(path, { headers: { 'x-login': login } })).status
+
+      it('a viewer is refused both spellings', async () => {
+        await setAllowA(true)
+        for (const [plain, encoded] of writeLikeReads('authz-a')) {
+          expect(await as(viewerLogin, plain!), plain).toBe(403)
+          expect(await as(viewerLogin, encoded!), encoded).toBe(403)
+        }
+      })
+
+      it('a deployer is refused both spellings while member container deploy is off', async () => {
+        await setAllowA(false)
+        for (const [plain, encoded] of writeLikeReads('authz-a')) {
+          expect(await as(deployerLogin, plain!), plain).toBe(403)
+          expect(await as(deployerLogin, encoded!), encoded).toBe(403)
+        }
+      })
+
+      it('a deployer is admitted once member container deploy is on', async () => {
+        await setAllowA(true)
+        for (const [plain, encoded] of writeLikeReads('authz-a')) {
+          expect(await as(deployerLogin, plain!), plain).toBe(200)
+          expect(await as(deployerLogin, encoded!), encoded).toBe(200)
+        }
+      })
     })
   })
 })

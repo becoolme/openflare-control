@@ -93,7 +93,13 @@ const serviceStateSummary = (state) =>
 function curlEdge(
   host,
   path,
-  { headers = [], cacert = issuanceRootPath, method, data, withHeaders = false } = {}
+  {
+    headers = [],
+    cacert = issuanceRootPath,
+    method = undefined,
+    data = undefined,
+    withHeaders = false,
+  } = {}
 ) {
   const marker = '__OPENFLARE_CURL_STATUS__:'
   const args = [
@@ -155,7 +161,7 @@ await waitFor(
   () => {
     const current = readComposeStates()
     if (current.length === 0) throw new Error('no compose containers found')
-    const oneShots = new Set(['cell-init', 'silo-init'])
+    const oneShots = new Set(['cell-init', 'silo-init', 'storage-init'])
     const notReady = current
       .filter((state) => {
         if (oneShots.has(state.Service)) {

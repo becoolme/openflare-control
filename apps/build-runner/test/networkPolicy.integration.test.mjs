@@ -317,7 +317,10 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
     })
     await docker(buildNetworkRulesExecArguments(holderName), { input: ruleset })
     const readback = await docker(buildNetworkVerifyExecArguments(holderName))
-    assert.equal(verifyEgressRuleset(readback), true)
+    assert.equal(
+      verifyEgressRuleset(readback, { resolvers: [publicIp], gatewayAddresses: [gateway] }),
+      true
+    )
 
     const output = await docker([
       'run',

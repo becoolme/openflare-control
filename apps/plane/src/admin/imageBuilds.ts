@@ -10,10 +10,15 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { requireBuildRunner } from '../buildRunnerAuth.js'
-import { appBuildDetectionSchema, appBuildFrameworkSchema } from '../appBuildSchemas.js'
+import {
+  appBuildBaseImageSchema,
+  appBuildDetectionSchema,
+  appBuildFrameworkSchema,
+} from '../appBuildSchemas.js'
 import {
   IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES,
   IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES,
+  IMAGE_BUILD_MAX_BASE_IMAGES,
   IMAGE_BUILD_METADATA_BYTES,
   IMAGE_BUILD_STAGE_LOG_BYTES,
   IMAGE_BUILD_STAGES,
@@ -58,6 +63,11 @@ const stateBody = attemptBody
     effectiveDockerfile: z
       .string()
       .max(IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES)
+      .nullable()
+      .optional(),
+    baseImages: z
+      .array(appBuildBaseImageSchema)
+      .max(IMAGE_BUILD_MAX_BASE_IMAGES)
       .nullable()
       .optional(),
   })

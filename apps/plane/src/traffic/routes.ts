@@ -8,7 +8,7 @@ const DAY_MS = 86_400_000
 
 /** HTTP query values arrive as strings; convert the numeric members before
  * the shared zod schema so bounds (and `null` rejection) stay authoritative. */
-function numericQuery(raw: Record<string, string>): Record<string, unknown> {
+function numericQuery(raw: Record<string, string | undefined>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw }
   for (const key of ['from', 'to', 'top'] as const) {
     if (raw[key] !== undefined) out[key] = Number(raw[key])

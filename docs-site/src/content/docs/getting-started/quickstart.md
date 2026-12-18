@@ -65,7 +65,7 @@ Run this from the repository root (the `openflare-control` directory from step 1
 node scripts/all-in-one-setup.mjs
 ```
 
-You should see two `wrote … (mode 0600)` lines (one for `.env`, one for the `database_url` secret file) followed by "next:" hints.
+You should see three `wrote … (mode 0600)` lines (for `.env`, the `database_url` secret file and the `postgres_password` secret file) followed by "next:" hints.
 
 This creates a `.env` file in the checkout with generated secrets, and a `.aio-config/` directory holding the file-backed Compose secrets. Existing files are not overwritten, so re-running the script does not rotate credentials.
 
@@ -84,10 +84,10 @@ docker compose --project-directory . -f "$compose_file" up -d
 The first run pulls images and runs a one-shot `cell-init` service that creates the cell record, issues its pull token and renders the runtime configuration. When it finishes, check the services:
 
 ```bash
-docker compose --project-directory . -f "$compose_file" ps
+docker compose --project-directory . -f "$compose_file" ps -a
 ```
 
-You should see the long-running services `Up` (or `healthy` where they define a health check); the one-shot `cell-init` will show as `Exited (0)` — that is success, not a failure.
+`ps -a` includes stopped one-shot services. You should see the long-running services `Up` (or `healthy` where they define a health check) and the one-shot `cell-init` as `Exited (0)` — that is success, not a failure.
 
 ## 4. Prove it works
 
@@ -145,10 +145,10 @@ To resolve `*.workers.local` in a browser, see [Local hostnames](/docker/local-h
 In the console:
 
 1. Open **Workers** and choose **Create worker**.
-2. Start from the Hello World template, or upload your own bundle.
-3. Deploy it and wait for the publication to show as applied (`APPLIED` in the Deployments list).
+2. Choose a source: start from the Hello World template or connect a GitHub repository, then deploy it and wait for the publication to show as applied (`APPLIED` in the Deployments list).
+3. To deploy your own code instead, open the worker's **Files** tab to edit the deployed modules and use **Save & deploy**, or use **Deploy** on the worker page to add modules with the deploy dialog. See [The console](/guides/console/#deploy-dialog).
 
-A fresh install has no team until one exists. Running the hello script in step 4 creates one. Otherwise create one through the API with the admin token (see [Management API](/guides/management-api/)) before using **Create worker**.
+A fresh install has no team until one exists. Running the hello script in step 4 creates one. Otherwise open **Workers** and choose **Create team**; the new team is selected automatically, and **Create worker** can then use it.
 
 For wrangler-style projects, bindings and variables, continue with [Deploy a worker](/guides/deploy-a-worker/) and [Bindings](/guides/bindings/).
 

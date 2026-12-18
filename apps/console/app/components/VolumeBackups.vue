@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { formatBytes } from '~/utils/format'
 import {
   backupFailure,
@@ -75,6 +77,11 @@ const fmtBytes = (n: number | null | undefined) => {
 const policyOpen = ref(false)
 const policyFormEl = useTemplateRef<HTMLFormElement>('policyFormEl')
 const form = reactive<PolicyForm>(policyFormFrom([]))
+const policyBaseline = ref<PolicyForm>(policyFormFrom([]))
+const policyDirty = computed(
+  () => policyOpen.value && !sameVersionValue(form, policyBaseline.value)
+)
+useDirtyGuard(policyDirty, { contextSensitive: false })
 const policyErrors = ref<string[]>([])
 const policyFieldErrors = reactive<Record<PolicyFieldErrorKey, string>>({
   intervalHours: '',
@@ -102,6 +109,7 @@ const confirmRemovePolicy = ref(false)
 function openPolicy() {
   confirmRemovePolicy.value = false
   Object.assign(form, policyFormFrom(selectedVolumes.value))
+  policyBaseline.value = JSON.parse(JSON.stringify(form)) as PolicyForm
   policyErrors.value = []
   clearPolicyFieldErrors()
   policyOpen.value = true

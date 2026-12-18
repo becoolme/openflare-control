@@ -120,6 +120,23 @@ export function registryBaseUrl(registry) {
 }
 
 /**
+ * A Bearer realm is trusted only on the exact registry origin the scan
+ * already uses. HTTPS is mandatory everywhere except the documented loopback
+ * plain-HTTP development profile. There is no implicit cross-origin token
+ * service: the first-party build registry serves `/token` on the same origin.
+ *
+ * @param {URL} realm
+ * @param {RegistryImageRequest | RegistryDeleteRequest} input
+ * @returns {boolean}
+ */
+function trustedTokenRealm(realm, input) {
+  const registry = new URL(registryBaseUrl(input.registry))
+  if (realm.protocol === 'http:' && registry.protocol !== 'http:') return false
+  if (realm.protocol !== 'http:' && realm.protocol !== 'https:') return false
+  return realm.origin === registry.origin
+}
+
+/**
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
  */
@@ -359,7 +376,7 @@ export class RegistryClient {
    * promptly.
    *
    * @param {string} url
-   * @param {{ method: string, headers: Record<string, string> }} init
+   * @param {{ method: string, headers: Record<string, string>, redirect?: RequestRedirect }} init
    * @param {AbortSignal | undefined} signal
    * @returns {Promise<{ response: Response, release: () => void, timedOut: () => boolean }>}
    */
@@ -433,6 +450,9 @@ export class RegistryClient {
     } catch {
       throw scanError('the registry returned an invalid token realm')
     }
+    if (!trustedTokenRealm(url, input)) {
+      throw scanError('the registry returned an untrusted token realm')
+    }
     if (challenge.service !== null) url.searchParams.set('service', challenge.service)
     const scope = challenge.scope ?? requestedScope
     if (scope !== '') url.searchParams.set('scope', scope)
@@ -442,12 +462,17 @@ export class RegistryClient {
       {
         method: 'GET',
         headers: { authorization: basic, accept: 'application/json' },
+        redirect: 'manual',
       },
       input.signal
     )
     /** @type {string} */
     let text
     try {
+      if (opened.response.status >= 300 && opened.response.status < 400) {
+        await discardBody(opened.response)
+        throw scanError('the registry token request tried to redirect')
+      }
       if (opened.response.status !== 200) {
         await discardBody(opened.response)
         throw scanError(`the registry token request failed (status ${opened.response.status})`)

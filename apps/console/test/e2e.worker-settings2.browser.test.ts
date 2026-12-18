@@ -211,8 +211,13 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       const alert = panel.getByRole('alert').filter({ hasText: /Active version changed/ })
       await alert.waitFor()
       // Reloading over the unsaved local edit asks before discarding it.
-      page.once('dialog', (d) => void d.accept())
       await alert.getByRole('button', { name: 'Reload variables' }).click()
+      const discardDialog = page.getByRole('alertdialog')
+      await expect
+        .poll(() => discardDialog.textContent())
+        .toContain('Reloading discards the unsaved JSON edits.')
+      await discardDialog.getByRole('button', { name: 'Reload variables', exact: true }).click()
+      await discardDialog.waitFor({ state: 'detached' })
       await alert.waitFor({ state: 'detached' })
       await expect
         .poll(async () => (await rowText('ALPHA').locator('pre').textContent())!.replace(/\s/g, ''))

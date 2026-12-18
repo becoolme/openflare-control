@@ -353,6 +353,15 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // have no foreign key. A recreated team id would otherwise inherit the
       // dead tenant's firing/resolved history.
       await client.query('delete from plane_metric_alerts where team_id=$1', [id])
+      // Deploy hooks outlive manual revocation for audit, but they must not
+      // outlive their owning team as usable bearer credentials. Team ids are
+      // operator-chosen and reusable, and worker ids derive from them, so an
+      // unrevoked row would revive against a same-named worker in a recreated
+      // team. Stamp revocation here rather than deleting the audit rows.
+      await client.query(
+        'update plane_deploy_hooks set revoked_at=now() where team_id=$1 and revoked_at is null',
+        [id]
+      )
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       // Bundle quota claims are keyed by the team id alone; without this a
       // recreated team would inherit the deleted team's charged bytes or its
@@ -361,6 +370,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_team_bundle_backfills where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
+      await client.query('delete from plane_mtls_certificates where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
       // Bound artifacts already cascaded with their cell ops above; this
       // removes unbound import assets, which carry no op to cascade from.

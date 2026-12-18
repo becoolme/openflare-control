@@ -27,6 +27,7 @@ export interface BucketOptions {
 export interface QueryInput {
   metric: string | string[]
   match?: Record<string, string>
+  matchPrefix?: Record<string, string>
   from: number
   to: number
   step?: number
@@ -68,6 +69,7 @@ export interface Series {
 export interface QuantileInput {
   metric: string
   match?: Record<string, string>
+  matchPrefix?: Record<string, string>
   from: number
   to: number
   step: number

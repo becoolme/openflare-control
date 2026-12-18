@@ -37,8 +37,8 @@ const DATA_SCRIPT = '[{"prerenderedAt":1,"serverRendered":2},123,false]'
 const EXPECTED_CSP =
   "default-src 'self'; " +
   "script-src 'self' 'sha256-K6k8ToV357BQonye82jBR7hd7TNJGwMpTQQqaEmn+d8=' 'sha256-YwFLm10551Y8yg/xFi7mxyOQBFPn8NO8Zfzs2vMQ52g=' 'sha256-Z0lRQAl9KCSFUJmTDBTkXOOAAsOiTZMUvYcTIGW1Abk=' 'sha256-qWH3bGSRfSyX3gR4U7oTvNO/jmxeP8+ayoj2IliJmls='; " +
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-  "font-src 'self' https://fonts.gstatic.com; " +
+  "style-src 'self' 'unsafe-inline'; " +
+  "font-src 'self'; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'self'; " +
   "worker-src 'self'; " +
@@ -385,8 +385,8 @@ describe('securityHeaders module', () => {
     expect(policy).toBe(
       "default-src 'self'; " +
         `script-src 'self' 'sha256-${hash(THEME_SCRIPT)}' 'sha256-${hash(NUXT_CONFIG_SCRIPT)}'; ` +
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-        "font-src 'self' https://fonts.gstatic.com; " +
+        "style-src 'self' 'unsafe-inline'; " +
+        "font-src 'self'; " +
         "img-src 'self' data: blob:; " +
         "connect-src 'self'; " +
         "worker-src 'self'; " +

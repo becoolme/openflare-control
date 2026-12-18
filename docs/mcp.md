@@ -526,8 +526,9 @@ multi-factor authentication, step-up policy, member API keys or team membership;
 credentials; expose render inputs; return persistent generated application
 secrets; change team authorization settings; write or export the audit log; or
 create, return or link to data archives (backup triggers and downloads, D1
-exports and their signed download links) or change where backup data is sent
-(backup destinations, volume backup policies) are hard-denied before dispatch
+exports and their signed download links) or change where backup data or
+exported worker logs are sent (backup destinations, volume backup policies
+and worker-log export configuration) are hard-denied before dispatch
 with `OF_MCP_OPERATION_DENIED`. The
 decision is made on the resolved route template, so percent-encoding or a
 tenant-controlled path parameter cannot bypass it. Unresolvable `/api/v1`

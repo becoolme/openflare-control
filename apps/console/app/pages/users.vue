@@ -7,6 +7,7 @@ import { consoleApi } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
 import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import {
   presentAccountLink,
   type ConsoleUser,
@@ -63,6 +64,15 @@ const inviteForm = reactive({
   teamRole: 'viewer' as 'deployer' | 'viewer',
 })
 const shownLink = ref<ShownLink | null>(null)
+const inviteDirty = computed(
+  () =>
+    inviteDialogOpen.value &&
+    (inviteForm.email !== '' ||
+      inviteForm.platformRole !== 'member' ||
+      inviteForm.teamId !== '' ||
+      inviteForm.teamRole !== 'viewer')
+)
+useDirtyGuard(inviteDirty, { contextSensitive: false })
 
 const openInvites = computed(() => invites.value.filter((invite) => invite.status === 'pending'))
 const teamName = (teamId: string | null) =>

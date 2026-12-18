@@ -102,22 +102,41 @@ export async function collectRenderInputs(
       }
     }
   }
-  for (const worker of workers.rows as { id: string; team_id: string }[]) {
+  type WorkerEnvironmentRow = { worker_id: string; key: string; value: string }
+  const workerRows = workers.rows as { id: string; team_id: string }[]
+  const workerIds = workerRows.map((worker) => worker.id)
+  const varsByWorker = new Map<string, WorkerEnvironmentRow[]>()
+  const secretsByWorker = new Map<string, WorkerEnvironmentRow[]>()
+  if (workerIds.length > 0) {
+    const vars = await pool.query(
+      `select worker_id, key, value from plane_vars
+        where worker_id = any($1::text[]) order by worker_id, key`,
+      [workerIds]
+    )
+    for (const row of vars.rows as WorkerEnvironmentRow[]) {
+      const rows = varsByWorker.get(row.worker_id) ?? []
+      rows.push(row)
+      varsByWorker.set(row.worker_id, rows)
+    }
+    const secretRows = await pool.query(
+      `select worker_id, key, value from plane_secrets
+        where worker_id = any($1::text[]) order by worker_id, key`,
+      [workerIds]
+    )
+    for (const row of secretRows.rows as WorkerEnvironmentRow[]) {
+      const rows = secretsByWorker.get(row.worker_id) ?? []
+      rows.push(row)
+      secretsByWorker.set(row.worker_id, rows)
+    }
+  }
+  for (const worker of workerRows) {
     const tenant = (tenants[worker.team_id] ??= {
       vars: Object.create(null),
       secrets: Object.create(null),
     })
-    const vars = await pool.query(
-      'select key, value from plane_vars where worker_id=$1 order by key',
-      [worker.id]
-    )
-    for (const row of vars.rows as { key: string; value: string }[])
+    for (const row of varsByWorker.get(worker.id) ?? [])
       tenant.vars[workerEnvRef(worker.id, row.key)] = row.value
-    const secretRows = await pool.query(
-      'select key, value from plane_secrets where worker_id=$1 order by key',
-      [worker.id]
-    )
-    for (const row of secretRows.rows as { key: string; value: string }[]) {
+    for (const row of secretsByWorker.get(worker.id) ?? []) {
       tenant.secrets[workerEnvRef(worker.id, row.key)] = secrets.decrypt(
         row.value,
         secretContexts.workerSecret(worker.id, row.key)

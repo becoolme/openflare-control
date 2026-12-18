@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { workerPath } from '~/utils/workerPath'
 
 const props = defineProps<{ cell: string; team: string; worker: string }>()
@@ -33,6 +34,13 @@ const { data, error, refresh } = useAsyncData(
 const project = ref('')
 const environment = ref('')
 const editing = ref(false)
+const environmentDirty = computed(
+  () =>
+    editing.value &&
+    (project.value !== (data.value?.project ?? '') ||
+      environment.value !== (data.value?.environment ?? ''))
+)
+useDirtyGuard(environmentDirty)
 const action = useAction()
 const { cellId } = useCellSelection()
 const router = useRouter()

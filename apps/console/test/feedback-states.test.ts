@@ -24,10 +24,13 @@ import StoragePage from '~/pages/storage.vue'
 import ProjectPage from '~/pages/projects/[project].vue'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import WorkerDetailPage from '~/pages/workers/[name].vue'
+import DirtyGuardDialog from '~/components/DirtyGuardDialog.vue'
+import UiButton from '~/components/ui/Button.vue'
 import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { zhCN } from '~/locales/zh-CN'
 
 enableAutoUnmount(afterEach)
@@ -643,10 +646,12 @@ describe('project detail error retry', () => {
   const api = vi.fn()
   let failGraph = true
   let failProject = false
+  let graphNodes: Record<string, unknown>[] = []
 
   beforeEach(() => {
     failGraph = true
     failProject = false
+    graphNodes = []
     api.mockReset()
     stubVueGlobals()
     stubAction()
@@ -658,7 +663,7 @@ describe('project detail error retry', () => {
     api.mockImplementation(async (url: string) => {
       if (url.includes('/graph')) {
         if (failGraph) throw new Error('graph down')
-        return { nodes: [] }
+        return { nodes: graphNodes }
       }
       if (failProject) throw new Error('project down')
       return {
@@ -693,6 +698,67 @@ describe('project detail error retry', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('graph down')
     expect(wrapper.text()).toContain('No Workers in staging.')
+  })
+
+  it('groups stack members in dependency order with an aggregate status', async () => {
+    failGraph = false
+    graphNodes = [
+      {
+        kind: 'container',
+        name: 'shop',
+        status: 'ACTIVE',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'web',
+          primary: true,
+          dependsOn: ['db', 'cache'],
+        },
+      },
+      {
+        kind: 'container',
+        name: 'shop-db',
+        status: 'ACTIVE',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'db',
+          primary: false,
+          dependsOn: [],
+        },
+      },
+      {
+        kind: 'container',
+        name: 'shop-cache',
+        status: 'BUILDING',
+        stack: {
+          id: 'cst-demo',
+          sourceKind: 'catalog',
+          source: 'acme-demo-stack',
+          serviceKey: 'cache',
+          primary: false,
+          dependsOn: [],
+        },
+      },
+      { kind: 'container', name: 'solo', status: 'ACTIVE' },
+    ]
+    const wrapper = mount(ProjectPage, { global: { stubs } })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    const group = wrapper.get('[data-stack-group]')
+    expect(group.text()).toContain('acme-demo-stack')
+    expect(group.text()).toContain('3 services')
+    expect(group.text()).toContain('BUILDING')
+    expect(wrapper.findAll('[data-stack-service]').map((row) => row.text())).toEqual([
+      expect.stringContaining('shop-cache'),
+      expect.stringContaining('shop-db'),
+      expect.stringContaining('shop'),
+    ])
+    expect(wrapper.text()).toContain('solo')
   })
 
   it('retries the project load itself', async () => {
@@ -1163,32 +1229,76 @@ describe('notifications event-type catalog failure', () => {
     expect(refreshTeams).toHaveBeenCalled()
   })
 
-  it('confirms a secret rotation naming the channel before POSTing', async () => {
-    const confirm = vi.fn().mockReturnValue(false)
-    const originalConfirm = window.confirm
-    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
-    try {
-      const wrapper = mount(NotificationsPage, {
-        global: { stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub } },
-      })
-      await flushPromises()
-      expect(wrapper.text()).toContain('ops-hook')
+  it('confirms a secret rotation in an alert dialog naming consequences before POSTing', async () => {
+    const wrapper = mount(NotificationsPage, {
+      global: {
+        stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub, teleport: true },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ops-hook')
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
 
-      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
-      await flushPromises()
-      expect(confirm).toHaveBeenCalledWith(
-        "Rotate the signing secret for 'ops-hook'? The old secret stops working immediately."
+    await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Rotate signing secret?')
+    expect(alertDialog().text()).toContain(
+      "Rotate the signing secret for 'ops-hook'? The old secret stops working immediately."
+    )
+    expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+
+    await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
+    await flushPromises()
+    await dialogButton('Rotate signing secret').trigger('click')
+    await flushPromises()
+    expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(true)
+    expect(wrapper.text()).toContain('rotated-secret')
+  })
+
+  it('confirms channel deletion in an alert dialog naming consequences before DELETE', async () => {
+    const wrapper = mount(NotificationsPage, {
+      global: {
+        stubs: { UiButton: ButtonStub, UiIcon: true, UiSelect: SelectStub, teleport: true },
+      },
+    })
+    await flushPromises()
+    const deleteCalls = () =>
+      api.mock.calls.filter(
+        ([url, options]) =>
+          String(url).includes('/notifications/channels') &&
+          (options as { method?: string } | undefined)?.method === 'DELETE'
       )
-      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(false)
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
 
-      confirm.mockReturnValue(true)
-      await buttonWith(wrapper, 'Rotate secret')!.trigger('click')
-      await flushPromises()
-      expect(api.mock.calls.some(([url]) => String(url).includes('/rotate-secret'))).toBe(true)
-      expect(wrapper.text()).toContain('rotated-secret')
-    } finally {
-      Object.defineProperty(window, 'confirm', { configurable: true, value: originalConfirm })
-    }
+    await buttonWith(wrapper, 'Delete')!.trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Delete notification channel?')
+    expect(alertDialog().text()).toContain(
+      "Delete channel 'ops-hook'? Pending deliveries are dropped."
+    )
+    expect(deleteCalls()).toHaveLength(0)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(deleteCalls()).toHaveLength(0)
+
+    await buttonWith(wrapper, 'Delete')!.trigger('click')
+    await flushPromises()
+    await dialogButton('Delete channel').trigger('click')
+    await flushPromises()
+    expect(deleteCalls()).toHaveLength(1)
   })
 
   it('retries the channel list from its error row', async () => {
@@ -1255,6 +1365,133 @@ describe('worker detail load error', () => {
     const before = refreshMock.mock.calls.length
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     expect(refreshMock.mock.calls.length).toBeGreaterThan(before)
+  })
+})
+
+describe('worker deploy discard confirmation', () => {
+  const api = vi.fn()
+
+  beforeEach(() => {
+    api.mockReset()
+    stubVueGlobals()
+    stubAction()
+    vi.stubGlobal('useRoute', () => ({ params: { name: 'app' }, query: {}, name: 'workers-name' }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    vi.stubGlobal('useWorkerDetail', () => ({
+      detail: ref({
+        worker: {
+          workerId: 'team-1:app',
+          teamId: 'team-1',
+          name: 'app',
+          status: 'ACTIVE',
+          activeVersionId: 'v1',
+          entrypoint: 'main.js',
+          compatibilityDate: '2026-01-01',
+          statusReason: null,
+          deployedAt: null,
+        },
+        versions: [
+          {
+            versionId: 'v1',
+            status: 'ACTIVE',
+            isActive: true,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        vars: [],
+        jsonVars: null,
+        observability: null,
+        cache: null,
+        secretKeys: [],
+        hostnames: [],
+        queueConsumers: [],
+        tailConsumers: [],
+      }),
+      pending: ref(false),
+      error: ref(null),
+      notFound: ref(false),
+      refresh: vi.fn(async () => {}),
+    }))
+    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1'), cells: ref([]) }))
+    vi.stubGlobal('useCellCapabilities', () => ({ has: () => false }))
+    vi.stubGlobal('useCopy', () => ({ copy: vi.fn(async () => {}) }))
+    vi.stubGlobal('canonicalHostname', () => null)
+    vi.stubGlobal('workerUrl', (host: string) => `https://${host}`)
+    vi.stubGlobal('navigateTo', vi.fn())
+    vi.stubGlobal('consoleApi', api)
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('/versions/v1/source'))
+        return {
+          mainModule: 'main.js',
+          modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+          config: {},
+        }
+      throw new Error('unexpected ' + path)
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('asks in the shared alert dialog before closing a dirty deploy dialog', async () => {
+    const guard = mount(DirtyGuardDialog, {
+      attachTo: document.body,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    const wrapper = mount(WorkerDetailPage, {
+      global: {
+        stubs: {
+          UiButton: ButtonStub,
+          UiSkeletonPage: true,
+          NuxtLink: LinkStub,
+          UiBadge: BadgeStub,
+          UiTabs: true,
+          UiTab: true,
+          UiIcon: true,
+          UiIconButton: IconButtonStub,
+          RowMenu: true,
+          WorkerModules: true,
+          WorkerVersionSettings: true,
+          WorkerAssetDirectory: true,
+          teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    await buttonWith(wrapper, 'Deploy')!.trigger('click')
+    await flushPromises()
+    const deployDialog = () => wrapper.get('[role="dialog"]')
+    const alertDialog = () => guard.get('[role="alertdialog"]')
+    const dialogButton = (kind: 'dialog' | 'alertdialog', text: string) => {
+      const root =
+        kind === 'dialog' ? wrapper.get('[role="dialog"]') : guard.get('[role="alertdialog"]')
+      return root.findAll('button').find((button) => button.text() === text)!
+    }
+    const source = deployDialog().get('textarea')
+    expect(dirtyGuardActive.value).toBe(false)
+    await source.setValue('export default { edited: true }')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
+
+    await dialogButton('dialog', 'Cancel').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain(
+      'You have unsaved changes. Leaving now will discard them.'
+    )
+    expect(deployDialog().exists()).toBe(true)
+
+    await dialogButton('alertdialog', 'Cancel').trigger('click')
+    await flushPromises()
+    expect(guard.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(deployDialog().exists()).toBe(true)
+    expect(dirtyGuardActive.value).toBe(true)
+
+    await dialogButton('dialog', 'Cancel').trigger('click')
+    await flushPromises()
+    await dialogButton('alertdialog', 'Discard').trigger('click')
+    await flushPromises()
+    expect(guard.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(dirtyGuardActive.value).toBe(false)
   })
 })
 

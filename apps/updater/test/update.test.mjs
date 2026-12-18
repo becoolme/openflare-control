@@ -190,6 +190,15 @@ async function makeDeployment({
   return { repo, configRoot, envFile, requirements }
 }
 
+// The updater reads the mounted Docker socket's group when the env file does
+// not record OF_DOCKER_SOCKET_GID. Tests never touch the host socket; a
+// deliberately non-999 gid proves the compose fallback is not what is used.
+const FIXTURE_DOCKER_SOCKET_GID = 4242
+
+function fixtureDockerSocketStat({ gid = FIXTURE_DOCKER_SOCKET_GID, socket = true } = {}) {
+  return async () => ({ gid, isSocket: () => socket })
+}
+
 function imageRepositoryForTest(reference) {
   let name = reference.split('@')[0]
   const slash = name.lastIndexOf('/')
@@ -295,6 +304,10 @@ const FIXTURE_TAG_COMMIT = createHash('sha256')
   .digest('hex')
   .slice(0, 40)
 
+function fixtureOfctlSha256(tag) {
+  return createHash('sha256').update(`fixture-ofctl:${tag}`).digest('hex')
+}
+
 function releaseDigestFixtureText(
   tag,
   { digestOverrides = {}, commit = FIXTURE_TAG_COMMIT, contentMarker = '' } = {}
@@ -305,7 +318,7 @@ function releaseDigestFixtureText(
     return `ghcr.io/becoolme/${name}@sha256:${digest}`
   })
   const commitLine = commit === null ? '' : `# commit: ${commit}\n`
-  return `# fixture release digest evidence${contentMarker}\n${commitLine}${lines.join('\n')}\n`
+  return `# fixture release digest evidence${contentMarker}\n# tag: ${tag}\n${commitLine}# ofctl-sha256: ${fixtureOfctlSha256(tag)}\n${lines.join('\n')}\n`
 }
 
 // Shape-valid sigstore bundle fixture. Discovery and the update flow validate
@@ -441,6 +454,9 @@ function makeExecMock(
     initiallyMissingImages = [],
     schemaChanges = [],
     stampedComposeImages = false,
+    // Optional observer invoked before every mocked command, e.g. to inspect
+    // the env file exactly when compose is about to recreate services.
+    observeExec = null,
   } = {}
 ) {
   const calls = []
@@ -468,6 +484,7 @@ function makeExecMock(
       ? [...targetServices, ...serviceSetExtras, ...addedInTarget]
       : [...targetServices, ...serviceSetExtras, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
+    observeExec?.(cmd, args)
     calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
     if (cmd.includes('openflare-sigstore-') && cmd.endsWith('/cosign')) {
       // The fixture cosign is a real executable and really runs: pin
@@ -533,6 +550,12 @@ function makeExecMock(
         const target = env.find((entry) => entry.startsWith('OPENFLARE_OFCTL_TARGET='))
         return {
           stdout: `ofctl: replaced with ${target?.split('=')[1] ?? 'unknown'} (sha256:${'a'.repeat(64)})\n`,
+          stderr: '',
+        }
+      }
+      if (args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs') {
+        return {
+          stdout: 'rollback-permissions: restored legacy config permissions\n',
           stderr: '',
         }
       }
@@ -606,7 +629,11 @@ function makeExecMock(
 }
 
 async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
-  const { updateChannel = 'stable', ...execMockOptions } = mockOptions
+  const {
+    updateChannel = 'stable',
+    dockerSocketStatImpl = fixtureDockerSocketStat(),
+    ...execMockOptions
+  } = mockOptions
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)
   await store.init()
@@ -620,6 +647,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
 
   const sigstore = mockOptions.sigstore ?? (await writeFixtureCosign(state))
   await performUpdate(job, store, {
+    dockerSocketStatImpl,
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -766,6 +794,102 @@ test('a post-pull release digest mismatch stops before rollout and rolls back ch
   )
 })
 
+test('performUpdate records the detected Docker socket group before compose recreates services', async () => {
+  const deployment = await makeDeployment()
+  const envAtComposeUp = []
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 4242 }),
+    observeExec: (cmd, args) => {
+      if (cmd === 'docker' && args[0] === 'compose' && composeActionArgs(args).includes('up')) {
+        envAtComposeUp.push(readFileSync(deployment.envFile, 'utf8'))
+      }
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.ok(envAtComposeUp.length > 0, 'the update recreated services through compose up')
+  for (const env of envAtComposeUp) {
+    assert.match(env, /^OF_DOCKER_SOCKET_GID=4242$/m, 'compose never runs with the 999 fallback')
+  }
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.equal(finalEnv.match(/^OF_DOCKER_SOCKET_GID=/gm).length, 1)
+  assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+  assert.match(finalEnv, /^UNRELATED_OPERATOR_KEY=preserve-me$/m)
+  assert.ok(finished.log.some((line) => line.includes('env: recorded OF_DOCKER_SOCKET_GID=4242')))
+})
+
+test('performUpdate replaces an empty Docker socket group entry with the detected group', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=')
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 991 }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.deepEqual(finalEnv.match(/^OF_DOCKER_SOCKET_GID=.*$/gm), ['OF_DOCKER_SOCKET_GID=991'])
+})
+
+test('performUpdate keeps a recorded Docker socket group and does not rewrite it', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=998')
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    dockerSocketStatImpl: fixtureDockerSocketStat({ gid: 4242 }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.deepEqual(finalEnv.match(/^OF_DOCKER_SOCKET_GID=.*$/gm), ['OF_DOCKER_SOCKET_GID=998'])
+  assert.ok(
+    finished.log.some((line) => /OF_DOCKER_SOCKET_GID=998 differs from the group/.test(line)),
+    'a recorded value that disagrees with the socket is surfaced'
+  )
+  assert.ok(!finished.log.some((line) => line.includes('env: recorded OF_DOCKER_SOCKET_GID')))
+})
+
+test('performUpdate fails closed before any mutation when the Docker socket group cannot be detected', async () => {
+  for (const [name, statImpl, pattern] of [
+    [
+      'missing socket',
+      async () => {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' })
+      },
+      /\/var\/run\/docker\.sock is not accessible/,
+    ],
+    ['not a socket', fixtureDockerSocketStat({ socket: false }), /is not a socket/],
+  ]) {
+    const deployment = await makeDeployment()
+    const before = await readFile(deployment.envFile, 'utf8')
+    const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+      dockerSocketStatImpl: statImpl,
+    })
+
+    assert.equal(finished.status, 'FAILED', name)
+    assert.equal(finished.step, 'preflight', name)
+    assert.match(finished.error, /cannot determine the Docker socket group/, name)
+    assert.match(finished.error, pattern, name)
+    assert.equal(
+      mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+      0,
+      `${name}: no checkout`
+    )
+    assert.equal(await readFile(deployment.envFile, 'utf8'), before, `${name}: env untouched`)
+  }
+})
+
+test('performUpdate refuses a non-numeric recorded Docker socket group', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, 'OF_DOCKER_SOCKET_GID=docker')
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(
+    finished.error,
+    /OF_DOCKER_SOCKET_GID=docker in the env file is not a numeric group id/
+  )
+})
+
 test('a target-only first-party service unknown to the static pull inventory is pre-pulled and digest-verified', async () => {
   const deployment = await makeDeployment()
   const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
@@ -790,7 +914,11 @@ test('a target-only first-party service unknown to the static pull inventory is 
 test('performUpdate uses the external env file, validates requirements, reconciles, then self-refreshes', async () => {
   const deployment = await makeDeployment()
   const { repo, configRoot, envFile } = deployment
-  const { job: finished, mock, state } = await runUpdate(deployment)
+  const fixtureCosign = await sharedFixtureCosign()
+  const trustedRoot = join(configRoot, 'sigstore-trusted-root.json')
+  await writeFile(trustedRoot, '{"fixture":true}\n', { mode: 0o600 })
+  const sigstore = { ...fixtureCosign, trustedRoot }
+  const { job: finished, mock, state } = await runUpdate(deployment, 'v0.8.0', { sigstore })
   const { calls } = mock
 
   assert.equal(finished.status, 'SUCCEEDED')
@@ -1040,6 +1168,11 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(hargs.includes('-d'))
   assert.ok(hargs.includes('--rm'))
   assert.equal(hargs[hargs.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(
+    hargs[hargs.indexOf('--user') + 1],
+    '0:0',
+    'fixed-purpose helper requests root explicitly'
+  )
   assert.ok(hargs.includes('sha256:beefbeefbeef'), 'helper uses the updater image already local')
   assert.equal(
     hargs.at(-1),
@@ -1096,6 +1229,7 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.equal(ofctlHelper.timeoutMs, 300_000, 'ofctl download+verification is bounded')
   assert.ok(ofctlHelper.args.includes('--rm'))
   assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--user') + 1], '0:0')
   const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
     arg === '-v' ? [ofctlHelper.args[index + 1]] : []
   )
@@ -1103,12 +1237,31 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     ofctlVolumes.includes('/usr/local/bin:/run/openflare-ofctl'),
     'the default install directory is mounted for exactly this replacement'
   )
-  assert.ok(ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`))
+  assert.ok(
+    !ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`),
+    'the ofctl helper never receives the whole config root'
+  )
+  for (const file of [sigstore.cosignBin, trustedRoot]) {
+    assert.ok(
+      ofctlVolumes.includes(`${file}:${file}:ro`),
+      `the ofctl helper mounts only the configured sigstore file ${file}`
+    )
+  }
+  assert.equal(
+    ofctlVolumes.length,
+    3,
+    'the CLI directory plus the two configured sigstore files are the only mounts'
+  )
   const ofctlEnv = (name) =>
     ofctlHelper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_TARGET'), 'v0.8.0')
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_MOUNT'), '/run/openflare-ofctl')
   assert.equal(ofctlEnv('OPENFLARE_OFCTL_DESTINATION'), 'ofctl')
+  assert.equal(
+    ofctlEnv('OPENFLARE_OFCTL_EXPECTED_SHA256'),
+    fixtureOfctlSha256('v0.8.0'),
+    'the verified digest-evidence ofctl binding is forwarded to the root CLI helper'
+  )
   assert.equal(
     ofctlEnv('OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS'),
     null,
@@ -1124,12 +1277,87 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     'the CLI is refreshed from the converged target image before the updater self-refresh'
   )
 
-  // Git runs as root inside the container against a host-owned checkout; every
-  // invocation must carry the per-repo safe.directory override.
+  // The unprivileged updater runs against a potentially host-owned checkout;
+  // every invocation must carry the per-repo safe.directory override.
   const gitCalls = calls.filter((call) => call.cmd === 'git')
   assert.ok(gitCalls.length > 0)
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
+  }
+})
+
+test('the ofctl helper mounts nothing from the config root when the verifier is downloaded', async () => {
+  const deployment = await makeDeployment()
+  const fixtureCosign = await sharedFixtureCosign()
+  const cosignBytes = await readFile(fixtureCosign.binPath)
+  const cosignUrl = 'https://mirror.example.test/cosign'
+  const releaseFetch = releaseDigestFixtureFetch('v0.8.0')
+  const fetchImpl = async (url) => {
+    if (String(url) === cosignUrl) return new Response(cosignBytes)
+    return releaseFetch(url)
+  }
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    fetchImpl,
+    sigstore: {
+      allowUnsignedReleaseAssets: false,
+      trustedRoot: null,
+      cosignBin: null,
+      cosignUrl,
+      cosignSha256: fixtureCosign.cosignSha256,
+    },
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const ofctlHelper = mock.calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+  )
+  assert.ok(ofctlHelper, 'expected a one-shot ofctl refresh helper')
+  const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
+    arg === '-v' ? [ofctlHelper.args[index + 1]] : []
+  )
+  assert.deepEqual(ofctlVolumes, ['/usr/local/bin:/run/openflare-ofctl'])
+  assert.ok(
+    !ofctlVolumes.some((mount) => mount.includes(deployment.configRoot)),
+    'no config-root file or directory is mounted without a pre-staged sigstore path'
+  )
+})
+
+test('the ofctl helper refuses sigstore mount paths that are not regular files', async () => {
+  for (const shape of ['directory', 'missing']) {
+    const deployment = await makeDeployment()
+    const fixtureCosign = await sharedFixtureCosign()
+    const trustedRoot = join(
+      deployment.configRoot,
+      shape === 'directory' ? 'sigstore-trusted-root-dir' : 'missing-trusted-root.json'
+    )
+    if (shape === 'directory') await mkdir(trustedRoot)
+    const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+      sigstore: { ...fixtureCosign, trustedRoot },
+    })
+
+    assert.equal(finished.status, 'SUCCEEDED')
+    const ofctlHelper = mock.calls.find(
+      (call) =>
+        call.cmd === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+    )
+    assert.equal(
+      ofctlHelper,
+      undefined,
+      `${shape} trusted-root path must not be bind-mounted into the helper`
+    )
+    assert.ok(
+      finished.log.some(
+        (line) =>
+          line.includes('ofctl: replacement failed') &&
+          line.includes('OPENFLARE_SIGSTORE_TRUSTED_ROOT')
+      ),
+      `expected the ${shape} trusted-root refusal in the best-effort ofctl log`
+    )
   }
 })
 
@@ -1160,6 +1388,7 @@ test('an ofctl replacement failure is logged without failing the successful upgr
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1319,6 +1548,24 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
       call.cmd === 'git' &&
       call.args.includes('checkout') &&
       call.args.at(-1) === 'refs/tags/v0.7.4'
+  )
+  const rollbackPermissionHelperIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  const rollbackReconcileIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'node' && call.args[call.args.indexOf('--target-version') + 1] === 'v0.7.4'
+  )
+  assert.ok(
+    rollbackPermissionHelperIndex > rollbackCheckoutIndex,
+    'automatic rollback runs the root permission helper after checkout'
+  )
+  assert.ok(
+    rollbackPermissionHelperIndex < rollbackReconcileIndex,
+    'automatic rollback restores legacy permissions before the old reconcile hook'
   )
   const rollbackComposeCalls = calls
     .slice(rollbackCheckoutIndex)
@@ -1540,6 +1787,7 @@ test('compose model render failures do not leak interpolated secrets into job st
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1574,6 +1822,7 @@ test('a failure before checkout performs no rollback writes', async () => {
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1618,6 +1867,7 @@ async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
   })
   const ageCalls = []
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -1847,7 +2097,12 @@ async function writeContractLayout(deployment, envText) {
   await mkdir(dynamicDir, { recursive: true })
   await mkdir(join(deployment.configRoot, 'secrets'), { recursive: true })
   await writeFile(staticConfig, 'entryPoints: {}\n')
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
+  for (const name of [
+    'cloudflare_zone_api_token',
+    'cloudflare_dns_api_token',
+    'database_url',
+    'postgres_password',
+  ]) {
     await writeFile(join(deployment.configRoot, 'secrets', name), `${name}-fixture\n`)
   }
   await writeFile(deployment.envFile, envText, { mode: 0o600 })
@@ -1962,6 +2217,7 @@ test('a checkout-local .env is rejected as the authoritative file', async () => 
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: legacyEnv,
@@ -2137,6 +2393,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2188,6 +2445,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2460,6 +2718,7 @@ test('the self-refresh pending state is durable before the helper container star
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2500,6 +2759,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
   }
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2534,6 +2794,7 @@ test('without a mounted state volume no unverifiable pending state is recorded',
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2844,6 +3105,7 @@ test('an update to a release without the Containers overlay is refused in prefli
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -2898,6 +3160,7 @@ test('an update to a release without the Standalone containers overlay is refuse
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    dockerSocketStatImpl: fixtureDockerSocketStat(),
     sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -3016,6 +3279,114 @@ test('operator-triggered rollback provisions an absent generated secret before r
     false,
     'the generated value is not persisted in job state'
   )
+})
+
+test('operator-triggered rollback restores legacy config permissions before the previous release reconcile', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const { calls } = mock
+  const helper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  assert.ok(helper, 'rollback runs the root permission helper')
+  assert.ok(helper.args.includes('--rm'))
+  assert.equal(helper.args[helper.args.indexOf('--network') + 1], 'none')
+  assert.equal(helper.args[helper.args.indexOf('--user') + 1], '0:0')
+  assert.equal(helper.args[helper.args.indexOf('--entrypoint') + 1], 'node')
+  assert.equal(helper.args.at(-2), 'sha256:beefbeefbeef')
+  assert.equal(helper.timeoutMs, 60_000)
+  const helperEnv = (name) =>
+    helper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
+  assert.equal(helperEnv('OPENFLARE_ROLLBACK_CONFIG_ROOT'), deployment.configRoot)
+  assert.equal(helperEnv('OPENFLARE_ROLLBACK_ENV_FILE'), deployment.envFile)
+  assert.equal(
+    helperEnv('OPENFLARE_ROLLBACK_UID'),
+    String(typeof process.getuid === 'function' ? process.getuid() : 1000)
+  )
+  const volumes = helper.args.flatMap((arg, index) =>
+    arg === '-v' ? [helper.args[index + 1]] : []
+  )
+  assert.ok(
+    volumes.includes(`${deployment.configRoot}:${deployment.configRoot}`),
+    'helper sees the config root at the same path writable'
+  )
+  assert.equal(volumes.length, 1, 'the env file parent is covered by the config root mount')
+  assert.ok(
+    finished.log.some((line) =>
+      line.includes('rollback: rollback-permissions: restored legacy config permissions')
+    ),
+    'the helper outcome is recorded in the job log'
+  )
+
+  const rollbackCheckoutIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'git' &&
+      call.args.includes('checkout') &&
+      call.args.at(-1) === 'refs/tags/v0.7.4'
+  )
+  const reconcileIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'node' && call.args[call.args.indexOf('--target-version') + 1] === 'v0.7.4'
+  )
+  assert.ok(calls.indexOf(helper) > rollbackCheckoutIndex, 'helper runs after rollback checkout')
+  assert.ok(calls.indexOf(helper) < reconcileIndex, 'helper runs before the old reconcile hook')
+})
+
+test('operator-triggered rollback to a release that ships storage-init skips the permission helper', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  await mkdir(join(deployment.repo, 'deploy', 'docker', 'all-in-one'), { recursive: true })
+  await writeFile(
+    join(deployment.repo, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs'),
+    '// storage-init\n'
+  )
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(
+    mock.calls.some(
+      (call) =>
+        call.cmd === 'docker' && call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+    ),
+    false,
+    'a post-#2000 rollback target keeps the storage-init ownership and modes'
+  )
+  assert.ok(
+    finished.log.some((line) =>
+      line.includes(
+        'rollback: v0.7.4 ships storage-init; legacy config permission restore not needed'
+      )
+    ),
+    'the skipped helper is recorded in the job log'
+  )
+})
+
+test('restoreRelease helper mounts a separate env-file directory when it is outside configRoot', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const envDir = await mkdtemp(join(tmpdir(), 'openflare-update-env-'))
+  const envFile = join(envDir, '.env')
+  await writeFile(envFile, deploymentEnv(deployment.configRoot, envFile, { pinTag: 'v0.8.0' }), {
+    mode: 0o600,
+  })
+  deployment.envFile = envFile
+  const { job: finished, mock } = await runRollback(deployment)
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  const helper = mock.calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.at(-1) === '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  assert.ok(helper)
+  const volumes = helper.args.flatMap((arg, index) =>
+    arg === '-v' ? [helper.args[index + 1]] : []
+  )
+  assert.ok(volumes.includes(`${deployment.configRoot}:${deployment.configRoot}`))
+  assert.ok(volumes.includes(`${envDir}:${envDir}`))
 })
 
 test('a failed operator-triggered rollback leaves a consistent FAILED job record', async () => {

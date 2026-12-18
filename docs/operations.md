@@ -2,7 +2,14 @@
 
 ## Health
 
-`GET /healthz` is unauthenticated and answers `{"ok":true}`. Everything under
+`GET /healthz` is unauthenticated. Alongside `ok`, it exposes the embedded
+log and metrics ingest writer state, pending/active queue depth, crash count
+and rejected-overflow count so a stuck or restarting writer is visible without
+access to plane internals. When the optional Prometheus exporter is enabled,
+the same writer state is exported as `openflare_ingest_writer_*` gauges. Each
+writer keeps at most 16 ingest write requests in flight or queued; overload
+fails the ingest with a retryable `OF_RESOURCE_BUSY` 503 rather than buffering
+unbounded report payloads. Everything under
 `/api/internal/clusters/<cellId>/*` requires `Authorization: Bearer
 <cell-token>` — a per-cell credential issued (and rotated) by the admin-only
 `POST /api/v1/cells/:cellId/token` endpoint; only the sha256 is stored.
@@ -56,7 +63,8 @@ The plane samples its own append-only tables and every scheduled job into the
 
 `GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
 disk usage, so a table that only grows or a job whose duration climbs toward
-its cadence is visible before it turns into an incident.
+its cadence is visible before it turns into an incident. Operator API keys
+with `observability:read` may read it; members and worker tokens cannot.
 
 ### Post-install doctor (Docker all-in-one)
 
@@ -92,6 +100,7 @@ it can gate a cron job or a monitoring probe. With `--repair-updater` or
 | `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                      |
 | `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set (or `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1` explicitly accepts unencrypted artifacts); every enabled offsite destination's newest upload report is `done`.                                                                                                       |
 | `builds`         | With the `builds` profile on: `PLANE_BUILD_REGISTRY_HOST` is set, `PLANE_IMAGE_BUILDS=1`, the runner-token/credential-secret/TLS source files are non-empty, and the team quota is a byte count (plain HTTP warns). With the profile off this passes trivially. See [First-party build registry](#first-party-build-registry-builds-profile).         |
+| `builds-runtime` | With the `builds` profile on: `BUILD_RUNNER_RUNTIME` is `runsc`, `auto` or `runc`; `shared` trust mode requires `runsc` and fails closed when dockerd lacks gVisor; single-owner without gVisor warns that builds fall back to `runc`.                                                                                                                |
 
 Doctor is read-only. It takes no install lock, writes nothing, never creates
 plane resources and never starts, stops or recreates a container. It does not
@@ -247,7 +256,8 @@ drive an installation pinned to a different release, except for `upgrade`,
 run the `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
 A successful upgrade also replaces the installed CLI with the target release's
-`ofctl` asset after verifying its published sha256 and sigstore signature with
+`ofctl` asset after verifying its published sha256, its `# ofctl-sha256:`
+binding in the tag's signed digest evidence, and its sigstore signature with
 the pinned verifier. The destination is the installer-recorded
 `OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`), replaced atomically
 through a dedicated mount. If that step fails, the upgrade still succeeds, the
@@ -529,6 +539,33 @@ hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
 retry both. Persistent 503s mean the pool is too small for the load or a
 request is holding a lock for too long.
 
+## Git deployment runner service
+
+`apps/git-runner` is the pull-model executor for git deployments. It claims
+leased jobs, checks out the pinned commit, builds and verifies the artifact in
+the isolated builder boundary, deploys it through the plane, and writes commit
+statuses when that integration is enabled.
+
+- `GIT_RUNNER_ID` (required): stable identity of the logical runner. The value
+  is written to every claim, heartbeat and terminal mutation, so it must stay
+  the same when the runner process or container is recreated. It is read at
+  startup, so a deliberate change takes effect only when the runner is
+  recreated. Choose an identity that is unique among the runners sharing a
+  plane or Docker host; when concurrent runners reuse one identity, the plane
+  cannot tell their lease ownership apart and either runner can mutate the
+  other's claimed jobs. The shape is an alphanumeric first character
+  followed by up to 127 letters, digits, underscores, dots, colons or dashes.
+  There is deliberately no hostname/pid fallback: those values change across
+  container recreation, so an unset or empty `GIT_RUNNER_ID` fails startup
+  instead of splitting the logical runner's ownership scope. A standalone
+  runner that previously omitted the variable must therefore be given an
+  explicit stable identity before it can start again. The Docker all-in-one
+  installer persists the stable default `all-in-one` unless
+  `OPENFLARE_GIT_RUNNER_ID` overrides it.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
+  admin token is only the documented transitional fallback for planes that do
+  not yet issue scoped runner tokens.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
@@ -576,7 +613,8 @@ For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and
 run. It is intentionally API-only operator automation for an exceptional manual
 sweep; the normal operator entry points are the in-process sweep and the
 `src/maintain.ts` cron command above, and the console does not duplicate that
-destructive action. An operator with the master token invokes it explicitly:
+destructive action. An operator with the master token or an operator API key
+carrying `system:write` invokes it explicitly:
 
 ```sh
 curl -fsS -X POST \
@@ -826,6 +864,12 @@ plus the lease-release request completes before SIGKILL.
   attempt may finish after a shutdown signal before the runner aborts it and
   releases its lease for requeue. Set the deployment's stop grace above this
   value so the release can complete.
+- `BUILD_RUNNER_RUNTIME` (default `auto`): BuildKit daemon runtime policy.
+  `runsc` requires gVisor to be registered with dockerd and fails closed with
+  `BUILD_INFRASTRUCTURE_FAILED` when it is missing; `auto` prefers `runsc` and
+  logs one warning per process before falling back to `runc`; `runc` is an
+  explicit no-sandbox choice. The installer renders `runsc` for `shared` trust
+  mode and `auto` for `single-owner` when builds are enabled.
 - `BUILD_CACHE_MODE` (default `off`): `per-project` enables one reusable
   rootless BuildKit worker per cache owner. A build only uses it when its
   claim also records a `per-project` policy and a complete owner tuple.
@@ -902,6 +946,7 @@ validates them):
 | `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                                                                                  |
 | `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                                                                                |
 | `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                                                                                          |
+| `BUILD_RUNNER_RUNTIME`                                                                 | BuildKit daemon runtime policy: `runsc` fails closed without gVisor, `auto` warns once and falls back to `runc`, `runc` is explicit. Generated by `--enable-builds` (`runsc` for `shared`, `auto` for `single-owner`) and checked by `ofctl doctor`                                                                                    |
 | `BUILD_RUNNER_REGISTRY_CA_FILE`                                                        | absolute path of a PEM CA bundle when the registry certificate is signed by a private CA. It is not mounted by the stock compose file; add a small read-only override mount at the same absolute path, because both the runner and the host-Docker-started BuildKit daemon must read that path. Empty keeps the system CA bundle       |
 | `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                                                                                              |
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
@@ -925,9 +970,12 @@ is mounted in the shim.
 
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
-installation needs no action. To enable builds: write the four secret files
-under the config-root `secrets/` directory, create the workspace/cache host
-directories, set the variables above, add `builds` to `COMPOSE_PROFILES`,
+installation needs no action. `ofctl install --enable-builds` adds the `builds`
+profile and renders `BUILD_RUNNER_RUNTIME` from the trust mode; the remaining
+settings below still come from the env file. To enable builds manually: write
+the four secret files under the config-root `secrets/` directory, create the
+workspace/cache host directories, set the variables above, add `builds` to
+`COMPOSE_PROFILES`,
 recreate `plane`, `build-registry` and `build-runner`, then run
 `ofctl doctor`. Two timing settings must move together: the runner releases
 its in-flight lease after `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`),
@@ -1151,6 +1199,22 @@ restored plane database can never re-sign a revision a cell already applied.
 - Bundles: back up `PLANE_BUNDLE_DIR` (content-addressed; additive).
 - Signing secret: back it up separately; losing it means re-trusting a new key
   on every cell.
+
+Releases before asynchronous KV/R2 deletion removed the catalog row first, so
+an upgraded installation can contain bytes that no management API resource
+represents. To clean those pre-fix orphans, first establish the exact owning
+team and physical storage id from a database backup or runtime evidence, then
+confirm that the current database has no catalog row, version binding, or
+pending `STORAGE_PURGE` for that id; never infer the prefix from a mutable KV
+title or bucket display name. Quiesce writers (or stop the cell) and use the
+storage backend's own tooling to delete only the exact physical scope: KV keys
+under `of:kv:<team>:<physical-namespace>:` together with that namespace's
+`of:kx`/`of:ke` indexes, or cell-local R2 objects under
+`of/<team>/<physical-bucket>/` in the S3-compatible layout (the equivalent
+`<tenant>/<bucket>/` directory in the filesystem backend). Remote `ofp-` proxy
+prefixes are customer-owned and are never purge targets. If the exact physical
+identity cannot be proven, leave the bytes in place and investigate from a
+backup rather than deleting a broader prefix.
 
 ## Disaster recovery
 

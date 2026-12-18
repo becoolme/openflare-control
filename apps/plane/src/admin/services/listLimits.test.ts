@@ -17,12 +17,21 @@ const CELL = 'cell-1'
 
 function harness(register: (app: Hono, deps: AdminDeps) => void) {
   const queries: { sql: string; values: unknown[] }[] = []
-  const pool = {
-    query: async (sql: string, values: unknown[] = []) => {
-      queries.push({ sql, values })
-      return { rows: [], rowCount: 1 }
-    },
+  const record = async (sql: string, values: unknown[] = []) => {
+    queries.push({ sql, values })
+    return { rows: [], rowCount: 1 }
   }
+  // Op submission runs in a transaction behind the resource's lifecycle lock;
+  // only the cell-op insert is interesting here, so transaction control and
+  // the advisory lock are answered without being recorded.
+  const client = {
+    query: async (sql: string, values: unknown[] = []) =>
+      /^(begin|commit|rollback)$|pg_advisory_xact_lock/.test(sql.trim())
+        ? { rows: [], rowCount: 0 }
+        : record(sql, values),
+    release: () => {},
+  }
+  const pool = { query: record, connect: async () => client }
   const deps = { pool } as unknown as AdminDeps
   const app = new Hono()
   register(app, deps)

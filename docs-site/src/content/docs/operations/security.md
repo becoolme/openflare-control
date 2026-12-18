@@ -79,12 +79,12 @@ If the host sits behind a cloud firewall, allow only 80 and 443 inbound. Keep SS
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Database and KV passwords | n/a |
 | `OF_R2_ACCESS_KEY`, `OF_R2_SECRET_KEY` | Silo root credentials | n/a |
 
-The installer generates all of these. The plane's master secrets are mounted into containers as **files** through Compose secrets (the `<NAME>_FILE` convention), not as environment variables, so they do not appear in `docker inspect` output or in `/proc/1/environ`. A missing value fails closed at startup. Env exceptions remain where an upstream image requires them: `POSTGRES_PASSWORD` (postgres), `REDIS_PASSWORD` (redis), the Silo root credentials `OF_R2_ACCESS_KEY`/`OF_R2_SECRET_KEY`, `backup-runner`'s `PGPASSWORD`, and the console's plain-env `OPENFLARE_UPDATER_TOKEN` (deliberate, so pre-updater installs still start).
+The installer generates all of these. The plane's master secrets are mounted into containers as **files** through Compose secrets (the `<NAME>_FILE` convention), not as environment variables, so they do not appear in `docker inspect` output or in `/proc/1/environ`. A missing value fails closed at startup. Env exceptions remain where an upstream image requires them: `POSTGRES_PASSWORD` (postgres), `REDIS_PASSWORD` (redis), the Silo root credentials `OF_R2_ACCESS_KEY`/`OF_R2_SECRET_KEY`, and the console's plain-env `OPENFLARE_UPDATER_TOKEN` (deliberate, so pre-updater installs still start). `backup-runner` reads the Postgres password from the `postgres_password` file secret through `BACKUP_PG_PASSWORD_FILE`; it is passed only to `pg_dump`'s child environment.
 
 On disk:
 
-- The authoritative env file is `/var/lib/openflare/.env`, mode 0600.
-- Secret files live under `/var/lib/openflare/secrets/`, mode 0600. The database URL file is owned by uid 1000 because the plane runs as that user. Cloudflare tokens are `secrets/cloudflare_zone_api_token` and `secrets/cloudflare_dns_api_token`, read by Traefik through `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`.
+- The authoritative env file is `/var/lib/openflare/.env`, mode `0640` (owner plus the fixed state group `10002`), never world-readable.
+- Secret files live under `/var/lib/openflare/secrets/`, mode `0640` (directory `0750`, group `10002`). The database URL file is owned by uid 1000 because the plane runs as that user. Cloudflare tokens are `secrets/cloudflare_zone_api_token` and `secrets/cloudflare_dns_api_token`, read by Traefik through `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`. `secrets/postgres_password` is the `pg_dump` credential consumed by `backup-runner` through `BACKUP_PG_PASSWORD_FILE`.
 - Redis and Postgres receive their passwords as environment variables, which is the accepted tradeoff of their upstream images. `/proc/<pid>/environ` is readable only by the owner.
 
 Do not commit the env file or the secrets directory anywhere. Do not paste them into tickets or chat. Installer failure diagnostics redact secrets, but your own copies do not.
@@ -129,7 +129,7 @@ Git-push deployment is an opt-in profile (`gitdeploy`). Its design keeps builds 
 - The plane authenticates the runner with a **scoped** runner token (`PLANE_GIT_RUNNER_TOKEN_FILE`) rather than the admin token. The GitHub webhook secret and the GitHub App private key are mounted as files.
 - Each build runs in an **ephemeral builder container** that has no Docker socket and no plane or GitHub credentials, a read-only root filesystem, and internal-only network egress by default.
 - Builder limits are configurable: `GIT_BUILDER_EGRESS` (default internal), `GIT_BUILDER_CPUS` (default 1), `GIT_BUILDER_MEMORY` (default 512m), `GIT_BUILDER_PIDS_LIMIT` (default 128), `GIT_BUILDER_TIMEOUT_MS` (default 600000).
-- The runner workspace is under `/var/lib/openflare-gitrunner/workspace`, mode 0700.
+- The runner workspace is under `/var/lib/openflare-gitrunner/workspace`, mode `0700`, owned by the runner uid `1000`.
 - At the edge, the webhook host accepts only POST to one exact path.
 
 Allowing builders outbound network access (a non-default `GIT_BUILDER_EGRESS`) lets build scripts reach the internet, which is useful for package installs and risky for untrusted repositories. Only grant it for repositories you trust. See [Git push deploy](/docker/git-push-deploy/).
@@ -138,7 +138,7 @@ Allowing builders outbound network access (a non-default `GIT_BUILDER_EGRESS`) l
 
 Anything holding `/var/run/docker.sock` can control the host. OpenFlare confines that power:
 
-- Four opt-in services ever mount the socket: the `updater` (the `update` profile), the `git-runner` (the `gitdeploy` profile), the `build-runner` (the `builds` profile), and the `of-container-agent` (the `containers` profile, which additionally needs `NET_ADMIN` for its per-tenant bridges). Each profile is independent, and enabling one does not enable the other. None is on by default.
+- Four opt-in services ever mount the socket: the `updater` (the `update` profile), the `git-runner` (the `gitdeploy` profile), the `build-runner` (the `builds` profile), and the `of-container-agent` (the `containers` profile, which additionally needs `NET_ADMIN` for its per-tenant bridges). Each profile is independent, and enabling one does not enable the other. None is on by default. These services run as unprivileged users and receive the Docker socket's group through `group_add`; the updater's two fixed-purpose one-shot helper containers explicitly run as root only to replace the host CLI and drive the self-refresh recreate.
 - None is internet-facing. The updater is never published on a host port, listens on its own `updatectl` network and accepts a fixed API with no endpoint that runs a command or takes an arbitrary image or Compose file.
 - The console, which is internet-facing, never has the socket. It proxies the updater's fixed endpoints (status, check, start, job polling, operator/channel switches and rollback) with a server-side token that the browser never sees.
 - The updater only upgrades to complete, sigstore-verified release trains in the deployment's channel (stable, or rc in the opt-in rc channel) and fails closed on a dirty checkout or a non-default registry.
@@ -164,7 +164,7 @@ Do not include real tenant data, tokens or signing keys. The target is to acknow
 - [ ] Management API not reachable from the internet (404 at the public host)
 - [ ] Console password long and unique, member credentials issued per person
 - [ ] All `*_BIND` values left on loopback unless a TLS terminator is in front
-- [ ] Env file and secrets directory mode 0600, never copied to shared locations
+- [ ] Env file and secrets directory mode 0640/0750 with fixed state group 10002, never copied to shared locations or made world-readable
 - [ ] `PLANE_SECRETS_KEY` and `PLANE_SIGNING_SECRET` backed up separately from the database
 - [ ] Docker-socket profiles (updater, git-runner, build-runner, container-agent) enabled only if you need them
 - [ ] Cloudflare tokens scoped to one zone

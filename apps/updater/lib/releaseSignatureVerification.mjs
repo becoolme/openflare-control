@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { releaseImageDigestsUrl } from './releaseImageDigests.mjs'
 import { readBoundedResponseBody, readBoundedResponseText } from './httpResponse.mjs'
+import { fetchReleaseDownloadWithValidatedRedirects } from './releaseDownload.mjs'
 import {
   cosignDownloadUrl,
   cosignExpectedSha256,
@@ -129,10 +130,14 @@ export async function acquireCosignBinary({
     const effectiveUrl = cosignDownloadUrl({ override: url })
     let response
     try {
-      response = await fetchImpl(effectiveUrl, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(COSIGN_DOWNLOAD_TIMEOUT_MS),
-      })
+      response = await fetchReleaseDownloadWithValidatedRedirects(
+        fetchImpl,
+        effectiveUrl,
+        {
+          signal: AbortSignal.timeout(COSIGN_DOWNLOAD_TIMEOUT_MS),
+        },
+        { label: 'cosign verifier download' }
+      )
     } catch (error) {
       throw new ReleaseSignatureError(
         'COSIGN_UNAVAILABLE',
@@ -341,17 +346,25 @@ export const RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS = 30_000
 
 export async function fetchReleaseSignatureBundle(
   tag,
-  { fetchImpl = fetch, template, timeoutMs = RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS } = {}
+  {
+    fetchImpl = fetch,
+    template = undefined,
+    timeoutMs = RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS,
+  } = {}
 ) {
   const url = `${releaseImageDigestsUrl(tag, template)}.sigstore.json`
   let response
   try {
-    response = await fetchImpl(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(
-        timeoutMs > 0 ? timeoutMs : RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS
-      ),
-    })
+    response = await fetchReleaseDownloadWithValidatedRedirects(
+      fetchImpl,
+      url,
+      {
+        signal: AbortSignal.timeout(
+          timeoutMs > 0 ? timeoutMs : RELEASE_SIGNATURE_BUNDLE_FETCH_TIMEOUT_MS
+        ),
+      },
+      { label: 'release signature evidence' }
+    )
   } catch (error) {
     throw new ReleaseSignatureError(
       'SIGNATURE_ASSET_MISSING',

@@ -152,7 +152,7 @@ export OPENFLARE_CLOUDFLARE_DNS_API_TOKEN='...'
 
 Replace each `'...'` with the actual token value copied from the Cloudflare dashboard when you created the token.
 
-The installer stores them as `0600` files in `$OPENFLARE_CONFIG_ROOT/secrets/` (`cloudflare_zone_api_token`, `cloudflare_dns_api_token`), mounted into Traefik as `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`.
+The installer stores them as `0640` files (fixed state group `10002`) in `$OPENFLARE_CONFIG_ROOT/secrets/` (`cloudflare_zone_api_token`, `cloudflare_dns_api_token`), mounted into Traefik as `CF_ZONE_API_TOKEN_FILE` and `CF_DNS_API_TOKEN_FILE`.
 
 :::tip
 Create the DNS token with the narrowest scope: "Zone / DNS / Edit" limited to your specific zone, not "All zones".
