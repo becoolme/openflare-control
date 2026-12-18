@@ -1401,6 +1401,13 @@ by another team or cell fails with 400 (`KV namespace is not declared` or
 keeps the stronger 409 (`... no longer exists`) instead of collapsing into
 the never-declared case.
 
+Version activation repeats the same catalog validation for KV, D1, queue,
+hyperdrive, and R2 binding targets before re-signing a version. A target
+deleted or retired since admission fails rollback with 409 naming the binding
+and target, and the Worker keeps serving its current version. Shared-storage
+KV/R2 activation validates the version's pinned physical incarnation, so a
+same-name replacement is never substituted for the deleted resource.
+
 Deleting a cell-local KV namespace or R2 bucket is asynchronous. After the
 reference check the plane submits `STORAGE_PURGE` for the server-minted
 physical id and returns `202 {opId, seq, channel:"cell",

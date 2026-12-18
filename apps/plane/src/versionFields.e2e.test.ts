@@ -14,6 +14,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { testMetricsStore } from './metrics/testing.js'
 
@@ -1279,6 +1280,140 @@ maybe('version-scoped fields', () => {
       const rejected = await deploy(bindings)
       expect(rejected.status).toBe(400)
       expect(rejected.body.error.message).toBe(message)
+    }
+  })
+
+  it('rejects rollback to KV, D1, queue, hyperdrive, or R2 targets that disappeared', async () => {
+    const target = 'rb-targets-' + suffix
+    const root = '/api/v1/cells/' + target
+    const teamPath = root + '/teams/' + target
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      kv: true,
+      d1: true,
+      queue: true,
+      r2: true,
+    })
+
+    const kv = (
+      await call('POST', root + '/kv/namespaces', { teamId: target, title: 'rollback-kv' })
+    ).body.data.namespace
+    const bucketName = 'rollback-r2-' + suffix
+    expect(
+      (
+        await call('POST', root + '/r2/buckets', {
+          teamId: target,
+          bucketName,
+        })
+      ).status
+    ).toBe(201)
+    const database = (
+      await call('POST', root + '/d1/databases', { teamId: target, name: 'rollback-db' })
+    ).body.data.database
+    const queue = (await call('POST', root + '/queues', { teamId: target, name: 'rollback-queue' }))
+      .body.data.queue
+    const hyperdriveId = sha256(`hyperdrive-${suffix}`).slice(0, 26)
+    await pool.query(
+      `insert into plane_hyperdrives
+         (hyperdrive_id, team_id, cluster_id, name, origin, caching, credential_user, credential_password)
+       values ($1,$2,$3,$4,$5,true,$6,$7)`,
+      [
+        hyperdriveId,
+        target,
+        target,
+        'rollback-hyperdrive',
+        'postgres://db.example.com:5432/app',
+        'hduser',
+        SECRETS.encrypt('hd-pass', secretContexts.hyperdriveCredentialPassword(hyperdriveId)),
+      ]
+    )
+
+    const cases = [
+      {
+        type: 'KV',
+        bindingName: 'KV_TARGET',
+        resourceId: kv.namespaceId as string,
+        label: 'KV namespace',
+        remove: async () => {
+          expect((await call('DELETE', `${root}/kv/namespaces/${kv.namespaceId}`)).status).toBe(200)
+        },
+      },
+      {
+        type: 'D1',
+        bindingName: 'D1_TARGET',
+        resourceId: database.database_id as string,
+        label: 'D1 database',
+        remove: async () => {
+          await pool.query('delete from plane_d1_databases where database_id=$1', [
+            database.database_id,
+          ])
+        },
+      },
+      {
+        type: 'QUEUE',
+        bindingName: 'QUEUE_TARGET',
+        resourceId: queue.queue_id as string,
+        label: 'Queue',
+        remove: async () => {
+          await pool.query('delete from plane_queues where queue_id=$1', [queue.queue_id])
+        },
+      },
+      {
+        type: 'HYPERDRIVE',
+        bindingName: 'HD_TARGET',
+        resourceId: `ofdb:${hyperdriveId}`,
+        label: 'Hyperdrive resource',
+        remove: async () => {
+          await pool.query('delete from plane_hyperdrives where hyperdrive_id=$1', [hyperdriveId])
+        },
+      },
+      {
+        type: 'R2',
+        bindingName: 'R2_TARGET',
+        resourceId: bucketName,
+        label: 'R2 bucket',
+        remove: async () => {
+          expect((await call('DELETE', `${root}/r2/buckets/${bucketName}`)).status).toBe(200)
+        },
+      },
+    ]
+
+    for (const [index, resource] of cases.entries()) {
+      const name = `app-${index}`
+      const workerPath = `${teamPath}/workers/${name}`
+      expect((await call('POST', root + '/workers', { teamId: target, name })).status).toBe(201)
+      const deploy = (bindings: unknown[], label: string) =>
+        call('POST', workerPath + '/deploy-source', {
+          bindings,
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: `export default {}//rollback-${suffix}-${index}-${label}`,
+            },
+          ],
+        })
+      const bound = await deploy(
+        [{ name: resource.bindingName, type: resource.type, resourceId: resource.resourceId }],
+        'bound'
+      )
+      expect(bound.status, JSON.stringify(bound.body)).toBe(201)
+      const boundVersion = bound.body.data.version.versionId
+      const unbound = await deploy([], 'unbound')
+      expect(unbound.status, JSON.stringify(unbound.body)).toBe(201)
+      const servingVersion = unbound.body.data.version.versionId
+
+      await resource.remove()
+      const rollback = await call('POST', `${workerPath}/versions/${boundVersion}/activate`, {})
+      expect(rollback.status, JSON.stringify(rollback.body)).toBe(409)
+      expect(rollback.body.error.message).toContain(resource.label)
+      expect(rollback.body.error.message).toContain(`binding "${resource.bindingName}"`)
+      expect(rollback.body.error.message).toContain(resource.resourceId)
+      const detail = await call('GET', workerPath)
+      expect(detail.body.data.worker.activeVersionId).toBe(servingVersion)
     }
   })
 

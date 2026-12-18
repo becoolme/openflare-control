@@ -8,6 +8,7 @@ import {
 } from 'openflare-control'
 import { quotaNeeds } from './workerLimits.js'
 import type { Row } from './storeRows.js'
+import { assertVersionBindingTargets } from './versionBindingTargets.js'
 
 async function queryRows(client: PoolClient, sql: string, params: unknown[] = []): Promise<Row[]> {
   const res = await client.query(sql, params)
@@ -77,9 +78,10 @@ export type PlaneCellVersionReferenceInput = {
   readonly containers?: readonly OfContainerView[] | null
 }
 
-/** Reference-plane-only: revalidate queue/tail references against the
- * current rows while holding share locks, so a concurrent delete/suspend
- * cannot race activation. Kept off OfCellTx (reference-only hardening). */
+/** Reference-plane-only: revalidate catalog-backed binding targets plus
+ * queue/tail references against the current rows while holding share locks, so
+ * a concurrent delete/suspend cannot race activation. Kept off OfCellTx
+ * (reference-only hardening). */
 export async function planeCellAssertVersionReferences(
   client: PoolClient,
   clusterId: string,
@@ -87,35 +89,15 @@ export async function planeCellAssertVersionReferences(
   workerIdToActivate: string,
   version: PlaneCellVersionReferenceInput
 ): Promise<void> {
-  if (version.bindings?.some((b) => b.type === 'KV')) {
-    const [missing] = await queryRows(
-      client,
-      `select r.key from plane_versions v
-        cross join lateral jsonb_each_text(v.kv_binding_routes) r
-        where v.worker_id=$1 and v.version_id=$2 and not exists (
-          select 1 from plane_kv_namespaces n where n.team_id=$3 and n.cluster_id=$4
-          and n.namespace_id=r.key and n.physical_id=r.value
-          and not exists (select 1 from plane_cell_ops purge where purge.cell_id=$4
-            and purge.kind='STORAGE_PURGE' and purge.status='PENDING'
-            and purge.resource_key=n.physical_id and purge.payload->>'storage'='kv')) limit 1`,
-      [workerIdToActivate, version.versionId, teamId, clusterId]
-    )
-    if (missing) throw new OfControlError(409, 'KV namespace for this version no longer exists')
-  }
-  if (version.bindings?.some((b) => b.type === 'R2')) {
-    const [missing] = await queryRows(
-      client,
-      `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
-         where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
-         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))
-         and not exists (select 1 from plane_cell_ops purge where purge.cell_id=$4
-           and purge.kind='STORAGE_PURGE' and purge.status='PENDING'
-           and purge.resource_key=n.bucket_id and purge.payload->>'storage'='r2')) limit 1`,
-      [workerIdToActivate, version.versionId, teamId, clusterId]
-    )
-    if (missing)
-      throw new OfControlError(409, 'R2 bucket for this version no longer exists or is not ready')
-  }
+  await assertVersionBindingTargets({
+    client,
+    teamId,
+    clusterId,
+    bindings: version.bindings ?? [],
+    phase: 'activation',
+    workerId: workerIdToActivate,
+    versionId: version.versionId,
+  })
   const needs = quotaNeeds(version.quotas)
   const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
   const containerNeeds = containerCapabilityNeeds(version.containers)

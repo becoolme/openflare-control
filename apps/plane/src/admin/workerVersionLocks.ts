@@ -74,10 +74,13 @@ export function versionAdmissionLockKeys(
   return [...keys].sort()
 }
 
-/** Activation does not need storage-catalog locks for inactive-version
- * references (resource deletion is already referenced-version aware). DO
- * classes and assets are different: inactive versions deliberately do not
- * pin them forever, so activation rechecks them under their lifecycle locks. */
+/** Activation does not take storage-catalog advisory keys. KV/R2 deletion
+ * serializes with activation on the cell lock; D1/queue/hyperdrive deletion is
+ * referenced-version aware. The activation validator still rechecks and
+ * row-locks those catalog rows because an inactive KV/R2 version does not pin
+ * its storage incarnation forever. DO classes and assets are different:
+ * inactive versions deliberately do not pin them forever, so activation
+ * rechecks them under their lifecycle locks. */
 export function versionActivationLockKeys(
   teamIdValue: string,
   version: { readonly bindings?: readonly BindingLockShape[] }
