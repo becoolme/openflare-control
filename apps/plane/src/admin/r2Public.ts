@@ -721,12 +721,13 @@ export async function deleteR2PublicWorkerInTransaction(
   bucket: { bucket_id: string; team_id: string }
 ): Promise<void> {
   const workerId = bucket.team_id + ':' + r2PublicWorkerName(bucket.bucket_id)
+  await client.query('delete from plane_workers where id=$1', [workerId])
+  // The delete and revocation share the caller's transaction. Deleting first
+  // orders the worker row lock against hook minting, which locks the same row
+  // before inserting the credential.
   await client.query(
-    `with revoked_hooks as (
-       update plane_deploy_hooks set revoked_at=now()
-        where target_kind='worker' and target_id=$1 and revoked_at is null
-     )
-     delete from plane_workers where id=$1`,
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='worker' and target_id=$1 and revoked_at is null`,
     [workerId]
   )
 }

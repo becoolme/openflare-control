@@ -236,29 +236,26 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         )
       }
       // Cell deletion bypasses the per-worker DELETE route, but it removes
-      // the same worker incarnations. Match the actual targets being removed
-      // rather than only the denormalized hook cell: hooks for resources
-      // placed elsewhere must stay live, while recreating this cell and a
-      // same-named worker must never resurrect a leaked URL.
-      await client.query(
-        `update plane_deploy_hooks h set revoked_at=now()
-          where h.revoked_at is null and (
-            (h.target_kind='worker' and exists (
-              select 1 from plane_workers w
-               where w.id=h.target_id and w.cluster_id=$1
-            ))
-            or
-            (h.target_kind='app' and exists (
-              select 1 from plane_containers c
-               where c.container_id=h.target_id and c.cluster_id=$1
-            ))
-          )`,
+      // the same worker incarnations. Match exactly the rows this delete
+      // removes rather than only the denormalized hook cell: hooks for
+      // resources placed elsewhere must stay live, while recreating this cell
+      // and a same-named worker must never resurrect a leaked URL. Revoking
+      // after the deleting statement keeps the row-lock ordering safe against
+      // a concurrent hook mint (which locks the live target row first).
+      const deletedWorkers = await client.query(
+        `delete from plane_workers
+          where cluster_id in (select cell_id from plane_cells where cell_id=$1)
+          returning id`,
         [cell]
       )
-      await client.query(
-        'delete from plane_workers where cluster_id in (select cell_id from plane_cells where cell_id=$1)',
-        [cell]
-      )
+      const deletedWorkerIds = deletedWorkers.rows.map((row) => String(row.id))
+      if (deletedWorkerIds.length > 0) {
+        await client.query(
+          `update plane_deploy_hooks set revoked_at=now()
+            where target_kind='worker' and target_id=any($1::text[]) and revoked_at is null`,
+          [deletedWorkerIds]
+        )
+      }
       await deleteCellRowsBatched(client, cell, 'plane_publications')
       await deleteCellRowsBatched(client, cell, 'plane_d1_ops')
       await deleteCellRowsBatched(client, cell, 'plane_cell_ops')
@@ -287,7 +284,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       // left in place.
       await client.query('delete from plane_cell_container_status where cluster_id=$1', [cell])
       await client.query('delete from plane_container_deletions where cluster_id=$1', [cell])
-      await client.query('delete from plane_containers where cluster_id=$1', [cell])
+      const deletedContainers = await client.query(
+        'delete from plane_containers where cluster_id=$1 returning container_id',
+        [cell]
+      )
+      const deletedContainerIds = deletedContainers.rows.map((row) => String(row.container_id))
+      if (deletedContainerIds.length > 0) {
+        await client.query(
+          `update plane_deploy_hooks set revoked_at=now()
+            where target_kind='app' and target_id=any($1::text[]) and revoked_at is null`,
+          [deletedContainerIds]
+        )
+      }
       // Alarm snapshots are keyed only by the cell id and carry no cascade
       // FK — leaving one behind hands a re-created cell id alarm visibility
       // state the previous incarnation planted.

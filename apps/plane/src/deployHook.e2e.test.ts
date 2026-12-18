@@ -546,6 +546,54 @@ maybe('deploy hook e2e', () => {
     expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
   })
 
+  it('cannot mint a Worker hook while deletion holds the target row lock', async () => {
+    const name = `mintrace-${suffix}`
+    await createWorker(name)
+    const locker = await pool.connect()
+    let committed = false
+    try {
+      await locker.query('begin')
+      await locker.query('select id from plane_workers where id=$1 and cluster_id=$2 for update', [
+        `${team}:${name}`,
+        cell,
+      ])
+      const pending = call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+      await vi.waitFor(
+        async () => {
+          const [waiting] = (
+            await pool.query(
+              `select count(*)::int as n from pg_stat_activity
+                where pid<>pg_backend_pid() and wait_event_type='Lock'
+                  and query like '%select 1 from plane_workers%for update%'`
+            )
+          ).rows
+          expect(waiting.n).toBeGreaterThan(0)
+        },
+        { timeout: 5000, interval: 20 }
+      )
+      await locker.query('delete from plane_workers where id=$1 and cluster_id=$2', [
+        `${team}:${name}`,
+        cell,
+      ])
+      await locker.query('commit')
+      committed = true
+
+      const minted = await pending
+      expect(minted.status, JSON.stringify(minted.body)).toBe(404)
+      expect(minted.body.error.code).toBe('OF_WORKER_NOT_FOUND')
+      const [stored] = (
+        await pool.query(
+          'select count(*)::int as n from plane_deploy_hooks where target_kind=$1 and target_id=$2',
+          ['worker', `${team}:${name}`]
+        )
+      ).rows
+      expect(stored.n).toBe(0)
+    } finally {
+      if (!committed) await locker.query('rollback').catch(() => undefined)
+      locker.release()
+    }
+  })
+
   it('revokes a container hook on delete and does not attach it to a recreated namesake', async () => {
     const name = `delapp-${suffix}`
     const createdContainer = await call('POST', containers, {
