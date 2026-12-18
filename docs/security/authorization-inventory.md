@@ -459,12 +459,13 @@ log redaction are part of the isolation boundary.
      team's Workers, so a `teams:write` key could otherwise overwrite or
      delete deployed application secrets. Each handler also calls
      `requireMasterToken`.
-   - `certificates`, `edge-security`, `cloudflare-tokens`: imported
-     certificate material, team edge firewall policies/events and sealed team
-     DNS credentials. `edge-security` and `cloudflare-tokens` also call
-     `requireMasterToken`; `certificates` relies on the master-only segment,
-     and its cell-side private-key route is both master-only and excluded
-     from the OpenAPI document.
+   - `certificates`, `mtls-certificates`, `edge-security`,
+     `cloudflare-tokens`: imported certificate material, team mTLS client
+     certificate private keys, team edge firewall policies/events and sealed
+     team DNS credentials. `mtls-certificates`, `edge-security` and
+     `cloudflare-tokens` also call `requireMasterToken`; `certificates`
+     relies on the master-only segment, and its cell-side private-key route
+     is both master-only and excluded from the OpenAPI document.
 
    Master-only segments are checked before any special-case classification
    (containers, ops, registry credentials), so no nested route can reopen
@@ -494,11 +495,11 @@ log redaction are part of the isolation boundary.
 Every operation that was master-only for API keys (the
 `x-openflare-master-only` set in `docs/openapi.json`; 102 operations at the
 time of this audit) is listed here with its class and decision. The 11
-fallout operations are now mapped to resource scopes, leaving 91 deliberate or
+fallout operations are now mapped to resource scopes, leaving 96 deliberate or
 member-feature operations master-only. Add a row here when a new master-only
 operation is introduced.
 
-### Deliberate master-only (credential or security administration) (63)
+### Deliberate master-only (credential or security administration) (68)
 
 | Method | Path                                                                                    | Reason / decision                                                                             |
 | ------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -559,6 +560,11 @@ operation is introduced.
 | PUT    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                 |
 | DELETE | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
 | PUT    | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| POST   | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| DELETE | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| PUT    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
 | GET    | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
 | POST   | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
 | GET    | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                |

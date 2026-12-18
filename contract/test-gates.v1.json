@@ -633,6 +633,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/mtlsCertificates.e2e.test.ts",
+      "owner": "mtls-certificates",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because certificate sealing, duplicate detection, rotation and team cleanup are SQL/constraint behavior; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/notifications.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

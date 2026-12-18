@@ -300,6 +300,26 @@ export const BackupDestination = named(
     'legacy endpoint userinfo is masked.'
 )
 
+export const MtlsCertificate = named(
+  'MtlsCertificate',
+  z.looseObject({
+    certificateId: z.string().regex(/^[a-z0-9]{26}$/),
+    name: z.string(),
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    subject: z.string(),
+    issuer: z.string(),
+    serialNumber: z.string(),
+    chainCertificates: z.number().int(),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    status: z.enum(['not-yet-valid', 'active', 'expired']),
+    revision: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'Metadata for one team mTLS client certificate. The certificate chain and private key are never returned; expiry is explicit through `notAfter` and `status`.'
+)
+
 export const RegistryCredential = named(
   'RegistryCredential',
   z.looseObject({

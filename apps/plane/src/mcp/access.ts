@@ -300,6 +300,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/teams/:teamId/registry-credentials': writeOnlySecretAllowed,
   'PATCH /api/v1/teams/:teamId/registry-credentials/:ref': writeOnlySecretAllowed,
   'DELETE /api/v1/teams/:teamId/registry-credentials/:ref': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/mtls-certificates': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
+  'POST /api/v1/teams/:teamId/mtls-certificates': writeOnlySecretAllowed,
+  'PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
+  'DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/pg/:pgId/credential': writeOnlySecretAllowed,
 }

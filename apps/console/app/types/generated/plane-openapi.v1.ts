@@ -1729,6 +1729,22 @@ export type MetricsAggregate = {
   }>
 }
 
+export type MtlsCertificate = {
+  certificateId: string
+  name: string
+  fingerprint: string
+  subject: string
+  issuer: string
+  serialNumber: string
+  chainCertificates: number
+  notBefore: string
+  notAfter: string
+  status: 'not-yet-valid' | 'active' | 'expired'
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
 export type NotificationChannel = {
   id: string
   teamId: string | null

@@ -793,6 +793,33 @@ alter table plane_certificates
   add column if not exists matched_hostnames text[] not null default '{}';
 create index if not exists plane_certificates_not_after on plane_certificates (not_after);
 
+-- Team-owned client certificates for outbound mTLS bindings. The public chain
+-- is retained because the trusted egress path needs to present it; the private
+-- key is write-only through the management API and must always be v2 sealed.
+-- `revision` bumps on rotation so later render-input/snapshot integration can
+-- propagate replacement and deletion through the normal publication path.
+create table if not exists plane_mtls_certificates (
+  certificate_id text primary key check (certificate_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null check (length(name) between 1 and 100),
+  fingerprint text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+  subject text not null,
+  issuer text not null,
+  serial_number text not null,
+  certificate_pem text not null,
+  private_key_enc text not null check (private_key_enc like 'enc:v2:%'),
+  chain_certificates integer not null check (chain_certificates between 1 and 10),
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  revision bigint not null default 1 check (revision > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name),
+  unique (team_id, fingerprint)
+);
+create index if not exists plane_mtls_certificates_team_expiry
+  on plane_mtls_certificates (team_id, not_after);
+
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
 -- to externally mounted files (`file:/run/secrets/...`) or to an environment

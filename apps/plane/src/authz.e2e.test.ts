@@ -314,6 +314,25 @@ maybe('authorization negative matrix e2e', () => {
       }
     })
 
+    it('team mTLS certificates are master-only before the handler, not teams:read/write', async () => {
+      const base = '/api/v1/teams/authz-a/mtls-certificates'
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${base}/missing`],
+        ['POST', base, {}],
+        ['PUT', `${base}/missing`, {}],
+        ['DELETE', `${base}/missing`],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(res.body.error.code).toBe('OF_API_KEY_SCOPE')
+        }
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,

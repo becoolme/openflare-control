@@ -56536,6 +56536,381 @@
         "x-mcp": false
       }
     },
+    "/api/v1/teams/{teamId}/mtls-certificates": {
+      "get": {
+        "operationId": "get_teams_by_teamId_mtls_certificates",
+        "summary": "List team mTLS client certificates",
+        "description": "Master-only metadata for outbound client certificates. Private keys and certificate PEM bodies are write-only and never returned; expiry is visible in `notAfter` and `status`.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "certificates": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MtlsCertificate"
+                          }
+                        }
+                      },
+                      "required": [
+                        "certificates"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_teams_by_teamId_mtls_certificates",
+        "summary": "Upload a team mTLS client certificate",
+        "description": "Validates that the PEM chain is leaf-first, internally signed and matches the PEM private key, then seals the key at rest. The response is metadata only. Worker binding injection and outbound-fetch integration are part of the runtime follow-up.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+                  },
+                  "certificatePem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "name",
+                  "certificatePem",
+                  "privateKeyPem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}": {
+      "delete": {
+        "operationId": "delete_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Delete a team mTLS client certificate",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "get": {
+        "operationId": "get_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Get one team mTLS client certificate",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
+      },
+      "put": {
+        "operationId": "put_teams_by_teamId_mtls_certificates_by_certificateId",
+        "summary": "Rotate a team mTLS client certificate",
+        "description": "Replaces the certificate chain and private key under the stable certificate id and bumps `revision`. The replacement is validated before anything is written; the private key remains write-only.",
+        "tags": [
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "certificateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "^[\\p{L}\\p{N}\\p{M} ._-]+$"
+                  },
+                  "certificatePem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "privateKeyPem": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "name",
+                  "certificatePem",
+                  "privateKeyPem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MtlsCertificate"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/teams/{teamId}/notifications/channels": {
       "get": {
         "operationId": "get_teams_by_teamId_notifications_channels",
@@ -69395,6 +69770,77 @@
           "points"
         ],
         "description": "One metric time series with its label set."
+      },
+      "MtlsCertificate": {
+        "type": "object",
+        "properties": {
+          "certificateId": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{26}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "chainCertificates": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "notBefore": {
+            "type": "string"
+          },
+          "notAfter": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not-yet-valid",
+              "active",
+              "expired"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificateId",
+          "name",
+          "fingerprint",
+          "subject",
+          "issuer",
+          "serialNumber",
+          "chainCertificates",
+          "notBefore",
+          "notAfter",
+          "status",
+          "revision",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "Metadata for one team mTLS client certificate. The certificate chain and private key are never returned; expiry is explicit through `notAfter` and `status`."
       },
       "NotificationChannel": {
         "type": "object",

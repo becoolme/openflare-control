@@ -1312,6 +1312,24 @@ Traefik's file provider and removes them when they enter the renewal takeover
 window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
 renew before expiry. See [acme-json-import.md](acme-json-import.md).
 
+**Team mTLS client certificates.** `POST /api/v1/teams/{team}/mtls-certificates`
+accepts `name`, `certificatePem` and `privateKeyPem`. The chain must contain
+only PEM certificate blocks in leaf-first order, each certificate signed by the
+next; the leaf must be unexpired and the private key must match its public key.
+A team may store at most 100 certificates, and duplicate names or duplicate leaf
+material conflict. `GET /api/v1/teams/{team}/mtls-certificates` and
+`GET .../mtls-certificates/{certificateId}` return metadata only: fingerprint,
+subject, issuer, serial number, chain length, validity times, `status`
+(`not-yet-valid`, `active` or `expired`), revision and timestamps. Certificate
+PEM bodies and private keys are never returned. `PUT .../{certificateId}`
+rotates name and material under the stable certificate id and bumps `revision`;
+`DELETE .../{certificateId}` removes both. The private key is sealed with
+`PLANE_SECRETS_KEY` under the row-bound `enc:v2` format, rotation and deletion
+are audited without key material, and every route in this family is
+master-token-only. These rows are the control-plane certificate inventory for
+outbound mTLS bindings; worker binding injection and the egress fetch path are
+separate runtime integration work.
+
 ### Bundles
 
 | Method | Path                                    | Purpose                                                                                                                                                                                           |

@@ -263,3 +263,58 @@ describe('binding-resources Secrets Store 412 recovery', () => {
     expect(wrapper.find('[data-test="secret-conflict"]').exists()).toBe(false)
   })
 })
+
+describe('binding-resources mTLS certificates', () => {
+  it('shows expiry metadata and posts upload material to the team certificate API', async () => {
+    const mtlsBase = '/api/v1/teams/team-1/mtls-certificates'
+    const vectorizeBase = '/api/v1/cells/cell-1/vectorize/indexes?teamId=team-1'
+    const calls: Call[] = []
+    api.mockImplementation(async (path: string, call: Call = {}) => {
+      if (path === vectorizeBase) return { indexes: [] }
+      if (path === mtlsBase && !call.method) {
+        return {
+          certificates: [
+            {
+              certificateId: 'cert-1',
+              name: 'payments-client',
+              notAfter: '2027-01-01T00:00:00.000Z',
+              status: 'active',
+              revision: 3,
+            },
+          ],
+        }
+      }
+      if (path === mtlsBase && call.method === 'POST') {
+        calls.push(call)
+        return { certificateId: 'cert-2' }
+      }
+      throw new Error('unexpected ' + path + ' ' + (call.method ?? 'GET'))
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await button(wrapper, 'mTLS').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('payments-client')
+    expect(wrapper.text()).toContain('active')
+    expect(wrapper.text()).toContain('expires')
+    expect(wrapper.text()).toContain('revision 3')
+
+    await button(wrapper, 'Add').trigger('click')
+    await flushPromises()
+    await wrapper.get('form input').setValue('enterprise-client')
+    const areas = wrapper.findAll('textarea')
+    expect(areas).toHaveLength(2)
+    await areas[0]!.setValue('-----BEGIN CERTIFICATE-----\npublic\n-----END CERTIFICATE-----')
+    await areas[1]!.setValue('-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.body).toEqual({
+      name: 'enterprise-client',
+      certificatePem: '-----BEGIN CERTIFICATE-----\npublic\n-----END CERTIFICATE-----',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----',
+    })
+  })
+})
