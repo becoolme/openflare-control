@@ -194,6 +194,26 @@ ${updaterCalls}
   )
 })
 
+test('enumerates string-literal unions held in refs', (t) => {
+  const directory = fixture(
+    t,
+    `<script setup lang="ts">
+const props = defineProps<{ path: string }>()
+const kind = ref<'vars' | 'secrets'>('vars')
+consoleApi(\`\${props.path}/\${kind.value}\`, { method: 'PUT' })
+${updaterCalls}
+</script>
+`
+  )
+  const report = scanConsoleApiPaths(directory)
+  assert.equal(report.errors.length, 0, JSON.stringify(report.errors))
+  const paths = report.references
+    .filter((reference) => reference.method === 'PUT')
+    .map((reference) => reference.display)
+    .sort()
+  assert.deepEqual(paths, ['{}/secrets', '{}/vars'])
+})
+
 test('checks every method in conditional request options', (t) => {
   const directory = fixture(
     t,
@@ -268,6 +288,25 @@ ${updaterCalls}
     report.errors.some((error) => error.kind === 'no-openapi-path'),
     result.stdout
   )
+})
+
+test('the checked-in app covers representative static and opaque constructions', () => {
+  const report = scanConsoleApiPaths(root)
+  const keys = new Set(
+    report.references.map((reference) => `${reference.method ?? '?'} ${reference.display}`)
+  )
+  for (const expected of [
+    'GET /api/v1/cells/{}/workers',
+    'POST /api/v1/cells/{}/teams/{}/workers/{}/git-deploy/redeploy',
+    'PUT {}/vars/{}',
+    'PUT {}/vars',
+    'PUT {}/secrets',
+    'DELETE {}/secrets/{}',
+    'GET {}/git-deploy/previews',
+    'PUT {}/build-environment',
+  ]) {
+    assert.ok(keys.has(expected), `missing ${expected}`)
+  }
 })
 
 test('updater exemptions are explicit, evidenced and all exercised', () => {

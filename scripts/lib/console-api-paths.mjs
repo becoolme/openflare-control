@@ -23,55 +23,50 @@ import ts from 'typescript'
 
 export const PATH_PARAMETER = '\u0000'
 const UNDEFINED_VALUE = '\u0001'
-export const CONSOLE_API_ROOT = 'apps/console/app'
+const CONSOLE_API_ROOT = 'apps/console/app'
+const UPDATER_PROXY_REASON =
+  'browser-facing console server route proxied to the updater sidecar, not a plane management operation'
 export const UPDATER_PROXY_EXEMPTIONS = [
   {
     method: 'GET',
     pattern: '/api/update/status',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/status'",
   },
   {
     method: 'POST',
     pattern: '/api/update/check',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/check'",
   },
   {
     method: 'POST',
     pattern: '/api/update/start',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/start'",
   },
   {
     method: 'GET',
     pattern: '/api/update/jobs/{}',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: '^\\/api\\/update\\/jobs',
   },
   {
     method: 'POST',
     pattern: '/api/update/edge-mode',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/edge-mode'",
   },
   {
     method: 'POST',
     pattern: '/api/update/scale-zero',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/scale-zero'",
   },
   {
     method: 'POST',
     pattern: '/api/update/channel',
-    reason:
-      'browser-facing console server route proxied to the updater sidecar, not a plane management operation',
+    reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/channel'",
   },
 ]
@@ -91,9 +86,10 @@ const FETCH_LIKE = new Set([
   'useLazyFetch',
 ])
 const ENCODING_CALLS = new Set(['encodeURIComponent', 'encodeURI', 'enc', 'escape'])
+const REF_CALLS = new Set(['ref', 'shallowRef', 'useState'])
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
 
-export function displayPathPattern(pattern) {
+function displayPathPattern(pattern) {
   return pattern.replaceAll(PATH_PARAMETER, '{}')
 }
 
@@ -659,6 +655,15 @@ function createAnalyzer(root) {
       }
     }
 
+    // A ref/useState whose generic type is a string-literal union can change
+    // at runtime, so enumerate the declared alternatives rather than the
+    // initial value. This is what exposes paths such as
+    // `ref<'vars' | 'secrets'>('vars')`.
+    if (calleeName && REF_CALLS.has(calleeName)) {
+      const typed = stringValuesForType(node.typeArguments?.[0], context.model)
+      return typed.length ? typed : unknown()
+    }
+
     const reference = resolveFunctionReference(node.expression, context)
     if (reference) {
       return evaluateFunction(
@@ -681,14 +686,13 @@ function createAnalyzer(root) {
     if (expression.kind === ts.SyntaxKind.TrueKeyword) return true
     if (expression.kind === ts.SyntaxKind.FalseKeyword) return false
     if (!ts.isBinaryExpression(expression)) return null
-    const equality = {
-      [ts.SyntaxKind.EqualsEqualsToken]: true,
-      [ts.SyntaxKind.EqualsEqualsEqualsToken]: true,
-      [ts.SyntaxKind.ExclamationEqualsToken]: true,
-      [ts.SyntaxKind.ExclamationEqualsEqualsToken]: true,
-    }
-    const positive = equality[expression.operatorToken.kind]
-    if (positive === undefined) return null
+    const equalityOperators = new Set([
+      ts.SyntaxKind.EqualsEqualsToken,
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsEqualsToken,
+    ])
+    if (!equalityOperators.has(expression.operatorToken.kind)) return null
     const left = evaluateExpression(expression.left, context, depth + 1)
     const right = evaluateExpression(expression.right, context, depth + 1)
     const definitelyEqual =
@@ -840,7 +844,7 @@ function createAnalyzer(root) {
     if (!optionsList.length) return [null]
     const methods = []
     for (const options of optionsList) {
-      let methodValues = ['GET']
+      let methodValues = null
       for (const property of options.properties) {
         if (propertyNameText(property.name) !== 'method') continue
         let initializer = null
@@ -850,7 +854,10 @@ function createAnalyzer(root) {
         methodValues = concreteMethodValues(initializer, context)
         break
       }
-      methods.push(...methodValues)
+      if (methodValues) methods.push(...methodValues)
+      else if (options.properties.some((property) => ts.isSpreadAssignment(property))) {
+        methods.push(null)
+      } else methods.push('GET')
     }
     return unique(methods.length ? methods : [null])
   }
@@ -866,7 +873,7 @@ function createAnalyzer(root) {
   }
 }
 
-export function stripQueryAndHash(pattern) {
+function stripQueryAndHash(pattern) {
   const match = /[?#]|&[A-Za-z0-9_.-]+=/.exec(pattern)
   return match ? pattern.slice(0, match.index) : pattern
 }
@@ -1028,10 +1035,7 @@ export function scanConsoleApiPaths(root) {
     }
     references.push(reference)
 
-    const ambiguousSegment = cleaned
-      .split('/')
-      .find((segment) => segment.split(PATH_PARAMETER).length > 2)
-    if (ambiguousSegment !== undefined) {
+    if (cleaned.includes(PATH_PARAMETER + PATH_PARAMETER)) {
       reference.error = {
         kind: 'ambiguous-dynamic-segment',
         detail: 'adjacent dynamic values leave the runtime segment count unknown',
