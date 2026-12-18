@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  NON_REQUEST_PATH_EXEMPTIONS,
   PATH_PARAMETER,
   UPDATER_PROXY_EXEMPTIONS,
   findOpenApiMatches,
@@ -49,6 +50,7 @@ consoleApi('/api/update/edge-mode', { method: 'POST' })
 consoleApi('/api/update/scale-zero', { method: 'POST' })
 consoleApi('/api/update/channel', { method: 'POST' })
 consoleApi(\`/api/update/jobs/\${encodeURIComponent('job_1')}\`)
+const displayedApiRow = { endpoint: '/api/v1/me' }
 `
 
 test('matches template parameters against OpenAPI parameters segment-wise', () => {
@@ -267,6 +269,82 @@ export function useFixtureContainer() {
   )
 })
 
+test('treats a prefix passed to a non-network helper as a prefix, not an operation', (t) => {
+  const directory = fixture(
+    t,
+    `<script setup lang="ts">
+const helper = (value: string) => value
+helper('/api/v1/cells/cell/teams/team/workers/worker/git-deploy')
+${updaterCalls}
+</script>
+`
+  )
+  const report = scanConsoleApiPaths(directory)
+  assert.equal(report.errors.length, 0, JSON.stringify(report.errors))
+})
+
+test('validates shared path prefixes, including a trailing slash base', (t) => {
+  const directory = fixture(
+    t,
+    `<script setup lang="ts">
+const props = defineProps<{ cell: string; team: string; worker: string }>()
+const base = \`/api/v1/cells/\${encodeURIComponent(props.cell)}/teams/\${encodeURIComponent(props.team)}/workers/\${encodeURIComponent(props.worker)}/assets/\`
+const manifests = base + 'manifests'
+${updaterCalls}
+</script>
+`
+  )
+  const report = scanConsoleApiPaths(directory)
+  assert.equal(report.errors.length, 0, JSON.stringify(report.errors))
+})
+
+test('fails a path prefix that no OpenAPI path starts with', (t) => {
+  const directory = fixture(
+    t,
+    `<script setup lang="ts">
+const base = '/api/v1/cells/cell/renamed-base/'
+const manifests = base + 'manifests'
+${updaterCalls}
+</script>
+`
+  )
+  const report = scanConsoleApiPaths(directory)
+  assert.equal(report.ok, false)
+  assert.ok(
+    report.errors.some(
+      (error) =>
+        error.kind === 'no-openapi-path-prefix' && error.path === '/api/v1/cells/cell/renamed-base/'
+    ),
+    JSON.stringify(report.errors)
+  )
+})
+
+test('checks a dynamic API function even when it has no caller', (t) => {
+  const directory = fixture(
+    t,
+    `<script setup lang="ts">
+export function apiDeleteKv(cell: string, namespaceId: string) {
+  return consoleApi(\`/api/v1/cells/\${encodeURIComponent(cell)}/kv/renamed-namespaces/\${encodeURIComponent(namespaceId)}\`, {
+    method: 'DELETE',
+  })
+}
+${updaterCalls}
+</script>
+`
+  )
+  const report = scanConsoleApiPaths(directory)
+  assert.equal(report.ok, false)
+  assert.ok(
+    report.errors.some(
+      (error) =>
+        error.kind === 'no-openapi-path' &&
+        error.path === '/api/v1/cells/{}/kv/renamed-namespaces/{}' &&
+        error.method === 'DELETE'
+    ),
+    JSON.stringify(report.errors)
+  )
+})
+
 test('the CI entry point exits non-zero for a broken path', (t) => {
   const directory = fixture(
     t,
@@ -309,11 +387,15 @@ test('the checked-in app covers representative static and opaque constructions',
   }
 })
 
-test('updater exemptions are explicit, evidenced and all exercised', () => {
+test('path exemptions are explicit, reasoned and all exercised', () => {
   assert.ok(UPDATER_PROXY_EXEMPTIONS.length >= 7)
   for (const entry of UPDATER_PROXY_EXEMPTIONS) {
     assert.ok(entry.reason.includes('updater sidecar'), entry.pattern)
     assert.ok(entry.serverEvidence.length > 0, entry.pattern)
+  }
+  assert.ok(NON_REQUEST_PATH_EXEMPTIONS.length >= 1)
+  for (const entry of NON_REQUEST_PATH_EXEMPTIONS) {
+    assert.ok(entry.reason.length > 20, entry.pattern)
   }
   const report = scanConsoleApiPaths(root)
   assert.equal(report.errors.length, 0)

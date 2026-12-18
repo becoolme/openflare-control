@@ -70,16 +70,20 @@ parameters must occupy complete path segments and are normally written through
 several segments (for example a composite key), split and encode those
 segments at the construction site rather than interpolating the composite as
 one segment. Adjacent dynamic values without a separator are rejected because
-the runtime segment count is unknown. When a shared component receives only a
-pre-built base path, the check anchors the remaining static suffix against
-OpenAPI path endings; the base itself is checked where it is constructed.
-Query strings do not take part in operation matching.
+the runtime segment count is unknown. Shared base paths must be prefixes of a
+published operation. When a shared component receives only a pre-built base
+path, the check anchors the remaining static suffix against OpenAPI path
+endings; the base itself is checked where it is constructed. Query strings do
+not take part in operation matching.
 
 `/api/update/*` is the deliberate exception: those browser-facing routes are
 proxied by the Console server to the updater sidecar rather than published as
 Plane management operations. Every such exemption is listed with its reason
 and server-side evidence in `scripts/lib/console-api-paths.mjs`; adding a new
-updater route requires an explicit entry there.
+updater route requires an explicit entry there. A path literal that is
+deliberately displayed as unavailable, rather than requested, needs a
+reasoned non-request exemption in the same file; an actual request to that
+path is still checked.
 
 ## Sign-in and sessions
 

@@ -12,7 +12,9 @@
  * Dynamic expressions are represented by PATH_PARAMETER. A dynamic scalar
  * must line up with one OpenAPI `{parameter}` segment; static segments must
  * match exactly. When an opaque component prop hides the prefix, the remaining
- * statically anchored path tail is matched against OpenAPI tails instead.
+ * statically anchored path tail is matched against OpenAPI tails instead. Any
+ * other path expression is checked as a segment-wise prefix of a published
+ * path, so shared bases are validated without pretending they are operations.
  * Adjacent dynamic values without a separator are rejected as ambiguous
  * because one marker may expand to several runtime segments. Query strings are
  * outside the operation identity and are stripped.
@@ -68,6 +70,14 @@ export const UPDATER_PROXY_EXEMPTIONS = [
     pattern: '/api/update/channel',
     reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/channel'",
+  },
+]
+
+export const NON_REQUEST_PATH_EXEMPTIONS = [
+  {
+    pattern: '/api/v1/me',
+    reason:
+      'the API coverage page displays this intentionally unpublished endpoint as missing; it is never requested',
   },
 ]
 
@@ -199,6 +209,19 @@ function simpleCalleeName(expression) {
   if (ts.isIdentifier(callee)) return callee.text
   if (ts.isPropertyAccessExpression(callee)) return callee.name.text
   return null
+}
+
+function isNetworkCallee(node) {
+  const name = simpleCalleeName(node.expression)
+  if (ts.isNewExpression(node) && name === 'EventSource') return true
+  return Boolean(
+    name &&
+    (FETCH_LIKE.has(name) ||
+      name === 'stepUpFetch' ||
+      name === 'stepUpDownload' ||
+      name === 'verifyDnsInBackground' ||
+      name === 'accountCall')
+  )
 }
 
 function createModuleCache(root, appDir) {
@@ -914,6 +937,22 @@ export function findOpenApiMatches(consolePattern, openApi, method = null) {
   return { pathMatches, operationMatches }
 }
 
+/** A path expression can be a base shared by several endpoints (for example
+ * `…/git-deploy`). Such an expression is valid when it is a segment-wise
+ * prefix of at least one published operation, even though it is not itself an
+ * operation. */
+function findOpenApiPrefixMatches(consolePattern, openApi) {
+  const consoleSegments = stripQueryAndHash(consolePattern)
+    .split('/')
+    .filter((_, index) => index > 0)
+  if (consoleSegments.at(-1) === '') consoleSegments.pop()
+  return Object.keys(openApi.paths ?? {}).filter((specPath) => {
+    const specSegments = specPath.split('/').filter((_, index) => index > 0)
+    if (consoleSegments.length > specSegments.length) return false
+    return consoleSegments.every((segment, index) => segmentMatches(segment, specSegments[index]))
+  })
+}
+
 /** True when evaluation lost a whole path prefix (commonly a component prop)
  * but preserved a statically anchored suffix. The first opaque segment may
  * span several runtime segments; the remaining segments must still match one
@@ -972,12 +1011,32 @@ function updaterExemptionFor(pattern, method) {
   })
 }
 
+function updaterExemptionPrefixFor(pattern) {
+  const actual = stripQueryAndHash(pattern)
+    .split('/')
+    .filter((_, index) => index > 0)
+  return UPDATER_PROXY_EXEMPTIONS.find((entry) => {
+    const expected = exemptionPattern(entry.pattern)
+      .split('/')
+      .filter((_, index) => index > 0)
+    if (actual.length > expected.length) return false
+    return actual.every((segment, index) => {
+      if (expected[index] === PATH_PARAMETER) return segment !== ''
+      return segment === expected[index]
+    })
+  })
+}
+
+function nonRequestExemptionFor(pattern) {
+  return NON_REQUEST_PATH_EXEMPTIONS.find((entry) => stripQueryAndHash(pattern) === entry.pattern)
+}
+
 function locationOf(model, node) {
   const position = model.sourceFile.getLineAndCharacterOfPosition(node.getStart(model.sourceFile))
   return { line: position.line + 1, column: position.character + 1 }
 }
 
-function validateUpdaterExemptions(root, references) {
+function validateExemptions(root, references) {
   const errors = []
   const serverFile = path.join(root, 'apps/console/server/updatePath.mjs')
   const server = existsSync(serverFile) ? readFileSync(serverFile, 'utf8') : ''
@@ -1004,7 +1063,57 @@ function validateUpdaterExemptions(root, references) {
       })
     }
   }
+  for (const entry of NON_REQUEST_PATH_EXEMPTIONS) {
+    if (!entry.reason) {
+      errors.push({ kind: 'path-exemption-without-reason', path: entry.pattern })
+    }
+    if (
+      !references.some(
+        (reference) => reference.origin === 'path-expression' && reference.pattern === entry.pattern
+      )
+    ) {
+      errors.push({
+        kind: 'stale-path-exemption',
+        path: entry.pattern,
+        detail: 'no displayed, non-request path expression uses this exemption',
+      })
+    }
+  }
   return errors
+}
+
+function isDirectNetworkCallArgument(node) {
+  let current = node
+  while (
+    current.parent &&
+    (ts.isParenthesizedExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isSatisfiesExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent) ||
+      ts.isTypeAssertionExpression(current.parent))
+  ) {
+    current = current.parent
+  }
+  const parent = current.parent
+  return Boolean(
+    parent &&
+    (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+    parent.arguments?.includes(current) &&
+    isNetworkCallee(parent)
+  )
+}
+
+function isPathExpressionRoot(node) {
+  const parent = node.parent
+  if (
+    parent &&
+    ts.isBinaryExpression(parent) &&
+    parent.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    (parent.left === node || parent.right === node)
+  ) {
+    return false
+  }
+  return !isDirectNetworkCallArgument(node)
 }
 
 /** Scan the Console application and validate every extractable API path. */
@@ -1015,7 +1124,7 @@ export function scanConsoleApiPaths(root) {
   const references = []
   const seen = new Set()
 
-  function addReference(model, node, pattern, method, origin) {
+  function addReference(model, node, pattern, method, origin, partial = false) {
     const cleaned = stripQueryAndHash(pattern)
     const fullPath = cleaned.startsWith('/api/')
     const opaqueSuffix = !fullPath && hasOpaquePathPrefix(cleaned)
@@ -1035,6 +1144,8 @@ export function scanConsoleApiPaths(root) {
     }
     references.push(reference)
 
+    if (partial && nonRequestExemptionFor(cleaned)) return
+
     if (cleaned.includes(PATH_PARAMETER + PATH_PARAMETER)) {
       reference.error = {
         kind: 'ambiguous-dynamic-segment',
@@ -1044,10 +1155,23 @@ export function scanConsoleApiPaths(root) {
     }
 
     if (cleaned.startsWith('/api/update/')) {
-      if (!updaterExemptionFor(cleaned, method)) {
+      const exempt = partial
+        ? updaterExemptionPrefixFor(cleaned)
+        : updaterExemptionFor(cleaned, method)
+      if (!exempt) {
         reference.error = {
           kind: 'unexempted-updater-path',
           detail: 'updater proxy paths require an explicit exemption with a reason',
+        }
+      }
+      return
+    }
+
+    if (partial) {
+      if (!findOpenApiPrefixMatches(cleaned, openApi).length) {
+        reference.error = {
+          kind: 'no-openapi-path-prefix',
+          detail: 'no OpenAPI path starts with this construction',
         }
       }
       return
@@ -1076,13 +1200,32 @@ export function scanConsoleApiPaths(root) {
     const context = { model, paramBindings: new Map(), stack: [] }
 
     function visit(node, scanContext, inlineDepth = 0) {
+      const expression = unwrapExpression(node)
+      if (
+        isPathExpressionRoot(node) &&
+        (ts.isStringLiteral(expression) ||
+          ts.isNoSubstitutionTemplateLiteral(expression) ||
+          ts.isTemplateExpression(expression) ||
+          (ts.isBinaryExpression(expression) &&
+            expression.operatorToken.kind === ts.SyntaxKind.PlusToken))
+      ) {
+        const values = analyzer.evaluateExpression(expression, scanContext)
+        for (const value of values) {
+          if (value.startsWith('/api/')) {
+            addReference(scanContext.model, node, value, null, 'path-expression', true)
+          }
+        }
+      }
+
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const scanModel = scanContext.model
-        const methods = analyzer.inferMethods(node, scanModel, scanContext)
+        const networkCall = isNetworkCallee(node)
+        const methods = networkCall ? analyzer.inferMethods(node, scanModel, scanContext) : []
         const argumentValues = []
         for (const argument of node.arguments ?? []) {
           const values = analyzer.evaluateExpression(argument, scanContext)
           argumentValues.push(values)
+          if (!networkCall) continue
           for (const value of values) {
             if (!value.startsWith('/api/') && !hasOpaquePathPrefix(value)) continue
             for (const method of methods) {
@@ -1096,16 +1239,9 @@ export function scanConsoleApiPaths(root) {
         // When an argument is API-shaped, walk the helper body once with those
         // literal bindings. The recursion key in the evaluation context makes
         // cyclic helper graphs opaque instead of looping.
-        const calleeName = simpleCalleeName(node.expression)
-        const transport =
-          (calleeName && FETCH_LIKE.has(calleeName)) ||
-          calleeName === 'stepUpFetch' ||
-          calleeName === 'stepUpDownload' ||
-          calleeName === 'verifyDnsInBackground' ||
-          calleeName === 'accountCall'
         if (
           ts.isCallExpression(node) &&
-          !transport &&
+          !networkCall &&
           inlineDepth < 4 &&
           argumentValues
             .flat()
@@ -1167,7 +1303,7 @@ export function scanConsoleApiPaths(root) {
       origin: reference.origin,
       ...reference.error,
     }))
-  errors.push(...validateUpdaterExemptions(root, references))
+  errors.push(...validateExemptions(root, references))
   return {
     ok: errors.length === 0,
     filesScanned: files.length,
