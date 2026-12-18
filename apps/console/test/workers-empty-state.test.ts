@@ -124,4 +124,11 @@ describe('workers empty state across cells', () => {
     expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
   })
+
+  it('does not claim other cells have work before any cell is selected', async () => {
+    activeCell.value = ''
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.text()).toContain('Team team-1 has no workers on no cell selected')
+    expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
+  })
 })

@@ -32,13 +32,14 @@ const activeCellDraining = computed(
 )
 /** Work visible on the other cells when the active cell is empty, so the
  *  empty state does not imply the whole install has no workers. */
-const otherCellsWorkerCount = computed(() =>
-  cells.value.reduce(
+const otherCellsWorkerCount = computed(() => {
+  if (!activeCell.value) return 0
+  return cells.value.reduce(
     (total, cell) =>
       cell.cellId === activeCell.value ? total : total + Math.max(0, cell.workerCount ?? 0),
     0
   )
-)
+})
 const action = useAction()
 const teamAction = useAction()
 const { copy } = useCopy()
