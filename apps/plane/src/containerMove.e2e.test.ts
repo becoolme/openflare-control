@@ -220,6 +220,96 @@ maybe('container project move e2e', () => {
     expect((await call('DELETE', `/api/v1/teams/${team}/projects/move-target`)).status).toBe(200)
   })
 
+  it('moves a single-service stack row with its container and refuses a multi-service member', async () => {
+    const targetProject = await call('POST', `/api/v1/teams/${team}/projects`, {
+      name: 'stack-target',
+      environments: [{ name: 'staging' }],
+    })
+    expect(targetProject.status).toBe(201)
+    for (const name of ['solo-svc', 'stack-a', 'stack-b']) {
+      const created = await call('POST', base, createBody(name, { project: 'stack-source' }))
+      expect(created.status).toBe(201)
+    }
+    const [sourceEnv] = (
+      await pool.query(
+        `select e.environment_id from plane_project_environments e
+           join plane_projects p using (project_id)
+          where p.team_id=$1 and p.name='stack-source' and e.name='production'`,
+        [team]
+      )
+    ).rows
+    const [targetEnv] = (
+      await pool.query(
+        `select e.environment_id from plane_project_environments e
+           join plane_projects p using (project_id)
+          where p.team_id=$1 and p.name='stack-target' and e.name='staging'`,
+        [team]
+      )
+    ).rows
+    const idOf = async (name: string) => {
+      const [row] = (
+        await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
+          team,
+          name,
+        ])
+      ).rows
+      return row.container_id as string
+    }
+    const addStack = async (stackId: string, members: [string, string][]) => {
+      await pool.query(
+        `insert into plane_container_stacks (stack_id, team_id, environment_id, source_kind, source)
+         values ($1,$2,$3,'compose','test-compose')`,
+        [stackId, team, sourceEnv.environment_id]
+      )
+      for (const [containerId, serviceKey] of members)
+        await pool.query(
+          `insert into plane_container_stack_members (container_id, stack_id, service_key, primary_service)
+           values ($1,$2,$3,true)`,
+          [containerId, stackId, serviceKey]
+        )
+    }
+    const soloStack = `solo-stack-${suffix}`
+    await addStack(soloStack, [[await idOf('solo-svc'), 'web']])
+    const multiStack = `multi-stack-${suffix}`
+    await addStack(multiStack, [
+      [await idOf('stack-a'), 'web'],
+      [await idOf('stack-b'), 'worker'],
+    ])
+
+    // A member of a multi-service stack cannot move on its own.
+    const refused = await call('POST', `${base}/stack-a/move`, {
+      project: 'stack-target',
+      environment: 'staging',
+    })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_REFERENCED')
+    expect(refused.body.error.message).toContain('multi-service stack')
+
+    // The single-service stack row follows its container into the target environment.
+    const moved = await call('POST', `${base}/solo-svc/move`, {
+      project: 'stack-target',
+      environment: 'staging',
+    })
+    expect(moved.status).toBe(200)
+    const [stackRow] = (
+      await pool.query('select environment_id from plane_container_stacks where stack_id=$1', [
+        soloStack,
+      ])
+    ).rows
+    expect(stackRow.environment_id).toBe(targetEnv.environment_id)
+    const [untouched] = (
+      await pool.query('select environment_id from plane_container_stacks where stack_id=$1', [
+        multiStack,
+      ])
+    ).rows
+    expect(untouched.environment_id).toBe(sourceEnv.environment_id)
+
+    for (const name of ['solo-svc', 'stack-a', 'stack-b'])
+      expect((await call('DELETE', `${base}/${name}?purgeVolumes=1`)).status).toBe(200)
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/stack-source`)).status).toBe(200)
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/stack-target`)).status).toBe(200)
+  })
+
   it('refuses to move a container consumed by an active service binding', async () => {
     const targetProject = await call('POST', `/api/v1/teams/${team}/projects`, {
       name: 'bound-target',

@@ -76,11 +76,16 @@ const creatingTarget = computed(
 const targetValid = computed(
   () => DNS_LABEL.test(targetProject.value) && DNS_LABEL.test(targetEnvironment.value)
 )
+/** Dirty means the target differs from the snapshot taken when the form
+ * opened, not from the current assignment: an unassigned worker's form opens
+ * with the first project preselected, and that untouched default must not
+ * arm the navigation guard. */
+const initialTarget = ref({ project: '', environment: '' })
 const environmentDirty = computed(
   () =>
     editing.value &&
-    (targetProject.value !== (data.value?.project ?? '') ||
-      targetEnvironment.value !== (data.value?.environment ?? ''))
+    (targetProject.value !== initialTarget.value.project ||
+      targetEnvironment.value !== initialTarget.value.environment)
 )
 useDirtyGuard(environmentDirty)
 const action = useAction()
@@ -154,6 +159,7 @@ async function edit() {
   confirmCreateOpen.value = false
   if (!(await loadProjects())) return
   resetTarget()
+  initialTarget.value = { project: targetProject.value, environment: targetEnvironment.value }
   editing.value = true
 }
 async function submitSave(remove = false) {
