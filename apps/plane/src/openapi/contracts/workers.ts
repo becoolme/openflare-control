@@ -318,6 +318,7 @@ export const workersContracts: Record<string, OperationContract> = {
       'and the path version must be a member. In this iteration every member must share one runtime configuration (bindings, vars, crons, quotas); ' +
       'publication requires cells reporting the `versionTrafficSplits` capability.',
     body: activateVersionInput,
+    bodyOptional: true,
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
