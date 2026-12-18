@@ -2336,6 +2336,8 @@ export type Worker = {
   runtime: string
   status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
+  projectName: string | null
+  environmentName: string | null
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null

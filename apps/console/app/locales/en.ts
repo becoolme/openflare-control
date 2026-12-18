@@ -3939,6 +3939,31 @@ export const en = {
   'registryCredentials.deleteBody':
     'Containers can no longer pull images with it. This cannot be undone.',
   'registryCredentials.deleteAction': 'Delete credential',
+  'appMove.title': 'Project environment',
+  'appMove.description':
+    'Move this app between existing projects and environments. The app keeps its deployment, volumes, domains, variables and secrets; its private network membership changes when the cell applies the move. Workers bound to it must be unbound first, and multi-service stacks cannot be split.',
+  'appMove.project': 'Project',
+  'appMove.environment': 'Environment',
+  'appMove.reset': 'Reset',
+  'appMove.move': 'Move app',
+  'appMove.confirmTitle': 'Move {name}?',
+  'appMove.confirmBody':
+    'The app will join {project}/{environment}. It does not need to be stopped; the cell re-registers its environment networking with the next publication. This does not create a project or environment.',
+  'appMove.confirm': 'Move app',
+  'appMove.moved': 'App moved to {project}/{environment}',
+  'workerEnvironments.createNewProject': 'Create new project',
+  'workerEnvironments.newProjectName': 'New project name',
+  'workerEnvironments.createNewEnvironment': 'Create new environment',
+  'workerEnvironments.newEnvironmentName': 'New environment name',
+  'workerEnvironments.moveHint':
+    'Choose an existing project and environment. The plane creates nothing for this move.',
+  'workerEnvironments.createTargetHint':
+    'The typed project or environment does not exist yet. You will be asked to confirm before it is created.',
+  'workerEnvironments.saveCreate': 'Review create and move',
+  'workerEnvironments.createConfirmTitle': 'Create the missing project or environment?',
+  'workerEnvironments.createConfirmBody':
+    'Moving this worker to {project}/{environment} creates the missing target first. Confirm only if the typed names are intentional.',
+  'workerEnvironments.createConfirm': 'Create and move',
   'deployments.activateTitle': 'Activate version {version}?',
   'deployments.activateReplaces':
     'Activating version {version} replaces currently-serving version {current}. Production traffic switches to the new version once the cell applies the publication.',

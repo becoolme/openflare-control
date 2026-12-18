@@ -3560,6 +3560,14 @@
     {"adapter":"derivedOperationParser","base":{"acknowledgeEndpointChange":true,"callerKey":"valid","cutoverMode":"manual","sourceRetentionHours":1,"targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"acknowledgeEndpointChange":true,"callerKey":"valid","cutoverMode":"manual","sourceRetentionHours":1,"targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"acknowledgeEndpointChange":true,"callerKey":"valid","cutoverMode":"manual","sourceRetentionHours":1,"targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"environment","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"environment","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"environment","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"environment","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"environment","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"environment","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"environment","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"environment","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"environment":"valid-name","project":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"project","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"project","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":false,"path":"allowCidrs","type":"pipe"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"allowCidrs","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":false,"path":"allowCidrs","type":"pipe"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"allowCidrs","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":false,"path":"allowCidrs","type":"pipe"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":{}},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"allowCidrs","status":"supported","surface":"zod-operation-body"},
@@ -10746,6 +10754,92 @@
       "version": 1
     },
     {
+      "file": "container-move.v1.json",
+      "id": "container-move",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production zod schema moveContainerInput in apps/plane/src/admin/containerMove.ts validates project and environment with the projectName/environmentName rules. apps/plane/src/containerMove.e2e.test.ts covers the move round-trip across projects and environments, the missing-environment 404, the name-collision 409, the service-binding and multi-service-stack refusals, the audit detail and the desired-state network identity switch.",
+          "fields": [
+            "environment",
+            "project"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move"
+        }
+      ],
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered Container response schema in apps/plane/src/openapi/registry.ts, returned with the mutation revision like the other container mutations. apps/plane/src/containerMove.e2e.test.ts asserts the moved container projectName, environmentName and environmentId plus the revision in the move response, and reads the placement back through the source and target environment graphs.",
+          "fields": [
+            "container.activeDeploymentId",
+            "container.cellId",
+            "container.containerId",
+            "container.createdAt",
+            "container.environmentId",
+            "container.environmentName",
+            "container.hostnames[].certExpiresAt",
+            "container.hostnames[].hostname",
+            "container.hostnames[].kind",
+            "container.hostnames[].portName",
+            "container.hostnames[].status",
+            "container.hostnames[].tlsActionRequired",
+            "container.hostnames[].tlsCheckedAt",
+            "container.hostnames[].tlsError",
+            "container.hostnames[].tlsErrorKind",
+            "container.hostnames[].tlsNextRetryAt",
+            "container.hostnames[].tlsStale",
+            "container.hostnames[].tlsStatus",
+            "container.hostnames[].verification.expiresAt",
+            "container.hostnames[].verification.name",
+            "container.hostnames[].verification.value",
+            "container.name",
+            "container.projectName",
+            "container.publicPorts[].address",
+            "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].showUnverifiedConnection",
+            "container.publicPorts[].createdAt",
+            "container.publicPorts[].createdBy",
+            "container.publicPorts[].hostPort",
+            "container.publicPorts[].listener.error",
+            "container.publicPorts[].listener.state",
+            "container.publicPorts[].openToInternet",
+            "container.publicPorts[].portName",
+            "container.publicPorts[].status",
+            "container.publicPorts[].updatedAt",
+            "container.rollbackRetention",
+            "container.secrets[]",
+            "container.status",
+            "container.teamId",
+            "container.template.connection.cli",
+            "container.template.connection.internal",
+            "container.template.connection.public",
+            "container.template.id",
+            "container.template.major",
+            "container.template.unverifiedConnectionPort",
+            "container.template.passwordEnv",
+            "container.updatedAt",
+            "revision"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "container-postgres-tls-ca.v1.json",
       "id": "container-postgres-tls-ca",
       "owner": "containers",
@@ -11965,6 +12059,29 @@
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
           "owner": "containers",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts creates a catalog stack, asserts membership and shared-value metadata, rotates password and username values across direct and embedded secret and env references including a member that migrated to another cell, verifies reverse-order rollback after a downstream failure, rejects compound or derived shared-value templates, checks manual overrides opt out, and checks redacted audit details. apps/plane/src/composeImport.e2e.test.ts asserts compose membership and project-graph metadata; apps/plane/src/appCatalog.stack.unit.test.ts pins reference-template expansion. The move response renders the same registered Container schema, and the move tests in apps/plane/src/containerMove.e2e.test.ts cover the single-service stack following its container and the multi-service stack refusal.",
+          "fields": [
+            "container.stack.dependsOn[]",
+            "container.stack.id",
+            "container.stack.primary",
+            "container.stack.serviceKey",
+            "container.stack.sharedValues[].helper",
+            "container.stack.sharedValues[].references[].key",
+            "container.stack.sharedValues[].references[].kind",
+            "container.stack.sharedValues[].sensitive",
+            "container.stack.sharedValues[].valueId",
+            "container.stack.source",
+            "container.stack.sourceKind"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move"
         },
         {
           "basis": {
@@ -15810,6 +15927,19 @@
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop",
           "owner": "domains-tls",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/stop"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "container stop responses share the hostnamesOf/mapHostname serializer covered by apps/plane/src/standaloneContainers.e2e.test.ts, which asserts the challenger-visible preemption challenge and post-verification readback",
+          "fields": [
+            "container.hostnames[].preemption"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+          "owner": "domains-tls",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move"
         }
       ],
       "schemaVersion": 1,
@@ -19868,6 +19998,34 @@
           "operation": "GET /api/v1/worker-compatibility",
           "owner": "workers",
           "path": "/api/v1/worker-compatibility"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses.",
+          "fields": [
+            "worker.environmentName",
+            "worker.projectName"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses.",
+          "fields": [
+            "workers[].environmentName",
+            "workers[].projectName"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/workers"
         }
       ],
       "schemaVersion": 1,
@@ -27033,6 +27191,34 @@
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
           "owner": "workers",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker mutation response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses.",
+          "fields": [
+            "worker.environmentName",
+            "worker.projectName"
+          ],
+          "method": "PATCH",
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker mutation response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses.",
+          "fields": [
+            "worker.environmentName",
+            "worker.projectName"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/workers"
         }
       ],
       "schemaVersion": 1,

@@ -650,37 +650,7 @@ export const DeploymentStatePointer = named(
   'Pointer to the publication/readiness poll for a deployment mutation.'
 )
 
-export const WorkerPendingTemplate = named(
-  'WorkerPendingTemplate',
-  z.looseObject({
-    name: z.string(),
-    attemptId: z.string(),
-    deploy: z.looseObject({
-      method: z.literal('POST'),
-      path: z.string().describe('Concrete template-deployment URL for this Worker.'),
-      body: z.looseObject({ attemptId: z.string() }),
-    }),
-  }),
-  'Stored template creation attempt and the exact call required to finish it.'
-)
-
-export const Worker = named(
-  'Worker',
-  z.looseObject({
-    workerId: z.string(),
-    teamId: z.string(),
-    clusterId: z.string(),
-    name: z.string(),
-    runtime: z.string(),
-    status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
-    activeVersionId: z.string().nullable(),
-    entrypoint: z.string(),
-    compatibilityDate: z.string(),
-    statusReason: z.string().nullable(),
-    deployedAt: timestamp,
-    pendingTemplate: WorkerPendingTemplate.optional(),
-  })
-)
+export { Worker, WorkerPendingTemplate } from './workerSchema.js'
 
 export const WorkerVersion = named(
   'WorkerVersion',

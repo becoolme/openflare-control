@@ -27823,6 +27823,128 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_move",
+        "summary": "Move a standalone container to an existing project environment",
+        "description": "Changes project/environment membership without deleting or recreating the container. The target must already exist (404 `OF_ENVIRONMENT_NOT_FOUND`); moving never creates a project or environment. The container does not have to be stopped: the same active deployment is republished with the new environment as its network identity, so internal environment-scoped service discovery is registered in the target network when the cell converges. A name already used by a Worker or container in the target environment answers 409 `OF_ENVIRONMENT_NAME_TAKEN`. A container actively consumed through a service binding cannot change environment because that binding is environment-scoped; remove the binding first (409 `OF_CONTAINER_REFERENCED`). A member of a multi-service stack cannot be moved individually; a single-service stack row follows its container. Moving within the same environment is accepted as a no-op membership rewrite.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "project": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "environment": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "project",
+                  "environment"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_postgres_tls_ca",
@@ -73388,6 +73510,18 @@
               "null"
             ]
           },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "entrypoint": {
             "type": "string"
           },
@@ -73418,6 +73552,8 @@
           "runtime",
           "status",
           "activeVersionId",
+          "projectName",
+          "environmentName",
           "entrypoint",
           "compatibilityDate",
           "statusReason",
