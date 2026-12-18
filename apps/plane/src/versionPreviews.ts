@@ -467,6 +467,9 @@ export interface VersionPreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
   metrics?: MetricsStore
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
   logstore?: LogStore
 }
 

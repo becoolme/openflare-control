@@ -21,6 +21,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { testLogStore, type LogWriteRecord } from './logstore/index.js'
 import { teardownPreview } from './gitPreviews.js'
+import { teardownVersionPreview } from './versionPreviews.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -225,6 +226,53 @@ maybe('worker logs lifecycle purge e2e', () => {
     )
 
     const outcome = await teardownPreview({ pool, signing, metrics, logstore }, previewId)
+
+    expect(outcome).toBe('TORN_DOWN')
+    const legacy = await pool.query(
+      'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
+      [cell, workerId]
+    )
+    expect(legacy.rows[0]!.n).toBe(0)
+    expect(
+      logstore.query({
+        cellId: cell,
+        workerIds: [workerId],
+        since: NOW - 60_000,
+        limit: 100,
+      }).logs
+    ).toEqual([])
+  })
+
+  it('version preview teardown purges the preview worker logs', async () => {
+    const team = `vpl-${suffix}`
+    await createTeam(team)
+    const workerName = 'vp-1-api-deadbeef'
+    const workerId = `${team}:${workerName}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, workerName]
+    )
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,$3,'version-preview-log')`,
+      [cell, workerId, NOW]
+    )
+    logstore.writeBatchInline(cell, 'boot-1', [
+      logRecord(cell, workerId, NOW, 'version-preview-log'),
+    ])
+    const previewId = `pv${randomBytes(12).toString('hex')}`
+    await pool.query(
+      `insert into plane_version_previews
+         (preview_id, team_id, cell_id, base_worker_id, base_worker_name, version_id,
+          preview_worker_id, preview_worker_name, preview_version_id, hostname,
+          access_mode, access_token_sha256, status, teardown_status, expires_at)
+       values ($1,$2,$3,$4,'api','v-base',$5,$6,'v-preview',
+               'vp.preview.example.com','TOKEN',$7,'TEARDOWN_PENDING','DELETED',
+               now()+interval '1 day')`,
+      [previewId, team, cell, `${team}:api`, workerId, workerName, 'b'.repeat(64)]
+    )
+
+    const outcome = await teardownVersionPreview({ pool, signing, metrics, logstore }, previewId)
 
     expect(outcome).toBe('TORN_DOWN')
     const legacy = await pool.query(

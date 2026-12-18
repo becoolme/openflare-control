@@ -1313,8 +1313,9 @@ export interface PreviewTeardownDeps {
    * with it so a later preview reusing the deterministic worker id does not
    * inherit them. Callers that hold no store simply skip the purge. */
   metrics?: MetricsStore
-  /** The plane-local log store; when present, the preview worker's rows are
-   * purged alongside the SQL plane_logs rows for the same reuse hazard. */
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
   logstore?: LogStore
   /** Only resume needs the cipher, to re-prove a retained deployment's
    * registry credential scope before it runs again. */
