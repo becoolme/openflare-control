@@ -356,6 +356,259 @@ describe('worker deployments publications', () => {
     expect(dialog.text()).toContain('bundleSha256')
     expect(dialog.text()).toContain('Activate this version')
   })
+  it('shows the active split with per-version weights', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: {
+        ...workerDetail.worker,
+        activeVersionId: 'version-1',
+        trafficSplit: [
+          { versionId: 'version-1', percentage: 95 },
+          { versionId: 'version-2', percentage: 5 },
+        ],
+      },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    const banner = wrapper.get('[aria-label="Traffic split"]')
+    expect(banner.text()).toContain('version-1 · 95%')
+    expect(banner.text()).toContain('version-2 · 5%')
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows.find((row) => row.text().includes('version-1'))!.text()).toContain('95%')
+    expect(rows.find((row) => row.text().includes('version-2'))!.text()).toContain('5%')
+  })
+
+  it('shows per-version error rates side by side with the split weights', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: {
+        ...workerDetail.worker,
+        activeVersionId: 'version-1',
+        trafficSplit: [
+          { versionId: 'version-1', percentage: 95 },
+          { versionId: 'version-2', percentage: 5 },
+        ],
+      },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) return Promise.resolve({ publications: [publication] })
+      if (path.includes('logs/stats')) {
+        if (path.includes('where'))
+          return Promise.resolve({
+            buckets: [{ startMs: 0, total: 3, groups: { 'version-2': 3 } }],
+          })
+        return Promise.resolve({
+          buckets: [{ startMs: 0, total: 110, groups: { 'version-1': 100, 'version-2': 10 } }],
+        })
+      }
+      if (path.includes('/activate')) return Promise.resolve({})
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    const wrapper = mountPage()
+    await flush()
+    const banner = wrapper.get('[aria-label="Traffic split"]')
+    // version-1: 0 errors of 100 requests; version-2: 3 of 10 (30% > 5% threshold).
+    expect(banner.text()).toContain('version-1 · 95% · 0.0% errors')
+    expect(banner.text()).toContain('version-2 · 5% · 30.0% errors')
+    // The stats query is scoped to the worker, grouped by script version and
+    // filtered to outcome rows; the error read adds the non-ok outcome clause.
+    const statsCalls = consoleApiMock.mock.calls
+      .map((call) => String(call[0]))
+      .filter((path) => path.includes('logs/stats'))
+    expect(statsCalls).toHaveLength(2)
+    expect(statsCalls[0]).toContain('groupBy=scriptVersion')
+    expect(statsCalls[0]).toContain('workers=team-1%3Aworker-a')
+    expect(statsCalls.some((path) => path.includes('where=outcome'))).toBe(true)
+  })
+
+  it('starts a canary split from an inactive version and posts the weighted set', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'UPLOADED',
+          isActive: false,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Split…')!
+      .trigger('click')
+    await flush()
+    // The suggested distribution is a small canary share off the stable version.
+    const inputs = wrapper.findAll('input[type="number"]')
+    expect(inputs).toHaveLength(2)
+    expect(Number((inputs[0]!.element as HTMLInputElement).value)).toBe(90)
+    expect(Number((inputs[1]!.element as HTMLInputElement).value)).toBe(10)
+    expect(wrapper.text()).toContain('Total: 100%')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Apply split')!
+      .trigger('click')
+    await flush()
+    const activation = consoleApiMock.mock.calls.find(([path]) =>
+      String(path).includes('/activate')
+    )
+    expect(activation).toBeTruthy()
+    expect(activation![0]).toContain('version-1')
+    expect((activation![1] as { body: unknown }).body).toEqual({
+      strategy: 'percentage',
+      versions: [
+        { versionId: 'version-1', percentage: 90 },
+        { versionId: 'version-2', percentage: 10 },
+      ],
+    })
+    expect(refreshDetail).toHaveBeenCalled()
+  })
+
+  it('disables apply while the weights do not total 100', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'UPLOADED',
+          isActive: false,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Split…')!
+      .trigger('click')
+    await flush()
+    const canary = wrapper.findAll('input[type="number"]')[1]!
+    ;(canary.element as HTMLInputElement).value = '40'
+    await canary.trigger('input')
+    await flush()
+    expect(wrapper.text()).toContain('Total: 130%')
+    const apply = wrapper.findAll('button').find((button) => button.text() === 'Apply split')!
+    expect(apply.attributes('disabled')).toBeDefined()
+    expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
+      false
+    )
+  })
+
+  it('adjusts a live split and ends it with a plain activation', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: {
+        ...workerDetail.worker,
+        activeVersionId: 'version-1',
+        trafficSplit: [
+          { versionId: 'version-1', percentage: 95 },
+          { versionId: 'version-2', percentage: 5 },
+        ],
+      },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Adjust…')!
+      .trigger('click')
+    await flush()
+    const inputs = wrapper.findAll('input[type="number"]')
+    expect(Number((inputs[0]!.element as HTMLInputElement).value)).toBe(95)
+    // Advance the canary to 20%.
+    ;(inputs[0].element as HTMLInputElement).value = '80'
+    await inputs[0].trigger('input')
+    ;(inputs[1].element as HTMLInputElement).value = '20'
+    await inputs[1].trigger('input')
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Apply split')!
+      .trigger('click')
+    await flush()
+    const activation = consoleApiMock.mock.calls.find(([path]) =>
+      String(path).includes('/activate')
+    )
+    expect((activation![1] as { body: unknown }).body).toEqual({
+      strategy: 'percentage',
+      versions: [
+        { versionId: 'version-1', percentage: 80 },
+        { versionId: 'version-2', percentage: 20 },
+      ],
+    })
+
+    // Ending the split is plain activation of the primary member — no body,
+    // the plane clears the weighted set atomically.
+    consoleApiMock.mockClear()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'End split')!
+      .trigger('click')
+    await flush()
+    const rollback = consoleApiMock.mock.calls.find(([path]) => String(path).includes('/activate'))
+    expect(rollback).toBeTruthy()
+    expect(rollback![0]).toContain('version-1')
+    expect((rollback![1] as { body?: unknown }).body).toBeUndefined()
+  })
 })
 
 afterAll(() => {

@@ -671,6 +671,21 @@ export const en = {
   'deployments.reason': 'Reason',
   'deployments.activateVersion': 'Activate this version',
   'deployments.activated': '{version} is now active on {name}',
+  'deployments.splitTitle': 'Traffic split active',
+  'deployments.splitNote':
+    'Requests are distributed randomly by weight. Activating any single version ends the split and restores 100% to it.',
+  'deployments.splitAdjust': 'Adjust…',
+  'deployments.splitEnd': 'End split',
+  'deployments.splitStart': 'Split…',
+  'deployments.splitDialogTitle': 'Split traffic by percentage',
+  'deployments.splitDialogNote':
+    'Integer percentages across all versions must total exactly 100. All versions in a split must share one runtime configuration (bindings, vars, crons, quotas).',
+  'deployments.splitPercentage': 'Percentage',
+  'deployments.splitSum': 'Total: {sum}% (must be 100%)',
+  'deployments.splitApply': 'Apply split',
+  'deployments.splitErrorRate': '{rate}% errors',
+  'deployments.splitErrorDetail': '{errors} of {requests} requests errored in the trailing hour',
+  'deployments.splitUpdated': 'Traffic split updated on {name}',
 
   'versionPreview.title': 'Preview version {version}',
   'versionPreview.note':
