@@ -147,12 +147,18 @@ describe('translate and useI18n', () => {
 
   it('resolves the batched i18n keys in zh-CN instead of falling back to English', () => {
     const samples: (keyof typeof en)[] = [
+      'alerts.deleteBody',
+      'apps.discardUploadBody',
+      'common.discardUnsavedTitle',
+      'deployments.activateReplaces',
       'hyperdrive.createConfig',
       'hyperdrive.detail.rotateTitle',
       'notifications.addChannel',
+      'notifications.deleteTitle',
       'notifications.secretTitle',
       'r2.remoteBucket',
       'r2.testAndRotate',
+      'registryCredentials.deleteBody',
       'settings.channelDialogHeading',
       'settings.edgePreflightAfter',
       'settings.scaleDialogHeadingEnable',
@@ -165,6 +171,8 @@ describe('translate and useI18n', () => {
       'worker.files.saveDeploy',
       'worker.hostnames.dnsLeadAfter',
       'workerSettings.redeploymentQueued',
+      'teamMembers.confirmRevokeBody',
+      'worker.files.discardBody',
       'workflows.deleteTitle',
       'workflowDetail.inspectSection',
     ]

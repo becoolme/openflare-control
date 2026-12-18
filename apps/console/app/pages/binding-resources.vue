@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const action = useAction()
@@ -52,6 +54,7 @@ const dimensions = ref(3)
 const metric = ref('cosine')
 const config = ref('')
 const removing = ref<Resource | null>(null)
+const discardIntent = ref<'close' | { product: typeof products[number] } | null>(null)
 const notice = ref('')
 const secretEtag = ref('')
 const secretReferenced = ref(false)
@@ -90,7 +93,10 @@ function confirmDelete(row: Resource) {
 }
 function close(force = false) {
   if (!force && action.pending.value) return
-  if (formDirty.value && !force && !window.confirm('Discard unsaved changes?')) return
+  if (formDirty.value && !force) {
+    discardIntent.value = 'close'
+    return
+  }
   editing.value = false
   editingExisting.value = false
   editingId.value = ''
@@ -101,6 +107,14 @@ function close(force = false) {
   removing.value = null
   secretConflict.value = ''
   editSnapshot.value = ''
+}
+
+function confirmDiscard() {
+  const intent = discardIntent.value
+  if (!intent) return
+  discardIntent.value = null
+  close(true)
+  if (intent !== 'close') product.value = intent.product
 }
 /** After a 412 on a Secrets Store save/delete, reload the secret's current
  *  etag (and referenced flag) from its references endpoint without touching
@@ -123,7 +137,10 @@ function conflictMessage(): string {
 watch(listKey, () => { close(true); notice.value = '' })
 function chooseProduct(next: typeof products[number]) {
   if (next === product.value) return
-  if (formDirty.value && !window.confirm('Discard unsaved changes?')) return
+  if (formDirty.value) {
+    discardIntent.value = { product: next }
+    return
+  }
   close(true)
   product.value = next
 }
@@ -284,6 +301,35 @@ async function remove() {
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
             </div>
           </div>
+    </UiDialog>
+    <UiDialog
+      :open="!!discardIntent"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="action.pending.value"
+      @close="discardIntent = null"
+    >
+      <div class="dlg-body" data-test="binding-discard-dialog">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('bindingResources.discardBody')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="discardIntent = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="confirmDiscard"
+            >{{ t('common.discard') }}</UiButton
+          >
+        </div>
+      </div>
     </UiDialog>
   </div>
 </template>

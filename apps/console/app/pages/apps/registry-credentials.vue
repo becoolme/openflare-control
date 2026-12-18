@@ -5,6 +5,7 @@ import {
   isFieldValidationStatus,
   serverErrorField,
 } from '~/utils/formValidation'
+import { useI18n } from '~/composables/useI18n'
 import { registryCredentialsPath, type RegistryCredential } from '~/utils/registryCredentials'
 /**
  * Team registry credentials: private-image pull secrets that standalone and
@@ -45,6 +46,8 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 const credentials = computed(() => data.value ?? [])
 
 const action = useAction()
+const { t } = useI18n()
+const removingCredential = ref<RegistryCredential | null>(null)
 const blank = () => ({
   name: '',
   registry: 'ghcr.io',
@@ -180,19 +183,28 @@ async function rotate(c: RegistryCredential) {
   await refresh()
 }
 
-async function remove(c: RegistryCredential) {
-  if (
-    !window.confirm(
-      `Delete registry credential "${c.name}"? Containers can no longer pull with it. This cannot be undone.`
-    )
-  )
-    return
+function remove(c: RegistryCredential) {
+  if (action.pending.value || c.usedBy?.length) return
+  action.error.value = null
+  removingCredential.value = c
+}
+
+async function confirmRemoveCredential() {
+  const credential = removingCredential.value
+  if (!credential || action.pending.value) return
   const done = await action.run(
-    () =>
-      consoleApi(`${registryCredentialsPath(team.value)}/${c.credentialRef}`, { method: 'DELETE' }),
+    async () => {
+      await consoleApi(
+        `${registryCredentialsPath(team.value)}/${credential.credentialRef}`,
+        { method: 'DELETE' }
+      )
+      return true
+    },
     { success: 'Credential deleted' }
   )
-  if (done !== undefined) await refresh()
+  if (done === undefined) return
+  removingCredential.value = null
+  await refresh()
 }
 
 function usedLabels(c: RegistryCredential): string[] {
@@ -399,7 +411,7 @@ function usedLabels(c: RegistryCredential): string[] {
                   variant="secondary"
                   size="sm"
                   type="button"
-                  :disabled="!!c.usedBy?.length"
+                  :disabled="!!c.usedBy?.length || action.pending.value"
                   :title="c.usedBy?.length ? 'In use by a container' : undefined"
                   @click="remove(c)"
                   >Delete</UiButton
@@ -442,6 +454,49 @@ function usedLabels(c: RegistryCredential): string[] {
         </tbody>
       </table>
     </section>
+
+    <UiDialog
+      :open="!!removingCredential"
+      :title="
+        removingCredential ? t('registryCredentials.deleteTitle', { name: removingCredential.name }) : ''
+      "
+      width="420px"
+      alert
+      :static="action.pending.value"
+      @close="!action.pending.value && (removingCredential = null)"
+    >
+      <div v-if="removingCredential" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('registryCredentials.deleteBody') }}
+        </p>
+        <p
+          v-if="action.error.value"
+          role="alert"
+          style="color: var(--err); font-size: 12.5px; margin: 0"
+        >
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="removingCredential = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="confirmRemoveCredential"
+            >{{
+              action.pending.value
+                ? t('common.deleting')
+                : t('registryCredentials.deleteAction')
+            }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
