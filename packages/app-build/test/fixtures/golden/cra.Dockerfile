@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS deps
+ENV NODE_ENV=development
+WORKDIR /app
+COPY package.json ./
+RUN npm install
+
+FROM deps AS build
+ENV NODE_ENV=production
+COPY . .
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS runtime
+ENV PORT=8080
+COPY --from=build /app/build /usr/share/nginx/html/
+RUN mkdir -p /etc/nginx/templates && printf '%s\n' \
+  'server {' \
+  '    listen 0.0.0.0:${PORT};' \
+  '    server_name _;' \
+  '    root /usr/share/nginx/html;' \
+  '    index index.html;' \
+  '    location / {' \
+  '        try_files $uri $uri/ /index.html;' \
+  '    }' \
+  '}' \
+  > /etc/nginx/templates/default.conf.template
+USER 101
+EXPOSE 8080
