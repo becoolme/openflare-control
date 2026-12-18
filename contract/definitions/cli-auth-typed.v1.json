@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "cli-auth-typed",
+  "version": 1,
+  "owner": "cli-auth",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cli-auth/requests",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/requests",
+      "io": "body",
+      "fields": ["challenge", "label", "port"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts registers a pending request, reads it, approves it by id, and asserts that unknown, malformed, expired, duplicated and already-approved registrations are refused."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/approve",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/approve",
+      "io": "body",
+      "fields": ["challenge", "label"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/exchange",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/exchange",
+      "io": "body",
+      "fields": ["code", "verifier"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cli-auth/requests",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/requests",
+      "fields": ["expiresInSeconds", "id"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts the registration id shape and the 300-second window returned by the register call."
+    },
+    {
+      "operation": "GET /api/v1/cli-auth/requests/{id}",
+      "method": "GET",
+      "path": "/api/v1/cli-auth/requests/{id}",
+      "fields": ["expiresAt", "id", "label", "port"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/cliAuth.e2e.test.ts asserts that the pending read returns the registered id, port, label and a future expiry, and that unknown, expired and approved ids are refused."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/requests/{id}/approve",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/requests/{id}/approve",
+      "fields": ["code", "expiresInSeconds"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/cliAuth.e2e.test.ts approves a registration by id, exchanges the returned code for a key with the registered label, and asserts the registration cannot be approved twice."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/approve",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/approve",
+      "fields": ["code", "expiresInSeconds"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    },
+    {
+      "operation": "POST /api/v1/cli-auth/exchange",
+      "method": "POST",
+      "path": "/api/v1/cli-auth/exchange",
+      "fields": ["expiresAt", "keyId", "token"],
+      "owner": "cli-auth",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schemas cliAuthRegisterInput/cliAuthApproveInput/cliAuthExchangeInput in apps/plane/src/admin/cliAuth.ts are shared by the handlers and OpenAPI registry; apps/plane/src/cliAuth.e2e.test.ts exercises approval, PKCE exchange, one-time consumption and revocation behavior for the wire contract."
+    }
+  ]
+}
