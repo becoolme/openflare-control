@@ -277,6 +277,103 @@ describe('one-time secrets survive collapsing their panel', () => {
     expect(secretInput()).toBeFalsy()
   })
 
+  it('TeamMembers confirms remove, rotate and revoke in alert dialogs before mutating', async () => {
+    let grants: Record<string, string> = { 'team-1': 'deployer' }
+    let revokedAt: string | null = null
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === '/api/v1/teams') return { teams: [{ teamId: 'team-1' }] }
+      if (path === '/api/v1/members' && !options?.method)
+        return { members: [{ login: 'alice', grants, revokedAt }] }
+      if (path === '/api/v1/members/alice/rotate' && options?.method === 'POST')
+        return { credential: 'member-secret-2' }
+      if (path === '/api/v1/teams/team-1/members/alice' && options?.method === 'DELETE') {
+        grants = {}
+        return {}
+      }
+      if (path === '/api/v1/members/alice' && options?.method === 'DELETE') {
+        revokedAt = '2026-01-02T00:00:00Z'
+        return {}
+      }
+      throw new Error('unexpected ' + path + ' ' + (options?.method ?? 'GET'))
+    })
+    const wrapper = mount(TeamMembers, {
+      attachTo: document.body,
+      global: {
+        components: { UiButton, UiBadge, UiIcon },
+        stubs: { teleport: true },
+      },
+    })
+    await setDetailsOpen(wrapper, true)
+    await wrapper.get('.tm-who').trigger('click')
+    await flushPromises()
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((candidate) => candidate.text() === text)!
+    const calls = (method: string, suffix: string) =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          String(path).endsWith(suffix) &&
+          (options as { method?: string } | undefined)?.method === method
+      ).length
+    const accountDeletes = () =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === '/api/v1/members/alice' &&
+          (options as { method?: string } | undefined)?.method === 'DELETE'
+      ).length
+    const trigger = (text: string) =>
+      wrapper.findAll('button').find((candidate) => candidate.text().trim() === text)!
+
+    await trigger('Remove from team').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Remove alice from team-1?')
+    expect(alertDialog().text()).toContain('immediately loses access to this team')
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(0)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(0)
+
+    await trigger('Remove from team').trigger('click')
+    await flushPromises()
+    await dialogButton('Remove from team').trigger('click')
+    await flushPromises()
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(1)
+
+    await trigger('Rotate credential').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Replace the login credential for alice?')
+    expect(alertDialog().text()).toContain('current credential stops working immediately')
+    expect(calls('POST', '/members/alice/rotate')).toBe(0)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+
+    await trigger('Rotate credential').trigger('click')
+    await flushPromises()
+    await dialogButton('Replace credential').trigger('click')
+    await flushPromises()
+    expect(calls('POST', '/members/alice/rotate')).toBe(1)
+    expect(
+      wrapper
+        .findAll('input')
+        .some((input) => (input.element as HTMLInputElement).value === 'member-secret-2')
+    ).toBe(true)
+    await trigger('Done').trigger('click')
+
+    await trigger('Revoke all access').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Revoke all access for alice?')
+    expect(alertDialog().text()).toContain(
+      'credential and existing sessions stop working immediately'
+    )
+    expect(accountDeletes()).toBe(0)
+    await dialogButton('Revoke all access').trigger('click')
+    await flushPromises()
+    expect(accountDeletes()).toBe(1)
+  })
+
   it('WorkerApiTokens keeps a newly issued token until Done is clicked', async () => {
     api.mockImplementation(async (path: string, options?: { method?: string }) => {
       if (!options?.method)

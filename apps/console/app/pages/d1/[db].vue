@@ -4,6 +4,8 @@
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { formatCount } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import type { D1BoundWorker } from '~/components/D1Settings.vue'
@@ -21,6 +23,7 @@ import {
   unwrapD1Statements,
   type D1Statement,
 } from '~/utils/d1'
+import { d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
 
 definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
@@ -270,7 +273,13 @@ async function copyId() {
 
 /* ---------- SQL console ---------- */
 const MAX_ROWS = 200
-const sql = ref("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;")
+const INITIAL_SQL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;"
+const sql = ref(INITIAL_SQL)
+/** Last SQL that was submitted or recalled programmatically. Text typed after
+ *  that point is unsaved work; the submitted text itself is already in query
+ *  history and is not a pending edit. */
+const sqlBaseline = ref(INITIAL_SQL)
+const sqlDirty = computed(() => sql.value !== sqlBaseline.value)
 const running = ref(false)
 const queryError = ref<string | null>(null)
 const statements = ref<(D1Statement & { cols: string[] })[] | null>(null)
@@ -322,6 +331,7 @@ async function execute() {
   statements.value = null
   lastRawResult.value = null
   remember(text)
+  sqlBaseline.value = sql.value
   const op = await runD1Query(cell, databaseId, sql.value, {
     idempotencyKey: keyForConsole(text),
   })
@@ -375,17 +385,29 @@ function exportResult(s: D1Statement & { cols: string[] }, i: number, format: 'c
 }
 function openInConsole(text: string, executeNow = true) {
   sql.value = text
+  sqlBaseline.value = text
   void navigateTo(tabTo('console'))
   if (executeNow) void execute()
 }
 
-/* query history: per database, this browser only */
+/* query history: per database and signed-in principal, this browser only */
 const HISTORY_MAX = 30
 const historyOpen = ref(false)
 const history = ref<string[]>([])
-const historyKey = computed(() => (db.value ? `openflare:d1-history:${db.value.database_id}` : ''))
+const historyScope = computed(() => {
+  if (legacyBasicAuth.value) return 'basic'
+  if (!principal.value) return ''
+  return `${principal.value.kind}:${principal.value.login}`
+})
+const historyKey = computed(() =>
+  db.value && historyScope.value ? d1HistoryKey(historyScope.value, db.value.database_id) : ''
+)
 function readHistory() {
   try {
+    if (db.value && historyKey.value) {
+      // Drop the unscoped entry written before history was principal-scoped.
+      localStorage.removeItem(legacyD1HistoryKey(db.value.database_id))
+    }
     const raw = historyKey.value ? localStorage.getItem(historyKey.value) : null
     const parsed: unknown = raw ? JSON.parse(raw) : []
     history.value = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
@@ -410,6 +432,7 @@ function clearHistory() {
 }
 function pickHistory(text: string) {
   sql.value = text
+  sqlBaseline.value = text
   historyOpen.value = false
 }
 watch(historyKey, readHistory, { immediate: true })
@@ -446,13 +469,26 @@ interface ColDraft {
   pk: boolean
   notNull: boolean
 }
-const createCols = ref<ColDraft[]>([{ name: 'id', type: 'INTEGER', pk: true, notNull: true }])
+function defaultCreateCols(): ColDraft[] {
+  return [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
+}
+const createCols = ref<ColDraft[]>(defaultCreateCols())
 function addCol() {
   createCols.value.push({ name: '', type: 'TEXT', pk: false, notNull: false })
 }
 function removeCol(i: number) {
   createCols.value.splice(i, 1)
 }
+const createTableDirty = computed(
+  () =>
+    createOpen.value &&
+    (createName.value !== '' || !sameVersionValue(createCols.value, defaultCreateCols()))
+)
+// The console text and the create-table dialog are page-level state: the
+// query-driven tab switches this page performs never reset either one.
+useDirtyGuard(computed(() => sqlDirty.value || createTableDirty.value), {
+  querySensitive: false,
+})
 const createSql = computed(() => {
   const t = createName.value.trim()
   if (!t || createCols.value.length === 0) return ''
@@ -478,7 +514,7 @@ function finishCreate(name: string) {
   creating.value = false
   createOpen.value = false
   createName.value = ''
-  createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
+  createCols.value = defaultCreateCols()
   useToasts().ok(t('d1db.tableCreated'))
   void loadSchema()
   void navigateTo(tabTo('tables', { table: name }))
@@ -558,6 +594,11 @@ watch(activeCell, () => {
   creating.value = false
   createPending.value = null
   createKey.value = null
+  sql.value = INITIAL_SQL
+  sqlBaseline.value = INITIAL_SQL
+  createOpen.value = false
+  createName.value = ''
+  createCols.value = defaultCreateCols()
 })
 </script>
 

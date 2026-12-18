@@ -91,7 +91,7 @@ function baselineFieldsForOperation(baseline, key, io) {
   return setFrom(baseline?.operationFields?.[key]?.[io])
 }
 
-function compareNamedItems({ actual, covered, legacy, label, errors, staleLabel }) {
+function compareNamedItems({ actual, covered, legacy, label, errors, staleLabel = undefined }) {
   for (const item of actual) {
     if (!covered.has(item) && !legacy.has(item)) errors.push(`${label} is unaccounted: ${item}`)
   }

@@ -79,9 +79,9 @@ export function inlineScriptHashes(html) {
  *
  * Directives, and the console surface each one covers:
  * - `default-src 'self'`: everything not listed below stays same-origin.
- * - `style-src`: built stylesheets, the Google Fonts stylesheet, and the
- *   inline `style="…"` attributes the templates rely on.
- * - `font-src`: the font files the Google Fonts stylesheet references.
+ * - `style-src`: built stylesheets and the inline `style="…"` attributes
+ *   the templates rely on.
+ * - `font-src 'self'`: the bundled Geist font files.
  * - `img-src data: blob:`: the MFA QR code and Browser Run screenshots
  *   (`data:`), and verified R2 image previews (`blob:`).
  * - `connect-src 'self'`: the same-origin API, uploads and the live-tail
@@ -99,8 +99,8 @@ export function contentSecurityPolicy(scriptHashes = []) {
   return [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
     "img-src 'self' data: blob:",
     "connect-src 'self'",
     "worker-src 'self'",

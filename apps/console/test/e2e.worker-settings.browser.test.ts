@@ -274,7 +274,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         .toEqual(['BULK_ONE', 'BULK_TWO'])
 
       // Paste .env into vars
-      const vars = page.locator('section', { hasText: 'Environment variables' })
+      const vars = page.locator('section', { hasText: 'Runtime variables' })
       await vars.getByRole('button', { name: 'Paste .env' }).click()
       dialog = page.getByRole('dialog', { name: 'Paste .env' })
       await dialog.getByText('Paste .env into vars').waitFor()
@@ -483,7 +483,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     ) => {
       for (let i = 0; i < n; i++) {
         seq++
-        h.seedLogs(cell, [
+        await h.seedLogs(cell, [
           {
             workerId,
             seq,
@@ -503,7 +503,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     await insert(2, 'info', 'outcome', (i) => `cpu ${i}`, 'exceededCpu')
     await insert(1, 'info', 'outcome', () => 'request ok', 'ok', `inv-${suffix}`)
     // total 208 for this worker; another worker's row must stay out
-    h.seedLogs(cell, [
+    await h.seedLogs(cell, [
       { workerId: `${team}:other-${suffix}`, seq: 1, tsMs: base + 5, message: 'other worker' },
     ])
 
@@ -575,7 +575,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
 
       // Refresh picks up a new row
       seq++
-      h.seedLogs(cell, [
+      await h.seedLogs(cell, [
         { workerId, seq, tsMs: Date.now(), level: 'warn', kind: 'log', message: 'fresh row' },
       ])
       expect(await messages()).not.toContain('fresh row')

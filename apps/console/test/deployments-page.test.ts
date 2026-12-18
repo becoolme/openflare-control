@@ -152,13 +152,37 @@ describe('worker deployments publications', () => {
     expect(wrapper.text()).toContain('unavailable')
   })
 
-  it('refreshes publications after activation', async () => {
-    detail.value = workerDetail
+  it('confirms activation with both version ids before activating and refreshing publications', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-2' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'SUPERSEDED',
+          isActive: false,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
     const wrapper = mountPage()
     await flush()
     const publicationCalls = () =>
       consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
     expect(publicationCalls()).toBe(2)
+    const activateCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/activate')).length
+    const dialogButton = (text: string) =>
+      wrapper
+        .get('[role="alertdialog"]')
+        .findAll('button')
+        .find((button) => button.text() === text)!
 
     await wrapper
       .findAll('button')
@@ -170,9 +194,29 @@ describe('worker deployments publications', () => {
       .find((button) => button.text() === 'Activate this version')!
       .trigger('click')
     await flush()
-    expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
-      true
+    expect(activateCalls()).toBe(0)
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain(
+      'Activating version version-1 replaces currently-serving version version-2.'
     )
+    await dialogButton('Cancel').trigger('click')
+    await flush()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(activateCalls()).toBe(0)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Review')!
+      .trigger('click')
+    await flush()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Activate this version')!
+      .trigger('click')
+    await flush()
+    await dialogButton('Activate').trigger('click')
+    await flush()
+    expect(activateCalls()).toBe(1)
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
   })

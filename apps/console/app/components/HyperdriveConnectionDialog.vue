@@ -7,6 +7,7 @@ import { nextTick } from 'vue'
  *  masked field). A pinned CA certificate is kept unless the user drops it.
  *  A full connection URL can be pasted to fill every field at once. */
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
 
 const { t } = useI18n()
@@ -55,6 +56,7 @@ const dirty = computed(
     password.value !== '' ||
     pasteUrl.value !== ''
 )
+useDirtyGuard(dirty)
 function requestClose() {
   if (action.pending.value) return
   if (dirty.value) {

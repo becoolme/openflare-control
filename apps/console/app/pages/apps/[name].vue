@@ -11,6 +11,8 @@ import {
  * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
  */
+import { useI18n } from '~/composables/useI18n'
+const { t }=useI18n()
 const route = useRoute()
 definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: string }).name, route.query.team]) })
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -27,6 +29,7 @@ const tabs = computed(() =>
     { label: 'Logs', name: 'apps-name-logs', path: '/logs' },
     { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
     { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
+    { label: t('nav.Security'),name:'apps-name-security',path:'/security'},
     { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
     { label: 'Migration', name: 'apps-name-migration', path: '/migration' },
     { label: 'Settings', name: 'apps-name-settings', path: '/settings' },

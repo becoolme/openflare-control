@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 import UiSelect from '~/components/ui/Select.vue'
 
@@ -108,6 +108,46 @@ describe('UiSelect', () => {
     w.vm.role = 'deployer'
     await nextTick()
     await nextTick()
+    expect(w.get('.ui-select__value').text()).toBe('Deployer')
+    w.unmount()
+  })
+
+  it('restores the shown selection when beforeChange vetoes it', async () => {
+    const allow = ref(false)
+    const beforeChange = vi.fn(() => allow.value)
+    const GuardedHost = defineComponent({
+      components: { UiSelect },
+      setup() {
+        const role = ref('viewer')
+        return { role, beforeChange }
+      },
+      template: `
+        <UiSelect v-model="role" :before-change="beforeChange" aria-label="Role">
+          <option value="viewer">Viewer</option>
+          <option value="deployer">Deployer</option>
+        </UiSelect>`,
+    })
+    const w = mount(GuardedHost, { attachTo: document.body })
+    await nextTick()
+
+    const select = w.get('select')
+    await select.trigger('mousedown', { button: 0 })
+    await nextTick()
+    options()[1]!.click()
+    await nextTick()
+    await nextTick()
+    expect(beforeChange).toHaveBeenCalledTimes(1)
+    expect(beforeChange).toHaveBeenCalledWith('deployer')
+    expect(w.vm.role).toBe('viewer')
+    expect((select.element as HTMLSelectElement).value).toBe('viewer')
+    expect(w.get('.ui-select__value').text()).toBe('Viewer')
+    expect(list()).toBeNull()
+
+    allow.value = true
+    await select.setValue('deployer')
+    await nextTick()
+    await nextTick()
+    expect(w.vm.role).toBe('deployer')
     expect(w.get('.ui-select__value').text()).toBe('Deployer')
     w.unmount()
   })

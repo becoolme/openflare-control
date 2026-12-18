@@ -737,15 +737,17 @@ describe('ingestCellReport', () => {
     }))
     const r = report({ pods: [pod('a')], containers })
     const opts = { chunkSize: 10, yieldToEventLoop: async () => {} }
-    const originalWrite = store.write.bind(store)
+    const originalWrite = store.writeAsync.bind(store)
     let containerWrites = 0
-    const writeSpy = vi.spyOn(store, 'write').mockImplementation((bucket, points, writeOpts) => {
-      if (bucket === 'container') {
-        containerWrites += 1
-        if (containerWrites === 2) throw new Error('simulated chunk failure')
-      }
-      return originalWrite(bucket, points, writeOpts)
-    })
+    const writeSpy = vi
+      .spyOn(store, 'writeAsync')
+      .mockImplementation((bucket, points, writeOpts) => {
+        if (bucket === 'container') {
+          containerWrites += 1
+          if (containerWrites === 2) throw new Error('simulated chunk failure')
+        }
+        return originalWrite(bucket, points, writeOpts)
+      })
     try {
       await expect(ingestCellReportAsync(store, r, opts)).rejects.toThrow('simulated chunk failure')
     } finally {

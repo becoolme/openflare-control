@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "id": "r2-s3-compatible-api",
+  "version": 1,
+  "owner": "r2",
+  "operations": [
+    {
+      "id": "r2-s3.tokens.list",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Lists the team's S3-compatible R2 API tokens without secret material. Production schema lives in admin/r2S3Tokens.ts; the S3 endpoint verifies SigV4 against the sealed token secret within the token's team and optional bucket scope."
+    },
+    {
+      "id": "r2-s3.tokens.create",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Master-only creation of an S3-compatible R2 API token (team-wide or scoped to one bucket). Returns the secret access key once and stores only its sealed value."
+    },
+    {
+      "id": "r2-s3.tokens.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Master-only idempotent revocation of an S3-compatible R2 API token; revoked tokens fail SigV4 authentication on the next request."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "io": "body",
+      "fields": ["bucketName", "expiresAt", "label"],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema createR2S3TokenInput in apps/plane/src/admin/r2S3Tokens.ts is shared by the handler and OpenAPI registry; apps/plane/src/r2S3.e2e.test.ts creates team-wide and bucket-scoped tokens and rejects malformed or past expiry input."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/teams/{teamId}/r2/tokens",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "fields": [
+        "tokens[].accessKeyId",
+        "tokens[].bucketId",
+        "tokens[].bucketName",
+        "tokens[].createdAt",
+        "tokens[].expiresAt",
+        "tokens[].id",
+        "tokens[].label",
+        "tokens[].lastUsedAt",
+        "tokens[].revokedAt",
+        "truncated"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/r2S3.e2e.test.ts lists created and revoked tokens, asserts the secret is never listed, and checks owner isolation."
+    },
+    {
+      "operation": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "fields": [
+        "token.accessKeyId",
+        "token.bucketId",
+        "token.bucketName",
+        "token.createdAt",
+        "token.expiresAt",
+        "token.id",
+        "token.label",
+        "token.lastUsedAt",
+        "token.revokedAt",
+        "token.secretAccessKey"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/r2S3.e2e.test.ts verifies the one-time token response, sealed storage, bucket scope and team ownership."
+    },
+    {
+      "operation": "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "fields": [
+        "token.accessKeyId",
+        "token.bucketId",
+        "token.bucketName",
+        "token.createdAt",
+        "token.expiresAt",
+        "token.id",
+        "token.label",
+        "token.lastUsedAt",
+        "token.revokedAt"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/r2S3.e2e.test.ts revokes a token and asserts the returned metadata and subsequent S3 authentication failure."
+    }
+  ]
+}

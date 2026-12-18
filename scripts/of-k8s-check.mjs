@@ -20,7 +20,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { posix as posixPath, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // RV-R67: the YAML parser is the server workspace's pinned `yaml` dep
@@ -42,6 +42,7 @@ be the REPLACE_ME_DIGEST literal, tags are still rejected.
 Requires 'kubectl kustomize' or 'kustomize' on PATH.`
 
 const DEFAULT_OVERLAY = 'deploy/k8s/overlays/example'
+/** @type {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} */
 const EXEC_OPTS = { encoding: 'utf8', timeout: 30_000 }
 
 /// Render the overlay. Falls back from `kubectl kustomize` to
@@ -1004,6 +1005,73 @@ export function configContractFailures(rendered) {
   return out
 }
 
+/// Desired-state revision fence (runtime #1153): when of-host runs in
+/// assignment mode its config parser requires `[desired].fenceFile`, and the
+/// file must live on durable writable storage. Putting it on the pod-shared
+/// delivery emptyDir or a tmpfs lets the watermark reset on restart, so a
+/// replayed older signed snapshot would be accepted again. Check the path
+/// resolves under a writable PVC-backed mount of the of-host container.
+export function desiredFenceFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const files = {}
+  for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
+    for (const [k, v] of Object.entries(d.data ?? {})) {
+      if (k.endsWith('.toml')) {
+        try {
+          files[k] = parseToml(String(v))
+        } catch {
+          // malformed toml is already reported by configContractFailures
+        }
+      }
+    }
+  }
+  const host = files['of-host.toml']
+  if (!host?.desired || host.desired.assignmentFile === undefined) return out
+  const fence = host.desired.fenceFile
+  if (typeof fence !== 'string' || fence.trim() === '' || !fence.startsWith('/')) {
+    out.push(
+      `desired: of-host.toml [desired].fenceFile must be an absolute path when assignmentFile is set (got ${JSON.stringify(fence)}) — of-host refuses to start without it`
+    )
+    return out
+  }
+  const normalizedFence = posixPath.normalize(fence)
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+  if (!dep) return out
+  const spec = dep.spec?.template?.spec ?? {}
+  const container = (spec.containers ?? []).find((c) => c?.name === 'of-host')
+  if (!container) return out
+  const resolved = resolveMount(container.volumeMounts, normalizedFence)
+  if (!resolved) {
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} is not under any of-host volumeMount — the fence could not be persisted (of-host writes atomically via tmp+rename beside the file)`
+    )
+    return out
+  }
+  if (resolved.mount?.readOnly === true) {
+    out.push(
+      `desired: of-host mounts ${resolved.volume} at ${resolved.mp} readOnly — [desired].fenceFile=${fence} needs a writable directory for tmp+rename`
+    )
+  }
+  const volume = (spec.volumes ?? []).find((v) => v.name === resolved.volume)
+  if (!volume) {
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} resolves to volume ${resolved.volume}, which the Deployment does not declare`
+    )
+  } else if (!volume.persistentVolumeClaim) {
+    const kind = volume.emptyDir !== undefined ? 'an emptyDir' : 'a non-PVC volume'
+    out.push(
+      `desired: of-host [desired].fenceFile=${fence} is on ${kind} (${resolved.volume}) — the revision fence must survive an of-host restart on persistent storage, not the pod-shared delivery emptyDir/tmpfs; use a PVC`
+    )
+  }
+  return out
+}
+
 /// KV1: the Kvrocks wiring is a THREE-way contract — provider
 /// `[kvrocks]` (KV bindings + data-plane), cell-controller
 /// `[storage_purge.kvrocks]` (STORAGE_PURGE + KV data cell-ops), and
@@ -1114,6 +1182,7 @@ const R2_BINDING_ENV = {
   accessKeyEnv: ['OF_R2_BINDING_ACCESS_KEY', 'r2-binding-access-key'],
   secretKeyEnv: ['OF_R2_BINDING_SECRET_KEY', 'r2-binding-secret-key'],
 }
+/** @type {Array<[string, unknown]>} */
 const R2_LOCKSTEP_KEYS = [
   ['endpoint', undefined],
   ['region', undefined],
@@ -1132,7 +1201,7 @@ const R2_LOCKSTEP_KEYS = [
 /// cell either claims a capability against pods that mount no route, or
 /// mounts a route nothing can call — fail the render instead. Absent
 /// section => the feature simply stays off, nothing to assert.
-function sharedTokenFailures(rendered, { section: name, env, key, what, envDefault }) {
+function sharedTokenFailures(rendered, { section: name, env, key, what, envDefault = undefined }) {
   const out = []
   let docs
   try {
@@ -1536,10 +1605,12 @@ export function vectorizeFailures(rendered) {
     )
     return out
   }
-  for (const [cname, r] of [
+  /** @type {Array<[string, NonNullable<typeof p>]>} */
+  const vectorizeContainers = [
     ['of-provider', p],
     ['cell-controller', c],
-  ]) {
+  ]
+  for (const [cname, r] of vectorizeContainers) {
     if (r.mount?.readOnly === true) {
       out.push(
         `vectorize: container ${cname} mounts ${r.volume} at ${r.mp} readOnly — index writes/purges mutate the store, a read-only mount is broken wiring`
@@ -2263,7 +2334,8 @@ export function tenantEgressNetpolFailures(rendered) {
         new URL(
           resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
           import.meta.url
-        )
+        ),
+        'utf8'
       )
     )
   } catch (error) {
@@ -2596,7 +2668,8 @@ export function tenantEgressClusterCidrFailures(rendered, { template = false } =
         new URL(
           resolve(process.env.OPENFLARE_DIR ?? '../openflare', 'contract/egress-deny-ranges.json'),
           import.meta.url
-        )
+        ),
+        'utf8'
       )
     )
   } catch (error) {
@@ -2719,6 +2792,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...podSecurityFailures(rendered),
     ...fsGroupPolicyFailures(rendered),
     ...configContractFailures(rendered),
+    ...desiredFenceFailures(rendered),
     ...kvrocksFailures(rendered),
     ...cachePurgeFailures(rendered),
     ...trafficAnalyticsFailures(rendered),
@@ -2778,7 +2852,7 @@ export function main({
   if (positional.length > 1) return fail(`expected at most one overlay dir\n${USAGE}`, 2)
 
   const dir = resolve(positional[0] ?? DEFAULT_OVERLAY)
-  const stat = fs.existsSync(dir) && fs.statSync(dir)
+  const stat = fs.existsSync(dir) ? fs.statSync(dir) : null
   if (!stat?.isDirectory?.()) {
     return fail(`not a kustomize overlay directory: ${dir}`, 2)
   }

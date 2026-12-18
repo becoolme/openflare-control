@@ -47,10 +47,14 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
       deps,
       `select * from plane_cell_ops
       where cell_id=$1 and kind='CACHE_PURGE' and payload->>'tenantId'=$2
-        and ($3::text is null or payload->>'workerId'=$3) order by seq desc limit 20`,
+        and ($3::text is null or payload->>'workerId'=$3) order by seq desc limit 21`,
       [c.req.param('cellId'), team, name ? team + ':' + name : null]
     )
-    return c.json({ data: { purges: list.map((r) => ({ ...mapOp(r), target: r.payload })) } })
+    const truncated = list.length > 20
+    const page = truncated ? list.slice(0, 20) : list
+    return c.json({
+      data: { purges: page.map((r) => ({ ...mapOp(r), target: r.payload })), truncated },
+    })
   })
   app.post('/api/v1/cells/:cellId/teams/:teamId/cache/purge', async (c) => {
     const cell = c.req.param('cellId')

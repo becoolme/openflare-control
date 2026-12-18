@@ -311,16 +311,18 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       await putBuildEnv(worker, [{ name: 'BETA', secret: false, value: 'three' }])
       await settings.getByRole('button', { name: 'Add build variable' }).click()
       await expect.poll(() => names.count()).toBe(2)
-      let confirmSeen = false
-      page.once('dialog', (dialog) => {
-        confirmSeen = true
-        void dialog.dismiss()
-      })
       await settings.getByRole('button', { name: 'Reload', exact: true }).click()
-      await expect.poll(() => confirmSeen).toBe(true)
+      let discard = page.getByRole('alertdialog')
+      await expect
+        .poll(() => discard.textContent())
+        .toContain('Reload build variables and discard the unsaved changes?')
+      await discard.getByRole('button', { name: 'Cancel' }).click()
+      await discard.waitFor({ state: 'detached' })
       expect(await names.count()).toBe(2)
-      page.once('dialog', (dialog) => void dialog.accept())
       await settings.getByRole('button', { name: 'Reload', exact: true }).click()
+      discard = page.getByRole('alertdialog')
+      await discard.getByRole('button', { name: 'Reload', exact: true }).click()
+      await discard.waitFor({ state: 'detached' })
       await expect.poll(() => names.count()).toBe(1)
       await expect
         .poll(() => settings.getByLabel('Build variable value').first().inputValue())

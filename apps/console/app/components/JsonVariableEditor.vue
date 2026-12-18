@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { useId } from 'vue'
+import { useId, watchEffect } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean }>()
-const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
+const emit = defineEmits<{
+  change: [value: Record<string, unknown>]
+  editing: [value: boolean]
+  dirty: [value: boolean]
+}>()
 const { t } = useI18n()
 const uid = useId()
 const nameHintId = `${uid}-name-hint`
@@ -12,16 +17,25 @@ const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
 const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
+const originalSource = ref('')
 const name = ref('')
 const source = ref('')
 const nameTouched = ref(false)
 const valueTouched = ref(false)
 const submitAttempted = ref(false)
+const editorDirty = computed(
+  () =>
+    editing.value &&
+    (name.value !== (original.value ?? '') || source.value !== originalSource.value)
+)
+useDirtyGuard(editorDirty)
+watchEffect(() => emit('dirty', editorDirty.value))
 function edit(key: string | null) {
   confirmRemove.value = null
   original.value = key
+  originalSource.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
   name.value = key ?? ''
-  source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
+  source.value = originalSource.value
   nameTouched.value = false
   valueTouched.value = false
   submitAttempted.value = false

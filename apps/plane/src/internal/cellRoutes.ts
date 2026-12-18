@@ -11,7 +11,7 @@ import {
   signAndRecordCellPublication,
   ofDesiredAckSchema,
 } from 'openflare-control'
-import { collectRenderInputs } from '../renderInputs.js'
+import { createRenderInputsCache, loadRenderInputs } from '../renderInputsCache.js'
 import { ifNoneMatchMatches } from '../httpCache.js'
 import { MAX_BODY, readJson } from '../requestJson.js'
 import { readBoundedStream } from '../admin/context.js'
@@ -326,11 +326,23 @@ export function registerInternalCellRoutes(
     }
   })
 
+  // Render inputs contain every worker and container secret of the cell;
+  // changes are rare, while the cell polls every 10s. Cache the serialized
+  // snapshot per cell behind the database invalidation watermark (see the
+  // plane_render_inputs_dirty triggers in schema.sql) and honor
+  // conditional-fetch like `/desired` does.
+  const renderInputsCache = createRenderInputsCache()
   app.get('/api/internal/clusters/:clusterId/of/render-inputs', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const inputs = await collectRenderInputs(deps.pool, cellId, deps.secrets)
-      return c.body(JSON.stringify(inputs), 200, { 'Content-Type': 'application/json' })
+      const snapshot = await loadRenderInputs(renderInputsCache, deps.pool, cellId, deps.secrets)
+      if (ifNoneMatchMatches(c.req.header('if-none-match'), snapshot.etag)) {
+        return c.body(null, 304, { ETag: snapshot.etag })
+      }
+      return c.body(snapshot.body, 200, {
+        'Content-Type': 'application/json',
+        ETag: snapshot.etag,
+      })
     } catch (error) {
       return respondError(c, error)
     }

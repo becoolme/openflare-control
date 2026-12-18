@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { safeNext } from '../../server/safeNext.mjs'
+import { clearD1History } from '~/utils/d1History'
 
 /**
  * Console sign-in state. The console server keeps the session token in an
@@ -153,6 +154,7 @@ export function useConsoleAuth() {
       return false
     }
     principal.value = null
+    clearD1History()
     window.location.assign('/sign-in')
     return true
   }

@@ -99,6 +99,7 @@ export interface ActivatableVersion {
   readonly quotas?: OfQuotasRecord | null
   readonly versionId: string
   readonly varValues: Readonly<Record<string, string>>
+  readonly keepVars?: boolean
   readonly bindings?: readonly {
     readonly name?: string
     readonly type?: string
@@ -123,6 +124,12 @@ type ReferenceActivationTx = {
   ) => Promise<void>
   applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
   workerSecretCount?: (workerId: string) => Promise<number>
+  workerEnvState?: (workerId: string) => Promise<{
+    vars: Readonly<Record<string, string>>
+    secretKeys: readonly string[]
+    workflowBindings: readonly string[]
+  }>
+  bumpVarsRevision?: (workerId: string) => Promise<number>
 }
 
 async function assertVersionActivationReferences(
@@ -165,6 +172,47 @@ async function assertActivationEnvBudget(
   }
 }
 
+function mergedActivationVarValues(
+  liveVars: Readonly<Record<string, string>>,
+  version: ActivatableVersion
+): Readonly<Record<string, string>> {
+  const versionVars = version.varValues ?? {}
+  if (version.keepVars !== true) return { ...versionVars }
+  const deployNames = new Set([...Object.keys(versionVars), ...Object.keys(version.jsonVars ?? {})])
+  return Object.fromEntries([
+    ...Object.entries(liveVars).filter(([name]) => !deployNames.has(name)),
+    ...Object.entries(versionVars),
+  ])
+}
+
+function assertActivationEnvNameCollisions(
+  version: ActivatableVersion,
+  varValues: Readonly<Record<string, string>>,
+  secretKeys: readonly string[],
+  workflowBindings: readonly string[]
+): void {
+  const claimed = new Map<string, string>()
+  const claim = (name: string, source: string): void => {
+    const previous = claimed.get(name)
+    if (previous) {
+      throw new OfControlError(
+        409,
+        `${source} name "${name}" collides with ${previous}`,
+        'OF_WORKER_ENV_NAME_CONFLICT'
+      )
+    }
+    claimed.set(name, source)
+  }
+  for (const binding of version.bindings ?? []) {
+    if (typeof binding.name === 'string') claim(binding.name, 'binding')
+  }
+  for (const name of Object.keys(version.jsonVars ?? {})) claim(name, 'JSON variable')
+  if (version.versionMetadata) claim(version.versionMetadata, 'versionMetadata')
+  for (const name of Object.keys(varValues)) claim(name, 'text variable')
+  for (const name of secretKeys) claim(name, 'secret')
+  for (const name of workflowBindings) claim(name, 'workflow binding')
+}
+
 /**
  * Activate inside a caller-supplied cell transaction. This is the exact
  * operation sequence used by the management API; exporting the primitive lets
@@ -185,20 +233,28 @@ export async function activateVersionInTransaction(
     version,
     publish
   )
-  await tx.activateVersion(workerIdToActivate, version.versionId)
-  if (typeof referenceTx.applyVersionVars !== 'function') {
+  if (
+    typeof referenceTx.applyVersionVars !== 'function' ||
+    typeof referenceTx.workerEnvState !== 'function' ||
+    typeof referenceTx.bumpVarsRevision !== 'function'
+  ) {
     throw new OfControlError(501, 'store does not support version vars')
   }
+  const envState = await referenceTx.workerEnvState(workerIdToActivate)
+  const varValues = mergedActivationVarValues(envState.vars, version)
   // Secrets can be created after a candidate version was saved, and legacy
   // versions can predate this budget. Re-validate at activation time because
   // activation atomically replaces the worker's text vars.
-  await assertActivationEnvBudget(
-    referenceTx,
-    workerIdToActivate,
-    version.varValues ?? {},
-    version.jsonVars
+  await assertActivationEnvBudget(referenceTx, workerIdToActivate, varValues, version.jsonVars)
+  assertActivationEnvNameCollisions(
+    version,
+    varValues,
+    envState.secretKeys,
+    envState.workflowBindings
   )
-  await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+  await tx.activateVersion(workerIdToActivate, version.versionId)
+  await referenceTx.applyVersionVars(workerIdToActivate, varValues)
+  await referenceTx.bumpVarsRevision(workerIdToActivate)
 }
 
 export async function activateVersionPreservingLiveVarsInTransaction(

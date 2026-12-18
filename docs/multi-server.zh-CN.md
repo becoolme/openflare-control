@@ -411,7 +411,7 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 ### 12.5 多节点 enrollment 端到端验证（#330，compose 单层近似）
 
-`scripts/verify-multi-node.mjs` + `docker-compose.all-in-one.multinode.yml` 在
+`scripts/verify-multi-node.mjs` + `docker-compose.test.node-enrollment.yml` 在
 e2e-all-in-one lane 内对**操作者真实使用的 enrollment 路径**做端到端验证：
 管理侧原样执行 `scripts/enroll-node.sh`（建 cell、注册 endpoint、签 token、读
 enrollment-info），其输出再用 admin API 交叉核对；节点侧用
@@ -448,7 +448,7 @@ publication 被 enrolled cell 自己 ACK（APPLIED）；worker 经 cell-router �
 | 渲染/静态        | 模板渲染零未解析占位符（scale-to-zero 漂移类）、node compose 结构（状态包含、单端口发布、密钥不入 argv、compose 必需变量 ⊆ 安装器持久化变量）、ingress 绑定门（通配/畸形绑定在 preflight 与探针前拒绝、无 `--bind` 时检测或拒绝、持久化 `.env` 的旧通配值同样被拒绝、compose 缺 `OF_BIND` 渲染失败） | `scripts/test/install-node-render.test.mjs`、`scripts/test/node-compose.test.mjs`、`scripts/test/install-node.test.mjs` |
 | 失败分类学端到端 | 无 endpoint cell → 503 unwired；endpoint 死上游 → 502（开启升级 hold 时为 hold 到期后的 503 + Retry-After）；DRAINING → 409 拒绝新建                                                                                                                                                                 | `scripts/verify-multi-cell-routing.mjs`（all-in-one lane）                                                              |
 | enrollment 链    | enroll-node.sh 真跑 → admin API 交叉验证 → 铸出 token 探 cell pull API（正/负/跨 cell scoping）→ 输出喂渲染器                                                                                                                                                                                        | `scripts/verify-enroll-node.mjs`（all-in-one lane）                                                                     |
-| 正路径端到端     | 非本地 cell 的 worker：per-cell publication APPLIED ack → cell-router 200 → 本地 cell 直连 404 排除                                                                                                                                                                                                  | `scripts/e2e-multi-node.mjs`（e2e-multi-node lane，`docker-compose.all-in-one.multi-node.yml` 叠加第二套独立 cell 栈）  |
+| 正路径端到端     | 非本地 cell 的 worker：per-cell publication APPLIED ack → cell-router 200 → 本地 cell 直连 404 排除                                                                                                                                                                                                  | `scripts/e2e-multi-node.mjs`（e2e-multi-node lane，`docker-compose.test.multi-cell.yml` 叠加第二套独立 cell 栈）        |
 
 **单宿主机多节点 lane 的诚实边界**：跨机网络、pull 路径 TLS（与 all-in-one
 同一个 plane-loopback 权衡——of-host 对非 loopback 明文 fail-closed 且无逃生门，

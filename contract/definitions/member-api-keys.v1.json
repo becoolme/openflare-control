@@ -168,6 +168,7 @@
       "method": "GET",
       "path": "/api/v1/auth/member-api-keys",
       "fields": [
+        "availableScopes[]",
         "keys[].createdAt",
         "keys[].expiresAt",
         "keys[].id",
@@ -189,7 +190,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts list metadata, password requirement, prefix hygiene and policy fields."
+      "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts list metadata, password requirement, prefix hygiene, policy fields and the member-usable availableScopes list."
     },
     {
       "operation": "member-api-keys.self.create",

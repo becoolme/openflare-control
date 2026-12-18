@@ -45,6 +45,7 @@ OFCTL_CONFIG_SETTABLE_KEYS=(
   OPENFLARE_ENABLE_UPDATER
   OPENFLARE_ENABLE_GIT_DEPLOY
   OPENFLARE_ENABLE_CONTAINERS
+  OPENFLARE_ENABLE_BUILDS
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
@@ -1942,8 +1943,8 @@ ofctl_confirm_purge_or_die() {
 # path that is not obviously a dedicated OpenFlare config root: the filesystem
 # root, empty/relative paths, anything containing "..", system roots and their
 # immediate top-level children, and roots that fail the installer's own
-# config-root ownership/mode contract (mode 0700, owned by the caller, not a
-# symlink).
+# config-root ownership/mode contract (mode 0770 with fixed state group 10002,
+# or legacy 0700, owned by the caller, not a symlink).
 ofctl_assert_purge_root_safe_or_die() {
   local root=$1 base first second
   local -a parts=()
@@ -1988,7 +1989,7 @@ ofctl_assert_purge_root_safe_or_die() {
   esac
 
   if [[ -e $root || -L $root ]]; then
-    validate_existing_exclusive_dir_or_die "$root" 0700 'config root'
+    validate_existing_exclusive_dir_or_die "$root" 0770 'config root' 0700
   fi
 }
 

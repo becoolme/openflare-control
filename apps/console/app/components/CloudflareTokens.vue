@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{ team: string; manage?: boolean }>()
 const { t } = useI18n()
 const { principal, legacyBasicAuth } = useConsoleAuth()
@@ -11,6 +12,13 @@ const items = ref<{ id: string; name: string }[]>([])
 const label = ref('')
 const token = ref('')
 const open = ref(false)
+const tokenDirty = computed(
+  () => (props.manage === true || open.value) && (label.value !== '' || token.value !== '')
+)
+// Team-scoped tokens: the input is keyed to the team endpoint and is
+// remounted or reset when the team context changes, so a context switch
+// really does discard it.
+useDirtyGuard(tokenDirty)
 const confirmId = ref('')
 const failed = ref(false)
 const action = useAction()
@@ -113,8 +121,8 @@ async function remove(id: string) {
             class="inp"
             v-model="token"
             type="password"
-            placeholder="Cloudflare API Token"
-            aria-label="Cloudflare API Token"
+            :placeholder="t('cf.token')"
+            :aria-label="t('cf.token')"
             autocomplete="new-password"
             maxlength="512"
             required
@@ -134,7 +142,7 @@ async function remove(id: string) {
             rel="noopener noreferrer"
             >{{ t('cf.create') }}</a
           >
-          · Zone Read + DNS Edit</div
+          · {{ t('cf.permissions') }}</div
         >
         <p v-if="action.error.value" role="alert" class="cf-warn">{{ action.error.value }}</p>
       </div>

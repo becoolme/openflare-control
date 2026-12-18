@@ -87,6 +87,8 @@ export interface OfStoreVersion {
   readonly cache?: OfCacheDesired | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars: Readonly<Record<string, unknown>> | null
+  /** Activation keeps remote-only text vars when true; absent on legacy rows. */
+  readonly keepVars?: boolean
   readonly quotas: {
     cpuMs: number
     memoryMb: number
@@ -202,6 +204,8 @@ export interface OfCreateVersionInput {
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
+  /** Activation merge policy for worker-level text vars (absent ⇒ replace). */
+  readonly keepVars?: boolean
   /** CF `[observability]`: gates + sampling (absent ⇒ defaults). */
   readonly observability?: OfObservability | null
   /** Workers Cache (absent/`enabled:false` ⇒ disabled, no wire field). */
@@ -323,6 +327,11 @@ export interface OfCellTx {
    * cell has not ACKed the `standaloneContainers` capability (never a silent
    * drop). */
   standaloneState?(now: Date): Promise<OfStandaloneState>
+  /** Enabled, capability-checked HTTP policies keyed by tenant ID. */
+  edgePolicies?(
+    workers: readonly OfCellWorkerView[],
+    standalone?: OfStandaloneState
+  ): Promise<ReadonlyMap<string, unknown>>
   /** Mark the container-deletion rows carried by `revision` as delivered.
    * The store emits at most `OF_MAX_CONTAINER_DELETIONS` rows per snapshot
    * (`standaloneState`) and re-emits the same batch while that publication is

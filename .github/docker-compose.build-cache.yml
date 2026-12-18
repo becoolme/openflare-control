@@ -36,6 +36,9 @@ services:
     build:
       cache_from: ['type=gha,scope=aio-updater']
       cache_to: ['type=gha,scope=aio-updater,mode=max,ignore-error=true']
+  storage-init:
+    build:
+      cache_from: ['type=gha,scope=aio-updater']
   cell-router:
     build:
       cache_from: ['type=gha,scope=aio-cell-router']

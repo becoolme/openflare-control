@@ -598,8 +598,10 @@ maybe('console backend e2e (real plane + real console server)', () => {
       )
       return rows[0].n as number
     }
+    // Failure reports are written asynchronously and may land in any order,
+    // so wait for the lockout report and all four counted failures.
     const deadline = Date.now() + 5_000
-    while ((await lockedReport()) < 1 && Date.now() < deadline)
+    while (((await lockedReport()) < 1 || (await auditedFailures()) < 4) && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 100))
     expect(await lockedReport()).toBeGreaterThanOrEqual(1)
     expect(await auditedFailures()).toBeGreaterThanOrEqual(4)
@@ -1039,7 +1041,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // CLI preflight: open, and never handed the admin credential.
     const health = await fetch(`${base}/healthz`)
     expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({ ok: true })
+    expect(await health.json()).toMatchObject({ ok: true })
     // Only GET healthz and POST exchange are open; everything else stays gated.
     expect((await fetch(`${base}/healthz`, { method: 'POST' })).status).toBe(401)
     expect((await fetch(`${base}/api/v1/cli-auth/exchange`)).status).toBe(401)
@@ -1811,7 +1813,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       hostname: 'extra.example.com',
     })
     expect(conflict.status).toBe(409)
-    expect(conflict.body.error?.message).toBe('Hostname already claimed')
+    expect(conflict.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-hosts'`
+    )
 
     // invalid hostnames are rejected with a 400 the settings page echoes inline
     const invalid = await api('POST', `${wpath('e2e-other')}/hostnames`, {
@@ -1831,7 +1835,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       name: 'e2e-blocked',
     })
     expect(blocked.status).toBe(409)
-    expect(blocked.body.error?.message).toBe('Hostname already claimed')
+    expect(blocked.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-other'`
+    )
 
     // detach — same path as the Remove button; deleting twice is a readable 404
     const detach = await api('DELETE', `${wpath('e2e-hosts')}/hostnames/extra.example.com`)

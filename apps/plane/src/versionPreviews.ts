@@ -31,6 +31,8 @@ import { assertReleaseCooldownClear, claimHostname, validateManagedHostname } fr
 import { insertAuditEvent } from './audit.js'
 import { mutateCellAndPublish, publishCellInTransaction } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
+import { purgeWorkerLogs } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import { secretContexts } from './secretContexts.js'
 import type { SecretsCipher } from './secretsCipher.js'
@@ -43,6 +45,7 @@ import {
   versionPreviewWorkerName,
 } from './previewNaming.js'
 import { PREVIEW_TOKEN_PARAM, PREVIEW_LIVE_SQL, DEFAULT_PREVIEWS_MAX } from './gitPreviews.js'
+import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
 
 export const VERSION_PREVIEW_LIVE_STATUSES = ['ACTIVE', 'TEARDOWN_PENDING'] as const
 export const VERSION_PREVIEW_TERMINAL_STATUSES = ['DELETED', 'EXPIRED', 'ORPHANED'] as const
@@ -350,6 +353,15 @@ export async function createVersionPreview(
         ])
       }
 
+      // Carry the source map across to the preview Worker so exception logs
+      // from the preview clone still remap to original source locations.
+      const sourceMapRow = await client.query<{ source_map: string }>(
+        `select source_map from plane_bundle_source_maps
+          where worker_id=$1 and bundle_sha256=$2`,
+        [baseWorkerId, source.bundleSha256]
+      )
+      const sourceMapText = sourceMapRow.rows[0]?.source_map
+
       const selfClasses = new Set<string>(source.exportedClassNames ?? [])
       const selfPrefix = `${baseWorkerId}:`
       const bindings = (source.bindings ?? []).map((binding) => {
@@ -394,6 +406,7 @@ export async function createVersionPreview(
         assetsRunWorkerFirst: source.assetsRunWorkerFirst ?? [],
         ...(source.assetsBasePath ? { assetsBasePath: source.assetsBasePath } : {}),
         ...(selfClasses.size ? { exportedClassNames: [...selfClasses].sort() } : {}),
+        ...(sourceMapText ? { sourceMap: { text: sourceMapText } } : {}),
       } as unknown as VersionBody
 
       const createdVersion = await createVersionInTransaction(
@@ -465,6 +478,10 @@ export interface VersionPreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
   metrics?: MetricsStore
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
+  logstore?: LogStore
 }
 
 export async function teardownVersionPreview(
@@ -514,10 +531,7 @@ export async function teardownVersionPreview(
       )
     } catch (error) {
       if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-      await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-        workerId,
-        cellId,
-      ])
+      await deleteWorkerRowAndRevokeDeployHooks(deps.pool, workerId, cellId)
     }
     try {
       if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)
@@ -528,6 +542,18 @@ export async function teardownVersionPreview(
         error,
       })
     }
+  }
+  // Purge even when the worker row is already gone: a retried teardown after
+  // a crash between worker deletion and this step must still remove leftover
+  // log rows for the deterministic preview worker id.
+  try {
+    await purgeWorkerLogs(deps, cellId, workerId)
+  } catch (error) {
+    console.warn('version preview worker logs cleanup failed', {
+      cell: cellId,
+      worker: workerId,
+      error,
+    })
   }
   await deps.pool.query(
     `update plane_version_previews

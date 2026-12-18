@@ -9,6 +9,7 @@ const pages = join(process.cwd(), 'app/pages/')
 /** Static routes the navigation links to, resolved against the page files. */
 const PAGE_FOR: Record<string, string> = {
   '/': 'index.vue',
+  '/security': 'security.vue',
   '/workers': 'workers/index.vue',
   '/workflows': 'workflows/index.vue',
   '/apps': 'apps/index.vue',

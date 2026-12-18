@@ -490,6 +490,14 @@ function applyExactlyOneOfBase(operation, source, base) {
 
 function addOperationCase(cases, operation, source, field, base, input) {
   let expect = expectationForDerived(field, input)
+  // A full IPv6 address with an embedded IPv4 suffix and a /128 prefix.
+  if (
+    operation.key === 'PUT /api/v1/teams/{teamId}/edge-security' &&
+    field.path === 'lists[].entries[]' &&
+    input.label === 'max-length'
+  ) {
+    input = { ...input, value: 'ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/128' }
+  }
   for (const group of exactlyOneGroups(operation, source)) {
     if (!group.members.includes(field.path)) continue
     const setsValue = input.kind !== 'omit' && input.kind !== 'null'
@@ -698,6 +706,14 @@ function operationInputCases(operation, source, fields, cases, deferred, rootFix
   })
   const flat = constructDeepBase(activeFields)
   flat.base = applyExactlyOneOfBase(operation, source, flat.base)
+  if (source === 'body' && operation.key === 'PUT /api/v1/teams/{teamId}/edge-security') {
+    // Nested OR/AND conditions and a real network are required for a valid seed.
+    const rule = flat.base.rules[0]
+    rule.id = 'login-rule'
+    rule.groups = [[{ field: 'path', name: '', op: 'is', value: '/login' }]]
+    delete rule['groups[]']
+    flat.base.lists[0].entries = ['192.0.2.0/24']
+  }
   for (const item of flat.deferred)
     deferred.push({ surface: `zod-operation-${source}`, operation: operation.key, ...item })
   if (!flat.constructible) {

@@ -579,11 +579,13 @@ const requiredTokens = [
   },
   {
     file: '.github/workflows/release-images.yml',
-    why: 'the direct-compose release bundle is stamped from build-time digests and its exact hash is bound into the signed digest record before signing',
+    why: 'the direct-compose release bundle and stable installer assets are hashed and bound into the signed digest record before signing',
     tokens: [
       'scripts/release/stamp-compose-digests.mjs',
       'openflare-compose.tar.gz',
       'compose-sha256',
+      'scripts/release/bind-installer-assets.mjs',
+      '--digests dist/release-assets/image-digests.txt',
     ],
   },
   {
@@ -601,8 +603,8 @@ const requiredTokens = [
     why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
     tokens: [
       "redirect: 'manual'",
-      'advisory feed redirected to a non-https URL',
-      'advisory feed redirect target must not embed credentials',
+      '${label} redirected to a non-https URL',
+      '${label} redirect target must not embed credentials',
       'maxRedirects',
     ],
   },

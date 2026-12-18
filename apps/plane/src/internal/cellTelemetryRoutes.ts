@@ -12,6 +12,8 @@ import { validationIssueDetail, withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
 import { INTERNAL_LOG_KIND, isInternalPollRecord } from '../logstore/internal.js'
 import { parsePushRecords } from '../logstore/push.js'
+import type { LogWriteRecord } from '../logstore/types.js'
+import { remapExceptionLogRecords } from '../sourceMapIngest.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -151,7 +153,18 @@ export function registerCellTelemetryRoutes(
             `[openflare-plane] log ingest from ${cellId} dropped ${parsed.malformed.length} malformed records: ${JSON.stringify(reasons)}`
           )
         }
-        const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
+        let recordsToWrite: readonly LogWriteRecord[] = parsed.records
+        try {
+          recordsToWrite = await remapExceptionLogRecords(deps.pool, cellId, parsed.records)
+        } catch (error) {
+          // Remapping is best-effort: a lookup or decoder failure must still
+          // persist the event with its raw stack trace.
+          console.warn('[openflare-plane] source map remap failed; storing raw traces', {
+            cellId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        const written = await deps.logstore.writeBatch(cellId, bootId, recordsToWrite)
         // The batch is committed. Live-tail fanout and fast-drain enrichment
         // are best-effort post-commit work: a secondary failure must not turn
         // a stored ingest into a failed push the cell retries forever.
@@ -336,6 +349,17 @@ export function registerCellTelemetryRoutes(
         throw new OfControlError(
           400,
           `Invalid traffic report: bucket ${tooFarAhead.bucketStartMs} is in the future`
+        )
+      }
+      if (report.securityEvents?.length) {
+        // Only accept samples for resources assigned to this authenticated cell.
+        await deps.pool.query(
+          `
+          insert into plane_security_events(team_id,sample)
+          select s->>'team',s from jsonb_array_elements($1::jsonb) s
+          where exists(select 1 from plane_workers w where w.team_id=s->>'team' and w.id=s->>'resource' and w.cluster_id=$2)
+          or exists(select 1 from plane_containers a where a.team_id=s->>'team' and a.container_id=s->>'resource' and a.cluster_id=$2 and a.deleted_at is null)`,
+          [JSON.stringify(report.securityEvents), cellId]
         )
       }
       const stored = await ingestTraffic(deps.pool, cellId, report)

@@ -12,6 +12,10 @@ same files under `fixtures/of-wire/`, the gate derives them from
 the pinned revision. `runtimeContract.test.ts` maps every control constant and
 capability bit onto them, so changing only one side fails CI.
 
+`../../src/compatFlags.ts` is generated from the pinned runtime's workerd
+compatibility snapshot. The same gate checks it because a runtime pin can move
+the workerd release even when no wire fixture changes.
+
 **The runtime owns this contract.** Do not edit these files locally. CI checks
 out the exact OpenFlare commit in [`OPENFLARE_CONTRACT_REV`](../../../../OPENFLARE_CONTRACT_REV)
 and runs:
@@ -26,5 +30,6 @@ To bump the dependency, check out the intended OpenFlare revision and pull it:
 OPENFLARE_DIR=../openflare pnpm run sync:openflare-contract
 ```
 
-That updates the fixtures and the pin. The comparison is JSON-value based,
-so Prettier formatting here does not fight the upstream layout.
+That updates the fixtures, the compatibility flags and the pin. The fixture
+comparison is JSON-value based, so Prettier formatting here does not fight the
+upstream layout.

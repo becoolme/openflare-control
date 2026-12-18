@@ -86,8 +86,8 @@ describe('LogStore', () => {
         },
         fields: { cacheStatus: 'HIT', nested: { region: 'eu' } },
       })
-      const first = f.store.writeBatch('cell-a', 'boot-1', [input])
-      const second = f.store.writeBatch('cell-a', 'boot-1', [input])
+      const first = f.store.writeBatchInline('cell-a', 'boot-1', [input])
+      const second = f.store.writeBatchInline('cell-a', 'boot-1', [input])
       expect(first).toHaveLength(1)
       expect(second).toHaveLength(0)
 
@@ -122,7 +122,7 @@ describe('LogStore', () => {
   it('orders and paginates newest-first rows with stable cursors', () => {
     const f = fixture()
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 100 }),
         record({ seq: 2, tsMs: now }),
       ])
@@ -136,10 +136,29 @@ describe('LogStore', () => {
     }
   })
 
+  it('returns an empty page for matchNone while still validating query filters', () => {
+    const f = fixture()
+    try {
+      f.store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1, tsMs: now })])
+      const page = f.store.query({ teamIds: ['team-a'], limit: 10, matchNone: true })
+      expect(page).toEqual({ logs: [], hasMore: false, nextCursor: null })
+      expect(() =>
+        f.store.query({
+          teamIds: ['team-a'],
+          limit: 10,
+          matchNone: true,
+          where: [{ key: 'unsupported', op: '=', value: 'x' }],
+        })
+      ).toThrow(/unsupported where key/)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('bounds a query without a since to the default window and refuses a wider one', () => {
     const f = fixture({ retentionDays: 0 })
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 3 * DAY, message: 'old' }),
         record({ seq: 2, tsMs: now, message: 'today' }),
       ])
@@ -166,7 +185,7 @@ describe('LogStore', () => {
   it('resolves an invocation by id across the full list window, not the page default', () => {
     const f = fixture({ retentionDays: 0 })
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 3 * DAY, invocationId: 'inv-old', message: 'old' }),
       ])
       expect(
@@ -180,7 +199,7 @@ describe('LogStore', () => {
   it('summarizes invocations and produces stats buckets', () => {
     const f = fixture()
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, invocationId: 'inv-1', message: 'start' }),
         record({
           seq: 2,
@@ -221,7 +240,7 @@ describe('LogStore', () => {
   it('pages invocations newest-first with bounded per-day selection', () => {
     const f = fixture()
     try {
-      f.store.writeBatch(
+      f.store.writeBatchInline(
         'cell-a',
         'boot-1',
         Array.from({ length: 25 }, (_, i) =>
@@ -260,7 +279,7 @@ describe('LogStore', () => {
     try {
       const day1 = Date.parse('2026-01-09T23:00:00Z')
       const day2 = Date.parse('2026-01-10T00:01:00Z')
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: day1, invocationId: 'inv-span', message: 'start' }),
         record({
           seq: 2,
@@ -320,7 +339,7 @@ describe('LogStore', () => {
   it('rejects invocation and stats windows older than the maximum aggregation window', () => {
     const f = fixture()
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [record({ invocationId: 'inv-1' })])
+      f.store.writeBatchInline('cell-a', 'boot-1', [record({ invocationId: 'inv-1' })])
       const ancient = now - MAX_AGGREGATION_WINDOW_MS - 1
       expect(() =>
         f.store.invocationPage({ teamIds: ['team-a'], limit: 10, since: ancient })
@@ -354,7 +373,7 @@ describe('LogStore', () => {
     const f = fixture()
     try {
       const tsMs = now + 20
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({
           seq: 1,
           teamId: 'team-a',
@@ -378,7 +397,7 @@ describe('LogStore', () => {
       ])
       // Written second, so this row has the higher id at the same millisecond
       // and must not be picked up for team-a's group.
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({
           seq: 2,
           teamId: 'team-b',
@@ -452,7 +471,7 @@ describe('LogStore', () => {
   it('rejects stats aggregation with too many distinct groups', () => {
     const f = fixture()
     try {
-      f.store.writeBatch(
+      f.store.writeBatchInline(
         'cell-a',
         'boot-1',
         Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) =>
@@ -501,13 +520,13 @@ describe('LogStore', () => {
             clientIp: url.includes('first') ? '203.0.113.10' : '203.0.113.99',
           },
         })
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         outcomeRecord({ seq: 1 }, 'https://first.example/request'),
       ])
       // Same team, same invocation id and millisecond, but a different
       // worker (written later, so it has the higher id). It must not supply
       // the outcome fields for the first worker's group either.
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         outcomeRecord({ seq: 2, workerId: 'team-a:other' }, 'https://second.example/request'),
       ])
 
@@ -527,7 +546,7 @@ describe('LogStore', () => {
       })
 
       // Same worker as the first row, but on a different cell.
-      f.store.writeBatch('cell-b', 'boot-1', [
+      f.store.writeBatchInline('cell-b', 'boot-1', [
         outcomeRecord({ seq: 3 }, 'https://third.example/request'),
       ])
 
@@ -567,12 +586,12 @@ describe('LogStore', () => {
     // have produced it.
     const f = fixture({ retentionDays: 0, maxBytes: 0 })
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 9 * DAY }),
         record({ seq: 2, tsMs: now - 2 * DAY }),
         record({ seq: 3, tsMs: now }),
       ])
-      const report = f.store.maintain({ retentionDays: 7 })
+      const report = f.store.maintainInline({ retentionDays: 7 })
       expect(report.deletedFiles).toBeGreaterThanOrEqual(1)
       expect(dayForTs(now - 9 * DAY) < dayForTs(now - 7 * DAY)).toBe(true)
       const remaining = f.store
@@ -585,8 +604,8 @@ describe('LogStore', () => {
       // spared: its rows include logs the plane already acknowledged.
       const capped = fixture({ retentionDays: 0, maxBytes: 1 })
       try {
-        capped.store.writeBatch('cell-a', 'boot-1', [record({ seq: 1 })])
-        const capReport = capped.store.maintain()
+        capped.store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1 })])
+        const capReport = capped.store.maintainInline()
         expect(capReport.trimmedForSize).toBe(false)
         expect(capReport.currentDayOverCap).toBe(true)
         expect(
@@ -598,11 +617,11 @@ describe('LogStore', () => {
 
       const mixed = fixture({ retentionDays: 0, maxBytes: 1 })
       try {
-        mixed.store.writeBatch('cell-a', 'boot-1', [
+        mixed.store.writeBatchInline('cell-a', 'boot-1', [
           record({ seq: 1, tsMs: now - DAY, message: 'yesterday' }),
           record({ seq: 2, tsMs: now, message: 'today' }),
         ])
-        const mixedReport = mixed.store.maintain()
+        const mixedReport = mixed.store.maintainInline()
         expect(mixedReport.trimmedForSize).toBe(true)
         expect(mixedReport.currentDayOverCap).toBe(true)
         expect(
@@ -624,7 +643,7 @@ describe('LogStore', () => {
     expect(applyClientIpMode('203.0.113.99', 'off')).toBeNull()
     const f = fixture({ clientIpMode: 'truncate' })
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [record({ meta: { clientIp: '203.0.113.99' } })])
+      f.store.writeBatchInline('cell-a', 'boot-1', [record({ meta: { clientIp: '203.0.113.99' } })])
       expect(f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!.clientIp).toBe('203.0.113.0')
     } finally {
       f.cleanup()
@@ -661,7 +680,7 @@ describe('LogStore', () => {
     for (const expected of cases) {
       const f = fixture({ clientIpMode: expected.mode })
       try {
-        const written = f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+        const written = f.store.writeBatchInline('cell-a', 'boot-1', [record({ meta })])
         const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
         expect(row.clientIp).toBe(expected.clientIp)
         expect(row.meta?.clientIp).toBe(expected.clientIp)
@@ -685,7 +704,7 @@ describe('LogStore', () => {
         clientIp: '203.0.113.99',
         headers: { 'cf-connecting-ip': '203.0.113.99' },
       }
-      f.store.writeBatch('cell-a', 'boot-1', [record({ meta })])
+      f.store.writeBatchInline('cell-a', 'boot-1', [record({ meta })])
       const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]!
       expect(row.meta?.clientIp).toBe('203.0.113.99')
       expect(row.meta?.headers).toEqual({ 'cf-connecting-ip': '203.0.113.99' })
@@ -713,7 +732,7 @@ describe('LogStore', () => {
       expect(parsed.records).toEqual([])
       expect(parsed.malformed).toHaveLength(500)
       expect(parsed.malformed[0]!.reason).toMatch(/retention/)
-      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      const written = f.store.writeBatchInline('cell-a', 'boot-1', parsed.records)
       expect(written).toEqual([])
       expect(readdirSync(f.dir).filter((name) => name.endsWith('.db'))).toEqual([])
     } finally {
@@ -724,7 +743,7 @@ describe('LogStore', () => {
   it('drops out-of-retention and far-future records at write time', () => {
     const f = fixture({ retentionDays: 7 })
     try {
-      const written = f.store.writeBatch('cell-a', 'boot-1', [
+      const written = f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now - 30 * DAY }),
         record({ seq: 2, tsMs: now + 30 * DAY }),
         record({ seq: 3, tsMs: now }),
@@ -744,7 +763,7 @@ describe('LogStore', () => {
       const batch = Array.from({ length: 20 }, (_, i) =>
         record({ seq: i + 1, tsMs: now - i * DAY })
       )
-      const written = f.store.writeBatch('cell-a', 'boot-1', batch)
+      const written = f.store.writeBatchInline('cell-a', 'boot-1', batch)
       expect(written).toHaveLength(MAX_LOG_DAYS_PER_BATCH)
       expect(new Set(written.map((row) => row.day)).size).toBe(MAX_LOG_DAYS_PER_BATCH)
       expect(written.map((row) => row.seq).sort((a, b) => a - b)).toEqual(
@@ -764,7 +783,7 @@ describe('LogStore', () => {
       const openHandles = () => (f.store as unknown as { dbs: Map<string, unknown> }).dbs.size
       const daysToTouch = MAX_OPEN_LOG_DB_HANDLES + 4
       for (let i = 0; i < daysToTouch; i++) {
-        f.store.writeBatch('cell-a', 'boot-1', [
+        f.store.writeBatchInline('cell-a', 'boot-1', [
           record({ seq: i + 1, tsMs: now - i * DAY, message: `day-${i}` }),
         ])
         expect(openHandles()).toBeLessThanOrEqual(MAX_OPEN_LOG_DB_HANDLES)
@@ -860,7 +879,7 @@ describe('push parsing and tail hub', () => {
 
     const f = fixture()
     try {
-      const written = f.store.writeBatch('cell-a', 'boot-1', parsed.records)
+      const written = f.store.writeBatchInline('cell-a', 'boot-1', parsed.records)
       expect(written).toHaveLength(1)
       const row = f.store.query({ teamIds: ['team-a'], limit: 1 }).logs[0]
       const headers = row?.meta?.headers as Record<string, unknown>
@@ -1180,7 +1199,7 @@ describe('internal runtime polls', () => {
 
   function pollFixture() {
     const f = fixture()
-    const written = f.store.writeBatch('cell-a', 'boot-1', [
+    const written = f.store.writeBatchInline('cell-a', 'boot-1', [
       appOutcome({ seq: 1, tsMs: now }),
       waituntilPoll({ seq: 2, tsMs: now + 1 }),
       blankDoUsagePoll({ seq: 3, tsMs: now + 2 }),
@@ -1364,7 +1383,7 @@ describe('internal runtime polls', () => {
   it('recognizes polls stored before the ingest relabelling', () => {
     const f = fixture()
     try {
-      f.store.writeBatch('cell-a', 'boot-1', [
+      f.store.writeBatchInline('cell-a', 'boot-1', [
         appOutcome({ seq: 1, tsMs: now }),
         waituntilPoll({ seq: 2, tsMs: now + 1 }),
       ])

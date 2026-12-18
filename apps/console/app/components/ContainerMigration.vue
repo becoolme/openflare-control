@@ -26,6 +26,7 @@ import {
 } from '~/utils/containerMigration'
 import type { ContainerMigration, ContainerMigrationStep } from '~/types/generated/plane-openapi.v1'
 import { randomUuid } from '~/utils/randomUuid'
+import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { standaloneApiPath, type StandaloneContainer } from '~/utils/standaloneContainers'
 
 interface MigrationDetail {
@@ -51,24 +52,14 @@ const { cells, cellId: selectedCellId } = useCellSelection()
 
 const queryMigrationId = () =>
   typeof route.query.migration === 'string' ? route.query.migration : ''
-const memoryStorage = new Map<string, string>()
 const storageKey = () => `of-container-migration:${props.container.containerId}`
 
 function readStoredMigrationId(): string {
-  try {
-    return window.sessionStorage.getItem(storageKey()) ?? ''
-  } catch {
-    return memoryStorage.get(storageKey()) ?? ''
-  }
+  return getSessionKey(storageKey()) ?? ''
 }
 function writeStoredMigrationId(id: string) {
-  memoryStorage.set(storageKey(), id)
-  try {
-    if (id) window.sessionStorage.setItem(storageKey(), id)
-    else window.sessionStorage.removeItem(storageKey())
-  } catch {
-    /* session storage can be disabled; the migration id in the URL still works */
-  }
+  if (id) setSessionKey(storageKey(), id)
+  else removeSessionKey(storageKey())
 }
 
 const selectedMigrationId = ref(queryMigrationId() || readStoredMigrationId())
@@ -320,7 +311,6 @@ watch([targetCellId, planningEndpointFingerprint], () => {
   acknowledgeAutomaticEndpointChange.value = false
 })
 
-const callerKeyMemory = new Map<string, string>()
 function migrationDraftKey() {
   return JSON.stringify([
     'container-migration',
@@ -332,29 +322,14 @@ function migrationDraftKey() {
 }
 function callerKeyForDraft(): { key: string; draftKey: string } {
   const draftKey = migrationDraftKey()
-  const memory = callerKeyMemory.get(draftKey)
-  try {
-    const stored = window.sessionStorage.getItem(draftKey)
-    if (stored) return { key: stored, draftKey }
-  } catch {
-    if (memory) return { key: memory, draftKey }
-  }
+  const stored = getSessionKey(draftKey)
+  if (stored) return { key: stored, draftKey }
   const key = `console-${randomUuid()}`.slice(0, 255)
-  callerKeyMemory.set(draftKey, key)
-  try {
-    window.sessionStorage.setItem(draftKey, key)
-  } catch {
-    /* the in-memory key still makes retries inside this page idempotent */
-  }
+  setSessionKey(draftKey, key)
   return { key, draftKey }
 }
 function clearCallerKey(draftKey: string) {
-  callerKeyMemory.delete(draftKey)
-  try {
-    window.sessionStorage.removeItem(draftKey)
-  } catch {
-    /* best-effort cleanup only */
-  }
+  removeSessionKey(draftKey)
 }
 
 const canSubmitPlan = computed(

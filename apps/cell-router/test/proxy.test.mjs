@@ -60,13 +60,23 @@ function rawHttp(port, requestText) {
   })
 }
 
+const silentLogger = { log() {}, error() {} }
+
 /** Spin up the router with a static table; returns {url, close}. */
-async function startRouter(table, fallbackCell = 'local', { maxTunnels } = {}) {
+async function startRouter(
+  table,
+  fallbackCell = 'local',
+  { maxTunnels, idleTimeoutMs = 2000, logger = silentLogger } = {}
+) {
   const resolve = (host) => resolveUpstream(table, host, fallbackCell)
-  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 2000 }))
+  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs, logger }))
   server.on(
     'upgrade',
-    createUpgradeHandler({ resolve, ...(maxTunnels === undefined ? {} : { maxTunnels }) })
+    createUpgradeHandler({
+      resolve,
+      ...(maxTunnels === undefined ? {} : { maxTunnels }),
+      logger,
+    })
   )
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   server.unref()
@@ -174,6 +184,32 @@ test('forwardHeaders strips hop-by-hop and connection nominees, appends xff', ()
   assert.equal(out['x-forwarded-for'], '1.1.1.1, 2.2.2.2')
   assert.equal(out['user-agent'], 'test')
   assert.equal(out.host, 'a.example.com')
+})
+
+test('forwardHeaders never strips trusted headers nominated by connection', () => {
+  const out = forwardHeaders(
+    {
+      host: 'a.example.com',
+      connection:
+        'host, x-forwarded-for, x-forwarded-proto, x-forwarded-host, x-real-ip, cf-connecting-ip, x-openflare-trace, x-custom-hop',
+      'x-forwarded-for': '1.1.1.1',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-host': 'a.example.com',
+      'x-real-ip': '198.51.100.9',
+      'cf-connecting-ip': '203.0.113.4',
+      'x-openflare-trace': 'trace-id',
+      'x-custom-hop': 'secret',
+    },
+    '2.2.2.2'
+  )
+  assert.equal(out.host, 'a.example.com')
+  assert.equal(out['x-forwarded-for'], '1.1.1.1, 2.2.2.2')
+  assert.equal(out['x-forwarded-proto'], 'https')
+  assert.equal(out['x-forwarded-host'], 'a.example.com')
+  assert.equal(out['x-real-ip'], '198.51.100.9')
+  assert.equal(out['cf-connecting-ip'], '203.0.113.4')
+  assert.equal(out['x-openflare-trace'], 'trace-id')
+  assert.equal(out['x-custom-hop'], undefined)
 })
 
 test('parseRouteIndex validates strictly and skips unchanged versions', () => {
@@ -467,6 +503,125 @@ test('route-index poller rejects a response without a structured revision ETag',
   }
 })
 
+function routeIndexJson(version) {
+  return JSON.stringify({
+    data: {
+      version,
+      generatedAt: '2026-01-01T00:00:00Z',
+      cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+      routes: [],
+    },
+  })
+}
+
+test('route-index poller rejects an oversized content-length and keeps the incumbent table', async () => {
+  const good = routeIndexJson('good-table')
+  const cap = Buffer.byteLength(good)
+  const oversized = routeIndexJson('huge-table') + ' '.repeat(cap)
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        etag: '"route-index-epoch-a:plane_cells=1"',
+      })
+      res.end(good)
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=2"',
+      'content-length': String(Buffer.byteLength(oversized)),
+    })
+    res.end(oversized)
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const errors = []
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    maxResponseBytes: cap,
+    logger: { log() {}, error: (line) => errors.push(line) },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.consecutiveFailures, 0)
+    const etag = poller.etag
+
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, etag)
+    assert.equal(poller.consecutiveFailures, 1)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /route-index poll failed \(1x\): .*exceeds/)
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('route-index poller stops reading an oversized chunked body past the cap', async () => {
+  const good = routeIndexJson('good-table')
+  const cap = Buffer.byteLength(good)
+  const prefix = routeIndexJson('huge-table')
+  let requests = 0
+  let oversizedWrites = 0
+  let oversizedClosed
+  const closed = new Promise((resolve) => {
+    oversizedClosed = resolve
+  })
+  const server = http.createServer((req, res) => {
+    requests += 1
+    if (requests === 1) {
+      writeRouteIndex(res, 'good-table', '"route-index-epoch-a:plane_cells=1"')
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      etag: '"route-index-epoch-a:plane_cells=2"',
+    })
+    res.write(prefix)
+    const timer = setInterval(() => {
+      if (res.destroyed) {
+        clearInterval(timer)
+        return
+      }
+      oversizedWrites += 1
+      res.write(' '.repeat(4096))
+    }, 1)
+    res.on('close', () => {
+      clearInterval(timer)
+      oversizedClosed()
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const errors = []
+  const poller = new RouteIndexPoller({
+    planeUrl: `http://127.0.0.1:${server.address().port}`,
+    token: 'e'.repeat(32),
+    maxResponseBytes: cap,
+    logger: { log() {}, error: (line) => errors.push(line) },
+  })
+  try {
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    await poller.tick()
+    assert.equal(poller.current().version, 'good-table')
+    assert.equal(poller.etag, '"route-index-epoch-a:plane_cells=1"')
+    assert.equal(poller.consecutiveFailures, 1)
+    assert.match(errors[0], /exceeds/)
+    await closed
+    assert.ok(oversizedWrites < 1000, 'the oversized stream was cancelled early')
+  } finally {
+    poller.stop()
+    server.closeAllConnections?.()
+    await new Promise((r) => server.close(r))
+  }
+})
+
 test('parseEndpoint handles v4, dns and bracketed v6', () => {
   assert.deepEqual(parseEndpoint('10.0.0.1:8080'), { host: '10.0.0.1', port: 8080 })
   assert.deepEqual(parseEndpoint('edge.example.com:443'), { host: 'edge.example.com', port: 443 })
@@ -505,6 +660,43 @@ test('proxies HTTP preserving host and appending xff', async () => {
   await router.close()
 })
 
+test('trusted headers survive connection nomination through the proxy', async () => {
+  const seen = []
+  const upstream = await startUpstream((req, res) => {
+    seen.push({
+      host: req.headers.host,
+      realIp: req.headers['x-real-ip'] ?? null,
+      proto: req.headers['x-forwarded-proto'] ?? null,
+    })
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${upstream.port}`] },
+      routes: { 'trusted.example.com': 'local' },
+    })
+  )
+  try {
+    const res = await rawGet(router.port, '/', 'trusted.example.com', {
+      connection: 'host, x-real-ip, x-forwarded-proto',
+      'x-real-ip': '198.51.100.9',
+      'x-forwarded-proto': 'https',
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(seen, [
+      {
+        host: 'trusted.example.com',
+        realIp: '198.51.100.9',
+        proto: 'https',
+      },
+    ])
+  } finally {
+    await router.close()
+    await upstream.close()
+  }
+})
+
 test('unknown host falls back to the fallback cell', async () => {
   const upstream = await startUpstream()
   upstreams.push(upstream)
@@ -518,19 +710,66 @@ test('unknown host falls back to the fallback cell', async () => {
   await router.close()
 })
 
-test('unwired cell yields an honest 503, dead upstream a 502', async () => {
+test('unwired cell and dead upstream return generic errors and log the topology', async () => {
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
   const router = await startRouter(
     tableWith({
       cells: { edge: [], dead: ['127.0.0.1:1'], local: ['127.0.0.1:1'] },
       routes: { 'unwired.example.com': 'edge', 'dead.example.com': 'dead' },
-    })
+    }),
+    'local',
+    { logger }
   )
   const unwired = await rawGet(router.port, '/', 'unwired.example.com')
   assert.equal(unwired.status, 503)
-  assert.match(unwired.text, /no edge endpoint/)
+  assert.equal(unwired.text, 'cell-router: upstream unavailable\n')
+  assert.doesNotMatch(unwired.text, /\bedge\b/)
+  assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
   const dead = await rawGet(router.port, '/', 'dead.example.com')
   assert.equal(dead.status, 502)
+  assert.equal(dead.text, 'cell-router: upstream unavailable\n')
+  assert.doesNotMatch(dead.text, /127\.0\.0\.1/)
+  assert.ok(
+    errors.some((line) => line.includes('http upstream 127.0.0.1:1 connect failed (disabled)'))
+  )
   await router.close()
+})
+
+test('upstream idle timeout returns a generic 504 and logs the endpoint', async () => {
+  const hanging = await startUpstream(() => {})
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${hanging.port}`] },
+      routes: { 'slow.example.com': 'local' },
+    }),
+    'local',
+    { idleTimeoutMs: 200, logger }
+  )
+  try {
+    const res = await rawGet(router.port, '/', 'slow.example.com')
+    assert.equal(res.status, 504)
+    assert.equal(res.text, 'cell-router: upstream unavailable\n')
+    assert.doesNotMatch(res.text, /127\.0\.0\.1/)
+    assert.ok(
+      errors.some((line) => line.includes(`http upstream 127.0.0.1:${hanging.port} idle timeout`))
+    )
+  } finally {
+    await router.close()
+    await hanging.close()
+  }
 })
 
 test('request bodies stream through unchanged', async () => {
@@ -745,6 +984,30 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   await router.close()
 })
 
+test('an unwired websocket upgrade logs its cell id without exposing it', async () => {
+  const errors = []
+  const logger = {
+    log() {},
+    error(...args) {
+      errors.push(args.map(String).join(' '))
+    },
+  }
+  const router = await startRouter(
+    tableWith({
+      cells: { edge: [], local: ['127.0.0.1:1'] },
+      routes: { 'unwired-ws.example.com': 'edge' },
+    }),
+    'local',
+    { logger }
+  )
+  const response = await rawUpgrade(router.port, 'unwired-ws.example.com')
+  assert.match(response, /^HTTP\/1\.1 503 Service Unavailable/)
+  assert.equal(response.split('\r\n\r\n')[1], 'cell-router: no upstream for websocket\n')
+  assert.doesNotMatch(response, /\bedge\b/)
+  assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
+  await router.close()
+})
+
 test('resolveUpstream rotates multiple endpoints and exposes the failover order', () => {
   const table = tableWith({
     cells: { rr: ['10.0.0.1:80', '10.0.0.2:80'], local: ['127.0.0.1:1'] },
@@ -952,7 +1215,8 @@ function rawUpgrade(port, host, path = '/ws') {
     let buffer = Buffer.alloc(0)
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk])
-      if (buffer.includes('\r\n\r\n')) {
+      const headerEnd = buffer.indexOf('\r\n\r\n')
+      if (headerEnd >= 0 && buffer.subarray(0, headerEnd).toString('latin1').includes(' 101 ')) {
         socket.destroy()
         resolve(buffer.toString('latin1'))
       }
@@ -1077,6 +1341,14 @@ test('token-protected previews: 401 without token, redirect+cookie with it, toke
     )
     assert.equal(redirect.status, 302)
     assert.equal(redirect.headers.location, '/docs?a=1')
+
+    const normalized = await rawHttp(
+      router.port,
+      `GET /.//evil.com?a=1&${PREVIEW_TOKEN_PARAM}=${PREVIEW_TOKEN} HTTP/1.1\r\nhost: ${host}\r\nconnection: close\r\n\r\n`
+    )
+    assert.match(normalized, /^HTTP\/1\.1 302 /)
+    assert.match(normalized, /\r\nlocation: \/evil\.com\?a=1\r\n/i)
+
     const setCookie = String(redirect.headers['set-cookie'])
     assert.match(setCookie, /HttpOnly/)
     assert.match(setCookie, /Secure/)
@@ -1147,6 +1419,52 @@ test('a malformed request target is refused before routing and never crashes the
   } finally {
     await router.close()
     await upstream.close()
+  }
+})
+
+test('non-origin-form request targets are refused before routing or tunneling', async () => {
+  const hits = []
+  const upstream = net.createServer((socket) => {
+    hits.push('connection')
+    socket.once('data', (chunk) => {
+      hits.push(chunk.toString('latin1'))
+      if (chunk.toString('latin1').includes('upgrade: websocket')) {
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+        )
+        return
+      }
+      socket.end('HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok')
+    })
+  })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstream.unref()
+  const table = tableWith({
+    cells: { local: [`127.0.0.1:${upstream.address().port}`] },
+    routes: { 'pr-1--app.preview.test': 'local', 'app.preview.test': 'local' },
+  })
+  table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
+  const router = await startRouter(table)
+  try {
+    for (const host of ['pr-1--app.preview.test', 'app.preview.test']) {
+      for (const target of ['http://a.example/', '//a.example/']) {
+        const response = await rawHttp(
+          router.port,
+          `GET ${target} HTTP/1.1\r\nhost: ${host}\r\nconnection: close\r\n\r\n`
+        )
+        assert.match(response, /^HTTP\/1\.1 400 /)
+        assert.match(response, /malformed request target/)
+
+        const upgrade = await rawUpgrade(router.port, host, target)
+        assert.match(upgrade, /^HTTP\/1\.1 400 /)
+        assert.match(upgrade, /malformed request target/)
+      }
+    }
+    assert.deepEqual(hits, [])
+  } finally {
+    await router.close()
+    upstream.closeAllConnections?.()
+    await new Promise((r) => upstream.close(() => r()))
   }
 })
 

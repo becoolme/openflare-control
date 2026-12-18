@@ -102,6 +102,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.edge-security.references",
+    "layer": "resource-catalog",
+    "resource": "edge-security",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.edge-tokens.references",
     "layer": "resource-catalog",
     "resource": "edge-tokens",
@@ -162,6 +168,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.log-exports.references",
+    "layer": "resource-catalog",
+    "resource": "log-exports",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.maintenance.references",
     "layer": "resource-catalog",
     "resource": "maintenance",
@@ -189,6 +201,12 @@
     "id": "resource.mfa.references",
     "layer": "resource-catalog",
     "resource": "mfa",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.mtls-certificates.references",
+    "layer": "resource-catalog",
+    "resource": "mtls-certificates",
     "expect": "all-discovered-references-resolve"
   },
   {

@@ -323,6 +323,49 @@
         "kind": "status-quo"
       },
       "evidence": "Production response mapping in apps/plane/src/admin/gitDeployments.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/gitDeployRunner.e2e.test.ts and apps/plane/src/gitDeploymentResources.e2e.test.ts drive worker git deployments and read the job surfaces; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "fields": [
+        "settings.accessMode",
+        "settings.allowResourceBindings",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.environment[].secret",
+        "settings.environment[].value",
+        "settings.previewDomain",
+        "settings.ttlSeconds"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production mapSettings in apps/plane/src/admin/gitPreviews.ts returns the Worker preview settings, including secret names and non-secret values from the sealed build environment; apps/plane/src/gitPreviews.e2e.test.ts reads and updates the settings through the real routes and proves secret values stay write-only, and apps/plane/src/openapi/registry.ts pins the response schema."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "fields": [
+        "settings.accessMode",
+        "settings.allowResourceBindings",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.environment[].secret",
+        "settings.environment[].value",
+        "settings.previewDomain",
+        "settings.ttlSeconds",
+        "tornDown"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production mapSettings in apps/plane/src/admin/gitPreviews.ts returns the Worker preview settings, including secret names and non-secret values from the sealed build environment; apps/plane/src/gitPreviews.e2e.test.ts reads and updates the settings through the real routes and proves secret values stay write-only, and apps/plane/src/openapi/registry.ts pins the response schema."
     }
   ]
 }

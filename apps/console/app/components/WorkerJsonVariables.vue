@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 
 const props = defineProps<{
   path: string
@@ -13,6 +15,7 @@ const base = ref(props.version)
 const draft = ref<Record<string, unknown>>(props.values ?? {})
 const updated = ref(false)
 const editing = ref(false)
+const editorDirty = ref(false)
 const busy = ref(false)
 const busyAction = ref<'save' | 'deploy' | null>(null)
 const error = ref('')
@@ -22,12 +25,16 @@ const savedVersion = ref('')
  * the JSON slot sits below a long var list. */
 const deployed = ref<{ revision: number | null } | null>(null)
 const resetCount = ref(0)
+const confirmReloadOpen = ref(false)
 const cannotActivate = computed(() => !props.supported && Object.keys(draft.value).length > 0)
+const dirty = computed(() => updated.value && !sameVersionValue(draft.value, props.values ?? {}))
+useDirtyGuard(dirty)
 function reset() {
   base.value = props.version
   draft.value = props.values ?? {}
   updated.value = false
   editing.value = false
+  editorDirty.value = false
   error.value = ''
   savedVersion.value = ''
   deployed.value = null
@@ -40,11 +47,16 @@ function updateDraft(value: Record<string, unknown>) {
   deployed.value = null
 }
 function reload() {
-  if (
-    (updated.value || editing.value) &&
-    !window.confirm('Reload variables and discard the unsaved JSON edits?')
-  )
+  if (dirty.value || editorDirty.value) {
+    confirmReloadOpen.value = true
     return
+  }
+  reset()
+  emit('reload')
+}
+
+function confirmReload() {
+  confirmReloadOpen.value = false
   reset()
   emit('reload')
 }
@@ -113,6 +125,7 @@ async function save(activate: boolean) {
         :disabled="busy"
         @change="updateDraft"
         @editing="editing = $event"
+        @dirty="editorDirty = $event"
       />
       <p v-if="cannotActivate" class="pnl-note" role="status">{{ t('worker.jsonCandidate') }}</p>
       <div v-if="updated" class="pnl-acts jv-actions">
@@ -144,6 +157,28 @@ async function save(activate: boolean) {
       >
     </template>
     <p v-else class="pnl-empty">{{ t('workerJson.empty') }}</p>
+    <UiDialog
+      :open="confirmReloadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="busy"
+      @close="confirmReloadOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('workerJson.confirmReloadDiscard')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="busy" @click="confirmReloadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="busy" @click="confirmReload">{{
+            t('workerJson.reload')
+          }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </section>
 </template>
 <style scoped>

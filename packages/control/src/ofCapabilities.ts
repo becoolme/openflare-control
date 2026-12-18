@@ -116,6 +116,7 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * delivered to the cell's runner. Reported only when cell-controller has a
    * `[standalone]` section; publishing any of them without it is refused. */
   'standaloneContainers',
+  'edgeSecurity',
   /** Standalone container ports may declare `protocol: "tcp"` (raw TCP,
    * never routed or HTTP-probed). An older cell rejects the protocol. */
   'containerTcpPorts',

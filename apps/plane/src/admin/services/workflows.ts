@@ -475,10 +475,12 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     ), latest as (select distinct on (id) id, status, kind, created_at as "lastSeen"
       from events where id is not null order by id, seq desc)
     select id,status,"lastSeen" from latest where kind<>'WF_DELETE'
-      and ($4::text is null or status=$4) order by "lastSeen" desc,id limit 100`,
+      and ($4::text is null or status=$4) order by "lastSeen" desc,id limit 101`,
       [cell, worker, name, status ?? null]
     )
-    return c.json({ data: { instances } })
+    const truncated = instances.length > 100
+    const page = truncated ? instances.slice(0, 100) : instances
+    return c.json({ data: { instances: page, truncated } })
   })
 
   app.get(`${base}/:workflowName/ops`, async (c) => {
@@ -487,13 +489,15 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
          from plane_cell_ops
         where cell_id=$1 and worker_id=$2 and resource_key=$3 and kind like 'WF\\_%'
-        order by seq desc limit 100`,
+        order by seq desc limit 101`,
       [
         c.req.param('cellId'),
         workerId(c.req.param('teamId'), c.req.param('name')),
         parse(workflowNameSchema, c.req.param('workflowName')),
       ]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated } })
   })
 }

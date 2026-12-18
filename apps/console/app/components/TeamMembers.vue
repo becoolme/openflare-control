@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 type Member = { login: string; grants: Record<string, string>; revokedAt: string | null }
+type ChangeAction = 'save' | 'remove' | 'rotate' | 'revoke'
+type ConfirmableChange = Exclude<ChangeAction, 'save'>
+const { t } = useI18n()
 const members = ref<Member[]>([])
 const teams = ref<{ teamId: string }[]>([])
 const team = ref('')
@@ -45,22 +50,52 @@ async function toggle(event: Event) {
     await reload()
   })
 }
-async function change(action: 'save' | 'remove' | 'rotate' | 'revoke') {
-  const name = login.value
-  if (
-    ['rotate', 'revoke', 'remove'].includes(action) &&
-    !window.confirm(
-      action === 'remove'
-        ? 'Remove ' + name + ' from ' + team.value + '?'
-        : (action === 'rotate' ? 'Replace the login credential for ' : 'Revoke all access for ') +
-            name +
-            '?'
-    )
-  )
+const pendingChange = ref<{
+  action: ConfirmableChange
+  name: string
+  team: string
+} | null>(null)
+const pendingChangeCopy = computed(() => {
+  const pending = pendingChange.value
+  if (!pending) return null
+  if (pending.action === 'remove') {
+    return {
+      title: t('teamMembers.confirmRemoveTitle', { name: pending.name, team: pending.team }),
+      body: t('teamMembers.confirmRemoveBody'),
+      confirm: t('teamMembers.confirmRemoveAction'),
+    }
+  }
+  if (pending.action === 'rotate') {
+    return {
+      title: t('teamMembers.confirmRotateTitle', { name: pending.name }),
+      body: t('teamMembers.confirmRotateBody'),
+      confirm: t('teamMembers.confirmRotateAction'),
+    }
+  }
+  return {
+    title: t('teamMembers.confirmRevokeTitle', { name: pending.name }),
+    body: t('teamMembers.confirmRevokeBody'),
+    confirm: t('teamMembers.confirmRevokeAction'),
+  }
+})
+function change(action: ChangeAction) {
+  if (action !== 'save') {
+    if (busy.value) return
+    pendingChange.value = { action, name: login.value, team: team.value }
     return
+  }
+  void runChange('save', login.value, team.value)
+}
+async function confirmChange() {
+  const pending = pendingChange.value
+  if (!pending || busy.value) return
+  pendingChange.value = null
+  await runChange(pending.action, pending.name, pending.team)
+}
+async function runChange(action: ChangeAction, name: string, teamId: string) {
   await run(async () => {
     const grantPath =
-      '/api/v1/teams/' + encodeURIComponent(team.value) + '/members/' + encodeURIComponent(name)
+      '/api/v1/teams/' + encodeURIComponent(teamId) + '/members/' + encodeURIComponent(name)
     const accountPath = base + '/' + encodeURIComponent(name)
     secret.value = ''
     if ((action === 'save' && !selected.value) || action === 'rotate') {
@@ -68,22 +103,18 @@ async function change(action: 'save' | 'remove' | 'rotate' | 'revoke') {
         action === 'save' ? base : accountPath + '/rotate',
         {
           method: 'POST',
-          ...(action === 'save'
-            ? { body: { teamId: team.value, login: name, role: role.value } }
-            : {}),
+          ...(action === 'save' ? { body: { teamId, login: name, role: role.value } } : {}),
         }
       )
       subject.value = name
       secret.value = result.credential
     } else if (action === 'save') {
       await consoleApi(grantPath, { method: 'PUT', body: { role: role.value } })
-      note.value = `Role saved for ${name} in ${team.value}.`
+      note.value = `Role saved for ${name} in ${teamId}.`
     } else {
       await consoleApi(action === 'remove' ? grantPath : accountPath, { method: 'DELETE' })
       note.value =
-        action === 'remove'
-          ? `Removed ${name} from ${team.value}.`
-          : `Revoked all access for ${name}.`
+        action === 'remove' ? `Removed ${name} from ${teamId}.` : `Revoked all access for ${name}.`
     }
     await reload()
   })
@@ -210,6 +241,30 @@ watch([team, selected], () => {
         >No members yet — create the first login above.</p
       >
     </div>
+    <UiDialog
+      :open="!!pendingChange && !!pendingChangeCopy"
+      :title="pendingChangeCopy?.title"
+      width="420px"
+      alert
+      :static="busy"
+      @close="pendingChange = null"
+    >
+      <div v-if="pendingChangeCopy" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ pendingChangeCopy.body }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="busy" @click="pendingChange = null">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="busy"
+            @click="confirmChange"
+            >{{ pendingChangeCopy.confirm }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </details>
 </template>
 <style scoped>

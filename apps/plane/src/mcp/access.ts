@@ -37,7 +37,7 @@ const authzUnavailable: McpOperationDecision = {
 const exportUnavailable: McpOperationDecision = {
   available: false,
   reason:
-    'operations that create, return or link to data archives, or change where backup data is sent, are not available via MCP',
+    'operations that create, return or link to data archives, or change where backup data or exported worker logs are sent, are not available via MCP',
 }
 const reviewedAllowed: McpOperationDecision = {
   available: true,
@@ -84,6 +84,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens/:tokenId': authUnavailable,
+  // S3-compatible R2 API token inventory and minting are durable credentials;
+  // agents must not mint or enumerate them through MCP.
+  'GET /api/v1/teams/:teamId/r2/tokens': authUnavailable,
+  'POST /api/v1/teams/:teamId/r2/tokens': authUnavailable,
+  'DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId': authUnavailable,
   // Deploy-hook secret tokens and the secret-URL trigger itself: minting or
   // invoking a durable URL credential is never an MCP operation.
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-hooks': authUnavailable,
@@ -175,6 +180,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/teams/:teamId/containers': secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal':
     secretUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate':
+    secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link':
     secretUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link':
@@ -208,6 +215,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // The volume backup history presigns a bearer downloadUrl for every DONE
   // row, so the read is an export surface even though no archive bytes cross.
   'GET /api/v1/backups/volumes/:volumeId/history': exportUnavailable,
+  // Worker-log export mutations decide where copies of team logs leave the
+  // plane; create/patch can also return a generated webhook signing secret
+  // once. Destination metadata and delivery-state reads carry no secret and
+  // are reviewed below.
+  'POST /api/v1/teams/:teamId/log-exports': exportUnavailable,
+  'PATCH /api/v1/teams/:teamId/log-exports/:exportId': exportUnavailable,
+  'DELETE /api/v1/teams/:teamId/log-exports/:exportId': exportUnavailable,
 
   // Reviewed backup bookkeeping: history/status reads, schedule/retention
   // settings and removal of history rows or volume policies. None returns
@@ -225,8 +239,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/volumes/:volumeId/restores': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,
+  'GET /api/v1/teams/:teamId/log-exports': reviewedAllowed,
+  'GET /api/v1/teams/:teamId/log-exports/:exportId': reviewedAllowed,
 
-  // Reviewed master-only operations that are ordinary reads or maintenance.
+  // Reviewed operations that are ordinary reads or maintenance (including
+  // former master-only fallout now covered by resource scopes).
   // `enrollment-info` returns the plane's public verification key only.
   'GET /api/v1/enrollment-info': reviewedAllowed,
   'GET /api/v1/worker-compatibility': reviewedAllowed,
@@ -282,6 +299,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/edge-security': authUnavailable,
+  'PUT /api/v1/teams/:teamId/edge-security': authUnavailable,
   'GET /api/v1/teams/:teamId/cloudflare-tokens': authUnavailable,
   'POST /api/v1/teams/:teamId/cloudflare-tokens': authUnavailable,
   'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': authUnavailable,
@@ -290,6 +309,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/teams/:teamId/registry-credentials': writeOnlySecretAllowed,
   'PATCH /api/v1/teams/:teamId/registry-credentials/:ref': writeOnlySecretAllowed,
   'DELETE /api/v1/teams/:teamId/registry-credentials/:ref': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/mtls-certificates': writeOnlySecretAllowed,
+  'GET /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
+  'POST /api/v1/teams/:teamId/mtls-certificates': writeOnlySecretAllowed,
+  'PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
+  'DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential': writeOnlySecretAllowed,
   'PUT /api/v1/cells/:cellId/pg/:pgId/credential': writeOnlySecretAllowed,
 }

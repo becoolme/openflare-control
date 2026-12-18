@@ -41,6 +41,7 @@ import {
   mutateCellAndPublish,
   publishCellInTransaction,
 } from '../publish.js'
+import { bumpWorkerVarsRevision } from '../workerVarsRevision.js'
 
 const workerEnvValue = z.string().superRefine((value, ctx) => {
   // Postgres `text` cannot store NUL; without this check the value passes
@@ -233,6 +234,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           }
         }
         await assertWorkerEnvBudget(client, id)
+        if (source === 'var') await bumpWorkerVarsRevision(client, id)
       }
     )
   }
@@ -282,6 +284,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           [worker(c), k, body.value]
         )
         await assertWorkerEnvBudget(client, worker(c))
+        await bumpWorkerVarsRevision(client, worker(c))
       }
     )
     return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
@@ -307,6 +310,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           id,
           c.req.param('key'),
         ])
+        await bumpWorkerVarsRevision(client, id)
       }
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })
