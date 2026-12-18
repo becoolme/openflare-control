@@ -39,6 +39,13 @@ export async function enqueueStoragePurge(
   if (caps?.storagePurge !== true || caps[capability] !== true) {
     throw new OfControlError(409, `Cell does not support ${label(resource.kind)} storage purge`)
   }
+  // Only a still-deliverable op is reusable. An expired one is never
+  // offered again (the pull scan filters on expires_at), so treating it as
+  // the purge's reuse target would wedge the resource behind a zombie op id
+  // until ops retention reclaims the row a day later; a repeated DELETE must
+  // instead submit a fresh pass. Expired rows are left for that retention
+  // sweep: one may still be executing on the cell, and its late ack performs
+  // the same idempotent retirement the fresh pass does.
   const [pending] = await rows(
     client,
     `select id, seq
@@ -46,6 +53,7 @@ export async function enqueueStoragePurge(
       where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
         and resource_key=$2 and payload->>'storage'=$3 and payload->>'storageId'=$2
         and payload->>'tenantId'=$4
+        and (expires_at is null or expires_at > now())
       order by seq limit 1`,
     [cell, resource.id, resource.kind, resource.tenantId]
   )

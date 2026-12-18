@@ -342,6 +342,40 @@ maybe('KV/R2 storage purge lifecycle', () => {
     ).toBe(1)
   })
 
+  it('submits a fresh purge when the pending op expired undelivered', async () => {
+    const created = await call('POST', `${base}/kv/namespaces`, {
+      teamId: team,
+      title: `zombie-${suffix}`.slice(0, 63),
+    })
+    expect(created.status).toBe(201)
+    const namespaceId = created.body.data.namespace.namespaceId as string
+
+    const started = await call('DELETE', `${base}/kv/namespaces/${namespaceId}`)
+    expect(started.status).toBe(202)
+
+    // The cell never pulled the op before its TTL passed. The pull scan never
+    // offers an expired op again, so reusing its id here would wedge the
+    // deletion behind a zombie until ops retention reclaims the row: the
+    // repeated delete must submit a fresh, deliverable pass instead.
+    await pool.query(
+      "update plane_cell_ops set expires_at=now() - interval '1 second' where id=$1",
+      [started.body.data.opId]
+    )
+    const repeated = await call('DELETE', `${base}/kv/namespaces/${namespaceId}`)
+    expect(repeated.status).toBe(202)
+    expect(repeated.body.data.opId).not.toBe(started.body.data.opId)
+
+    const offered = await pullCellOps()
+    expect(offered.some((op) => op.id === started.body.data.opId)).toBe(false)
+    expect(offered.some((op) => op.id === repeated.body.data.opId)).toBe(true)
+
+    await ack(Number(repeated.body.data.seq), { complete: true, deletedKeys: 0 })
+    expect(
+      (await pool.query('select 1 from plane_kv_namespaces where namespace_id=$1', [namespaceId]))
+        .rowCount
+    ).toBe(0)
+  })
+
   it('refuses deletion without the backend purge capability and leaves the resource intact', async () => {
     await store.recordCellCapabilities(cell, { cron: true, assets: true, kv: true, r2: true })
     const kv = await call('POST', `${base}/kv/namespaces`, {
