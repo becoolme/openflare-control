@@ -22,6 +22,14 @@ import {
   useI18n,
 } from '~/composables/useI18n'
 
+function translationKeyLiterals(source: string, alias: 't' | 'tr'): string[] {
+  const keys: string[] = []
+  for (const match of source.matchAll(new RegExp(`\\b${alias}\\(([^,)]*)`, 'g'))) {
+    for (const keyMatch of match[1]!.matchAll(/'([^']+)'/g)) keys.push(keyMatch[1]!)
+  }
+  return keys
+}
+
 const navKey = (key: string) =>
   `nav.${key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`
 
@@ -46,6 +54,21 @@ describe('console locale catalogs', () => {
     }
   })
 
+  it('recognizes catalog keys in multiline translation calls', () => {
+    expect(
+      translationKeyLiterals(
+        `const label = tr(\n  'appsNew.createApp'\n)\nconst other = t(\n  condition ? 'appsNew.createApp' : 'appsNew.createdToast'\n)`,
+        'tr'
+      )
+    ).toEqual(['appsNew.createApp'])
+    expect(
+      translationKeyLiterals(
+        `const other = t(\n  condition ? 'appsNew.createApp' : 'appsNew.createdToast'\n)`,
+        't'
+      )
+    ).toEqual(['appsNew.createApp', 'appsNew.createdToast'])
+  })
+
   it('resolves every literal catalog key used in app source', () => {
     const appRoot = join(process.cwd(), 'app')
     const files: string[] = []
@@ -68,13 +91,10 @@ describe('console locale catalogs', () => {
         if (!(key in en)) missing.add(`${key} (${file})`)
       }
       for (const alias of aliases) {
-        for (const match of source.matchAll(new RegExp(`\\b${alias}\\(([^\\n,)]*)`, 'g'))) {
-          for (const keyMatch of match[1]!.matchAll(/'([^']+)'/g)) {
-            const key = keyMatch[1]!
-            // Dynamic keys are concatenated from a literal prefix ending in a dot.
-            if (key.includes('.') && !key.endsWith('.') && !(key in en))
-              missing.add(`${key} (${file})`)
-          }
+        for (const key of translationKeyLiterals(source, alias)) {
+          // Dynamic keys are concatenated from a literal prefix ending in a dot.
+          if (key.includes('.') && !key.endsWith('.') && !(key in en))
+            missing.add(`${key} (${file})`)
         }
         for (const match of source.matchAll(
           new RegExp('\\b' + alias + '\\(\\s*`([^`]+?)\\$\\{', 'g')
@@ -202,6 +222,22 @@ describe('translate and useI18n', () => {
     expect(repeated.element.textContent).toBe(
       translate('zh-CN', 'appsNew.imageVersionHint', { image: 'postgres:17', major: 17 })
     )
+
+    const reordered = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.showMore',
+        params: { count: 3, total: 9 },
+      },
+      slots: {
+        count: '<span data-count>3</span>',
+        total: '<span data-total>9</span>',
+      },
+    })
+    expect(reordered.element.textContent).toBe(
+      translate('zh-CN', 'appsNew.showMore', { count: 3, total: 9 })
+    )
+    expect(reordered.get('[data-total]').text()).toBe('9')
+    expect(reordered.get('[data-count]').text()).toBe('3')
   })
 
   it('persists the choice, updates <html lang> and exposes a reactive locale', () => {
