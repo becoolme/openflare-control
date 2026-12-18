@@ -15,6 +15,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { containerLock } from './containerLocks.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -694,22 +695,23 @@ maybe('deploy hook e2e', () => {
     const hookId = String(createdHook.body.data.hook.id)
     const [target] = (
       await pool.query(
-        `select container_id, environment_id from plane_containers
+        `select container_id, environment_id, active_deployment_id from plane_containers
           where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
         [team, cell, name]
       )
     ).rows
     const originalContainerId = String(target.container_id)
     const replacementContainerId = `ctr_${randomBytes(10).toString('hex')}`
+    const replacementDeploymentId = `dep_${randomBytes(10).toString('hex')}`
 
     const locker = await pool.connect()
     let committed = false
     try {
       await locker.query('begin')
-      await locker.query(
-        'select container_id from plane_containers where container_id=$1 for update',
-        [originalContainerId]
-      )
+      // Hold the same advisory lock as every container mutation. The trigger
+      // blocks before it starts its target-row SELECT, so the replacement
+      // committed below is guaranteed to be visible when it wakes.
+      await containerLock(team, cell, name)(locker)
       const triggered = app.request(`${path}?build=current`, { method: 'POST' })
       await vi.waitFor(
         async () => {
@@ -717,7 +719,7 @@ maybe('deploy hook e2e', () => {
             await pool.query(
               `select count(*)::int as n from pg_stat_activity
                 where pid<>pg_backend_pid() and wait_event_type='Lock'
-                  and query like '%plane_containers%for update of c%'`
+                  and query like '%pg_advisory_xact_lock(hashtext($1))%'`
             )
           ).rows
           expect(waiting.n).toBeGreaterThan(0)
@@ -726,8 +728,8 @@ maybe('deploy hook e2e', () => {
       )
 
       // Complete the delete plus same-name recreate while the trigger is
-      // blocked on the original row lock. The recreation is in the same
-      // transaction so no timing-dependent gap exists after the lock release.
+      // blocked. Give the replacement its own active deployment so the test
+      // would deploy it if the hook lost its generation check.
       await locker.query(
         `update plane_containers
             set deleted_at=now(), status='DELETED', environment_id=null, updated_at=now()
@@ -740,22 +742,28 @@ maybe('deploy hook e2e', () => {
          values ($1,$2,$3,$4,$5,'ACTIVE')`,
         [replacementContainerId, team, cell, String(target.environment_id), name]
       )
+      await locker.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, freeze_state, env_keys)
+         select $1,$2,spec,'DEPLOY',freeze_state,env_keys
+           from plane_container_deployments where deployment_id=$3`,
+        [replacementDeploymentId, replacementContainerId, String(target.active_deployment_id)]
+      )
+      await locker.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [replacementContainerId, replacementDeploymentId]
+      )
       await locker.query('commit')
       committed = true
 
       const response = await triggered
-      // A waiting SELECT FOR UPDATE keeps its pre-commit snapshot in READ
-      // COMMITTED, so it can either observe the replacement and fail the
-      // hook-generation check (401) or miss that newly inserted row entirely
-      // (404). Both are fail-closed; the security invariant is that the old
-      // credential never writes a deployment to the replacement.
-      expect([401, 404]).toContain(response.status)
-      const errorCode = ((await response.json()) as any).error.code
-      expect(['OF_DEPLOY_HOOK_INVALID', 'OF_CONTAINER_NOT_FOUND']).toContain(errorCode)
+      expect(response.status).toBe(401)
+      expect(((await response.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
       const [deployments] = (
         await pool.query(
-          'select count(*)::int as n from plane_container_deployments where container_id=$1',
-          [replacementContainerId]
+          `select count(*)::int as n from plane_container_deployments
+            where container_id=$1 and deployment_id<>$2`,
+          [replacementContainerId, replacementDeploymentId]
         )
       ).rows
       expect(deployments.n).toBe(0)
