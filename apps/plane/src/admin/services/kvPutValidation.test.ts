@@ -58,6 +58,13 @@ describe('KV_PUT expiration validation', () => {
     }
   )
 
+  it('forwards a plain put without injecting expiry options', async () => {
+    const { app, queries } = harness()
+    const res = await app.request(PATH, post('KV_PUT', { key: 'k', value: 'v' }))
+    expect(res.status).toBe(202)
+    expect(queuedPayload(queries)).toEqual({ key: 'k', valueBase64: VALUE_BASE64 })
+  })
+
   it('accepts expirationTtl of exactly 60 seconds and forwards it', async () => {
     const { app, queries } = harness()
     const res = await app.request(
