@@ -608,7 +608,7 @@ async function readBoundedResponseText(res: Response, maxBytes: number): Promise
       }
     }
   } catch {
-    // Error detail is best-effort; the status code is the authoritative part.
+    // ignore: error detail is best-effort; the status code is the authoritative part.
   } finally {
     reader.releaseLock()
   }

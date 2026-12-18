@@ -245,6 +245,7 @@ export function registerLogExports(app: Hono, deps: AdminDeps): void {
         try {
           existing = decryptDestination(deps, current)
         } catch {
+          // ignore: an unreadable sealed destination gets a fresh webhook secret below instead of failing the repair
           existing = undefined
         }
       }
