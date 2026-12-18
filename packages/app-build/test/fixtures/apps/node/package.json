@@ -1,0 +1,7 @@
+{
+  "name": "app-build-node-fixture",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  }
+}
