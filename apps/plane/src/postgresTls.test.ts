@@ -42,6 +42,25 @@ describe('postgres template TLS certificates', () => {
     ).toBe(true)
   })
 
+  it('issues a certificate after loading simplewebauthn in the same process', async () => {
+    // Passkeys load @simplewebauthn/server, which carries its own
+    // @peculiar/x509 provider chain. Mixing x509 majors in one process breaks
+    // issuance with `Cannot get schema for 'AlgorithmIdentifier'` (#2113).
+    await import('@simplewebauthn/server/helpers')
+    const ca = await generatePostgresTlsCa(new Date('2026-01-01T00:00:00.000Z'))
+    const issued = await issuePostgresServerCertificate(
+      ca,
+      ['db.internal', '203.0.113.10'],
+      new Date('2026-01-02T00:00:00.000Z')
+    )
+
+    const inspected = await inspectPostgresServerCertificate(
+      issued.certificateChainPem,
+      ca.certificatePem
+    )
+    expect(inspected?.issuedByCa).toBe(true)
+  })
+
   it('detects a private key that does not belong to the certificate', async () => {
     const ca = await generatePostgresTlsCa()
     const first = await issuePostgresServerCertificate(ca, ['db.internal'])
