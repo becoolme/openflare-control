@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "domains-tls-typed",
+  "version": 1,
+  "owner": "domains-tls",
+  "operations": [
+    {
+      "id": "domains-tls.certificates.list",
+      "method": "GET",
+      "path": "/api/v1/certificates",
+      "source": "admin/certificates.ts#registerCertificates",
+      "input": [],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/certificates.e2e.test.ts", "apps/plane/src/acmeImport.test.ts"],
+      "description": "Metadata-only inventory of certificates imported from an existing Traefik acme.json. The private key is sealed at rest and never returned by this route."
+    },
+    {
+      "id": "domains-tls.certificates.import",
+      "method": "POST",
+      "path": "/api/v1/certificates/import",
+      "source": "admin/certificates.ts#registerCertificates",
+      "input": [],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/certificates.e2e.test.ts", "apps/plane/src/acmeImport.test.ts"],
+      "description": "Import one acme.json document supplied as the raw request body. The parser rejects malformed, mismatched, incomplete and expired entries; only certificates covering a configured hostname are stored."
+    },
+    {
+      "id": "domains-tls.certificates.cell-material",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/certificates",
+      "source": "admin/certificates.ts#registerCertificates",
+      "input": [],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/certificates.e2e.test.ts",
+        "apps/plane/src/tlsMaterializer.test.ts"
+      ],
+      "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/certificates/import",
+      "method": "POST",
+      "path": "/api/v1/certificates/import",
+      "fields": ["dryRun", "hostnames"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/certificates.e2e.test.ts drives dry-run and declared-hostname queries through the real query parser",
+      "io": "query"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/certificates",
+      "method": "GET",
+      "path": "/api/v1/certificates",
+      "fields": [
+        "certificates[].fingerprint",
+        "certificates[].hostnames[]",
+        "certificates[].importedAt",
+        "certificates[].matchedHostnames[]",
+        "certificates[].notAfter",
+        "certificates[].notBefore",
+        "certificates[].renewalDue",
+        "certificates[].resolver",
+        "certificates[].source",
+        "certificates[].updatedAt",
+        "renewalTakeoverDays"
+      ],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/certificates.e2e.test.ts asserts the metadata wire shape and that no key material is returned"
+    },
+    {
+      "operation": "POST /api/v1/certificates/import",
+      "method": "POST",
+      "path": "/api/v1/certificates/import",
+      "fields": [
+        "configuredHostnames[]",
+        "dryRun",
+        "imported[].fingerprint",
+        "imported[].hostnames[]",
+        "imported[].matchedHostnames[]",
+        "imported[].notAfter",
+        "imported[].notBefore",
+        "imported[].renewalDue",
+        "imported[].resolver",
+        "invalid[].code",
+        "invalid[].declaredHostnames[]",
+        "invalid[].message",
+        "invalid[].resolver",
+        "renewalTakeoverDays",
+        "skipped[].code",
+        "skipped[].declaredHostnames[]",
+        "skipped[].message",
+        "skipped[].resolver"
+      ],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/certificates.e2e.test.ts asserts imported/skipped/invalid reports and that responses never echo key material"
+    }
+  ]
+}
