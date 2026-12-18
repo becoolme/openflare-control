@@ -29,9 +29,11 @@ export async function enqueueStoragePurge(
   beforeInsert?: () => Promise<void>,
   submitter: OpSubmitter = { kind: 'system', id: null, label: null }
 ): Promise<{ opId: string; seq: number }> {
-  const [capabilityRow] = await rows(client, 'select capabilities from plane_cells where cluster_id=$1', [
-    cell,
-  ])
+  const [capabilityRow] = await rows(
+    client,
+    'select capabilities from plane_cells where cluster_id=$1',
+    [cell]
+  )
   const caps = (capabilityRow?.capabilities as OfCellCapabilities | null) ?? null
   const capability = backendCapability(resource.kind)
   if (caps?.storagePurge !== true || caps[capability] !== true) {

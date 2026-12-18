@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { bundleKeyFor, type BundleStore } from 'openflare-control'
+import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -17,10 +17,9 @@ const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest
 
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
-  async put(_key: string, body: Uint8Array) {
-    const digest = sha256(body)
-    this.objects.set(digest, body)
-    return { key: bundleKeyFor(digest), sha256: digest }
+  async put(key: string, body: Uint8Array) {
+    this.objects.set(key.slice(key.lastIndexOf('/') + 1), body)
+    return { key, sha256: sha256(body) }
   }
   async has(key: string) {
     return this.objects.has(key.slice(key.lastIndexOf('/') + 1))
@@ -75,7 +74,9 @@ maybe('KV/R2 storage purge lifecycle', () => {
       [cell, createHash('sha256').update(TOKEN).digest('hex')]
     )
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
-    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'Storage purge' })).status).toBe(201)
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: team, name: 'Storage purge' })).status
+    ).toBe(201)
     expect((await call('POST', `${base}/workers`, { teamId: team, name: worker })).status).toBe(201)
     await enablePurge()
   })
@@ -140,8 +141,9 @@ maybe('KV/R2 storage purge lifecycle', () => {
   async function pullCellOps() {
     const res = await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, { headers: auth })
     expect(res.status).toBe(200)
-    return ((await res.json()) as { data: { ops: { id: string; payload?: Record<string, unknown> }[] } })
-      .data.ops
+    return (
+      (await res.json()) as { data: { ops: { id: string; payload?: Record<string, unknown> }[] } }
+    ).data.ops
   }
 
   it('keeps a KV purge pending, blocks new uses, retries it, and retires the catalog row only on completion', async () => {
@@ -175,7 +177,10 @@ maybe('KV/R2 storage purge lifecycle', () => {
       (await pool.query('select 1 from plane_kv_namespaces where namespace_id=$1', [namespaceId]))
         .rowCount
     ).toBe(1)
-    expect((await pool.query('select 1 from plane_cell_ops where id=$1', [dataOp.body.data.opId])).rowCount).toBe(0)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [dataOp.body.data.opId]))
+        .rowCount
+    ).toBe(0)
     const repeated = await call('DELETE', `${base}/kv/namespaces/${namespaceId}`)
     expect(repeated.status).toBe(202)
     expect(repeated.body.data.opId).toBe(started.body.data.opId)
@@ -195,7 +200,9 @@ maybe('KV/R2 storage purge lifecycle', () => {
     })
     expect(writeWhilePending.status).toBe(409)
     expect(JSON.stringify(writeWhilePending.body)).toContain('deletion is pending')
-    expect((await deploy([{ type: 'KV', name: 'CACHE', resourceId: namespaceId }])).status).toBe(400)
+    expect((await deploy([{ type: 'KV', name: 'CACHE', resourceId: namespaceId }])).status).toBe(
+      400
+    )
     expect(
       (
         await call('POST', `${base}/kv/namespaces`, {
@@ -275,7 +282,10 @@ maybe('KV/R2 storage purge lifecycle', () => {
     expect(
       (await pool.query('select 1 from plane_r2_buckets where bucket_id=$1', [bucketId])).rowCount
     ).toBe(1)
-    expect((await pool.query('select 1 from plane_cell_ops where id=$1', [dataOp.body.data.opId])).rowCount).toBe(0)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [dataOp.body.data.opId]))
+        .rowCount
+    ).toBe(0)
     const repeated = await call('DELETE', `${base}/r2/buckets/${bucketName}`)
     expect(repeated.status).toBe(202)
     expect(repeated.body.data.opId).toBe(started.body.data.opId)
@@ -287,11 +297,12 @@ maybe('KV/R2 storage purge lifecycle', () => {
     expect(writeWhilePending.status).toBe(409)
     expect(JSON.stringify(writeWhilePending.body)).toContain('deletion is pending')
     expect((await deploy([{ type: 'R2', name: 'FILES', resourceId: bucketName }])).status).toBe(400)
-    expect((await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName })).status).toBe(409)
+    expect((await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName })).status).toBe(
+      409
+    )
     expect(
-      (
-        await call('PUT', `${base}/r2/buckets/${bucketName}/public-access`, { enabled: true })
-      ).status
+      (await call('PUT', `${base}/r2/buckets/${bucketName}/public-access`, { enabled: true }))
+        .status
     ).toBe(409)
     expect(
       (
@@ -322,9 +333,8 @@ maybe('KV/R2 storage purge lifecycle', () => {
       (await pool.query('select 1 from plane_r2_buckets where bucket_id=$1', [bucketId])).rowCount
     ).toBe(0)
     expect(
-      (
-        await pool.query('select 1 from plane_retired_r2_buckets where bucket_id=$1', [bucketId])
-      ).rowCount
+      (await pool.query('select 1 from plane_retired_r2_buckets where bucket_id=$1', [bucketId]))
+        .rowCount
     ).toBe(1)
   })
 

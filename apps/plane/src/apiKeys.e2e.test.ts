@@ -471,7 +471,16 @@ maybe('api keys e2e', () => {
       })
       expect(kv.status).toBe(201)
       const namespaceId = kv.body.data.namespace.namespaceId as string
-      expect((await call('DELETE', `${fixture.base}/kv/namespaces/${namespaceId}`, undefined, cellsWrite)).status).toBe(403)
+      expect(
+        (
+          await call(
+            'DELETE',
+            `${fixture.base}/kv/namespaces/${namespaceId}`,
+            undefined,
+            cellsWrite
+          )
+        ).status
+      ).toBe(403)
       const kvPurge = await call(
         'DELETE',
         `${fixture.base}/kv/namespaces/${namespaceId}`,
@@ -491,7 +500,10 @@ maybe('api keys e2e', () => {
         bucketName,
       })
       expect(r2.status).toBe(201)
-      expect((await call('DELETE', `${fixture.base}/r2/buckets/${bucketName}`, undefined, cellsWrite)).status).toBe(403)
+      expect(
+        (await call('DELETE', `${fixture.base}/r2/buckets/${bucketName}`, undefined, cellsWrite))
+          .status
+      ).toBe(403)
       const r2Purge = await call(
         'DELETE',
         `${fixture.base}/r2/buckets/${bucketName}`,

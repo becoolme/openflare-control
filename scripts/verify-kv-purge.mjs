@@ -79,5 +79,7 @@ export async function verifyKvPurge({ api, waitFor, composeArgs, cell, team, nam
     !namespaces.namespaces.some((row) => row.namespaceId === namespace.namespaceId),
     'the catalog row is retired after the completed purge'
   )
-  console.log('verify-kv-purge: management write, asynchronous STORAGE_PURGE, backend key/index removal OK')
+  console.log(
+    'verify-kv-purge: management write, asynchronous STORAGE_PURGE, backend key/index removal OK'
+  )
 }

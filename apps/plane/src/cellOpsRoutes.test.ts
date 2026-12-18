@@ -34,19 +34,15 @@ describe('storage purge requeue', () => {
   it('caps the delay and stops requeueing at the attempt cap', () => {
     const capped = nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: 5 }, NOW)
     expect(capped!.notBefore.getTime()).toBe(NOW + 30 * 60_000)
-    expect(
-      nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: MAX_STORAGE_PURGE_ATTEMPTS }, NOW)
-    ).toBe(null)
+    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: MAX_STORAGE_PURGE_ATTEMPTS }, NOW)).toBe(
+      null
+    )
   })
 
   it('treats a missing or corrupt attempt count as the first retry', () => {
     expect(nextStoragePurgeOp(PAYLOAD, NOW)!.payload.purgeAttempt).toBe(1)
-    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: 'x' }, NOW)!.payload.purgeAttempt).toBe(
-      1
-    )
-    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: -3 }, NOW)!.payload.purgeAttempt).toBe(
-      1
-    )
+    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: 'x' }, NOW)!.payload.purgeAttempt).toBe(1)
+    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: -3 }, NOW)!.payload.purgeAttempt).toBe(1)
   })
 
   it('omits the control-plane retry counter from the strict cell payload', () => {

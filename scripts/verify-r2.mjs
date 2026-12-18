@@ -1100,7 +1100,9 @@ export async function verifyR2({ api, waitFor, ingressBase, composeArgs, cell, t
     'the backend retains no objects under the purged bucket prefix'
   )
   assert.ok(
-    afterPurgeKeys.some((key) => key.startsWith(`${team}/${physical2}/`) && key.endsWith('/same-key')),
+    afterPurgeKeys.some(
+      (key) => key.startsWith(`${team}/${physical2}/`) && key.endsWith('/same-key')
+    ),
     'the unpurged sibling bucket keeps its physical objects'
   )
   const bucketsAfterPurge = await data('GET', root + '/r2/buckets')

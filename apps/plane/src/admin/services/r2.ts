@@ -364,7 +364,8 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         [name, cell]
       )
       const lockKeys = new Set(['r2:' + name])
-      if (preliminary.rows[0]?.bucket_id) lockKeys.add('r2:' + String(preliminary.rows[0].bucket_id))
+      if (preliminary.rows[0]?.bucket_id)
+        lockKeys.add('r2:' + String(preliminary.rows[0].bucket_id))
       for (const key of [...lockKeys].sort()) {
         await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [key])
       }
@@ -408,10 +409,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           )
         }
         await client.query('commit')
-        return c.json(
-          { data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } },
-          202
-        )
+        return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
       }
       if (mount) {
         if (bucket.shared_storage) {

@@ -129,6 +129,20 @@ maybe('version-scoped fields', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
+  async function completeStoragePurge(cellId: string, started: { status: number; body: any }) {
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(started.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
+  }
+
   it('publishes every version-scoped field and fingerprints the full config', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
@@ -1137,8 +1151,14 @@ maybe('version-scoped fields', () => {
         modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
       })
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     // The cell has reported an R2 backend: null capabilities fail closed (#911).
-    await store.recordCellCapabilities(target, { cron: true, assets: true, r2: true })
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      r2: true,
+      storagePurge: true,
+    })
     await call('POST', '/api/v1/teams', { teamId: target, name: target })
     await call('POST', root + '/workers', { teamId: target, name: 'app' })
     const original = (await bucket()).body.data.bucket
@@ -1161,7 +1181,7 @@ maybe('version-scoped fields', () => {
     expect(await signedBucket(publish.body.data.revision)).toBe(original.bucket_id)
     expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(409)
     expect((await deploy()).status).toBe(201)
-    expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(200)
+    await completeStoragePurge(target, await call('DELETE', bucketPath + '/' + target))
     expect((await deploy(target)).status).toBe(409)
     const replacement = (await bucket()).body.data.bucket
     expect(replacement.bucket_id).not.toBe(original.bucket_id)
@@ -1377,11 +1397,18 @@ maybe('version-scoped fields', () => {
     const root = '/api/v1/cells/' + target
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates' })
     // Templates whose versions carry bindings need the cell capabilities for
     // them; null capabilities fail closed since #911, so this lifecycle suite
     // records the inventory its templates require.
-    await store.recordCellCapabilities(target, { kv: true, d1: true, cron: true, assets: true })
+    await store.recordCellCapabilities(target, {
+      kv: true,
+      d1: true,
+      cron: true,
+      assets: true,
+      storagePurge: true,
+    })
     const creation = { teamId: owner, name: 'shop', creationKey: randomUUID(), template: 'kv-d1' }
     const create = (overrides: Record<string, unknown> = {}) =>
       call('POST', root + '/workers', { ...creation, ...overrides })
@@ -1530,7 +1557,7 @@ maybe('version-scoped fields', () => {
       ],
     })
     expect(unbound.status).toBe(201)
-    expect((await call('DELETE', resource)).status).toBe(200)
+    await completeStoragePurge(target, await call('DELETE', resource))
     expect(
       (await call('POST', path + 'shop/versions/' + receipt.versionId + '/activate', {})).status
     ).toBe(409)
@@ -1625,6 +1652,7 @@ maybe('version-scoped fields', () => {
     await store.recordCellCapabilities(target, {
       cron: true,
       assets: true,
+      kv: true,
       r2: true,
       storagePurge: true,
       analyticsEngine: true,
@@ -1643,7 +1671,7 @@ maybe('version-scoped fields', () => {
     const finishFiles = () =>
       call('POST', path + 'files/template-deployment', { attemptId: filesAttempt })
     const deployed = await finishFiles()
-    expect(deployed.status).toBe(201)
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
     const receipt = deployed.body.data
     const resumed = await create({
       teamId: owner,

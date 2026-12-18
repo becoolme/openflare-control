@@ -1640,7 +1640,9 @@ maybe('management API edges', () => {
     ])
     const kvDrop = await call(app, 'DELETE', `${base}/kv/namespaces/${namespaceId}`)
     expect(kvDrop.status).toBe(202)
-    expect((await pool.query('select 1 from plane_cell_ops where id=$1', [op.body.data.opId])).rowCount).toBe(0)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [op.body.data.opId])).rowCount
+    ).toBe(0)
     const kvDropAck = await call(app, 'POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [
         {
@@ -1664,7 +1666,9 @@ maybe('management API edges', () => {
     expect(r2op.status).toBe(202)
     const r2Drop = await call(app, 'DELETE', `${base}/r2/buckets/${bucket}`)
     expect(r2Drop.status).toBe(202)
-    expect((await pool.query('select 1 from plane_cell_ops where id=$1', [r2op.body.data.opId])).rowCount).toBe(0)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [r2op.body.data.opId])).rowCount
+    ).toBe(0)
     const r2DropAck = await call(app, 'POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [
         {

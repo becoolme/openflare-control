@@ -62,10 +62,7 @@ export function nextStoragePurgeOp(
   const raw = Number(payload.purgeAttempt ?? 0)
   const attempt = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0
   if (attempt >= MAX_STORAGE_PURGE_ATTEMPTS) return null
-  const delayMs = Math.min(
-    STORAGE_PURGE_BASE_DELAY_MS * 2 ** attempt,
-    STORAGE_PURGE_MAX_DELAY_MS
-  )
+  const delayMs = Math.min(STORAGE_PURGE_BASE_DELAY_MS * 2 ** attempt, STORAGE_PURGE_MAX_DELAY_MS)
   return {
     payload: { ...payload, purgeAttempt: attempt + 1 },
     notBefore: new Date(nowMs + delayMs),
