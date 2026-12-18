@@ -100,6 +100,7 @@ export class IngestWriterClient {
       try {
         this.worker?.postMessage({ id, type, payload })
       } catch (error) {
+        // ignore: the failure reaches the caller through the pending promise's reject
         this.pending.delete(id)
         reject(error instanceof Error ? error : new Error(String(error)))
       }

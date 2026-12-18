@@ -72,6 +72,7 @@ port.on('message', (message: Request) => {
     )
     response = { id: message.id, ok: true, result }
   } catch (error) {
+    // ignore: the failure is returned to the parent thread as an ok:false response
     response = {
       id: message.id,
       ok: false,

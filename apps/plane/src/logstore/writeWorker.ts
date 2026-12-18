@@ -97,6 +97,7 @@ port.on('message', (message: Request) => {
       throw new Error(`unknown log writer request ${requestType}`)
     }
   } catch (error) {
+    // ignore: the failure is returned to the parent thread as an ok:false response
     response = {
       id: message.id,
       ok: false,

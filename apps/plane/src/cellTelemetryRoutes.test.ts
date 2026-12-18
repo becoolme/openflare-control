@@ -716,12 +716,12 @@ describe('cell log ingest accounting and post-commit failures', () => {
       try {
         blocker.exec('rollback')
       } catch {
-        // already rolled back
+        // ignore: already rolled back
       }
       try {
         blocker.close()
       } catch {
-        // already closed
+        // ignore: already closed
       }
     }
     try {
