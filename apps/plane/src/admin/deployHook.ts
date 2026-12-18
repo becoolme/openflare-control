@@ -398,11 +398,42 @@ async function readDeployHookActiveVersion(deps: AdminDeps, cell: string, worker
   return version
 }
 
+/** Recheck a secret hook while holding its exact worker row lock. The first
+ * secret/target lookup happens before deployment work; without this fence a
+ * delete plus same-name recreate could fit in between and let the revoked URL
+ * publish the new incarnation. Once this row lock is held, deletion cannot
+ * replace the incarnation until the deployment transaction finishes. */
+async function assertSecretWorkerDeployHookLiveAfterTargetLock(
+  client: PoolClient,
+  cell: string,
+  workerIdValue: string,
+  hookId: string
+): Promise<void> {
+  const target = await client.query(
+    'select 1 from plane_workers where id=$1 and cluster_id=$2 for update',
+    [workerIdValue, cell]
+  )
+  if ((target.rowCount ?? 0) === 0) {
+    throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+  }
+  // Take the hook row lock as well as the target lock. A manual revocation
+  // updates the same row, so it either commits before this check (and is
+  // visible) or waits until the authorized deployment transaction finishes.
+  const live = await client.query(
+    'select 1 from plane_deploy_hooks where id=$1 and revoked_at is null for update',
+    [hookId]
+  )
+  if ((live.rowCount ?? 0) === 0) {
+    throw new OfControlError(401, 'Invalid deploy hook', 'OF_DEPLOY_HOOK_INVALID')
+  }
+}
+
 async function republishDeployHookActiveVersion(
   deps: AdminDeps,
   cell: string,
   team: string,
-  workerIdValue: string
+  workerIdValue: string,
+  secretHookId?: string
 ): Promise<{ versionId: string; revision: number | null }> {
   let staleSelections = 0
   while (true) {
@@ -425,6 +456,14 @@ async function republishDeployHookActiveVersion(
           ),
         },
         async (client, tx) => {
+          if (secretHookId) {
+            await assertSecretWorkerDeployHookLiveAfterTargetLock(
+              client,
+              cell,
+              workerIdValue,
+              secretHookId
+            )
+          }
           const current = await client.query(
             'select active_version_id from plane_workers where id=$1 and cluster_id=$2 for update',
             [workerIdValue, cell]
@@ -612,7 +651,8 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     cell: string,
     team: string,
     picked: WorkerCandidate,
-    params: DeployHookParams
+    params: DeployHookParams,
+    secretHookId?: string
   ) {
     const hook = deployHookEcho(params, picked.environment)
 
@@ -627,7 +667,21 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
         const result = await redeployGitDeployment(
           deps.pool,
           picked.id,
-          { deployHook: hook },
+          {
+            deployHook: hook,
+            ...(secretHookId
+              ? {
+                  beforeEnqueue: async (client: PoolClient) => {
+                    await assertSecretWorkerDeployHookLiveAfterTargetLock(
+                      client,
+                      cell,
+                      picked.id,
+                      secretHookId
+                    )
+                  },
+                }
+              : {}),
+          },
           deps.secrets
         )
         return c.json(
@@ -650,7 +704,13 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     // `build=current`, and the no-git-binding `build=latest`: no new source
     // is available to a hook (it carries no code), so redeploy publishes a
     // fresh revision of the still-active version without restoring its vars.
-    const republished = await republishDeployHookActiveVersion(deps, cell, team, picked.id)
+    const republished = await republishDeployHookActiveVersion(
+      deps,
+      cell,
+      team,
+      picked.id,
+      secretHookId
+    )
     return c.json({
       data: {
         workerId: picked.id,
@@ -748,6 +808,6 @@ export function registerWorkerDeployHook(app: Hono, deps: AdminDeps): void {
     // One candidate only: `?env=` can guard but never redirect the hook
     // onto a same-named Worker elsewhere.
     const chosen = pickDeployHookTarget([picked], params, `Worker "${picked.name}"`)
-    return executeWorkerDeployHook(c, hook.cellId, hook.teamId, chosen, params)
+    return executeWorkerDeployHook(c, hook.cellId, hook.teamId, chosen, params, hook.id)
   })
 }

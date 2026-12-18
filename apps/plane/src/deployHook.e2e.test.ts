@@ -546,6 +546,50 @@ maybe('deploy hook e2e', () => {
     expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
   })
 
+  it('rejects a Worker hook when delete and same-name recreation interleave with the trigger', async () => {
+    const name = `trigger-race-${suffix}`
+    const firstVersion = `v-race-first-${suffix}`
+    const secondVersion = `v-race-second-${suffix}`
+    await createWorker(name)
+    await deploySource(name, firstVersion, 'race-before-delete')
+    const created = await call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+
+    const original = store.getVersionByVersionId
+    let releasePause!: () => void
+    const pause = new Promise<void>((resolve) => {
+      releasePause = resolve
+    })
+    let barrierUsed = false
+    store.getVersionByVersionId = async (workerId, versionId) => {
+      const version = await original.call(store, workerId, versionId)
+      if (!barrierUsed && workerId === `${team}:${name}` && versionId === firstVersion) {
+        barrierUsed = true
+        await pause
+      }
+      return version
+    }
+
+    try {
+      const triggered = app.request(`${path}?build=current`, { method: 'POST' })
+      await vi.waitFor(() => expect(barrierUsed).toBe(true), { timeout: 5000, interval: 20 })
+      expect((await call('DELETE', `${workers}/${name}`)).status).toBe(200)
+      await createWorker(name)
+      await deploySource(name, secondVersion, 'race-after-recreate')
+      const beforeTrigger = await latestPublicationRevision(name)
+      releasePause()
+
+      const response = await triggered
+      expect(response.status).toBe(401)
+      expect(((await response.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+      expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
+    } finally {
+      releasePause()
+      store.getVersionByVersionId = original
+    }
+  })
+
   it('cannot mint a Worker hook while deletion holds the target row lock', async () => {
     const name = `mintrace-${suffix}`
     await createWorker(name)
@@ -633,6 +677,92 @@ maybe('deploy hook e2e', () => {
     expect(inherited.body.data.hooks).toEqual([])
     const stillDead = await app.request(`${path}?build=current`, { method: 'POST' })
     expect(stillDead.status).toBe(401)
+  })
+
+  it('rejects a container hook when delete and same-name recreation interleave with the trigger', async () => {
+    const name = `apprace-${suffix}`
+    const createdContainer = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(createdContainer.status, JSON.stringify(createdContainer.body)).toBe(201)
+    const createdHook = await call('POST', `${containers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(createdHook.status, JSON.stringify(createdHook.body)).toBe(201)
+    const { path } = createdHook.body.data
+    const hookId = String(createdHook.body.data.hook.id)
+    const [target] = (
+      await pool.query(
+        `select container_id, environment_id from plane_containers
+          where team_id=$1 and cluster_id=$2 and name=$3 and deleted_at is null`,
+        [team, cell, name]
+      )
+    ).rows
+    const originalContainerId = String(target.container_id)
+    const replacementContainerId = `ctr_${randomBytes(10).toString('hex')}`
+
+    const locker = await pool.connect()
+    let committed = false
+    try {
+      await locker.query('begin')
+      await locker.query(
+        'select container_id from plane_containers where container_id=$1 for update',
+        [originalContainerId]
+      )
+      const triggered = app.request(`${path}?build=current`, { method: 'POST' })
+      await vi.waitFor(
+        async () => {
+          const [waiting] = (
+            await pool.query(
+              `select count(*)::int as n from pg_stat_activity
+                where pid<>pg_backend_pid() and wait_event_type='Lock'
+                  and query like '%plane_containers%for update of c%'`
+            )
+          ).rows
+          expect(waiting.n).toBeGreaterThan(0)
+        },
+        { timeout: 5000, interval: 20 }
+      )
+
+      // Complete the delete plus same-name recreate while the trigger is
+      // blocked on the original row lock. The recreation is in the same
+      // transaction so no timing-dependent gap exists after the lock release.
+      await locker.query(
+        `update plane_containers
+            set deleted_at=now(), status='DELETED', environment_id=null, updated_at=now()
+          where container_id=$1`,
+        [originalContainerId]
+      )
+      await locker.query('update plane_deploy_hooks set revoked_at=now() where id=$1', [hookId])
+      await locker.query(
+        `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,$5,'ACTIVE')`,
+        [replacementContainerId, team, cell, String(target.environment_id), name]
+      )
+      await locker.query('commit')
+      committed = true
+
+      const response = await triggered
+      // A waiting SELECT FOR UPDATE keeps its pre-commit snapshot in READ
+      // COMMITTED, so it can either observe the replacement and fail the
+      // hook-generation check (401) or miss that newly inserted row entirely
+      // (404). Both are fail-closed; the security invariant is that the old
+      // credential never writes a deployment to the replacement.
+      expect([401, 404]).toContain(response.status)
+      const errorCode = ((await response.json()) as any).error.code
+      expect(['OF_DEPLOY_HOOK_INVALID', 'OF_CONTAINER_NOT_FOUND']).toContain(errorCode)
+      const [deployments] = (
+        await pool.query(
+          'select count(*)::int as n from plane_container_deployments where container_id=$1',
+          [replacementContainerId]
+        )
+      ).rows
+      expect(deployments.n).toBe(0)
+    } finally {
+      if (!committed) await locker.query('rollback').catch(() => undefined)
+      locker.release()
+    }
   })
 
   it('revokes legacy orphan hooks when their team is deleted', async () => {
