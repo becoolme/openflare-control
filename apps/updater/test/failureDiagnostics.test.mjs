@@ -55,6 +55,12 @@ test('diagnostic bounding caps bytes and lines and leaves an explicit notice', (
   )
 })
 
+test('line truncation never exceeds its byte budget when it splits a UTF-8 character', () => {
+  const lines = boundDiagnosticLines([`${'a'.repeat(1005)}${'😀'.repeat(20)}`])
+
+  assert.ok(Buffer.byteLength(lines[0], 'utf8') <= FAILURE_DIAGNOSTIC_LINE_MAX_BYTES)
+})
+
 test('collectFailureDiagnostics redacts output and collects only exited or restarting stage containers', async () => {
   const processError = new Error('compose up failed')
   processError.stderr = 'compose: cell-init exited with code 1\ncompose echo token-secret\n'

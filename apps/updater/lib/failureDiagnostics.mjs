@@ -22,7 +22,12 @@ function truncateUtf8(text, maxBytes) {
   if (maxBytes <= 0) return ''
   const buffer = Buffer.from(text, 'utf8')
   if (buffer.length <= maxBytes) return text
-  return buffer.subarray(0, maxBytes).toString('utf8')
+  // A byte cut can split a multi-byte character; decoding replaces it with
+  // U+FFFD, which would otherwise grow the line past its byte budget.
+  return buffer
+    .subarray(0, maxBytes)
+    .toString('utf8')
+    .replace(/\uFFFD+$/, '')
 }
 
 function normalizedLines(text) {
@@ -168,6 +173,23 @@ function containerHandle(row) {
   return null
 }
 
+function containerExitCode(row) {
+  if (typeof row.ExitCode === 'number') return row.ExitCode
+  if (typeof row.ExitCode === 'string' && /^-?\d+$/.test(row.ExitCode)) {
+    return Number(row.ExitCode)
+  }
+  const match = /^exited \((-?\d+)\)/i.exec(String(row.Status ?? ''))
+  return match ? Number(match[1]) : null
+}
+
+function isFailedContainer(row, state) {
+  if (state === 'restarting') return true
+  const exitCode = containerExitCode(row)
+  // Unknown exit evidence on an exited container is treated as failure: the
+  // diagnostic budget should favour the service most likely to explain it.
+  return exitCode === null || exitCode !== 0
+}
+
 /** Collect bounded, redacted diagnostics for a failed update. The function is
  *  deliberately injection-friendly for tests: compose and docker are passed as
  *  the same narrow executors the updater uses, so no real daemon is required. */
@@ -219,12 +241,21 @@ export async function collectFailureDiagnostics({
 
   const rowsByService = new Map(rows.map((row) => [row.Service, row]))
   const candidates = []
-  for (const service of services) {
+  for (const [order, service] of services.entries()) {
     const row = rowsByService.get(service)
     if (!row) continue
     const state = String(row.State ?? '').toLowerCase()
-    if (state === 'exited' || state === 'restarting') candidates.push({ service, row, state })
+    if (state === 'exited' || state === 'restarting') {
+      candidates.push({ service, row, state, order, failed: isFailedContainer(row, state) })
+    }
   }
+  // Failed/restarting containers explain the stage; cleanly completed
+  // one-shots are useful context but must not consume the bounded budget
+  // before the actual failure evidence is appended.
+  candidates.sort((left, right) => {
+    if (left.failed !== right.failed) return left.failed ? -1 : 1
+    return left.order - right.order
+  })
 
   if (!candidates.length) {
     lines.push('diagnostics: no exited or restarting containers found in the failed stage')
@@ -232,8 +263,11 @@ export async function collectFailureDiagnostics({
   }
 
   for (const { service, row, state } of candidates) {
-    const exit = row.ExitCode === undefined ? 'unknown' : String(row.ExitCode)
-    lines.push(`diagnostics: ${service}: state ${state}, exit code ${exit}; last container logs`)
+    const exit = containerExitCode(row)
+    const exitLabel = exit === null ? 'unknown' : String(exit)
+    lines.push(
+      `diagnostics: ${service}: state ${state}, exit code ${exitLabel}; last container logs`
+    )
     const handle = containerHandle(row)
     if (!handle) {
       lines.push(`diagnostics: ${service}: compose ps did not identify a container`)
