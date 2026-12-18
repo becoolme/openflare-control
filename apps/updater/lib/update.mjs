@@ -30,6 +30,7 @@ import {
   resolveDockerSocketGid,
 } from './dockerSocket.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
+import { annotateFailureStage, collectFailureDiagnostics } from './failureDiagnostics.mjs'
 import {
   assertPullableImageReference,
   inspectImageDigestEvidence,
@@ -720,41 +721,54 @@ async function executeRolloutStages({
     // health (issue #805: a transiently unhealthy plane aborted the whole
     // runtime `up`, leaving a half-recreated chain and a rollback).
     if ((stage.name === 'edge' || stage.name === 'runtime') && services.includes('plane')) {
+      try {
+        await waitForServiceConvergence({
+          compose,
+          composeEnv,
+          services: ['plane'],
+          oneShotServices: [],
+          noRestartServices: [],
+          label,
+          step: rollback ? 'rollback' : stage.name,
+          verifyTimeoutMs,
+          pollIntervalMs,
+        })
+      } catch (error) {
+        annotateFailureStage(error, {
+          name: stage.name,
+          services: ['plane', ...stage.upServices],
+        })
+        throw error
+      }
+    }
+    try {
+      // --no-deps on every staged up, matching the edge-mode and scale-to-zero
+      // restarts: the stage's up set is explicit and complete, so compose must
+      // never expand it through depends_on to containers outside the stage.
+      // Expansion is what pulled console (via traefik) and the plane health
+      // gate into the runtime stage in issue #805. Dependencies *within* the
+      // named set still order the starts — one-shot init services complete
+      // before their dependents run — and health is enforced by the polling
+      // convergence gate below, not by compose's dependency snapshot.
+      await compose(['up', '-d', '--no-deps', ...stage.upServices], {
+        env: composeEnv,
+        timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+      })
       await waitForServiceConvergence({
         compose,
         composeEnv,
-        services: ['plane'],
-        oneShotServices: [],
-        noRestartServices: [],
+        services: stage.waitServices,
+        oneShotServices: stage.oneShotServices,
+        noRestartServices: stage.noRestartServices,
         label,
         step: rollback ? 'rollback' : stage.name,
         verifyTimeoutMs,
         pollIntervalMs,
       })
+    } catch (error) {
+      annotateFailureStage(error, { name: stage.name, services: stage.upServices })
+      throw error
     }
-    // --no-deps on every staged up, matching the edge-mode and scale-to-zero
-    // restarts: the stage's up set is explicit and complete, so compose must
-    // never expand it through depends_on to containers outside the stage.
-    // Expansion is what pulled console (via traefik) and the plane health
-    // gate into the runtime stage in issue #805. Dependencies *within* the
-    // named set still order the starts — one-shot init services complete
-    // before their dependents run — and health is enforced by the polling
-    // convergence gate below, not by compose's dependency snapshot.
-    await compose(['up', '-d', '--no-deps', ...stage.upServices], {
-      env: composeEnv,
-      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-    })
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: stage.waitServices,
-      oneShotServices: stage.oneShotServices,
-      noRestartServices: stage.noRestartServices,
-      label,
-      step: rollback ? 'rollback' : stage.name,
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
     await log(stageMessage(rollback, stage.name, 'success'))
     verifiedServices.push(...stage.waitServices)
   }
@@ -766,17 +780,22 @@ async function executeRolloutStages({
   // transient restarting states as every stage gate.
   const allVerifiedServices = [...new Set(verifiedServices)]
   if (allVerifiedServices.length) {
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: allVerifiedServices,
-      oneShotServices,
-      noRestartServices,
-      label: rollback ? 'rollback final' : 'final',
-      step: rollback ? 'rollback' : 'verify',
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
+    try {
+      await waitForServiceConvergence({
+        compose,
+        composeEnv,
+        services: allVerifiedServices,
+        oneShotServices,
+        noRestartServices,
+        label: rollback ? 'rollback final' : 'final',
+        step: rollback ? 'rollback' : 'verify',
+        verifyTimeoutMs,
+        pollIntervalMs,
+      })
+    } catch (error) {
+      annotateFailureStage(error, { name: 'final', services: allVerifiedServices })
+      throw error
+    }
   }
   return { verifiedServices: allVerifiedServices, oneShotServices }
 }
@@ -2300,6 +2319,38 @@ export async function performUpdate(job, store, config) {
         logError instanceof Error ? logError.message : logError
       )
     })
+
+    // Diagnostics come after the failure verdict and before rollback starts:
+    // rollback may recreate or remove the very containers whose logs explain
+    // the failure, and the diagnostic line budget keeps these entries newer
+    // than anything the JobStore 500-line trim can evict. Collection is
+    // best-effort and must never mask the original failure.
+    try {
+      const diagnosticLines = await collectFailureDiagnostics({
+        error: failure,
+        compose,
+        composeEnv,
+        execTextImpl,
+        redact: redactSecrets,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+      for (const line of diagnosticLines) {
+        try {
+          await store.appendLog(job, line)
+        } catch (logError) {
+          console.error(
+            '[openflare-updater] update diagnostics log persistence failed (non-fatal):',
+            logError instanceof Error ? logError.message : logError
+          )
+          break
+        }
+      }
+    } catch (diagnosticError) {
+      console.error(
+        '[openflare-updater] update diagnostics collection failed (non-fatal):',
+        diagnosticError instanceof Error ? diagnosticError.message : diagnosticError
+      )
+    }
 
     // Best-effort automatic rollback. The old images are immutable local tags
     // (never pruned by this workflow) and the old compose/templates are
