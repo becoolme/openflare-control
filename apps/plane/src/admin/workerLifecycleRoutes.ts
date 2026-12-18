@@ -25,6 +25,7 @@ import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
+import { purgeWorkerLogs } from '../logstore/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
@@ -615,6 +616,14 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       purgeWorkerMetrics(deps.metrics, cell, id)
     } catch (error) {
       console.warn('worker metrics cleanup failed', { cell, worker: id, error })
+    }
+    // Log rows key on the same deterministic worker id (`team:name`): left
+    // behind, a same-name recreation would interleave the dead instance's
+    // retained logs with its own.
+    try {
+      await purgeWorkerLogs(deps, cell, id)
+    } catch (error) {
+      console.warn('worker logs cleanup failed', { cell, worker: id, error })
     }
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })

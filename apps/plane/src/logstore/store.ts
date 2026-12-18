@@ -909,6 +909,23 @@ export class LogStore {
     return removed
   }
 
+  /** Delete every stored row of one worker in one cell across all day files.
+   * Worker ids are deterministic (`team:name`), so a deleted worker's logs
+   * would otherwise reattach to a same-named recreation. Returns the number
+   * of rows removed. */
+  deleteWorkerRows(cellId: string, workerId: string): number {
+    let removed = 0
+    for (const file of this.dayFiles()) {
+      const db = this.existing(file.day)
+      if (!db) continue
+      const result = db
+        .prepare('delete from logs where cell_id = ? and worker_id = ?')
+        .run(cellId, workerId)
+      removed += Number(result.changes)
+    }
+    return removed
+  }
+
   /** Inline maintenance for focused store tests and maintenance tooling. */
   maintainInline(overrides: { retentionDays?: number; maxBytes?: number } = {}): LogMaintainReport {
     return maintainLogFiles(

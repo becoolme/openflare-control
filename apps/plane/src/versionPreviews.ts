@@ -31,6 +31,8 @@ import { assertReleaseCooldownClear, claimHostname, validateManagedHostname } fr
 import { insertAuditEvent } from './audit.js'
 import { mutateCellAndPublish, publishCellInTransaction } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
+import { purgeWorkerLogs } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import { secretContexts } from './secretContexts.js'
 import type { SecretsCipher } from './secretsCipher.js'
@@ -466,6 +468,10 @@ export interface VersionPreviewTeardownDeps {
   pool: Pool
   signing?: SnapshotSigningContext | null
   metrics?: MetricsStore
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
+  logstore?: LogStore
 }
 
 export async function teardownVersionPreview(
@@ -526,6 +532,18 @@ export async function teardownVersionPreview(
         error,
       })
     }
+  }
+  // Purge even when the worker row is already gone: a retried teardown after
+  // a crash between worker deletion and this step must still remove leftover
+  // log rows for the deterministic preview worker id.
+  try {
+    await purgeWorkerLogs(deps, cellId, workerId)
+  } catch (error) {
+    console.warn('version preview worker logs cleanup failed', {
+      cell: cellId,
+      worker: workerId,
+      error,
+    })
   }
   await deps.pool.query(
     `update plane_version_previews
