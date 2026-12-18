@@ -18,6 +18,7 @@ import {
   teamId,
 } from '../context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
+import { enqueueStoragePurge } from './storagePurge.js'
 
 /** Column list for namespace responses, aliased to the camelCase wire keys
  * the management API uses everywhere else. Shared by the list and create
@@ -157,18 +158,42 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     const namespaceId = generatedId(randomUUID())
     const physicalId = `ofkv_${namespaceId}`
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
-      `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
-       values ($1,$2,$3,$4,$5,true) on conflict do nothing`,
-      [namespaceId, physicalId, body.teamId, cell, body.title]
-    )
-    const [namespace] = await rows(
-      deps,
-      `select ${KV_NAMESPACE_COLUMNS}
-         from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3`,
-      [body.teamId, cell, body.title]
-    )
-    if (!namespace) throw new OfControlError(409, 'KV namespace id collision; retry create')
+    const client = await deps.pool.connect()
+    let namespace: Record<string, unknown> | undefined
+    try {
+      await client.query('begin')
+      await client.query(
+        `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
+         values ($1,$2,$3,$4,$5,true) on conflict do nothing`,
+        [namespaceId, physicalId, body.teamId, cell, body.title]
+      )
+      const found = await client.query(
+        `select ${KV_NAMESPACE_COLUMNS}
+           from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3`,
+        [body.teamId, cell, body.title]
+      )
+      namespace = found.rows[0] as Record<string, unknown> | undefined
+      if (!namespace) throw new OfControlError(409, 'KV namespace id collision; retry create')
+      // An idempotent create for a title already being deleted must wait for
+      // the lifecycle critical section, then refuse to re-present that retiring
+      // row as a usable new namespace.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'kv:' + String(namespace.namespaceId),
+      ])
+      const purging = await client.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+            and resource_key=$2 and payload->>'storage'='kv' limit 1`,
+        [cell, namespace.physicalId]
+      )
+      if (purging.rowCount) throw new OfControlError(409, 'KV namespace deletion is pending')
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
     return c.json({ data: { namespace } }, 201)
   })
 
@@ -196,21 +221,54 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       )
       if (serving.rowCount)
         throw new OfControlError(409, 'A selected Worker version references this KV namespace')
-      if (namespace.shared_storage)
-        await client.query(
-          'insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id) values($1,$2,$3)',
-          [id, cell, namespace.team_id]
+      if (!namespace.shared_storage) {
+        // Legacy rows can represent two distinct pre-unification keyspaces
+        // (the logical worker id and the physical browser id). STORAGE_PURGE
+        // can attest only the physical identity, so deleting the catalog row
+        // would still orphan the other keyspace. Fail closed rather than
+        // pretending this is a complete deletion.
+        throw new OfControlError(
+          409,
+          'KV namespace uses legacy split storage and cannot be purged safely'
         )
-      await client.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
+      }
+      const op = await enqueueStoragePurge(
         cell,
-        namespace.physical_id,
-      ])
-      await client.query(
-        'delete from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2',
-        [id, cell]
+        {
+          kind: 'kv',
+          id: String(namespace.physical_id),
+          tenantId: String(namespace.team_id),
+        },
+        client,
+        async () => {
+          await client.query(
+            `insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id)
+             values($1,$2,$3) on conflict (namespace_id) do nothing`,
+            [id, cell, namespace.team_id]
+          )
+          // Cancel data operations not yet executed before enqueueing the
+          // purge. The purge kind is exempt so a repeated delete can never
+          // cancel the lifecycle op it is meant to reuse.
+          await client.query(
+            "delete from plane_cell_ops where cell_id=$1 and resource_key=$2 and kind<>'STORAGE_PURGE'",
+            [cell, namespace.physical_id]
+          )
+        },
+        opSubmitter(c)
       )
       await client.query('commit')
-      return c.json({ data: { deleted: true } })
+      return c.json(
+        {
+          data: {
+            opId: op.opId,
+            seq: op.seq,
+            channel: 'cell',
+            status: 'PURGE_PENDING',
+            statusUrl: opStatusUrl(cell, op.opId),
+          },
+        },
+        202
+      )
     } catch (error) {
       await client.query('rollback')
       throw error
@@ -229,21 +287,50 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     }
     const opId = randomUUID()
     const submitter = opSubmitter(c)
-    const inserted = await deps.pool.query(
-      `with ns as (select team_id,physical_id from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2 for share)
-       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
-       select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),ns.team_id,$7,$8,$9 from ns`,
-      [
-        id,
-        cell,
-        opId,
-        body.kind,
-        kvCellPayload(body.kind, body.payload),
-        body.expiresAt ?? null,
-        ...opSubmitterValues(submitter),
-      ]
-    )
-    if (!inserted.rowCount) throw new OfControlError(404, 'KV namespace not found')
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      // Deletion holds this namespace lock while it retires pending work and
+      // inserts STORAGE_PURGE. Taking it before the admission read makes the
+      // pending-purge predicate observe that committed lifecycle operation;
+      // a bare FOR SHARE snapshot can otherwise predate the delete commit.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['kv:' + id])
+      const inserted = await client.query(
+        `with ns as (select team_id,physical_id from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2
+           and not exists (select 1 from plane_cell_ops purge where purge.cell_id=$2 and purge.kind='STORAGE_PURGE'
+             and purge.status='PENDING' and purge.resource_key=plane_kv_namespaces.physical_id and purge.payload->>'storage'='kv')
+           for share)
+         insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
+         select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),ns.team_id,$7,$8,$9 from ns`,
+        [
+          id,
+          cell,
+          opId,
+          body.kind,
+          kvCellPayload(body.kind, body.payload),
+          body.expiresAt ?? null,
+          ...opSubmitterValues(submitter),
+        ]
+      )
+      if (!inserted.rowCount) {
+        const existing = await client.query(
+          `select 1 from plane_kv_namespaces ns
+            where ns.namespace_id=$1 and ns.cluster_id=$2 and exists (
+              select 1 from plane_cell_ops purge where purge.cell_id=$2 and purge.kind='STORAGE_PURGE'
+                and purge.status='PENDING' and purge.resource_key=ns.physical_id
+                and purge.payload->>'storage'='kv')`,
+          [id, cell]
+        )
+        if (existing.rowCount) throw new OfControlError(409, 'KV namespace deletion is pending')
+        throw new OfControlError(404, 'KV namespace not found')
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
     return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
 

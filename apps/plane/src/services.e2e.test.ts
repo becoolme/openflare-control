@@ -1392,7 +1392,12 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(400)
     expect((await call('GET', `${base}/r2/buckets/${bucketName}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/r2/buckets/${bucketName}`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/r2/buckets/${bucketName}`)).status).toBe(409)
+    expect(
+      (await call('GET', `${base}/r2/buckets?teamId=${team}`)).body.data.buckets.map(
+        (candidate: { bucket_name: string }) => candidate.bucket_name
+      )
+    ).toContain(bucketName)
 
     // KV
     expect((await call('POST', `${base}/kv/namespaces`, { teamId: team, title: '' })).status).toBe(
@@ -1412,7 +1417,12 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(400)
     expect((await call('GET', `${base}/kv/namespaces/${nsId}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/kv/namespaces/${nsId}`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/kv/namespaces/${nsId}`)).status).toBe(409)
+    expect(
+      (await call('GET', `${base}/kv/namespaces?teamId=${team}`)).body.data.namespaces.map(
+        (candidate: { namespaceId: string }) => candidate.namespaceId
+      )
+    ).toContain(nsId)
 
     // Queue
     expect(

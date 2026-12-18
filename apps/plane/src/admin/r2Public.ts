@@ -345,6 +345,15 @@ export async function syncR2PublicAccess(
       ),
     },
     async (client, tx) => {
+      const {
+        rows: [purging],
+      } = await client.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+            and resource_key=$2 and payload->>'storage'='r2' limit 1`,
+        [cell, bucket.bucket_id]
+      )
+      if (purging) throw new OfControlError(409, 'R2 bucket deletion is pending')
       if (options.applyDesiredState) await options.applyDesiredState(client)
       // Desired state is read back inside the transaction, after the
       // caller's change landed — never from a pre-transaction snapshot.

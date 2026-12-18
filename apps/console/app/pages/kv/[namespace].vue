@@ -578,7 +578,7 @@ async function copyId() {
 const confirmNsDelete = ref(false)
 async function submitNsDelete() {
   const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), {
-    success: () => t('kv.deleted'),
+    success: () => t('kv.deleteStarted'),
   })
   if (done !== undefined) {
     confirmNsDelete.value = false

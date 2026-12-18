@@ -247,7 +247,9 @@ export async function createVersionInTransaction(
   // this worker's team and cell — otherwise a typo deploys as an empty,
   // unreachable keyspace. The advisory locks acquired above serialize the
   // lifecycle delete route, and FOR SHARE keeps the catalog row pinned for
-  // the rest of this admission transaction.
+  // the rest of this admission transaction. A row whose purge is still
+  // pending is midway through deletion: binding to it now would either die
+  // with the retirement or resurrect the keyspace the purge is erasing.
   for (const binding of body.bindings) {
     if (binding.type !== 'KV' || typeof binding.resourceId !== 'string') continue
     const [namespace] = await qrows(
@@ -255,7 +257,19 @@ export async function createVersionInTransaction(
         where namespace_id=$1 and team_id=$2 and cluster_id=$3 for share`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (namespace) continue
+    if (namespace) {
+      const [purging] = await qrows(
+        `select 1
+           from plane_kv_namespaces n
+           join plane_cell_ops o on o.cell_id=n.cluster_id and o.resource_key=n.physical_id
+          where n.namespace_id=$1 and n.team_id=$2 and n.cluster_id=$3
+            and o.kind='STORAGE_PURGE' and o.status='PENDING' and o.payload->>'storage'='kv'
+          limit 1`,
+        [binding.resourceId, owner.team_id, owner.cluster_id]
+      )
+      if (purging) throw new OfControlError(400, 'KV namespace deletion is pending')
+      continue
+    }
     const [retired] = await qrows(
       `select 1 from plane_retired_kv_namespaces
         where namespace_id=$1 and team_id=$2 and cluster_id=$3 limit 1`,
@@ -274,14 +288,25 @@ export async function createVersionInTransaction(
   for (const binding of body.bindings) {
     if (binding.type !== 'R2' || typeof binding.resourceId !== 'string') continue
     const [bucket] = await qrows(
-      `select 1 from plane_r2_buckets
+      `select b.bucket_id from plane_r2_buckets b
         where team_id=$2 and cluster_id=$3 and (
           (shared_storage and (bucket_name=$1 or bucket_id=$1))
           or ((not shared_storage) and bucket_name=$1)
         ) for share`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (bucket) continue
+    if (bucket) {
+      const [purging] = await qrows(
+        `select 1
+           from plane_cell_ops o
+          where o.cell_id=$2 and o.resource_key=$1
+            and o.kind='STORAGE_PURGE' and o.status='PENDING' and o.payload->>'storage'='r2'
+          limit 1`,
+        [bucket.bucket_id, owner.cluster_id]
+      )
+      if (purging) throw new OfControlError(400, 'R2 bucket deletion is pending')
+      continue
+    }
     const [retired] = await qrows(
       `select 1 from plane_retired_r2_buckets
         where team_id=$2 and cluster_id=$3 and (bucket_id=$1 or bucket_name=$1) limit 1`,

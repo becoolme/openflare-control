@@ -6147,6 +6147,11 @@
           "repo": "control",
           "id": "management-reads-kv",
           "source": "contract/definitions/management-reads-kv.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "storage-lifecycle-typed",
+          "source": "contract/definitions/storage-lifecycle-typed.v1.json"
         }
       ],
       "bindingScenarios": [],

@@ -229,7 +229,12 @@ async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
   const done = await action.run(() => apiDeleteR2(activeCell.value, rowMenu.item!.bucket_name), {
-    success: it.backend ? t('r2.detachRequested') : t('r2.bucketDeleted'),
+    success: (result) =>
+      it.backend
+        ? t('r2.detachRequested')
+        : result.opId
+          ? t('r2.deleteStarted')
+          : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmDelete.value = false

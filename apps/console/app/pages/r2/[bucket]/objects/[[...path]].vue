@@ -1249,7 +1249,8 @@ async function submitBucketDelete() {
   if (bucketDeleteTyped.value !== bucket.value) return
   const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
-    success: () => (remote ? t('r2.detachRequested') : t('r2.bucketDeleted')),
+    success: (result) =>
+      remote ? t('r2.detachRequested') : result?.opId ? t('r2.deleteStarted') : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmBucketDelete.value = false

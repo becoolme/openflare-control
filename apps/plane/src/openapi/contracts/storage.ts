@@ -96,7 +96,10 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'DELETE /api/v1/cells/:cellId/kv/namespaces/:namespaceId': {
     summary: 'Delete a KV namespace',
-    response: deleted,
+    description:
+      'Asynchronous storage purge. The catalog row is retired after the cell acknowledges that the physical namespace is empty; a referenced namespace or a cell without KV purge support answers 409.',
+    status: 202,
+    response: purgePendingOp,
   },
   'POST /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
     summary: 'Run a KV data operation',
@@ -137,10 +140,10 @@ export const storageContracts: Record<string, OperationContract> = {
   'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
     summary: 'Delete an R2 bucket',
     description:
-      'A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.',
-    status: 200,
-    alsoStatus: [202],
-    response: z.union([deleted, cellAsyncOp]),
+      'A cell-local bucket queues a bounded storage purge and returns 202; the catalog row is retired after the cell acknowledges completion. A bucket with an initialized remote proxy backend instead queues `R2_PROXY_DETACH` (remote objects are not deleted), while a proxy mount that never initialized is removed synchronously with 200.',
+    status: 202,
+    alsoStatus: [200],
+    response: z.union([purgePendingOp, cellAsyncOp, deleted]),
   },
   'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access': {
     summary: 'Enable or disable public access to an R2 bucket',

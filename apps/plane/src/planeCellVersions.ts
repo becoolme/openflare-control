@@ -94,7 +94,10 @@ export async function planeCellAssertVersionReferences(
         cross join lateral jsonb_each_text(v.kv_binding_routes) r
         where v.worker_id=$1 and v.version_id=$2 and not exists (
           select 1 from plane_kv_namespaces n where n.team_id=$3 and n.cluster_id=$4
-          and n.namespace_id=r.key and n.physical_id=r.value) limit 1`,
+          and n.namespace_id=r.key and n.physical_id=r.value
+          and not exists (select 1 from plane_cell_ops purge where purge.cell_id=$4
+            and purge.kind='STORAGE_PURGE' and purge.status='PENDING'
+            and purge.resource_key=n.physical_id and purge.payload->>'storage'='kv')) limit 1`,
       [workerIdToActivate, version.versionId, teamId, clusterId]
     )
     if (missing) throw new OfControlError(409, 'KV namespace for this version no longer exists')
@@ -104,7 +107,10 @@ export async function planeCellAssertVersionReferences(
       client,
       `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
          where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
-         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))) limit 1`,
+         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))
+         and not exists (select 1 from plane_cell_ops purge where purge.cell_id=$4
+           and purge.kind='STORAGE_PURGE' and purge.status='PENDING'
+           and purge.resource_key=n.bucket_id and purge.payload->>'storage'='r2')) limit 1`,
       [workerIdToActivate, version.versionId, teamId, clusterId]
     )
     if (missing)

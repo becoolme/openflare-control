@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   CELL_OPS_PULL_DEFAULT_LIMIT,
   CELL_OPS_PULL_MAX_LIMIT,
-  MAX_VECTORIZE_PURGE_ATTEMPTS,
+  MAX_STORAGE_PURGE_ATTEMPTS,
   cellOpsResourceGroupKey,
-  nextVectorizePurgeOp,
+  nextStoragePurgeOp,
   parseCellOpsPullLimit,
+  storagePurgePayloadForCell,
   selectCellOpsPullPage,
   type CellOpsPullCandidate,
 } from './internal/cellOpsRoutes.js'
@@ -14,38 +15,48 @@ import { OfControlError } from 'openflare-control'
 const NOW = Date.parse('2026-01-10T12:00:00Z')
 const PAYLOAD = { storage: 'vectorize', storageId: 'idx-1', tenantId: 'team-a' }
 
-describe('vectorize purge requeue', () => {
+describe('storage purge requeue', () => {
   it('keeps the payload, records the attempt, and backs off exponentially', () => {
-    const first = nextVectorizePurgeOp(PAYLOAD, NOW)
+    const first = nextStoragePurgeOp(PAYLOAD, NOW)
     expect(first).not.toBeNull()
     expect(first!.payload).toEqual({ ...PAYLOAD, purgeAttempt: 1 })
     expect(first!.notBefore.getTime()).toBe(NOW + 60_000)
     expect(first!.expiresAt.getTime()).toBeGreaterThan(first!.notBefore.getTime())
 
-    const second = nextVectorizePurgeOp(first!.payload, NOW)
+    const second = nextStoragePurgeOp(first!.payload, NOW)
     expect(second!.payload.purgeAttempt).toBe(2)
     expect(second!.notBefore.getTime()).toBe(NOW + 120_000)
 
-    const third = nextVectorizePurgeOp(second!.payload, NOW)
+    const third = nextStoragePurgeOp(second!.payload, NOW)
     expect(third!.notBefore.getTime()).toBe(NOW + 240_000)
   })
 
   it('caps the delay and stops requeueing at the attempt cap', () => {
-    const capped = nextVectorizePurgeOp({ ...PAYLOAD, purgeAttempt: 5 }, NOW)
+    const capped = nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: 5 }, NOW)
     expect(capped!.notBefore.getTime()).toBe(NOW + 30 * 60_000)
     expect(
-      nextVectorizePurgeOp({ ...PAYLOAD, purgeAttempt: MAX_VECTORIZE_PURGE_ATTEMPTS }, NOW)
+      nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: MAX_STORAGE_PURGE_ATTEMPTS }, NOW)
     ).toBe(null)
   })
 
   it('treats a missing or corrupt attempt count as the first retry', () => {
-    expect(nextVectorizePurgeOp(PAYLOAD, NOW)!.payload.purgeAttempt).toBe(1)
-    expect(nextVectorizePurgeOp({ ...PAYLOAD, purgeAttempt: 'x' }, NOW)!.payload.purgeAttempt).toBe(
+    expect(nextStoragePurgeOp(PAYLOAD, NOW)!.payload.purgeAttempt).toBe(1)
+    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: 'x' }, NOW)!.payload.purgeAttempt).toBe(
       1
     )
-    expect(nextVectorizePurgeOp({ ...PAYLOAD, purgeAttempt: -3 }, NOW)!.payload.purgeAttempt).toBe(
+    expect(nextStoragePurgeOp({ ...PAYLOAD, purgeAttempt: -3 }, NOW)!.payload.purgeAttempt).toBe(
       1
     )
+  })
+
+  it('omits the control-plane retry counter from the strict cell payload', () => {
+    expect(storagePurgePayloadForCell('STORAGE_PURGE', { ...PAYLOAD, purgeAttempt: 3 })).toEqual(
+      PAYLOAD
+    )
+    expect(storagePurgePayloadForCell('KV_PUT', { ...PAYLOAD, purgeAttempt: 3 })).toEqual({
+      ...PAYLOAD,
+      purgeAttempt: 3,
+    })
   })
 })
 

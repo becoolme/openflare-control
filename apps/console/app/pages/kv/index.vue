@@ -74,7 +74,7 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleted') })
+  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleteStarted') })
   if (done !== undefined) {
     confirmDelete.value = false
     await refresh()

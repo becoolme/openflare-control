@@ -1595,6 +1595,7 @@ maybe('version-scoped fields', () => {
     const root = '/api/v1/cells/' + target
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates2' })
     await store.recordCellCapabilities(target, { cron: true, assets: true })
     const create = (body: Record<string, unknown>) => call('POST', root + '/workers', body)
@@ -1625,6 +1626,7 @@ maybe('version-scoped fields', () => {
       cron: true,
       assets: true,
       r2: true,
+      storagePurge: true,
       analyticsEngine: true,
     })
 
@@ -1705,7 +1707,18 @@ maybe('version-scoped fields', () => {
     const takenDetail = (await call('GET', path + 'taken')).body.data
     expect(takenDetail.worker.activeVersionId).toBeNull()
     expect(takenDetail.worker.pendingTemplate.attemptId).toBe(takenAttempt)
-    expect((await call('DELETE', root + '/r2/buckets/taken-bucket')).status).toBe(200)
+    const removeTaken = await call('DELETE', root + '/r2/buckets/taken-bucket')
+    expect(removeTaken.status).toBe(202)
+    const removeTakenAck = await call('POST', `/api/internal/clusters/${target}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(removeTaken.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(removeTakenAck.status).toBe(200)
     expect(
       (await call('POST', path + 'taken/template-deployment', { attemptId: takenAttempt })).status
     ).toBe(201)

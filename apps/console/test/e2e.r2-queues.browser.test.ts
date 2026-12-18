@@ -121,6 +121,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
         },
       }
     },
+    STORAGE_PURGE: (op: CellOp): OpReply => {
+      store.delete(String((op.payload as { storageId?: string }).storageId))
+      return { status: 'DONE', result: { complete: true } }
+    },
   }
   // Per-test switchable proxy-probe behaviour.
   let probeReply: (op: CellOp) => OpReply = () => ({
@@ -137,7 +141,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     ).toBe(201)
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
-      [JSON.stringify({ r2: true }), cellId]
+      [JSON.stringify({ r2: true, storagePurge: true }), cellId]
     )
     cell = await startFakeCell(h, cellId, {
       ...r2Handlers,
@@ -466,7 +470,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${pubName}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
+    await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
     await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count()).toBe(0)
     expect(await bucketRow(pubName)).toBeUndefined()
 
@@ -846,7 +850,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await confirm.getByLabel('Bucket name').fill(objBucket)
     await confirmBucket.click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
+    await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
     expect(await bucketRow(objBucket)).toBeUndefined()
     await page.context().close()
   }, 60_000)
