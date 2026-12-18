@@ -27,7 +27,7 @@ import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVers
 import { assertWorkerVarsRevision } from '../workerVarsRevision.js'
 import { assertVersionBindingTargets } from '../versionBindingTargets.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
-import { sourceMapTextError } from '../sourceMaps.js'
+import { sourceMapUploadError } from '../sourceMaps.js'
 import {
   claimTeamBundle,
   consumeTeamBundleClaimProof,
@@ -114,7 +114,7 @@ export async function createVersionInTransaction(
   assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
   assertSecretsStoreBindings(body.bindings)
   if (body.sourceMap) {
-    const error = sourceMapTextError(body.sourceMap.text)
+    const error = sourceMapUploadError(body.sourceMap.text)
     if (error) throw new OfControlError(400, `Invalid sourceMap: ${error}`)
   }
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>

@@ -6,6 +6,7 @@ import {
   decodeSourceMap,
   remapStackTrace,
   sourceMapTextError,
+  sourceMapUploadError,
 } from './sourceMaps.js'
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -90,6 +91,21 @@ describe('source map validation and decoding', () => {
       'source map must not contain NUL characters'
     )
     expect(sourceMapTextError(' '.repeat(MAX_SOURCE_MAP_BYTES + 1))).toContain('exceeds')
+  })
+
+  it('rejects uploads whose mappings do not decode', () => {
+    expect(sourceMapUploadError(mapText())).toBeNull()
+    expect(
+      sourceMapUploadError(JSON.stringify({ version: 3, sources: [], mappings: '' }))
+    ).toBeNull()
+    expect(sourceMapUploadError('not json')).toBe('source map must be valid JSON')
+    for (const mappings of ['!!!', 'AAAA;!!', 'AAAA,,AAAA', 'AA', 'ACAA']) {
+      const text = JSON.stringify({ version: 3, sources: ['src/foo.ts'], mappings })
+      expect(sourceMapTextError(text), mappings).toBeNull()
+      expect(sourceMapUploadError(text), mappings).toContain(
+        'source map mappings must be valid VLQ'
+      )
+    }
   })
 
   it('returns null instead of throwing for corrupt mappings or section maps', () => {

@@ -185,6 +185,21 @@ export function decodeSourceMap(text: string): DecodedSourceMap | null {
   return { file, sources, lines }
 }
 
+/**
+ * Validate an uploaded source map end to end: the text checks above plus a
+ * full decode, so malformed VLQ mappings, out-of-range source indexes and
+ * maps over the segment budget are rejected at upload instead of being stored
+ * and silently never remapping anything.
+ */
+export function sourceMapUploadError(text: string): string | null {
+  const textError = sourceMapTextError(text)
+  if (textError !== null) return textError
+  if (decodeSourceMap(text) === null) {
+    return `source map mappings must be valid VLQ referencing listed sources, with at most ${MAX_DECODED_SEGMENTS} segments`
+  }
+  return null
+}
+
 const cache = new Map<string, { map: DecodedSourceMap; weight: number }>()
 let cacheWeight = 0
 
