@@ -234,13 +234,20 @@ export function registerLogExports(app: Hono, deps: AdminDeps): void {
       // A complete destination replacement must remain a repair path even
       // when the old sealed value is corrupt. The old plaintext is needed
       // only to preserve an existing webhook signing secret for a webhook
-      // patch that deliberately omitted `secret`.
-      const existing =
+      // patch that deliberately omitted `secret`; if it cannot be read, a
+      // fresh secret is generated instead of failing the repair.
+      let existing: StoredLogExportDestination | undefined
+      if (
         body.destination.type === 'webhook' &&
         !body.destination.secret &&
         current.destination_kind === 'webhook'
-          ? decryptDestination(deps, current)
-          : undefined
+      ) {
+        try {
+          existing = decryptDestination(deps, current)
+        } catch {
+          existing = undefined
+        }
+      }
       const provisioned = provisionDestination(body.destination, existing)
       generatedWebhookSecret = provisioned.generatedWebhookSecret
       destinationKind = body.destination.type

@@ -142,18 +142,24 @@ maybe('batched worker-log exports e2e', () => {
   })
 
   afterAll(async () => {
-    server?.closeAllConnections()
-    await new Promise((resolve) => server?.close(resolve))
-    await pool.query('delete from plane_workers where id like $1', [`%${suffix}%`]).catch(() => {})
-    await pool
-      .query('delete from plane_api_keys where label like $1', [`log-export-${suffix}-%`])
-      .catch(() => {})
-    await pool
-      .query('delete from plane_teams where team_id like $1', [`%${suffix}`])
-      .catch(() => {})
-    await pool.query('delete from plane_cells where cell_id=$1', [cell]).catch(() => {})
+    if (server) {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    if (pool) {
+      await pool
+        .query('delete from plane_workers where id like $1', [`%${suffix}%`])
+        .catch(() => {})
+      await pool
+        .query('delete from plane_api_keys where label like $1', [`log-export-${suffix}-%`])
+        .catch(() => {})
+      await pool
+        .query('delete from plane_teams where team_id like $1', [`%${suffix}`])
+        .catch(() => {})
+      await pool.query('delete from plane_cells where cell_id=$1', [cell]).catch(() => {})
+      await pool.end()
+    }
     logstore.close()
-    await pool.end()
   })
 
   it('creates, masks, reads, updates and deletes a webhook export without exposing secrets', async () => {
@@ -268,6 +274,30 @@ maybe('batched worker-log exports e2e', () => {
     expect((await api('DELETE', `/api/v1/teams/${team}/log-exports/${exportId}`)).status).toBe(200)
   })
 
+  it('can replace an unreadable sealed webhook destination and generates a new secret', async () => {
+    const create = await api('POST', `/api/v1/teams/${team}/log-exports`, {
+      name: 'webhook-destination-repair',
+      workerName: 'api',
+      destination: { type: 'webhook', url: `${hookBase}/hooks/original` },
+    })
+    expect(create.status).toBe(201)
+    const exportId = create.body.data.export.exportId as string
+    await pool.query('update plane_log_exports set destination_sealed=$2 where export_id=$1', [
+      exportId,
+      'corrupt-sealed-value',
+    ])
+    const patch = await api('PATCH', `/api/v1/teams/${team}/log-exports/${exportId}`, {
+      destination: { type: 'webhook', url: `${hookBase}/hooks/repaired` },
+    })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200)
+    expect(patch.body.data.export.destination).toMatchObject({
+      type: 'webhook',
+      url: `${hookBase}/hooks/repaired`,
+    })
+    expect(patch.body.data.webhookSigningSecret).toMatch(/^whsec_/)
+    expect((await api('DELETE', `/api/v1/teams/${team}/log-exports/${exportId}`)).status).toBe(200)
+  })
+
   it('delivers signed NDJSON batches, retries without loss after receiver failure, and stops after delete', async () => {
     received.length = 0
     hookStatus = 204
@@ -282,6 +312,11 @@ maybe('batched worker-log exports e2e', () => {
     expect(create.status).toBe(201)
     const exportId = create.body.data.export.exportId as string
     const secret = create.body.data.webhookSigningSecret as string
+    const patched = await api('PATCH', `/api/v1/teams/${team}/log-exports/${exportId}`, {
+      destination: { type: 'webhook', url: `${hookBase}/hooks/logs-patched` },
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.webhookSigningSecret).toBeUndefined()
     const workerId = `${team}:api`
     const ts = Date.now()
     logstore.writeBatchInline(cell, 'boot-1', [

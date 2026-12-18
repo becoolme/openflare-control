@@ -37,7 +37,7 @@ const authzUnavailable: McpOperationDecision = {
 const exportUnavailable: McpOperationDecision = {
   available: false,
   reason:
-    'operations that create, return or link to data archives, or change where backup data is sent, are not available via MCP',
+    'operations that create, return or link to data archives, or change where backup data or exported worker logs are sent, are not available via MCP',
 }
 const reviewedAllowed: McpOperationDecision = {
   available: true,

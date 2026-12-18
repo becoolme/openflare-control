@@ -56,6 +56,9 @@ destination, omitting `secret` makes the plane generate a signing secret and
 return it once as `webhookSigningSecret` in the create response. When a webhook
 destination is patched without `secret`, the existing secret is preserved;
 changing from S3 to webhook without a secret generates and returns one once.
+A complete destination replacement also repairs an unreadable sealed value;
+if the old webhook secret cannot be read, the plane generates a new secret
+instead of failing the repair.
 
 Webhook destinations must be HTTPS and resolve only to public addresses.
 Plain HTTP is accepted only when `PLANE_LOG_EXPORT_ALLOW_HTTP=1` is set for a
