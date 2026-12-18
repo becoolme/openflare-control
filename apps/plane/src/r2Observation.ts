@@ -134,7 +134,24 @@ export async function observeR2StatsOnce(
           order by o.seq desc limit 1
        ) last on true
       where c.capabilities @> '{"r2": true}'::jsonb
+        and b.team_id ~ '^[A-Za-z0-9_-]{1,191}$'
+        and (
+          b.bucket_id ~ '^of-[A-Za-z0-9_-]{1,125}$'
+          or b.bucket_id ~ '^ofp-[0-9a-fA-F]{26}$'
+          or b.bucket_id ~ '^ofp_probe_[0-9a-fA-F]{26}$'
+        )
         and (m.bucket_id is null or (m.initialized and m.detach_op is null))
+        -- Unsupported identities and permanently failing buckets are filtered
+        -- here so the scan limit is spent on work that can actually progress.
+        and not coalesce(
+          last.status='FAILED'
+          and last.error ~ '^(R2_PROVIDER_AUTH|invalid bucket scope|invalid mount id|invalid mount probe|malformed payload|R2_INVALID_OPTIONS)(:|$)'
+          and (
+            (m.bucket_id is not null and (m.checked_at is null or m.checked_at <= last.created_at))
+            or (m.bucket_id is null and to_timestamp($3::double precision/1000) <= last.created_at)
+          ),
+          false
+        )
         and not exists (
           select 1 from plane_cell_ops o
            where o.cell_id=b.cluster_id and o.resource_key=b.bucket_id and o.kind='R2_STATS'
@@ -145,7 +162,7 @@ export async function observeR2StatsOnce(
         )
       order by b.created_at, b.bucket_id
       limit $2`,
-    [now - staleMs, limit]
+    [now - staleMs, limit, processStartedAtMs]
   )
   let enqueued = 0
   let unsupported = 0

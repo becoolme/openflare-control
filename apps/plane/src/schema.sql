@@ -2195,6 +2195,8 @@ create table if not exists plane_resource_history (
 create index if not exists plane_resource_history_age on plane_resource_history(bucket_ms);
 create index if not exists plane_r2_scan_history on plane_cell_ops(cell_id,resource_key)
   where kind='R2_STATS' and status='DONE';
+create index if not exists plane_r2_stats_latest on plane_cell_ops(cell_id,resource_key,seq desc)
+  where kind='R2_STATS';
 create index if not exists plane_r2_stats_failures on plane_cell_ops(cell_id,resource_key,seq desc)
   where kind='R2_STATS' and status in ('FAILED','EXPIRED');
 -- Repeated periodic R2 scans are health telemetry, not operation history.
