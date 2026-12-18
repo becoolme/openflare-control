@@ -124,7 +124,7 @@ maybe('KV/R2 storage purge lifecycle', () => {
 
   async function pendingPurge(resourceKey: string) {
     const { rows: found } = await pool.query(
-      `select id, seq, payload, not_before from plane_cell_ops
+      `select id, seq, payload, not_before, team_id from plane_cell_ops
         where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING' and resource_key=$2
         order by seq`,
       [cell, resourceKey]
@@ -135,6 +135,7 @@ maybe('KV/R2 storage purge lifecycle', () => {
       seq: string | number
       payload: Record<string, unknown>
       not_before: string
+      team_id: string | null
     }
   }
 
@@ -229,6 +230,9 @@ maybe('KV/R2 storage purge lifecycle', () => {
     const retry = await pendingPurge(physicalId)
     expect(retry.id).not.toBe(started.body.data.opId)
     expect(retry.payload.purgeAttempt).toBe(1)
+    // The retry continues the tenant's purge: it keeps the team attribution
+    // the original op carried even though the requeue itself is system work.
+    expect(retry.team_id).toBe(team)
     const repeatedRetry = await call('DELETE', `${base}/kv/namespaces/${namespaceId}`)
     expect(repeatedRetry.status).toBe(202)
     expect(repeatedRetry.body.data.opId).toBe(retry.id)

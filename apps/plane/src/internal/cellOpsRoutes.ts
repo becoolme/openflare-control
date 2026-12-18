@@ -572,11 +572,17 @@ export function registerCellOpsAckRoutes(
         }
         const [pendingLifecycle] = (
           await deps.pool.query(
-            `select id, kind, payload, resource_key from plane_cell_ops
+            `select id, kind, payload, resource_key, team_id from plane_cell_ops
               where cell_id=$1 and seq=$2 and status='PENDING'`,
             [cellId, seq]
           )
-        ).rows as { id: string; kind: string; payload: unknown; resource_key: string }[]
+        ).rows as {
+          id: string
+          kind: string
+          payload: unknown
+          resource_key: string
+          team_id: string | null
+        }[]
         const lifecyclePayload = (pendingLifecycle?.payload ?? null) as Record<
           string,
           unknown
@@ -975,10 +981,13 @@ export function registerCellOpsAckRoutes(
                       `[openflare-plane] ${storage} purge for ${p.storageId} still incomplete after ${MAX_STORAGE_PURGE_ATTEMPTS} attempts; leaving the resource in place`
                     )
                   } else {
+                    // The retry continues the tenant's original purge, so it
+                    // keeps the row's team attribution; the submitter columns
+                    // stay null because this pass is system-generated.
                     await tx.query(
                       `insert into plane_cell_ops
-                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before)
-                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6)`,
+                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before, team_id)
+                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6,$7)`,
                       [
                         randomUUID(),
                         cellId,
@@ -986,6 +995,7 @@ export function registerCellOpsAckRoutes(
                         retry.payload,
                         retry.expiresAt,
                         retry.notBefore,
+                        pendingLifecycle!.team_id,
                       ]
                     )
                   }

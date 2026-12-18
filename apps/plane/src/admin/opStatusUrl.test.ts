@@ -64,6 +64,9 @@ function respond(sql: string, values: unknown[] = []): QueryResult {
   if (s.includes('select capabilities from plane_cells')) {
     return { rows: [{ capabilities: CAPS }], rowCount: 1 }
   }
+  if (s.includes('select bucket_id from plane_r2_buckets')) {
+    return { rows: [{ bucket_id: 'bucket-1' }], rowCount: 1 }
+  }
   if (s.includes('select * from plane_r2_buckets')) {
     return {
       rows: [{ bucket_id: 'bucket-1', team_id: TEAM, shared_storage: true, bucket_name: 'bkt' }],
