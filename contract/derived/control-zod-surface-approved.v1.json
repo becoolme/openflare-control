@@ -232,6 +232,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}"
     },
     {
@@ -1064,6 +1068,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/registry-credentials"
     },
     {
@@ -1785,6 +1793,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens"
     },
     {
       "method": "POST",
@@ -6090,6 +6102,77 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "token.accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/teams/{teamId}/registry-credentials/{ref}",
       "typed": true,
       "bodyFields": [],
@@ -6209,7 +6292,8 @@
               "cell",
               "git_runner",
               "system",
-              "deploy_hook"
+              "deploy_hook",
+              "r2_token"
             ]
           },
           "values": [
@@ -6222,7 +6306,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         {
@@ -32611,6 +32696,84 @@
         {
           "path": "project",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/r2/tokens",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "tokens[].accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tokens[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -72304,6 +72467,119 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "bucketName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 3,
+            "maxLength": 63
+          }
+        },
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "token.accessKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.bucketName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "token.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token.secretAccessKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]

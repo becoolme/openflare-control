@@ -4,6 +4,7 @@ import { createDoClassInput, doMigrationInput } from '../../admin/doClasses.js'
 import { putFlagshipAppInput } from '../../admin/flagship.js'
 import { d1OpsInput } from '../../admin/ops.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../../admin/r2Public.js'
+import { createR2S3TokenInput, createdR2S3Token, R2S3Token } from '../../admin/r2S3Tokens.js'
 import { putSecretsStoreSecretInput } from '../../admin/secretsStore.js'
 import {
   createD1DatabaseInput,
@@ -141,6 +142,27 @@ export const storageContracts: Record<string, OperationContract> = {
     status: 200,
     alsoStatus: [202],
     response: z.union([deleted, cellAsyncOp]),
+  },
+  'GET /api/v1/teams/:teamId/r2/tokens': {
+    summary: 'List R2 S3 API tokens of a team',
+    description:
+      'Newest first, at most 200 rows. `truncated` is true when older tokens exist. ' +
+      'Secret access keys are never returned after creation.',
+    response: z.looseObject({ tokens: z.array(R2S3Token), truncated: z.boolean() }),
+  },
+  'POST /api/v1/teams/:teamId/r2/tokens': {
+    summary: 'Create an R2 S3 API token',
+    description:
+      'Master-token only. Returns the secret access key once; only its sealed form is stored. ' +
+      'Omit `bucketName` for a team-wide token or set it to scope the credential to one bucket.',
+    body: createR2S3TokenInput,
+    status: 201,
+    response: z.looseObject({ token: createdR2S3Token }),
+  },
+  'DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId': {
+    summary: 'Revoke an R2 S3 API token',
+    description: 'Idempotently revokes the token; revocation takes effect on the next S3 request.',
+    response: z.looseObject({ token: R2S3Token }),
   },
   'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access': {
     summary: 'Enable or disable public access to an R2 bucket',

@@ -304,6 +304,12 @@ capped(
   ['/api/v1/cells/:cellId/cell-ops', '/api/v1/cells/:cellId/d1-ops']
 )
 capped(
+  200,
+  'truncated',
+  'Newest-first R2 S3 token inventory returns at most 200 rows; `truncated` is true when older tokens exist.',
+  ['/api/v1/teams/:teamId/r2/tokens']
+)
+capped(
   100,
   'truncated',
   'Newest-first operation history returns at most 100 rows; `truncated` is true when older rows exist.',

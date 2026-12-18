@@ -53,6 +53,7 @@ import { registerObservability } from './observability.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
+import { registerR2S3Tokens } from './r2S3Tokens.js'
 import { registerDoAlarmService } from './doAlarms.js'
 import { registerContainers } from './containers.js'
 import { registerCronRun } from './cronRun.js'
@@ -257,6 +258,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerSecretsStore(app, normalizedDeps)
   registerPublications(app, normalizedDeps)
   registerServices(app, normalizedDeps)
+  registerR2S3Tokens(app, normalizedDeps)
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
   registerStandaloneContainers(app, normalizedDeps)

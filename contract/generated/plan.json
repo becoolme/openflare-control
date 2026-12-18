@@ -15549,6 +15549,151 @@
     },
     {
       "schemaVersion": 1,
+      "id": "r2-s3-compatible-api",
+      "version": 1,
+      "owner": "r2",
+      "operations": [
+        {
+          "id": "r2-s3.tokens.list",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/r2/tokens",
+          "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+          "input": [],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/r2S3.e2e.test.ts",
+            "apps/plane/src/r2S3.unit.test.ts",
+            "apps/plane/src/openapi.unit.test.ts"
+          ],
+          "description": "Lists the team's S3-compatible R2 API tokens without secret material. Production schema lives in admin/r2S3Tokens.ts; the S3 endpoint verifies SigV4 against the sealed token secret within the token's team and optional bucket scope."
+        },
+        {
+          "id": "r2-s3.tokens.create",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/r2/tokens",
+          "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+          "input": [],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/r2S3.e2e.test.ts",
+            "apps/plane/src/r2S3.unit.test.ts",
+            "apps/plane/src/openapi.unit.test.ts"
+          ],
+          "description": "Master-only creation of an S3-compatible R2 API token (team-wide or scoped to one bucket). Returns the secret access key once and stores only its sealed value."
+        },
+        {
+          "id": "r2-s3.tokens.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+          "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+          "input": [],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/r2S3.e2e.test.ts",
+            "apps/plane/src/r2S3.unit.test.ts",
+            "apps/plane/src/openapi.unit.test.ts"
+          ],
+          "description": "Master-only idempotent revocation of an S3-compatible R2 API token; revoked tokens fail SigV4 authentication on the next request."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/teams/{teamId}/r2/tokens",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/r2/tokens",
+          "io": "body",
+          "fields": [
+            "bucketName",
+            "expiresAt",
+            "label"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema createR2S3TokenInput in apps/plane/src/admin/r2S3Tokens.ts is shared by the handler and OpenAPI registry; apps/plane/src/r2S3.e2e.test.ts creates team-wide and bucket-scoped tokens and rejects malformed or past expiry input."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams/{teamId}/r2/tokens",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/r2/tokens",
+          "fields": [
+            "tokens[].accessKeyId",
+            "tokens[].bucketId",
+            "tokens[].bucketName",
+            "tokens[].createdAt",
+            "tokens[].expiresAt",
+            "tokens[].id",
+            "tokens[].label",
+            "tokens[].lastUsedAt",
+            "tokens[].revokedAt",
+            "truncated"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/r2S3.e2e.test.ts lists created and revoked tokens, asserts the secret is never listed, and checks owner isolation."
+        },
+        {
+          "operation": "POST /api/v1/teams/{teamId}/r2/tokens",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/r2/tokens",
+          "fields": [
+            "token.accessKeyId",
+            "token.bucketId",
+            "token.bucketName",
+            "token.createdAt",
+            "token.expiresAt",
+            "token.id",
+            "token.label",
+            "token.lastUsedAt",
+            "token.revokedAt",
+            "token.secretAccessKey"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/r2S3.e2e.test.ts verifies the one-time token response, sealed storage, bucket scope and team ownership."
+        },
+        {
+          "operation": "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+          "method": "DELETE",
+          "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+          "fields": [
+            "token.accessKeyId",
+            "token.bucketId",
+            "token.bucketName",
+            "token.createdAt",
+            "token.expiresAt",
+            "token.id",
+            "token.label",
+            "token.lastUsedAt",
+            "token.revokedAt"
+          ],
+          "owner": "r2",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/r2S3.e2e.test.ts revokes a token and asserts the returned metadata and subsequent S3 authentication failure."
+        }
+      ],
+      "file": "r2-s3-compatible-api.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "registry-credentials-typed",
       "version": 1,
       "owner": "registry-credentials",
@@ -21082,6 +21227,57 @@
         "kind": "status-quo"
       },
       "owner": "queues"
+    },
+    {
+      "id": "r2-s3.tokens.list",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Lists the team's S3-compatible R2 API tokens without secret material. Production schema lives in admin/r2S3Tokens.ts; the S3 endpoint verifies SigV4 against the sealed token secret within the token's team and optional bucket scope."
+    },
+    {
+      "id": "r2-s3.tokens.create",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Master-only creation of an S3-compatible R2 API token (team-wide or scoped to one bucket). Returns the secret access key once and stores only its sealed value."
+    },
+    {
+      "id": "r2-s3.tokens.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "source": "admin/r2S3Tokens.ts#registerR2S3Tokens",
+      "input": [],
+      "owner": "r2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/r2S3.e2e.test.ts",
+        "apps/plane/src/r2S3.unit.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Master-only idempotent revocation of an S3-compatible R2 API token; revoked tokens fail SigV4 authentication on the next request."
     },
     {
       "id": "d1.database.rename",
@@ -55204,7 +55400,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         "values": [
@@ -55217,7 +55414,8 @@
           "cell",
           "git_runner",
           "system",
-          "deploy_hook"
+          "deploy_hook",
+          "r2_token"
         ]
       },
       "base": {
@@ -55277,7 +55475,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         "values": [
@@ -55290,7 +55489,8 @@
           "cell",
           "git_runner",
           "system",
-          "deploy_hook"
+          "deploy_hook",
+          "r2_token"
         ]
       },
       "base": {
@@ -55347,7 +55547,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         "values": [
@@ -55360,7 +55561,8 @@
           "cell",
           "git_runner",
           "system",
-          "deploy_hook"
+          "deploy_hook",
+          "r2_token"
         ]
       },
       "base": {
@@ -55417,7 +55619,8 @@
             "cell",
             "git_runner",
             "system",
-            "deploy_hook"
+            "deploy_hook",
+            "r2_token"
           ]
         },
         "values": [
@@ -55430,7 +55633,8 @@
           "cell",
           "git_runner",
           "system",
-          "deploy_hook"
+          "deploy_hook",
+          "r2_token"
         ]
       },
       "base": {
@@ -477939,6 +478143,765 @@
           }
         ],
         "name": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "aa",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "aaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "bucketName",
+      "derivedField": {
+        "path": "bucketName",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 63
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/teams/{teamId}/r2/tokens",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "bucketName": "aaa",
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid"
       },
       "input": {
         "kind": "invalid",
