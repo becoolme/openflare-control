@@ -9959,6 +9959,34 @@
           "defaulted": false
         },
         {
+          "path": "containers[].stack.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.primary",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.serviceKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].stack.source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "containers[].status",
           "type": "string",
           "optional": false,

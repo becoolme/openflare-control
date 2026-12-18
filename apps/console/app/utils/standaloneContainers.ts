@@ -8,6 +8,7 @@ import type { ContainerInstanceType } from './containers'
 import type {
   ContainerBuildSummary,
   ContainerDeployment,
+  ContainerStackMembership,
 } from '../types/generated/plane-openapi.v1'
 
 export type ContainerKind = 'worker' | 'standalone'
@@ -72,7 +73,10 @@ export interface AppGitSourceSummary {
   status: 'ACTIVE' | 'DISABLED'
 }
 
+type AppStack = Pick<ContainerStackMembership, 'id' | 'source' | 'serviceKey' | 'primary'>
+
 export interface StandaloneContainerRow {
+  stack?: AppStack | null
   kind: 'standalone'
   name: string
   teamId: string
@@ -88,6 +92,27 @@ export interface StandaloneContainerRow {
   git?: AppGitSourceSummary | null
 }
 
+export function primaryFirst(a: StandaloneContainerRow, b: StandaloneContainerRow) {
+  return Number(!!b.stack?.primary) - Number(!!a.stack?.primary) || a.name.localeCompare(b.name)
+}
+
+export function groupApps(rows: StandaloneContainerRow[]) {
+  const groups = new Map<string, StandaloneContainerRow[]>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.teamId, row.stack?.id || null, row.stack?.id ? null : row.name])
+    const members = groups.get(key)
+    if (members) members.push(row)
+    else groups.set(key, [row])
+  }
+  return Array.from(groups, ([key, members]) => {
+    members.sort(primaryFirst)
+    const first = members[0]!
+    const title = first.stack?.id ? (first.stack.primary ? first.name : first.stack.source) : null
+    const status = members.every((row) => row.status === first.status) ? first.status : null
+    return { key, title, members, status }
+  })
+}
+
 export type ContainerListRow = WorkerContainerRow | StandaloneContainerRow
 
 export function isStandaloneRow(row: ContainerListRow): row is StandaloneContainerRow {
@@ -96,6 +121,7 @@ export function isStandaloneRow(row: ContainerListRow): row is StandaloneContain
 
 /** Detail of one standalone container as `GET …/containers/:name` serves it. */
 export interface StandaloneContainer {
+  stack?: AppStack | null
   containerId: string
   name: string
   teamId: string

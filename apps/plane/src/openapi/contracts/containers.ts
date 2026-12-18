@@ -61,6 +61,7 @@ import {
   ContainerRollbackEnvDiff,
   ContainerRollbackPlan,
   ContainerSecretReveal,
+  ContainerStackMembership,
   ContainerStackSharedValueRotation,
   ContainerWarning,
   DomainConnectOffer,
@@ -842,6 +843,14 @@ export const containersContracts: Record<string, OperationContract> = {
           ),
           projectName: z.string().nullable(),
           environmentName: z.string().nullable(),
+          stack: ContainerStackMembership.pick({
+            id: true,
+            source: true,
+            serviceKey: true,
+            primary: true,
+          })
+            .nullable()
+            .optional(),
           containerId: z.string().optional(),
           teamId: z.string(),
           workerId: z.string().optional(),

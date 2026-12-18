@@ -24,6 +24,9 @@ const container = computed(() => detail.value?.container ?? null)
 const tabs = computed(() =>
   [
     { label: 'Overview', name: 'apps-name', path: '' },
+    ...(container.value?.stack?.id
+      ? [{ label: t('apps.catalog.stack.servicesTitle'), name: 'apps-name-services', path: '/services' }]
+      : []),
     { label: 'Deployments', name: 'apps-name-deployments', path: '/deployments' },
     { label: 'Metrics', name: 'apps-name-metrics', path: '/metrics' },
     { label: 'Logs', name: 'apps-name-logs', path: '/logs' },
