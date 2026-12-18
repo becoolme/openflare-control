@@ -48,7 +48,9 @@
     "check:console-types": "node scripts/generate-console-openapi-types.mjs --check",
     "test:contract-history": "node scripts/contract-matrix-history.mjs",
     "test:contract-bindings": "node scripts/e2e-binding-smoke-matrix.mjs",
-    "test:contract-metrics": "node scripts/contract-matrix-metrics.mjs"
+    "test:contract-metrics": "node scripts/contract-matrix-metrics.mjs",
+    "check:console-i18n": "node scripts/check-console-i18n.mjs",
+    "update:console-i18n": "node scripts/check-console-i18n.mjs --write"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
@@ -72,6 +74,7 @@
   "type": "module",
   "lint-staged": {
     "*.{js,mjs,cjs,ts,mts,cts}": "eslint --fix --no-warn-ignored",
+    "apps/console/app/**/*.vue": "node scripts/check-console-i18n.mjs",
     "*": "prettier --write --ignore-unknown"
   },
   "pnpm": {

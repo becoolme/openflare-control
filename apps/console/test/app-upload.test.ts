@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/apps/new.vue'
 import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import I18nText from '~/components/I18nText.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
@@ -133,6 +134,7 @@ const globalComponents = {
   NuxtLink,
   AppUploadDropZone,
   AppUploadPanel,
+  I18nText,
   UiBadge,
   UiBanner,
   UiButton,
