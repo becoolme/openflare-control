@@ -49,6 +49,13 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
     GIT_CONFIG_KEY_0: 'http.followRedirects',
     GIT_CONFIG_VALUE_0: 'false',
   }
+  // A deployment that serves its forges behind a private CA must be able to
+  // tell git where that CA is. The variable is a single absolute path, is not
+  // a credential, and the system/global config stays disabled above, so
+  // forwarding it cannot reintroduce trust the runner did not choose.
+  if (env.GIT_SSL_CAINFO !== undefined && env.GIT_SSL_CAINFO !== '') {
+    result.GIT_SSL_CAINFO = env.GIT_SSL_CAINFO
+  }
   for (const key of [
     'HTTPS_PROXY',
     'https_proxy',
