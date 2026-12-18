@@ -44,6 +44,7 @@ import {
   sha256,
 } from './context.js'
 import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
+import { UndeclaredStorageBindingError } from './workerVersionCreation.js'
 import { workerVersionWire } from './workerVersionIdentifiers.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -1045,6 +1046,19 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
             409,
             'versionId is already used by different version content',
             'OF_VERSION_ID_CONFLICT'
+          )
+        }
+        // Before positive admission, a resolved KV/R2 input that disappeared
+        // reached the artifact closure below and kept its stable 409. Keep
+        // that contract for the new never-declared admission failure only;
+        // tombstoned resources must keep their lifecycle 409.
+        if (error instanceof UndeclaredStorageBindingError) {
+          await assertArtifactBindingResourcesExist(
+            client,
+            lockedScope,
+            body.version.bindings.filter(
+              (binding) => binding.type === 'KV' || binding.type === 'R2'
+            )
           )
         }
         throw error

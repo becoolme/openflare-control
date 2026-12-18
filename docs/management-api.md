@@ -1391,10 +1391,25 @@ only when the cell has an R2 backend wired — and returns
 `409 OF_CELL_CAPABILITY_MISSING` otherwise, the same gate KV (`kv`) and D1
 (`d1`) bindings already apply.
 
+Version creation positively resolves KV and R2 targets before admitting a
+version. A KV binding must name a catalog `namespace_id` owned by the
+Worker's team and cell. An R2 binding for a shared-storage bucket may use
+either the logical `bucket_name` or the current physical `bucket_id` (both
+are the spellings version insertion resolves); a missing target or one owned
+by another team or cell fails with 400 (`KV namespace is not declared` or
+`R2 bucket is not declared`). A target whose shared incarnation was deleted
+keeps the stronger 409 (`... no longer exists`) instead of collapsing into
+the never-declared case.
+
 Legacy rows return `shared_storage: false`. Existing versions keep their
-original addresses. A name-based R2 binding or a logical KV binding can
-contain different data from the management browser. Inspect both stores
-before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
+original addresses, and the compatibility identity is narrower than the
+shared-storage one: a legacy KV binding is valid only by its logical
+`namespace_id`, and a legacy R2 binding only by its `bucket_name` — their
+physical ids are not catalog aliases. Legacy rows are not tombstoned when
+deleted, so a later deploy to one takes the same 400 never-declared path
+rather than the shared-storage 409. A name-based R2 binding or a logical
+KV binding can contain different data from the management browser. Inspect
+both stores before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,
