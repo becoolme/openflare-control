@@ -216,6 +216,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}"
     },
     {
@@ -1040,6 +1044,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/mtls-certificates"
     },
     {
@@ -1165,6 +1177,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}"
     },
     {
       "method": "PATCH",
@@ -1781,6 +1797,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/cloudflare-tokens"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/log-exports"
     },
     {
       "method": "POST",
@@ -6106,6 +6126,25 @@
     },
     {
       "key": "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
       "typed": true,
       "bodyFields": [],
       "queryFields": [],
@@ -32064,6 +32103,422 @@
       ]
     },
     {
+      "key": "GET /api/v1/teams/{teamId}/log-exports",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "exports[].batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "exports[].lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "exports[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "exports[].workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/teams/{teamId}/mtls-certificates",
       "typed": true,
       "bodyFields": [],
@@ -33866,6 +34321,8 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
@@ -33920,6 +34377,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -33981,6 +34440,8 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
@@ -34035,6 +34496,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -36946,6 +37409,278 @@
       ]
     },
     {
+      "key": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "batchIntervalMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 5000,
+            "minimumInclusive": true,
+            "maximum": 3600000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "batchSize",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 500,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "destination",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "webhookSigningSecret",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PATCH /api/v1/teams/{teamId}/notifications/channels/{channelId}",
       "typed": true,
       "bodyFields": [
@@ -37696,6 +38431,8 @@
               "browser-run:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read",
               "observability:write",
               "vectorize:read",
@@ -37750,6 +38487,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -37988,6 +38727,8 @@
               "projects:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read"
             ]
           },
@@ -38003,6 +38744,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -38025,6 +38768,8 @@
               "projects:write",
               "notifications:read",
               "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
               "observability:read"
             ]
           },
@@ -38040,6 +38785,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -71889,6 +72636,319 @@
           "path": "name",
           "type": "string",
           "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/teams/{teamId}/log-exports",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "batchIntervalMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 60000,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 5000,
+            "minimumInclusive": true,
+            "maximum": 3600000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "batchSize",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 500,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": true
+        },
+        {
+          "path": "format",
+          "type": "literal",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "ndjson",
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "startAtMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "workerName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 63,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "export.batchIntervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.batchSize",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.consecutiveFailures",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.cursorTsMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.destination",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.exportId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.format",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["ndjson"]
+          },
+          "values": ["ndjson"]
+        },
+        {
+          "path": "export.lastBatchBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastBatchRecords",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.lastDeliveryId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastErrorAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.leaseExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.nextAttemptAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.startAtMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "export.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "export.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "export.workerName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "webhookSigningSecret",
+          "type": "string",
+          "optional": true,
           "nullable": false,
           "defaulted": false
         }

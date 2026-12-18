@@ -9399,6 +9399,215 @@
     },
     {
       "schemaVersion": 1,
+      "id": "log-exports-typed",
+      "version": 1,
+      "owner": "observability",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/teams/{teamId}/log-exports",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "io": "body",
+          "fields": [
+            "batchIntervalMs",
+            "batchSize",
+            "destination",
+            "enabled",
+            "format",
+            "name",
+            "startAtMs",
+            "workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production zod schema createLogExportInput in apps/plane/src/logExport/config.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/logExports.e2e.test.ts creates webhook and S3 exports through real HTTP, including defaults, worker and team scopes, destination validation and operator API-key authorization."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "io": "body",
+          "fields": [
+            "batchIntervalMs",
+            "batchSize",
+            "destination",
+            "enabled",
+            "name"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production zod schema patchLogExportInput in apps/plane/src/logExport/config.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/logExports.e2e.test.ts patches enablement through real HTTP with the master token and a log-exports:write operator key and proves a read-only key is refused."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams/{teamId}/log-exports",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "fields": [
+            "exports[].batchIntervalMs",
+            "exports[].batchSize",
+            "exports[].consecutiveFailures",
+            "exports[].createdAt",
+            "exports[].cursor",
+            "exports[].cursorTsMs",
+            "exports[].destination",
+            "exports[].enabled",
+            "exports[].exportId",
+            "exports[].format",
+            "exports[].lastBatchBytes",
+            "exports[].lastBatchRecords",
+            "exports[].lastDeliveryId",
+            "exports[].lastError",
+            "exports[].lastErrorAt",
+            "exports[].lastSuccessAt",
+            "exports[].leaseExpiresAt",
+            "exports[].name",
+            "exports[].nextAttemptAt",
+            "exports[].startAtMs",
+            "exports[].teamId",
+            "exports[].updatedAt",
+            "exports[].workerId",
+            "exports[].workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts; apps/plane/src/logExports.e2e.test.ts lists exports, checks public destination masking and secret absence, and apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts; apps/plane/src/logExports.e2e.test.ts reads exports through real HTTP, proves foreign-team reads are 404, checks operator API-key admission and observes delivery state transitions; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/teams/{teamId}/log-exports",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName",
+            "webhookSigningSecret"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts and the one-time webhookSigningSecret provisioning envelope; apps/plane/src/logExports.e2e.test.ts creates exports through real HTTP and asserts the format, masked destination and generated-secret shape; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName",
+            "webhookSigningSecret"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts and the conditional one-time webhookSigningSecret envelope; apps/plane/src/logExports.e2e.test.ts patches exports through real HTTP and asserts the updated enabled state and secret non-disclosure; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "DELETE",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema is the shared deletion envelope; apps/plane/src/logExports.e2e.test.ts deletes exports through real HTTP and proves later sweeps cannot claim them, and apps/plane/src/openapi.unit.test.ts pins the generated document."
+        }
+      ],
+      "file": "log-exports-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "management-reads-analytics-engine",
       "version": 1,
       "owner": "analytics-engine",
@@ -22296,6 +22505,12 @@
       },
       {
         "surface": "zod-operation-body",
+        "operation": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "path": "destination",
+        "reason": "union requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-body",
         "operation": "POST /api/v1/auth/mfa/passkeys",
         "path": "response.clientExtensionResults.*",
         "reason": "record-keyed field requires key-shape fixtures"
@@ -22407,6 +22622,18 @@
         "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
         "path": "payload",
         "reason": "unknown requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "POST /api/v1/teams/{teamId}/log-exports",
+        "path": "destination",
+        "reason": "union requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "POST /api/v1/teams/{teamId}/log-exports",
+        "path": "<root>",
+        "reason": "required complex field prevents generated valid fixture"
       },
       {
         "surface": "zod-operation-body",
@@ -105918,6 +106145,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -105972,6 +106201,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -106067,6 +106298,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -106121,6 +106354,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -106213,6 +106448,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -106267,6 +106504,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -106359,6 +106598,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -106413,6 +106654,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -124427,6 +124670,1083 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 3600001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 4999,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 3600000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3600000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 5000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 5000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchIntervalMs",
+      "derivedField": {
+        "path": "batchIntervalMs",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 5000,
+          "minimumInclusive": true,
+          "maximum": 3600000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 501,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 500
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 500
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "batchSize",
+      "derivedField": {
+        "path": "batchSize",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "batchIntervalMs": 5000,
+        "batchSize": 1,
+        "enabled": true,
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PATCH_api_v1_teams_teamId_notifications_channels_channelId.body.enabled.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -133394,6 +134714,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -133448,6 +134770,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -133543,6 +134867,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -133597,6 +134923,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -133689,6 +135017,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -133743,6 +135073,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -133835,6 +135167,8 @@
             "browser-run:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read",
             "observability:write",
             "vectorize:read",
@@ -133889,6 +135223,8 @@
           "browser-run:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read",
           "observability:write",
           "vectorize:read",
@@ -135868,6 +137204,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -135883,6 +137221,8 @@
           "projects:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read"
         ]
       },
@@ -135943,6 +137283,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -135958,6 +137300,8 @@
           "projects:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read"
         ]
       },
@@ -136015,6 +137359,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -136030,6 +137376,8 @@
           "projects:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read"
         ]
       },
@@ -136087,6 +137435,8 @@
             "projects:write",
             "notifications:read",
             "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
             "observability:read"
           ]
         },
@@ -136102,6 +137452,8 @@
           "projects:write",
           "notifications:read",
           "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
           "observability:read"
         ]
       },

@@ -578,6 +578,27 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       "Rotate a team notification channel's signing secret",
       ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
     ],
+    // A log export is both destination credential material and a control that
+    // can redirect copies of a team's Worker logs, so changing it is protected
+    // like other secret-bearing destination configuration.
+    [
+      'teams.log_export.create',
+      'high',
+      'Add a team worker-log export',
+      ['POST /api/v1/teams/:teamId/log-exports'],
+    ],
+    [
+      'teams.log_export.update',
+      'high',
+      'Change a team worker-log export',
+      ['PATCH /api/v1/teams/:teamId/log-exports/:exportId'],
+    ],
+    [
+      'teams.log_export.delete',
+      'medium',
+      'Delete a team worker-log export',
+      ['DELETE /api/v1/teams/:teamId/log-exports/:exportId'],
+    ],
   ],
   installation: [
     [

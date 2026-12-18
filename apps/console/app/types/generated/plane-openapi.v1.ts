@@ -1647,6 +1647,49 @@ export type LogEntry = {
   truncated: boolean
 }
 
+export type LogExport = {
+  exportId: string
+  teamId: string
+  workerId: string | null
+  workerName: string | null
+  name: string
+  enabled: boolean
+  destination: LogExportDestination
+  format: 'ndjson'
+  batchIntervalMs: number
+  batchSize: number
+  startAtMs: number
+  cursor: string | null
+  cursorTsMs: number | null
+  nextAttemptAt: string | null
+  leaseExpiresAt: string | null
+  consecutiveFailures: number
+  lastError: string | null
+  lastErrorAt: string | null
+  lastSuccessAt: string | null
+  lastDeliveryId: string | null
+  lastBatchRecords: number | null
+  lastBatchBytes: number | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export type LogExportDestination =
+  | {
+      type: 'webhook'
+      url: string
+      secretConfigured: true
+    }
+  | {
+      type: 's3'
+      endpoint: string
+      bucket: string
+      accessKeyId: string
+      region: string
+      prefix: string
+      secretAccessKeyConfigured: true
+    }
+
 export type LogPage = {
   logs: Array<LogEntry>
   hasMore: boolean

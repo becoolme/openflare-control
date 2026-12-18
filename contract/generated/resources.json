@@ -6202,6 +6202,77 @@
       ]
     },
     {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/log-exports",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/log-exports",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "log-exports-typed",
+          "source": "contract/definitions/log-exports-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.above-max-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.below-min-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.max-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.min-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.wrong-type"
+      ]
+    },
+    {
       "id": "maintenance",
       "owner": "maintenance",
       "api": [

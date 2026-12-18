@@ -218,6 +218,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}",
       "scopes": [
         "teamId"
@@ -972,6 +979,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/mtls-certificates",
       "scopes": [
         "teamId"
@@ -1098,6 +1119,13 @@
     {
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
       "scopes": [
         "teamId"
       ]
@@ -1631,6 +1659,13 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/cloudflare-tokens",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/log-exports",
       "scopes": [
         "teamId"
       ]

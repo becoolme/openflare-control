@@ -100,6 +100,10 @@ capture or deletion policies during upgrade.
   Keep insecure development overrides and unsigned release flags out of the UI.
 - Database pool and migration parameters, worker leases, heartbeats,
   sweep budgets, queue bounds, shutdown grace and process memory ceilings.
+  This includes `PLANE_LOG_EXPORT_SWEEP_INTERVAL_MS` (read when the plane
+  delivery loop starts) and the insecure development-only
+  `PLANE_LOG_EXPORT_ALLOW_HTTP` override; changing either requires a plane
+  restart or container recreation and neither is live tenant policy.
   Show sanitized diagnostics where useful. Avoid generic environment editors.
   Backup child-process wedge bounds (`OPENFLARE_BACKUP_{PG_DUMP,ARCHIVE}_TIMEOUT_MS`),
   the pg_dump fast-fail budgets (`OPENFLARE_BACKUP_PG_{CONNECT,LOCK}_TIMEOUT_MS`) and

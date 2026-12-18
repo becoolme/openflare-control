@@ -543,6 +543,21 @@
       "runtimeSchemas": []
     },
     {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "GET /api/v1/teams/{teamId}/log-exports",
+        "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "POST /api/v1/teams/{teamId}/log-exports"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "maintenance",
       "owner": "maintenance",
       "api": ["POST /api/v1/maintenance/prune"],
@@ -1227,6 +1242,7 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
+      "log-exports-typed": ["log-exports"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],

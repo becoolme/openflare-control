@@ -72,6 +72,7 @@ import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
+import { registerLogExports } from './logExports.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
@@ -273,6 +274,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
+  registerLogExports(app, normalizedDeps)
   registerMetricsRoutes(app, normalizedDeps)
   registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)
