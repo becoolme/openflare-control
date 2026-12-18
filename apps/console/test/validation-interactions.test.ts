@@ -136,9 +136,7 @@ describe('validation interaction regressions', () => {
     expect(wrapper.emitted('change')).toBeUndefined()
   })
 
-  it('confirms before reloading unsaved JSON variable edits', async () => {
-    const confirm = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', { configurable: true, value: confirm })
+  it('confirms in an alert dialog before reloading unsaved JSON variable edits', async () => {
     const editor = defineComponent({
       emits: ['editing'],
       template: '<button type="button" data-edit @click="$emit(\'editing\', true)">edit</button>',
@@ -150,20 +148,36 @@ describe('validation interaction regressions', () => {
         version: 'version-1',
         values: {},
       },
-      global: { components: { JsonVariableEditor: editor, UiButton } },
+      global: {
+        components: { JsonVariableEditor: editor, UiButton },
+        stubs: { teleport: true },
+      },
     })
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
 
     await wrapper.get('[data-edit]').trigger('click')
     await wrapper.setProps({ version: 'version-2' })
     const reload = wrapper.findAll('button').find((button) => button.text() === 'Reload variables')!
     await reload.trigger('click')
-    expect(confirm).toHaveBeenCalledWith('Reload variables and discard the unsaved JSON edits?')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain('Reloading discards the unsaved JSON edits.')
+    expect(wrapper.emitted('reload')).toBeUndefined()
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(wrapper.emitted('reload')).toBeUndefined()
 
-    confirm.mockReturnValue(true)
     await wrapper.setProps({ version: 'version-3' })
     await wrapper.get('[data-edit]').trigger('click')
     await reload.trigger('click')
+    await flushPromises()
+    await dialogButton('Reload variables').trigger('click')
+    await flushPromises()
     expect(wrapper.emitted('reload')).toHaveLength(1)
   })
   it('toasts and notes the revision beside the button when JSON variables deploy', async () => {

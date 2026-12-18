@@ -82,6 +82,7 @@ async function resumeTemplate() {
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */
 const deployOpen = ref(false)
+const confirmCloseDeployOpen = ref(false)
 const modules = ref<DeploySourceInput['modules']>([])
 const mainModule = ref('')
 const loadingModule = ref(false)
@@ -110,12 +111,24 @@ const deployDirty = computed(
 )
 function closeDeploy() {
   if (action.pending.value) return
-  if (deployDirty.value && !window.confirm(t('worker.discardDeployChanges'))) return
+  if (deployDirty.value) {
+    confirmCloseDeployOpen.value = true
+    return
+  }
+  deployOpen.value = false
+}
+
+function discardDeployChanges() {
+  confirmCloseDeployOpen.value = false
   deployOpen.value = false
 }
 const assetDirectory = useTemplateRef('assetDirectory')
 let editorGeneration = 0
-watch([name, activeCell, () => route.query.team], () => { editorGeneration++; deployOpen.value = false })
+watch([name, activeCell, () => route.query.team], () => {
+  editorGeneration++
+  deployOpen.value = false
+  confirmCloseDeployOpen.value = false
+})
 const deployError = ref<string | null>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
@@ -346,6 +359,37 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>
+    </UiDialog>
+
+    <UiDialog
+      :open="confirmCloseDeployOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      top
+      :static="action.pending.value"
+      @close="confirmCloseDeployOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('worker.discardDeployChanges')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="confirmCloseDeployOpen = false"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="discardDeployChanges"
+            >{{ t('worker.discardDeployAction') }}</UiButton
+          >
+        </div>
+      </div>
     </UiDialog>
 
     <!-- delete confirmation -->

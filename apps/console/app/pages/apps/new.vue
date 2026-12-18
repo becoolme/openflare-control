@@ -58,6 +58,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const { activeCell } = useCellSelection()
+const { t, t: tr } = useI18n()
 
 /* ---------- source ----------
  * The chooser comes first. GitHub is the recommended source because the plane
@@ -156,32 +157,45 @@ function pickedFiles(files: BuildContextFileInput[]) {
   uploadOpen.value = true
 }
 
-function closeUpload() {
-  if (uploadBusy.value) return
-  if (
-    uploadPackedContext.value &&
-    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
-  )
-    return
+const discardUploadOpen = ref(false)
+let discardUploadResolve: ((confirmed: boolean) => void) | null = null
+function askDiscardUpload(): Promise<boolean> {
+  return new Promise((resolve) => {
+    discardUploadResolve?.(false)
+    discardUploadResolve = resolve
+    discardUploadOpen.value = true
+  })
+}
+function answerDiscardUpload(confirmed: boolean) {
+  discardUploadOpen.value = false
+  const resolve = discardUploadResolve
+  discardUploadResolve = null
+  resolve?.(confirmed)
+}
+function resetUploadState() {
   uploadOpen.value = false
   uploadItems.value = null
   uploadFiles.value = null
   uploadPackedContext.value = false
+}
+async function closeUpload() {
+  if (uploadBusy.value) return
+  if (uploadPackedContext.value && !(await askDiscardUpload())) return
+  resetUploadState()
   if (route.query.source === 'upload') {
     const { source: _source, ...query } = route.query
     void router.replace({ path: NEW_APP_PAGE, query })
   }
 }
 
-function leaveCreateFlow() {
+async function leaveCreateFlow() {
   if (uploadBusy.value || gitImportBusy.value || composeImportBusy.value || action.pending.value)
     return false
-  if (
-    uploadOpen.value &&
-    uploadPackedContext.value &&
-    !window.confirm('Discard the packed upload context? It has not been uploaded yet.')
-  )
-    return false
+  if (uploadOpen.value && uploadPackedContext.value) {
+    if (!(await askDiscardUpload())) return false
+    resetUploadState()
+  }
+  return true
 }
 onBeforeRouteLeave(leaveCreateFlow)
 onBeforeRouteUpdate(leaveCreateFlow)
@@ -514,7 +528,6 @@ interface TemplateCreated {
 }
 const created = ref<TemplateCreated | null>(null)
 const { copy } = useCopy()
-const { t: tr } = useI18n()
 
 /** Generated secrets grouped by service; ordinary templates form one unnamed group. */
 const createdSecretGroups = computed(() => {
@@ -1539,6 +1552,29 @@ async function focusFirstInvalid() {
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeCell || !team">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>
+
+    <UiDialog
+      :open="discardUploadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="440px"
+      alert
+      @close="answerDiscardUpload(false)"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('apps.discardUploadBody') }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="answerDiscardUpload(false)">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            @click="answerDiscardUpload(true)"
+            >{{ t('apps.discardUploadAction') }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 

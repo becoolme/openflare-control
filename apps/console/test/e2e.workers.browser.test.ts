@@ -544,15 +544,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
-    // Cancel with edited source asks before discarding; accept to discard.
-    let discardPrompt = ''
-    page.once('dialog', (d) => {
-      discardPrompt = d.message()
-      void d.accept()
-    })
+    // Cancel with edited source asks in an alert dialog before discarding.
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    let discard = page.getByRole('alertdialog')
+    await expect
+      .poll(() => discard.textContent())
+      .toContain('Discard unsaved source and version-setting changes?')
+    await discard.getByRole('button', { name: 'Cancel' }).click()
+    await discard.waitFor({ state: 'detached' })
+    expect(await dialog.isVisible()).toBe(true)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    discard = page.getByRole('alertdialog')
+    await discard.getByRole('button', { name: 'Discard changes' }).click()
     await dialog.waitFor({ state: 'detached' })
-    expect(discardPrompt).toContain('Discard unsaved')
+    await discard.waitFor({ state: 'detached' })
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits

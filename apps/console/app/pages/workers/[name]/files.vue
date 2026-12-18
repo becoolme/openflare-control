@@ -294,9 +294,24 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
-onBeforeRouteLeave(() => {
-  if ((dirty.value || anyDirty.value) && !window.confirm(t('worker.files.discardConfirm')))
-    return false
+const leaveConfirmOpen = ref(false)
+let leaveConfirmResolve: ((confirmed: boolean) => void) | null = null
+function askLeaveConfirmation(): Promise<boolean> {
+  return new Promise((resolve) => {
+    leaveConfirmResolve?.(false)
+    leaveConfirmResolve = resolve
+    leaveConfirmOpen.value = true
+  })
+}
+function answerLeaveConfirmation(confirmed: boolean) {
+  leaveConfirmOpen.value = false
+  const resolve = leaveConfirmResolve
+  leaveConfirmResolve = null
+  resolve?.(confirmed)
+}
+onBeforeRouteLeave(async () => {
+  if (!(dirty.value || anyDirty.value)) return true
+  return await askLeaveConfirmation()
 })
 
 const saveButtonLabel = computed(() => {
@@ -365,6 +380,28 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
       </section>
     </div>
   </div>
+  <UiDialog
+    :open="leaveConfirmOpen"
+    :title="t('common.discardUnsavedTitle')"
+    width="420px"
+    alert
+    @close="answerLeaveConfirmation(false)"
+  >
+    <div class="dlg-body">
+      <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.files.discardBody') }}</p>
+      <div class="dlg-acts">
+        <UiButton variant="secondary" @click="answerLeaveConfirmation(false)">{{
+          t('common.cancel')
+        }}</UiButton>
+        <UiButton
+          variant="primary"
+          style="background: var(--err)"
+          @click="answerLeaveConfirmation(true)"
+          >{{ t('worker.files.discardAction') }}</UiButton
+        >
+      </div>
+    </div>
+  </UiDialog>
 </template>
 
 <style scoped>

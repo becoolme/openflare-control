@@ -79,4 +79,56 @@ const { t } = useI18n()
     const result = runGuard(['--root', root])
     expect(result.status, result.stderr).toBe(0)
   })
+
+  it('rejects browser-native confirm, alert and prompt calls in app source', () => {
+    const root = fixture({
+      'pages/Bad.vue': `<script setup lang="ts">
+function go() {
+  window.confirm('Sure?')
+}
+</script>
+<template>
+  <div />
+</template>
+`,
+      'components/BadTs.ts': `export function ask() {
+  confirm('Sure?')
+}
+export function warn() {
+  window.alert('Heads up')
+}
+export function name() {
+  return prompt('Name?')
+}
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('pages/Bad.vue:3: window.confirm')
+    expect(result.stderr).toContain('components/BadTs.ts:2: confirm')
+    expect(result.stderr).toContain('components/BadTs.ts:5: window.alert')
+    expect(result.stderr).toContain('components/BadTs.ts:8: prompt')
+  })
+
+  it('ignores browser-dialog text inside comments and unrelated identifiers', () => {
+    const root = fixture({
+      'components/Clean.vue': `<script setup lang="ts">
+// window.confirm('not a call')
+/* window.alert('still a comment') */
+const confirmValue = false
+const alertText = confirmValue ? 'yes' : 'no'
+</script>
+<template>
+  <div />
+</template>
+`,
+      'utils/clean.ts': `// confirm('not a call')
+/* window.alert('still a comment') */
+export const confirmValue = false
+export const alertText = confirmValue ? 'yes' : 'no'
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status, result.stderr).toBe(0)
+  })
 })

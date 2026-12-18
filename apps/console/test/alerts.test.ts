@@ -122,6 +122,7 @@ function mountPage(current: RuleFixture) {
         Object.assign(current, opts.body)
         return { rule: current }
       }
+      if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'DELETE') return {}
       if (path === '/api/v1/metrics/alert-rules') return { rules: [current] }
       throw new Error(`unexpected api call ${path} ${opts?.method ?? 'GET'}`)
     }
@@ -265,6 +266,39 @@ describe('alerts page edit', () => {
       name: 'Memory very high',
       match: { instance: 'x=y', team_id: 'team-1' },
     })
+  })
+
+  it('deletes a rule only from an alert dialog naming the open-alert consequence', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    const deletes = () =>
+      api.mock.calls.filter(
+        ([path, opts]) => path === '/api/v1/metrics/alert-rules/rule1' && opts?.method === 'DELETE'
+      )
+    const dialogButton = (text: string) =>
+      w
+        .get('[role="alertdialog"]')
+        .findAll('button')
+        .find((button) => button.text() === text)!
+    await w.get('button[aria-label="Delete Memory high"]').trigger('click')
+    await flushPromises()
+    expect(deletes()).toHaveLength(0)
+    expect(w.get('[role="alertdialog"]').text()).toContain("Delete alert rule 'Memory high'?")
+    expect(w.get('[role="alertdialog"]').text()).toContain(
+      'Its open alerts resolve on the next round. This cannot be undone.'
+    )
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(deletes()).toHaveLength(0)
+
+    await w.get('button[aria-label="Delete Memory high"]').trigger('click')
+    await flushPromises()
+    await dialogButton('Delete rule').trigger('click')
+    await flushPromises()
+    expect(deletes()).toHaveLength(1)
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
   })
 
   it('cancel discards edits and the next edit starts from the stored rule', async () => {

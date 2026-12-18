@@ -25,7 +25,7 @@ interface StepUpVerified {
   stepUpToken?: string
 }
 
-const { current, waiting, confirm, cancel } = useStepUp()
+const { current, waiting, confirm: confirmStepUp, cancel } = useStepUp()
 const method = ref<SecondFactorMethod>('totp')
 const code = ref('')
 const busy = ref(false)
@@ -74,7 +74,7 @@ async function submit() {
     })
     // Stale: the challenge was settled while the prompt was open.
     if (current.value !== challenge) return
-    confirm(result.stepUpToken ? { stepUpToken: result.stepUpToken } : {})
+    confirmStepUp(result.stepUpToken ? { stepUpToken: result.stepUpToken } : {})
   } catch (e) {
     error.value =
       e instanceof ConsoleApiError || e instanceof PasskeyRequestError

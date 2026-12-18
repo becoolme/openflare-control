@@ -22,6 +22,7 @@ const savedVersion = ref('')
  * the JSON slot sits below a long var list. */
 const deployed = ref<{ revision: number | null } | null>(null)
 const resetCount = ref(0)
+const confirmReloadOpen = ref(false)
 const cannotActivate = computed(() => !props.supported && Object.keys(draft.value).length > 0)
 function reset() {
   base.value = props.version
@@ -40,11 +41,16 @@ function updateDraft(value: Record<string, unknown>) {
   deployed.value = null
 }
 function reload() {
-  if (
-    (updated.value || editing.value) &&
-    !window.confirm('Reload variables and discard the unsaved JSON edits?')
-  )
+  if (updated.value || editing.value) {
+    confirmReloadOpen.value = true
     return
+  }
+  reset()
+  emit('reload')
+}
+
+function confirmReload() {
+  confirmReloadOpen.value = false
   reset()
   emit('reload')
 }
@@ -144,6 +150,28 @@ async function save(activate: boolean) {
       >
     </template>
     <p v-else class="pnl-empty">{{ t('workerJson.empty') }}</p>
+    <UiDialog
+      :open="confirmReloadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="busy"
+      @close="confirmReloadOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('workerJson.confirmReloadDiscard')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="busy" @click="confirmReloadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="busy" @click="confirmReload">{{
+            t('workerJson.reload')
+          }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </section>
 </template>
 <style scoped>

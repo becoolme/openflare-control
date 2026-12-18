@@ -4,6 +4,7 @@
  *  platform-global rules need the master admin token. Rules evaluate on the
  *  plane's maintenance round and notify through the alert.firing event. */
 import { nextTick, useTemplateRef } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 import type { MetricAlert } from '~/composables/useConsoleApi'
 
 definePageMeta({
@@ -39,6 +40,8 @@ onMounted(() => {
 })
 
 const action = useAction()
+const { t } = useI18n()
+const removingRule = ref<AlertRule | null>(null)
 const {
   data: ruleData,
   pending: rulesPending,
@@ -346,14 +349,22 @@ async function toggle(rule: AlertRule) {
   if (done !== undefined) await refreshRules()
 }
 
-async function remove(rule: AlertRule) {
-  if (!window.confirm(`Delete alert rule '${rule.name}'? Its open alerts resolve on the next round.`))
-    return
+function remove(rule: AlertRule) {
+  if (action.pending.value) return
+  action.error.value = null
+  removingRule.value = rule
+}
+
+async function confirmRemoveRule() {
+  const rule = removingRule.value
+  if (!rule || action.pending.value) return
   const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
     success: `${rule.name} deleted`,
   })
-  if (done !== undefined && editingRule.value?.ruleId === rule.ruleId) closeForm()
-  if (done !== undefined) await refreshRules()
+  if (done === undefined) return
+  removingRule.value = null
+  if (editingRule.value?.ruleId === rule.ruleId) closeForm()
+  await refreshRules()
 }
 
 function describe(rule: AlertRule): string {
@@ -617,6 +628,36 @@ const matchText = (rule: AlertRule) =>
         </tbody>
       </table>
     </section>
+    <UiDialog
+      :open="!!removingRule"
+      :title="removingRule ? t('alerts.deleteTitle', { name: removingRule.name }) : ''"
+      width="420px"
+      alert
+      :static="action.pending.value"
+      @close="!action.pending.value && (removingRule = null)"
+    >
+      <div v-if="removingRule" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('alerts.deleteBody') }}</p>
+        <p v-if="action.error.value" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="removingRule = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="confirmRemoveRule"
+            >{{ action.pending.value ? t('common.deleting') : t('alerts.deleteAction') }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
