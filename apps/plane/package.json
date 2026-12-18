@@ -23,10 +23,10 @@
     "openapi:check": "tsx src/openapi/cli.ts --check"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.12",
     "@peculiar/x509": "2.2.0",
     "@simplewebauthn/server": "14.2.0",
-    "hono": "^5.0.2",
+    "hono": "^5.0.3",
     "nodemailer": "^10.6.7",
     "openflare-advisory-feed": "workspace:*",
     "openflare-app-build": "workspace:*",
