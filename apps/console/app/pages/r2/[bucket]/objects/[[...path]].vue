@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import {

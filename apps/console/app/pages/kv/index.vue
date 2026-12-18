@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
