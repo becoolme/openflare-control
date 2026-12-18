@@ -2195,6 +2195,18 @@ create table if not exists plane_resource_history (
 create index if not exists plane_resource_history_age on plane_resource_history(bucket_ms);
 create index if not exists plane_r2_scan_history on plane_cell_ops(cell_id,resource_key)
   where kind='R2_STATS' and status='DONE';
+create index if not exists plane_r2_stats_failures on plane_cell_ops(cell_id,resource_key,seq desc)
+  where kind='R2_STATS' and status in ('FAILED','EXPIRED');
+-- Repeated periodic R2 scans are health telemetry, not operation history.
+-- Collapse failures left by earlier releases to the newest row per bucket so
+-- they cannot mask unrelated failures in the observability ledger.
+delete from plane_cell_ops o
+using (
+  select id, row_number() over(partition by cell_id,resource_key order by seq desc) as rn
+    from plane_cell_ops
+   where kind='R2_STATS' and status in ('FAILED','EXPIRED')
+) ranked
+where o.id=ranked.id and ranked.rn>1;
 
 -- Older deployments constrained only (hostname, worker_id), so a global
 -- unique index cannot be created unconditionally at boot: doing so would make

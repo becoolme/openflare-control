@@ -107,7 +107,7 @@ const KV_OP_KINDS = [
   'KV_BULK_PUT',
   'KV_BULK_DELETE',
 ] as const
-const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
+const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE', 'R2_STATS'] as const
 const QUEUE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG'] as const
 const GENERIC_D1_OP_KINDS = ['EXPORT', 'IMPORT', 'DROP'] as const
 const D1_OP_KINDS = ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE', 'TIME_TRAVEL'] as const

@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { expireUndeliveredOps } from './jobSweeper.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -574,6 +575,75 @@ maybe('management operation observability e2e', () => {
       json
     )
     expect(cursor.status).toBe(400)
+  })
+
+  it('surfaces R2 stats failures and keeps only the newest failure per bucket', async () => {
+    const bucketId = (
+      await pool.query('select bucket_id from plane_r2_buckets where bucket_name=$1', [bucketName])
+    ).rows[0].bucket_id as string
+    const insertStats = async (status: 'PENDING' | 'FAILED', error: string | null, age: string) => {
+      const id = randomUUID()
+      await pool.query(
+        `insert into plane_cell_ops
+           (id,cell_id,worker_id,resource_key,kind,payload,status,error,team_id,
+            submitter_kind,submitter_id,submitter_label,created_at)
+         values ($1,$2,'',$3,'R2_STATS',$4,$5,$6,$7,
+                 'system','r2-stats-observation','R2 stats observation',now()-($8::text)::interval)`,
+        [id, cell, bucketId, { tenantId: team, bucketId }, status, error, team, age]
+      )
+      return id
+    }
+    await insertStats('FAILED', 'R2_PROVIDER_AUTH: upstream 401 Unauthorized', '3 hours')
+    await insertStats('FAILED', 'R2_PROVIDER_AUTH: upstream 401 Unauthorized', '2 hours')
+    await insertStats('FAILED', 'R2_PROVIDER_AUTH: upstream 401 Unauthorized', '1 hour')
+
+    const history = await operations(`team=${team}&status=FAILED&kind=R2_STATS`)
+    expect(history.operations).toHaveLength(3)
+    expect(history.operations[0].error).toBe('R2_PROVIDER_AUTH')
+
+    const newestFailure = await insertStats('PENDING', null, '0 seconds')
+    await ackCellOp(newestFailure, 'FAILED', {}, 'R2_PROVIDER_AUTH: upstream 401 Unauthorized')
+    const collapsed = await operations(`team=${team}&status=FAILED&kind=R2_STATS`)
+    expect(collapsed.operations).toHaveLength(1)
+    expect(collapsed.operations[0]).toMatchObject({
+      id: newestFailure,
+      kind: 'R2_STATS',
+      error: 'R2_PROVIDER_AUTH',
+      resource: { type: 'r2', name: bucketName, id: bucketName },
+    })
+
+    const recovered = await insertStats('PENDING', null, '0 seconds')
+    await ackCellOp(recovered, 'DONE', {
+      objects: 1,
+      sizeBytes: 2,
+      truncated: false,
+      sampledAtMs: Date.now(),
+    })
+    const cleared = await operations(`team=${team}&status=FAILED&kind=R2_STATS`)
+    expect(cleared.operations).toHaveLength(0)
+    const success = await operations(`team=${team}&status=DONE&kind=R2_STATS`)
+    expect(success.operations.some((op: any) => op.id === recovered)).toBe(true)
+
+    // Undelivered scans expire in the sweeper instead of the ack path; the
+    // same one-row bound must apply there.
+    for (const age of ['3 hours', '2 hours', '1 hour']) {
+      await pool.query(
+        `insert into plane_cell_ops
+           (id,cell_id,worker_id,resource_key,kind,payload,status,expires_at,team_id,
+            submitter_kind,submitter_id,created_at)
+         values ($1,$2,'',$3,'R2_STATS',$4,'PENDING',now()-($5::text)::interval,$6,
+                 'system','r2-stats-observation',now()-($5::text)::interval)`,
+        [randomUUID(), cell, bucketId, { tenantId: team, bucketId }, age, team]
+      )
+    }
+    const swept = await expireUndeliveredOps(pool)
+    expect(swept.cellOps).toBeGreaterThanOrEqual(3)
+    const { rows: expired } = await pool.query(
+      `select count(*)::int as n from plane_cell_ops
+        where cell_id=$1 and resource_key=$2 and kind='R2_STATS' and status='EXPIRED'`,
+      [cell, bucketId]
+    )
+    expect(expired[0].n).toBe(1)
   })
 
   it('classifies queue deletion operations and keeps their submitter provenance', async () => {
