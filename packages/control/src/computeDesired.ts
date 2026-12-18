@@ -98,6 +98,7 @@ import {
   type OfWorkflowView,
 } from './domainTypes.js'
 import { flagshipConfigIsValid } from './flagshipConfig.js'
+import { OF_MAX_TRAFFIC_SPLIT_VERSIONS } from './ofTrafficSplit.js'
 
 export type {
   OfBindingRecord,
@@ -217,6 +218,17 @@ export interface WorkerDesired {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
+  /** Gradual deployment: weighted versions sharing this worker's traffic,
+   * digests resolved control-side. Omitted when the worker is unsplit so
+   * unsplit snapshots stay byte-identical for old cells
+   * (`deny_unknown_fields`); a split worker requires a cell reporting the
+   * `versionTrafficSplits` capability (gated at projection time). Always
+   * contains `activeVersion.versionId` with a matching digest. */
+  readonly trafficSplit?: readonly {
+    readonly versionId: string
+    readonly artifactDigest: string
+    readonly percentage: number
+  }[]
 }
 
 function validContainerImageReference(value: string): boolean {
@@ -316,6 +328,42 @@ function invalid(detail: string): Error {
   // Publishing-time validation failures are a control-plane bug or corrupted
   // state — a generic Error surfaces as a logged 500, never a silent pass.
   return new Error(`compute.desired payload invalid: ${detail}`)
+}
+
+/** Gradual deployments: validate the persisted split against the primary
+ * pointer before signing. Mirrors the Rust-side rules a split-aware cell
+ * applies: 2+ members, unique valid versionIds, integer weights 1..99
+ * totalling exactly 100, lower-hex digests, and the primary activeVersion
+ * always a member with a matching digest — an old (split-unaware) reader
+ * of the row would otherwise serve a version outside the weighted set. */
+function validatedTrafficSplit(
+  worker: OfCellWorkerView
+): readonly { versionId: string; artifactDigest: string; percentage: number }[] {
+  const split = worker.trafficSplit
+  if (!split || split.length < 2 || split.length > OF_MAX_TRAFFIC_SPLIT_VERSIONS)
+    throw invalid('trafficSplit length')
+  const seen = new Set<string>()
+  let total = 0
+  let primary: { versionId: string; artifactDigest: string; percentage: number } | undefined
+  for (const entry of split) {
+    if (!validOfIdentifier(entry.versionId)) throw invalid('trafficSplit.versionId')
+    if (seen.has(entry.versionId)) throw invalid('trafficSplit duplicate versionId')
+    seen.add(entry.versionId)
+    if (!Number.isInteger(entry.percentage) || entry.percentage < 1 || entry.percentage > 99)
+      throw invalid('trafficSplit.percentage')
+    if (!isLowerHex(entry.artifactDigest)) throw invalid('trafficSplit.artifactDigest')
+    total += entry.percentage
+    if (entry.versionId === worker.versionId) primary = entry
+  }
+  if (total !== 100) throw invalid('trafficSplit total')
+  if (!primary) throw invalid('trafficSplit missing activeVersion')
+  if (primary.artifactDigest !== worker.artifactDigest)
+    throw invalid('trafficSplit activeVersion digest mismatch')
+  return split.map((entry) => ({
+    versionId: entry.versionId,
+    artifactDigest: entry.artifactDigest,
+    percentage: entry.percentage,
+  }))
 }
 
 /** M2.2: validate + canonicalize container declarations, mirroring the Rust
@@ -1629,6 +1677,11 @@ export function buildComputeDesiredPayload(input: {
           ...(durableObjectClasses.length ? { durableObjectClasses } : {}),
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
+          // Gradual deployments — emitted only while a split is active so
+          // unsplit snapshots stay byte-identical (same wire-compat rule as
+          // durableObjectClasses). The weights are validated against the
+          // primary pointer: a corrupt row excludes just this worker.
+          ...(worker.trafficSplit?.length ? { trafficSplit: validatedTrafficSplit(worker) } : {}),
         })
         for (const claimKey of pendingQueueClaims)
           queueConsumerClaims.set(claimKey, worker.workerId)

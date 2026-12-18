@@ -284,6 +284,71 @@ export async function activateVersionPreservingLiveVarsInTransaction(
   await assertActivationEnvBudget(referenceTx, workerIdToActivate, liveVarValues, version.jsonVars)
 }
 
+/**
+ * Gradual deployment: activate a weighted set of versions inside a caller
+ * transaction. Every member must already be admission-validated by the
+ * caller (existence, worker membership, identical runtimeConfigDigest).
+ * Reference re-validation runs per member — the digest equality makes the
+ * outcomes identical in practice, but the loop keeps the semantics honest
+ * if the digest coverage ever drifts. Worker-level env state renders once
+ * from the primary member: equal digests imply equal varValues, so the
+ * choice of member is immaterial.
+ */
+export async function activateVersionSetInTransaction(
+  tx: OfCellTx,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  members: readonly { version: ActivatableVersion; percentage: number }[],
+  publish = true
+): Promise<void> {
+  if (members.length < 2) {
+    throw new OfControlError(400, 'A traffic split requires at least two versions')
+  }
+  let primary = members[0]!
+  for (const member of members) if (member.percentage > primary.percentage) primary = member
+  let referenceTx: ReferenceActivationTx | null = null
+  for (const member of members) {
+    referenceTx = await assertVersionActivationReferences(
+      tx,
+      teamIdValue,
+      workerIdToActivate,
+      member.version,
+      publish
+    )
+  }
+  if (
+    !referenceTx ||
+    typeof referenceTx.applyVersionVars !== 'function' ||
+    typeof referenceTx.workerEnvState !== 'function' ||
+    typeof referenceTx.bumpVarsRevision !== 'function'
+  ) {
+    throw new OfControlError(501, 'store does not support version vars')
+  }
+  const envState = await referenceTx.workerEnvState(workerIdToActivate)
+  const varValues = mergedActivationVarValues(envState.vars, primary.version)
+  await assertActivationEnvBudget(
+    referenceTx,
+    workerIdToActivate,
+    varValues,
+    primary.version.jsonVars
+  )
+  assertActivationEnvNameCollisions(
+    primary.version,
+    varValues,
+    envState.secretKeys,
+    envState.workflowBindings
+  )
+  await tx.activateVersionSet(
+    workerIdToActivate,
+    members.map((member) => ({
+      versionId: member.version.versionId,
+      percentage: member.percentage,
+    }))
+  )
+  await referenceTx.applyVersionVars(workerIdToActivate, varValues)
+  await referenceTx.bumpVarsRevision(workerIdToActivate)
+}
+
 export async function activateVersionWithVarsAndPublish(
   deps: AdminDeps,
   cell: string,
@@ -312,6 +377,46 @@ export async function activateVersionWithVarsAndPublish(
       // it signs the pull again, so the scope proof is repeated here.
       await assertActivationExternalReferences(deps, client, teamIdValue, version)
       await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
+    }
+  )
+  return mutation.revision
+}
+
+/**
+ * Publish-wrapped split activation: the management API's weighted
+ * activation path. Lock keys derive from the primary member — equal
+ * runtimeConfigDigests imply identical binding lock sets for every member.
+ */
+export async function activateVersionSetWithVarsAndPublish(
+  deps: AdminDeps,
+  cell: string,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  members: readonly { version: ActivatableVersion; percentage: number }[]
+): Promise<number | null> {
+  let primary = members[0]!
+  for (const member of members) if (member.percentage > primary.percentage) primary = member
+  const mutation = await mutateCellAndPublish(
+    deps,
+    {
+      cellId: cell,
+      cause: 'ACTIVATE',
+      target: {
+        workerId: workerIdToActivate,
+        versionId: primary.version.versionId,
+        requestTeamId: teamIdValue,
+      },
+      beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+        workerIdToActivate,
+        versionActivationLockKeys(teamIdValue, primary.version),
+        deps.advisoryLockTimeoutMs
+      ),
+    },
+    async (client, tx) => {
+      for (const member of members) {
+        await assertActivationExternalReferences(deps, client, teamIdValue, member.version)
+      }
+      await activateVersionSetInTransaction(tx, teamIdValue, workerIdToActivate, members)
     }
   )
   return mutation.revision

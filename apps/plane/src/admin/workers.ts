@@ -37,6 +37,7 @@ import {
   type AdminDeps,
   parse,
   readJson,
+  readJsonOrEmpty,
   readBoundedStream,
   rows,
   workerDeploymentStatePointer,
@@ -44,6 +45,7 @@ import {
 } from './context.js'
 import {
   activateVersionInTransaction,
+  activateVersionSetWithVarsAndPublish,
   activateVersionWithVarsAndPublish,
   createVersion,
   createVersionInTransaction,
@@ -53,6 +55,12 @@ import {
   type CreateVersionResult,
   type DeployMutationResult,
 } from './workerVersions.js'
+import {
+  activateVersionInput,
+  normalizeTrafficSplit,
+  resolveTrafficSplitMembers,
+} from './workerTrafficSplit.js'
+import { auditHint } from '../audit.js'
 import {
   baseVersionSchema,
   configFields,
@@ -454,14 +462,57 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         [id, cell]
       )
       if (!worker) throw new OfControlError(404, 'Worker not found')
+      const input = parse(activateVersionInput, await readJsonOrEmpty(c))
       const version = await resolveVersionByIdentifier(deps, id, versionId)
       if (!version) throw versionNotFoundError()
-      const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
+      // Gradual deployment: a weighted set activates several versions at
+      // once; a single 100% entry (or no `versions` at all) is the plain
+      // activation — also the rollback path, since it always clears any
+      // persisted split in the same transaction.
+      const requested = input.versions ?? null
+      // Membership is enforced before normalization: a weighted set (even a
+      // single 100% entry) that does not contain the path version is a
+      // client error, never a silent activation of the path version.
+      const members = requested
+        ? await resolveTrafficSplitMembers(deps, id, version, requested)
+        : null
+      const normalized = requested ? normalizeTrafficSplit(requested) : null
+      if (!members || !normalized) {
+        auditHint(c, {
+          teamId: team,
+          resourceId: `${cell}/${name}`,
+          details: { versionId: version.versionId, trafficSplit: null },
+        })
+        const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
+        return c.json({
+          data: {
+            workerId: id,
+            versionId: version.versionId,
+            activated: true,
+            trafficSplit: null,
+            revision,
+            ...(revision === null
+              ? {}
+              : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
+          },
+        })
+      }
+      const trafficSplit = members.map((member) => ({
+        versionId: member.version.versionId,
+        percentage: member.percentage,
+      }))
+      auditHint(c, {
+        teamId: team,
+        resourceId: `${cell}/${name}`,
+        details: { versionId: version.versionId, trafficSplit },
+      })
+      const revision = await activateVersionSetWithVarsAndPublish(deps, cell, team, id, members)
       return c.json({
         data: {
           workerId: id,
           versionId: version.versionId,
           activated: true,
+          trafficSplit,
           revision,
           ...(revision === null
             ? {}

@@ -20,7 +20,12 @@ import {
 } from '../workerTemplates.js'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { assertWorkerCompatibility, OfControlError, missingCapabilities } from 'openflare-control'
+import {
+  assertWorkerCompatibility,
+  OfControlError,
+  missingCapabilities,
+  parseStoredTrafficSplit,
+} from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
@@ -440,7 +445,14 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     return c.json({
       data: {
         worker: mapWorker(worker),
-        versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
+        versions: versions.map((version) => {
+          const wire = workerVersionWire(version, servingVersionId)
+          // Gradual deployment: every weighted member is actively serving,
+          // not only the primary active_version_id pointer.
+          const split = servingVersionId ? parseStoredTrafficSplit(worker.traffic_split) : null
+          if (split) wire.isActive = split.some((entry) => entry.versionId === version.versionId)
+          return wire
+        }),
         versionsTruncated,
         vars,
         varsRevision: Number(worker.vars_revision ?? 0),

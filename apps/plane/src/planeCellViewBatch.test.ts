@@ -129,13 +129,19 @@ describe('buildPlaneCellView batched lookups', () => {
     // One outer query, the two env-key queries, D1 writers, container
     // targets, then exactly one batched query per dependent table — the
     // count does not grow with the number of workers in the cell.
-    expect(calls).toHaveLength(8)
+    expect(calls).toHaveLength(9)
     const batched = calls.filter((call) => /plane_(hostnames|workflows|do_classes)/.test(call.sql))
     expect(batched).toHaveLength(3)
     for (const call of batched) {
       expect(call.sql).toContain('worker_id = any($1::text[])')
       expect(call.params[0]).toEqual(['team:w1', 'team:w2', 'team:w3'])
     }
+    // The gradual-deployment member lookup is batched the same way: one
+    // lateral jsonb expansion keyed by the cell's worker ids.
+    const splitLookups = calls.filter((call) => call.sql.includes('jsonb_array_elements'))
+    expect(splitLookups).toHaveLength(1)
+    expect(splitLookups[0]!.sql).toContain('w.id = any($1::text[])')
+    expect(splitLookups[0]!.params[0]).toEqual(['team:w1', 'team:w2', 'team:w3'])
     expect(calls.some((call) => /where worker_id=\$1/.test(call.sql))).toBe(false)
   })
 
@@ -149,7 +155,7 @@ describe('buildPlaneCellView batched lookups', () => {
 
     expect(view).toHaveLength(1)
     expect(view[0]?.hostnames).toEqual(['only.example.com'])
-    expect(calls).toHaveLength(8)
+    expect(calls).toHaveLength(9)
   })
 
   it('returns an empty view for an empty cell without issuing the batched queries', async () => {

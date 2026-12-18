@@ -242,6 +242,16 @@ export interface OfCellWorkerView {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
+  /** Gradual deployment: the weighted versions sharing this worker's
+   * traffic, digests resolved at publication time. Absent ⇒ 100% of
+   * traffic serves `versionId` (the single-active-version model). When
+   * present the set always contains `versionId` — the primary pointer
+   * remains the compatibility fallback for the worker-level config. */
+  readonly trafficSplit?: readonly {
+    readonly versionId: string
+    readonly artifactDigest: string
+    readonly percentage: number
+  }[]
 }
 
 // --- store rows / mutation inputs -------------------------------------------
