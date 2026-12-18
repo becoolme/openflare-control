@@ -1,0 +1,3163 @@
+{
+  "schemaVersion": 1,
+  "policy": "Registry of OF_* literals found under apps/** and packages/**. New codes must include a non-empty meaning and a stability classification; only grandfathered legacy blanks may keep meaning \"\". Fill legacy meanings over time and never add new grandfathered entries.",
+  "codes": [
+    {
+      "code": "OF_ACK_DIGEST_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ACK_TERMINAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ACK_UNKNOWN_REVISION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ACME_IMPORT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ACME_IMPORT_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ACTIVATION_ROW_COUNT_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ALERT_RULE_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ALERT_RULE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ALERT_RULES_DEPLOYER_ONLY",
+      "meaning": "Changing team alert rules requires a team deployer role.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_ALERT_RULES_FORBIDDEN",
+      "meaning": "Alert rules require the master principal or a member session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_ALERT_RULES_GLOBAL_ADMIN_ONLY",
+      "meaning": "Platform-global alert rules require an administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_API_KEY_MASTER_ONLY",
+      "meaning": "API key management requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_API_KEY_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_API_KEY_SCOPE",
+      "meaning": "API key lacks a scope required by the operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_APP_PREVIEW_INSTANCE_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_APP_PREVIEW_NO_BASE_DEPLOYMENT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_APP_PREVIEW_NO_HTTP_PORT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_APP_PREVIEW_VOLUME_QUOTA",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_APPLY_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ARTIFACT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ASSET_OBJECT_NOT_REGISTERED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ASSET_PUBLICATION_PIN_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ASSET_PUBLICATION_PIN_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_AUDIT_MASTER_ONLY",
+      "meaning": "Reading or reporting the audit log requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_BACKUP_ACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_ARTIFACT_ESCAPE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_DEST_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_DESTINATION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_DIR_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_FILE_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_JOB_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_JOB_NOT_RUNNING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_NO_ARTIFACT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BACKUP_UNAUTHORIZED",
+      "meaning": "Backup token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_BAD_LOG",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BAD_PATH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BAD_REQUEST",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BASIC_AUTH_DISABLED",
+      "meaning": "Legacy HTTP Basic authentication is disabled for this principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_BROWSER_ARTIFACT_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_ARG_SECRET_COLLISION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_ATTEMPT_FENCED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_BASE_IMAGES_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_BASE_IMAGES_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_BASE_SPEC_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CANCEL_NOT_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CANCEL_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_COMPLETION_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_CANCELLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_CONTENT_TYPE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_DETECTION_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_EXPIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_INTEGRITY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_STORE_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_TIMEOUT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_CONTEXT_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DEPLOYMENT_NOT_PENDING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DETECTION_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DETECTION_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DIGEST_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DIGEST_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_DOCKERFILE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_EFFECTIVE_DOCKERFILE_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_ENV_UNREADABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_IMAGE_REF_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_IMAGE_REPOSITORY_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_IMAGE_TAG_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_MANIFEST_UNRESOLVED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_OVERRIDES_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_QUOTA_EXCEEDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_REGISTRY_REVISION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_REGISTRY_REVISION_UNAUTHORIZED",
+      "meaning": "Build registry revision request is not authorized.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_BUILD_RUNNER_UNAUTHORIZED",
+      "meaning": "Build runner token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_BUILD_STAGE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_STAGE_LOG_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_STAGE_LOG_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_STAGE_LOG_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_STATE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_SUPERSEDE_NOT_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_SUPERSEDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_TERMINAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUILD_VARIABLE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUNDLE_NOT_UPLOADED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_BUNDLE_SIZE_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CAPABILITY_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_BUDGET_EXCEEDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_CAPABILITY_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_DRAINING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_ID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_NOT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CELL_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CLI_AUTH_EXPIRED",
+      "meaning": "CLI login request or code has expired.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_INVALID",
+      "meaning": "CLI login code is invalid or expired.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_MASTER_ONLY",
+      "meaning": "CLI login approval endpoints require the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_RATE_LIMITED",
+      "meaning": "Too many CLI login attempts from this client; retry later.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_REQUEST_EXISTS",
+      "meaning": "CLI login registration already exists.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_UNKNOWN",
+      "meaning": "CLI login request id is unknown.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CLI_AUTH_USED",
+      "meaning": "CLI login request or code has already been used.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_COMPATIBILITY_DATE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPATIBILITY_FLAG_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPATIBILITY_FLAGS_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPOSE_DEPLOY_PARTIAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPOSE_IMPORT_BLOCKED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPOSE_NAME_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_COMPOSE_REVISION_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONFIRMATION_REQUIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONFLICT",
+      "meaning": "Resource state conflicts with the requested change.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CONSOLE_INSECURE_ORIGIN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONSOLE_ORIGIN_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONSOLE_SESSION_REQUIRED",
+      "meaning": "A console session credential is required for this operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CONTAINER_ALREADY_STOPPED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_EXEC_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_EXEC_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_EXEC_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_ACTIVE_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_INVALID_TRANSITION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_NO_ACTIVE_DEPLOYMENT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_INACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_SHADOW_ENV_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_SHADOW_VOLUME_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_TARGET_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_TARGET_NO_EDGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_TARGET_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_VOLUME_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_NOT_ACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_NOT_STOPPED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_PORT_IN_USE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_REFERENCED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_SECRET_PLATFORM_MANAGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_STACK_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_STACK_VALUE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_STOPPED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CREDENTIAL_MASTER_ONLY",
+      "meaning": "Managing credentials requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CUSTOM_DOMAIN_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CUSTOM_DOMAIN_RATE_LIMITED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_CUSTOM_MASTER_ONLY",
+      "meaning": "Operation requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_D1_CSV_HEADER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_INVALID_UTF8",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_NO_ROWS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_NULL_MARKER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_PARSE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_ROW_ARITY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_SQL_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_TABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_CSV_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_OPS_PENDING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_TRANSFER_QUOTA",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_TRANSFER_STORAGE_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_D1_WRITER_FENCED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DATABASE_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_ACTIVE_VERSION_CHANGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_CONTEXT_EXPIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_ENV_AMBIGUOUS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_ENV_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_ENV_REQUIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_NO_ACTIVE_DEPLOYMENT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_NO_ACTIVE_VERSION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_PARAM_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOY_HOOK_RATE_LIMITED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOYMENT_IMAGE_GONE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DEPLOYMENT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DESIRED_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DO_TOMBSTONE_MAX",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_DOCKER_SOCKET_GID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_EDGE_TOKEN_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_EDGE_UNAUTHORIZED",
+      "meaning": "Edge token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EMPTY_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ENROLLMENT_REQUIRED",
+      "meaning": "Step-up policy requires the principal to enroll a second factor.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_ENVIRONMENT_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ENVIRONMENT_NAME_TAKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ENVIRONMENT_NOT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ENVIRONMENT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ERROR",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_EXISTING_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_EXISTING_UPGRADE_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_FEATURE_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_FENCE_PROOF_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_FENCED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_FORBIDDEN",
+      "meaning": "Authenticated caller is not allowed to perform the operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GIT_APP_MASTER_ONLY",
+      "meaning": "Managing the GitHub App connection requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GIT_APP_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_ASSET_MANIFEST_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_ASSET_MANIFEST_NOT_UPLOADED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_ASSET_OBJECT_NOT_UPLOADED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_BUNDLE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_INCONSISTENT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_RESOURCE_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ARTIFACT_SECRET_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_BINDING_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_BINDING_DISABLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_BINDING_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_BRANCH_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_CONNECTION_BASE_URL_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_CONNECTION_INACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_CONNECTION_MASTER_ONLY",
+      "meaning": "Managing Git connections requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GIT_CONNECTION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_CONNECTION_NOT_OWNED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_ACTIVATION_COMMITTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_CANCEL_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_INVALID_STATE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_INVALID_TRANSITION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_LEASE_EXPIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_NOT_CLAIMED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_NOT_DEPLOYED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_NOT_RUNNING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_RESULT_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_RUNNER_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_SECRET_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_SOURCE_REVOKED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_SUPERSEDE_NOT_REQUESTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_SUPERSEDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_DEPLOYMENT_TERMINAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_INSTALLATION_NOT_OWNED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_INSTALLATION_TOKEN_SCOPE_MISMATCH",
+      "meaning": "GitHub installation token was issued for a different scope or repository.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GIT_PROVIDER_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_REDEPLOY_COMMIT_UNKNOWN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_REPOSITORY_BOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_REPOSITORY_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_REPOSITORY_NOT_OWNED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_RESOURCE_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_RESOURCE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_RESOURCE_RESOLUTION_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_ROOT_DIRECTORY_TOO_DEEP",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_RUNNER_ID_REQUIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_RUNNER_UNAUTHORIZED",
+      "meaning": "Git runner token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GIT_SOURCE_BUILD_SETTINGS_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_SOURCE_BUILD_SETTINGS_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_SOURCE_COMMIT_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_SOURCE_HANDOFF_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_SOURCE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_STATUS_NOT_CLAIMED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_STATUS_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_STATUS_NOT_SENDING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_STATUS_RUNNER_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_TREE_TRUNCATED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_API_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_API_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_APP_CREDENTIALS_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_APP_IDENTITY_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_APP_IDENTITY_UNKNOWN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_APP_STATE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_APP_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_INACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_TOKEN_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_INSTALLATION_VERIFY_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_MANIFEST_CODE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_RATE_LIMITED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_REPOSITORY_FORBIDDEN",
+      "meaning": "GitHub App cannot access the requested repository.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_GITHUB_SIGNATURE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_TOKEN_EXCHANGE_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_WEBHOOK_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_GITHUB_WEBHOOK_URL_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOST_CHANGE_BACKUP_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOST_CHANGE_BACKUP_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOST_CHANGE_BACKUP_NO_ENCRYPTION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOST_CHANGE_BACKUP_REFUSED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOST_CHANGE_BACKUP_TIMEOUT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_COOLDOWN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_MIGRATION_REQUIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_NOT_ALLOWED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_HOSTNAME_TAKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_IMAGE_BUILDS_DISABLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_IMAGE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_IMAGE_UNRESOLVED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVALID_REQUEST",
+      "meaning": "Request is malformed or violates a general request rule.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_INVALID_SETTINGS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVITE_EMAIL_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVITE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVITE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVITE_NOT_PENDING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_INVITE_NOTHING_TO_ADD",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_BACKEND_ERROR",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_DROPPED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_LEASE_LOST",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_OP_EXPIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_SLOTS_FULL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_SUBSCRIPTION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_K2_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_LAST_OWNER",
+      "meaning": "The installation must keep at least one enabled owner.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_LEGACY_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_BINDING_NAME_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_BINDINGS_PER_WORKER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CELL_MEMORY_BUDGET_MB",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_COMPAT_FLAG_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_COMPAT_FLAGS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_ARG_BYTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_ARGV",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_DELETIONS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_ENV",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_ENV_VALUE_BYTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_PORTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_PUBLIC_TCP",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_REPLICAS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_ROUTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CONTAINER_VOLUMES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CPU_MS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CRON_EXPR_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_CRONS_PER_WORKER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_HOSTNAME_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_IDENTIFIER_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_JSON_BINDING_BYTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_JSON_BINDING_DEPTH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_MEMORY_MB",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_OUTBOUND_CONNECTIONS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_PUBLIC_TCP_ALLOW_CIDRS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_QUEUE_CONSUMERS_PER_WORKER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_QUEUE_DELIVERY_DELAY_SECONDS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_REF_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_ROUTES_PER_WORKER",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_SERVICE_PROPS_BYTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_STANDALONE_CONTAINERS_PER_TENANT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_SUBREQUESTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_TENANTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_WORKER_ENV_ENTRIES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_WORKER_ENV_VALUE_BYTES",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_WORKER_NAME_LEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MAX_WORKERS_PER_TENANT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MCP_OPERATION_DENIED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MCP_ROUTE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_EXPIRY_TOO_LONG",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_MASTER_ONLY",
+      "meaning": "Administrator controls for member API keys require the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_SCOPE",
+      "meaning": "Caller role or scopes do not allow this member API key operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED",
+      "meaning": "Requested member API key scopes include a scope that member keys cannot use.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_SESSION_REQUIRED",
+      "meaning": "Member API key management requires a console session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_TEAM_FORBIDDEN",
+      "meaning": "Member API key may not grant access to this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEY_VERIFIED_SESSION_REQUIRED",
+      "meaning": "Member API key management requires a second-factor-verified console session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_API_KEYS_DISABLED",
+      "meaning": "Member API keys are disabled on this installation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MEMBER_CREDENTIAL_REQUIRES_SESSION",
+      "meaning": "A member credential must sign in to the console once the member holds a second factor.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_METHOD_NOT_ALLOWED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_METRICS_ALERTS_FORBIDDEN",
+      "meaning": "Metric alerts require the master principal or a member session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_METRICS_HOST_ADMIN_ONLY",
+      "meaning": "Host metrics require the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_METRICS_UNAUTHORIZED",
+      "meaning": "Metrics token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MFA_ALREADY_ENROLLED",
+      "meaning": "A confirmed authenticator app is already enrolled; remove it first.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MFA_ENROLLMENT_NOT_PENDING",
+      "meaning": "No authenticator enrollment is pending.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MFA_NOT_ENROLLED",
+      "meaning": "No authenticator app is enrolled.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MIGRATION_SERVICE_CONSUMERS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_EXISTS",
+      "meaning": "An mTLS certificate with the same name or leaf certificate material already exists in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_INVALID",
+      "meaning": "Uploaded mTLS certificate or private-key PEM failed structural, chain, expiry or key-match validation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_NOT_FOUND",
+      "meaning": "The requested mTLS certificate does not exist in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_QUOTA_EXCEEDED",
+      "meaning": "The team already stores the maximum number of mTLS certificates.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_NEW_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_NEW_UPGRADE_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_NOT_FOUND",
+      "meaning": "Requested resource does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_NOTIFICATION_SECRET_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_OP_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PASSKEY_ALREADY_REGISTERED",
+      "meaning": "This passkey is already registered.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_CHALLENGE_INVALID",
+      "meaning": "Passkey challenge is missing, expired or already used.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_LIMIT",
+      "meaning": "Principal reached the maximum number of registered passkeys.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_NICKNAME_TAKEN",
+      "meaning": "Another passkey already uses this nickname.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_NOT_FOUND",
+      "meaning": "Passkey does not exist for this principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_NOT_REGISTERED",
+      "meaning": "No passkey is registered for this principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_REGISTRATION_FAILED",
+      "meaning": "Passkey registration could not be verified.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEYS_UNAVAILABLE",
+      "meaning": "Passkeys are unavailable because the console public origin is not configured.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSWORD_BUSY",
+      "meaning": "Password verification is temporarily saturated; retry later.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSWORD_REQUIRED",
+      "meaning": "Account must set a password before this change.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSWORD_RESET_INVALID",
+      "meaning": "Password reset link or code is invalid or expired.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSWORD_WEAK",
+      "meaning": "Password does not satisfy the password policy.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PLANE_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PRE_DEPLOY_BACKUP_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PRE_DEPLOY_BACKUP_REFUSED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PRE_DEPLOY_BACKUP_TIMEOUT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_BINDING_DENIED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_DISABLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_DOMAIN_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_HEAD_CHANGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_INVALID_STATE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_MANAGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PREVIEW_QUOTA",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PRIMARY_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PROFILE_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PROJECT_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PROJECT_NOT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PROJECT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLIC_PORT_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLIC_PORT_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLIC_PORT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLIC_PORT_POOL_EXHAUSTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLICATION_TARGET_EXCLUDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_PUBLICATION_TARGET_MISSING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_RATE_LIMITED",
+      "meaning": "Request was rate limited; retry after the indicated delay.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_REAUTH_FAILED",
+      "meaning": "Current credential or password did not match.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_REAUTH_REQUIRED",
+      "meaning": "Operation requires re-authentication with the current credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_REGISTRY_CREDENTIAL_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_REGISTRY_CREDENTIAL_IN_USE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_REGISTRY_CREDENTIAL_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_REGISTRY_CREDENTIAL_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_REGISTRY_CREDENTIAL_SCOPE",
+      "meaning": "Registry credential cannot be used for this operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_REQUEST_TOO_LARGE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_REQUIRED_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_RESERVED_WORKER_LABEL_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_RESOURCE_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_RESOURCE_REFERENCED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ROLLBACK_CONFIRMATION_REQUIRED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ROLLBACK_GENERATED_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_ROLLBACK_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SECOND_FACTOR_FAILED",
+      "meaning": "Second-factor verification failed.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECOND_FACTOR_INVALID",
+      "meaning": "Supplied second-factor code or proof is invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECOND_FACTOR_NOT_ENROLLED",
+      "meaning": "No second factor is enrolled for this principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECOND_FACTOR_NOT_PENDING",
+      "meaning": "No second-factor challenge or enrollment is pending.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECOND_FACTOR_RATE_LIMITED",
+      "meaning": "Too many second-factor attempts; retry after the indicated delay.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECOND_FACTOR_REQUIRED",
+      "meaning": "Session must complete second-factor verification before continuing.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SECRETS_STORE_NAME_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SESSION_INVALID",
+      "meaning": "Console session is expired, revoked or otherwise invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SESSION_NOT_FOUND",
+      "meaning": "Console session does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SESSION_PRINCIPAL_REQUIRED",
+      "meaning": "Operation requires a resolved session principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SESSION_REQUIRED",
+      "meaning": "A console session is required for this operation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SETTINGS_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SETTINGS_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SETUP_CLOSED",
+      "meaning": "First-run setup is already complete.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SETUP_NO_OWNER",
+      "meaning": "No owner account is available for setup.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SETUP_TOKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SETUP_TOKEN_INVALID",
+      "meaning": "Setup token is missing or invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SIGN_IN_AUTHORIZATION_REFUSED",
+      "meaning": "Sign-in request carried an authorization header that is not allowed.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SIGN_IN_FAILED",
+      "meaning": "Login name or password is invalid.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SIGN_IN_RATE_LIMITED",
+      "meaning": "Too many sign-in attempts; retry after the indicated delay.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_SIGN_OUT_FAILED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SIGNING_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_SMTP_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STACK_VALUE_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STACK_VALUE_NOT_ROTATABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STACK_VALUE_REFERENCE_CHANGED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STACK_VALUE_ROTATION_PARTIAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STANDALONE_ENFORCE_DISK_QUOTA",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STANDALONE_RUNTIME",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_STEP_UP_ACTION_INVALID",
+      "meaning": "Step-up confirmation names an invalid action or resource for the request.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_ALWAYS_PROTECTED",
+      "meaning": "Step-up action is always protected and cannot be disabled.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_CANCELLED",
+      "meaning": "Console user cancelled the step-up challenge.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_ENROLLMENT_FLOOR",
+      "meaning": "Step-up policy cannot require less than the installation enrollment floor.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_MASTER_ONLY",
+      "meaning": "Managing the step-up policy requires the master administrator credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_REQUIRED",
+      "meaning": "Request requires a recent second-factor step-up confirmation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_STEP_UP_UNKNOWN_ACTION",
+      "meaning": "Step-up policy names an action that is not in the catalog.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TEAM_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEAM_NOT_EMPTY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEAM_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEAM_QUOTA_WORKERS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_DEPLOY_PARTIAL",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_MAJOR_UPGRADE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_NAME_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_RESOURCE_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TEMPLATE_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TLS_CHECK_IN_PROGRESS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TLS_CHECK_THROTTLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TLS_CHECK_UNKNOWN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TLS_PROBE_NOT_CONFIGURED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TRAFFIC_HOST_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TRAFFIC_NO_HOSTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TRAFFIC_PROJECT_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_TRAFFIC_TOO_MANY_HOSTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_UNAUTHORIZED",
+      "meaning": "Request is missing a valid authentication credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_UNAVAILABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_UNSUPPORTED_CONNECTION_HINT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USER_DISABLED",
+      "meaning": "User account is disabled.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_USER_EMAIL_TAKEN",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USER_EXISTS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USER_LOGIN_RESERVED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USER_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USER_SELF_DISABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_USERS_ADMIN_ONLY",
+      "meaning": "Managing users requires an owner or administrator account.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_USERS_OWNER_REQUIRED",
+      "meaning": "Changing an owner or admin requires an owner account.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_VERSION_ID_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VERSION_IDENTIFIER_AMBIGUOUS",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VERSION_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VERSION_PREVIEW_TTL_INVALID",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_DECLARATION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_DESTINATION_DISABLED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_ETAG_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NO_DESTINATION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NO_ENCRYPTION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NOT_ACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NOT_MOUNTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NOT_PROTECTABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_NOT_STARTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_S3",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_SHA256_MISMATCH",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_SIZE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_BACKUP_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_BACKUP_NOT_RESTORABLE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_BUSY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_CONFIRMATION_STALE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_CONTAINER_RUNNING",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_NO_DESTINATION",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_NOT_ACTIVE",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_NOT_READY",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_UNSUPPORTED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WEBHOOK_RATE_LIMITED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_CONFLICT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_ENV_LIMIT",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_ENV_NAME_CONFLICT",
+      "meaning": "A deploy variable or secret name collides with another environment source on the same Worker version.",
+      "stability": "undecided"
+    },
+    {
+      "code": "OF_WORKER_LABEL_RESERVED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_NOT_FOUND",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_TOKEN_TTL_EXCEEDED",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_VARS_REVISION_CONFLICT",
+      "meaning": "The supplied worker varsRevision is stale compared with the current Worker environment.",
+      "stability": "undecided"
+    },
+    {
+      "code": "OF_X",
+      "meaning": "",
+      "stability": "undecided",
+      "grandfathered": true
+    }
+  ]
+}
