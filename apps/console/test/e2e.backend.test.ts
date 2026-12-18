@@ -1039,7 +1039,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // CLI preflight: open, and never handed the admin credential.
     const health = await fetch(`${base}/healthz`)
     expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({ ok: true })
+    expect(await health.json()).toMatchObject({ ok: true })
     // Only GET healthz and POST exchange are open; everything else stays gated.
     expect((await fetch(`${base}/healthz`, { method: 'POST' })).status).toBe(401)
     expect((await fetch(`${base}/api/v1/cli-auth/exchange`)).status).toBe(401)

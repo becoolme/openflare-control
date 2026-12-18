@@ -942,7 +942,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         { entries: [{ workerId, requests: 5, errors: 2, subrequests: { kv: 3 } }] },
       ]
     )
-    harness.seedLogs(cell, [
+    await harness.seedLogs(cell, [
       { workerId, seq: 1, tsMs: start, message: 'interval start' },
       { workerId, seq: 2, tsMs: end, message: 'interval end' },
       { workerId, seq: 3, tsMs: end + 1, message: 'next interval' },
@@ -1149,7 +1149,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         `insert into plane_workers(id,name,team_id,cluster_id) values ($1,$2,$3,$4)`,
         [teamId + ':' + worker, worker, teamId, cell]
       )
-      harness.seedLogs(cell, [
+      await harness.seedLogs(cell, [
         {
           workerId: teamId + ':' + worker,
           seq: 1,
@@ -1360,7 +1360,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await field.waitFor({ state: 'detached' })
       expect((await request(base + '/deployment-state')).status).toBe(200)
       const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
-      harness.seedLogs(cell, [
+      await harness.seedLogs(cell, [
         { workerId: team + ':' + worker, seq: 1, tsMs: Date.now(), message: 'release ready' },
         {
           workerId: team + ':' + workerName,

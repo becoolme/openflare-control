@@ -957,7 +957,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
-      h.seedLogs(cell, [
+      await h.seedLogs(cell, [
         {
           workerId,
           bootId: 'b',
