@@ -1250,7 +1250,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const clientId = `mcp_client_${randomBytes(12).toString('hex')}`
     const clientSecret =
       authMethod === 'client_secret_basic' ? `mcp_secret_${base64url(randomBytes(32))}` : null
-    let issuedAt = Math.floor(Date.now() / 1000)
+    let issuedAt: number
     // The per-IP limiter above is per process and per source, so a
     // distributed unauthenticated client bypasses it. Enforce the global
     // budget and the total-row cap in the database, serialized across IPs

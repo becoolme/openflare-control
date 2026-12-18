@@ -645,7 +645,7 @@ export async function rollupTrafficDay(
     }
     return { hosts: hosts.length, paths, countries }
   } finally {
-    let destroy = false
+    let destroy: boolean
     try {
       const res = await client.query<{ unlocked: boolean }>(
         "select pg_advisory_unlock(hashtext('plane-traffic-rollup')) as unlocked"

@@ -391,7 +391,7 @@ export function parsePastedRows(source: string): PastedRows {
     try {
       parsed = JSON.parse(text)
     } catch (e) {
-      throw new Error(`invalid JSON: ${e instanceof Error ? e.message : String(e)}`)
+      throw new Error(`invalid JSON: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
     const items = Array.isArray(parsed) ? parsed : [parsed]
     if (items.length === 0) throw new Error('the JSON array is empty')

@@ -105,7 +105,7 @@ export interface GitHubAppManifestConfig {
 
 /** GitHub app names are at most 34 characters and must be globally unique. */
 export function defaultGitHubAppName(consoleOrigin: string): string {
-  let label = 'app'
+  let label: string
   try {
     label = new URL(consoleOrigin).hostname.split('.')[0] ?? 'app'
   } catch {

@@ -191,7 +191,7 @@ maybe('passkeys as a second factor e2e', () => {
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await res.text()
-    let json: any = null
+    let json: any
     try {
       json = JSON.parse(text)
     } catch {
@@ -830,7 +830,7 @@ maybe('passkeys as a second factor e2e', () => {
     ).toBe(0)
 
     const key = new SoftAuthenticator()
-    token = (await register(token, credential, key, 'Key')).token
+    await register(token, credential, key, 'Key')
     for (const ceremony of [
       { uv: false },
       { origin: 'https://evil.example.test' },

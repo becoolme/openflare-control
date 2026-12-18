@@ -380,8 +380,8 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     const id = randomBytes(8).toString('hex')
     const key = `ofk_${randomBytes(24).toString('hex')}`
     const expiresAt = new Date(Date.now() + KEY_TTL_DAYS * 86_400_000).toISOString()
-    let label = ''
-    let requestId: string | null = null
+    let label: string
+    let requestId: string | null
     // Consume the one-time code, revalidate the approval, and mint the key in
     // one transaction. A transient failure before commit rolls the consumption
     // back, so the user can retry within the code's short TTL instead of having

@@ -1094,7 +1094,8 @@ async function main() {
     } catch (error) {
       if (!updateSucceeded) {
         throw new Error(
-          `updater job ended ${job.status} and rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`
+          `updater job ended ${job.status} and rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`,
+          { cause: error }
         )
       }
       throw error
@@ -1324,7 +1325,8 @@ async function main() {
           await deployment.waitHealthy(COMPOSE_WAIT_SECONDS * 1000, { afterDeploy: true })
         } catch (error) {
           throw new Error(
-            `rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`
+            `rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`,
+            { cause: error }
           )
         }
         await waitFor(

@@ -620,8 +620,7 @@ describe('command palette keyboard interaction', () => {
     await search.trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/workers')
-    let dialog = document.body.querySelector<HTMLElement>('.dlg')!
-    let input = dialog.querySelector<HTMLInputElement>('input')!
+    expect(document.body.querySelector('.dlg input')).not.toBeNull()
 
     // Switch cells with the palette still open, then let the old fetch land.
     cellRefs.cellId.value = 'cell-2'
@@ -631,8 +630,8 @@ describe('command palette keyboard interaction', () => {
     cell1.resolve(workersOf('alpha-only'))
     await flushPromises()
 
-    dialog = document.body.querySelector<HTMLElement>('.dlg')!
-    input = dialog.querySelector<HTMLInputElement>('input')!
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
     setPaletteQuery(input, 'alpha-only')
     await nextTick()
     expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(false)

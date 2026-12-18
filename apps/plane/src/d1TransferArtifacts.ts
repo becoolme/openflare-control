@@ -233,7 +233,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
 
   async list(): Promise<{ cellId: string; artifactId: string }[]> {
     const out: { cellId: string; artifactId: string }[] = []
-    let cells: string[] = []
+    let cells: string[]
     try {
       cells = await readdir(this.root)
     } catch {
@@ -242,7 +242,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
     for (const cellId of cells) {
       if (!cellShape.test(cellId)) continue
       const dir = join(this.root, cellId)
-      let files: string[] = []
+      let files: string[]
       try {
         if (!(await stat(dir)).isDirectory()) continue
         files = await readdir(dir)

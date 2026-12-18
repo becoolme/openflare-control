@@ -747,7 +747,6 @@ async function upsertAppPreview(
       return { outcome: 'PREVIEW_BLOCKED', previewId, deploymentId: null, supersededIds: [] }
     }
     created = result.created
-    live = await readLive()
   }
 
   const previewContainerId =

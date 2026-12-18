@@ -209,7 +209,7 @@ export class JobStore {
   }
 
   async list() {
-    let files = []
+    let files
     try {
       files = await readdir(this.jobsDir)
     } catch (error) {

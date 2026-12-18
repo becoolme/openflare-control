@@ -23,7 +23,7 @@ export const BUILD_CACHE_METRICS_HOST = '127.0.0.1'
 export function createBuildCacheMetricsHandler(metrics) {
   return (req, res) => {
     /** @type {URL | null} */
-    let url = null
+    let url
     try {
       url = new URL(req.url ?? '/', `http://${BUILD_CACHE_METRICS_HOST}`)
     } catch {

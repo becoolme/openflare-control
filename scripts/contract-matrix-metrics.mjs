@@ -76,7 +76,7 @@ async function api(method, apiPath, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
-  let parsed = null
+  let parsed
   try {
     parsed = text ? JSON.parse(text) : null
   } catch {
