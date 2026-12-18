@@ -1474,6 +1474,25 @@ alter table plane_kv_namespaces add column if not exists shared_storage boolean 
 -- Keep legacy name-based R2 bindings in their original object prefix.
 alter table plane_r2_buckets add column if not exists shared_storage boolean not null default false;
 alter table plane_versions add column if not exists r2_binding_routes jsonb not null default '{}';
+-- S3-compatible R2 endpoint credentials. Secrets are sealed with the plane
+-- secrets cipher and bound to (table, id, column); bucket_id pins a token to
+-- the physical bucket so deleting and recreating the same name cannot revive
+-- an old credential.
+create table if not exists plane_r2_s3_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  label text not null,
+  access_key_id text not null unique,
+  secret_enc text not null,
+  bucket_id text references plane_r2_buckets(bucket_id) on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+create index if not exists plane_r2_s3_tokens_team
+  on plane_r2_s3_tokens(team_id, created_at desc, id desc);
 create table if not exists plane_retired_r2_buckets (
   bucket_id text primary key,
   bucket_name text not null,
@@ -3717,7 +3736,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
 end
 $$;
 drop index if exists plane_audit_events_team;

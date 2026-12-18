@@ -246,6 +246,13 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}",
       "scopes": [
         "teamId"
@@ -1014,6 +1021,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/registry-credentials",
       "scopes": [
         "teamId"
@@ -1638,6 +1652,13 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
       "scopes": [
         "teamId"
       ]

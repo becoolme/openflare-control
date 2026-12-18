@@ -157,6 +157,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_r2_s3_tokens',
+    primaryKey: ['id'],
+    columns: [
+      {
+        column: 'secret_enc',
+        context: (row) => secretContexts.r2S3TokenSecret(value(row, 'id')),
+      },
+    ],
+  },
+  {
     table: 'plane_container_env_snapshots',
     primaryKey: ['snapshot_id'],
     columns: [

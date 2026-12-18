@@ -84,6 +84,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens': authUnavailable,
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens/:tokenId': authUnavailable,
+  // S3-compatible R2 API token inventory and minting are durable credentials;
+  // agents must not mint or enumerate them through MCP.
+  'GET /api/v1/teams/:teamId/r2/tokens': authUnavailable,
+  'POST /api/v1/teams/:teamId/r2/tokens': authUnavailable,
+  'DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId': authUnavailable,
   // Deploy-hook secret tokens and the secret-URL trigger itself: minting or
   // invoking a durable URL credential is never an MCP operation.
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-hooks': authUnavailable,

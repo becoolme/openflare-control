@@ -149,6 +149,10 @@ Detaching a proxy removes OpenFlare's mapping only. It does not delete the objec
 | SSE-C | Not available | S3 backend only |
 | Build requirement | Public release images | A build that includes proxy backends |
 
+## S3-compatible HTTP API
+
+The plane also exposes a path-style S3-compatible endpoint at `https://<plane>/s3` (or the plane origin directly) with SigV4 verification, ListBuckets, HeadBucket, ListObjectsV2, GET/HEAD/PUT/DELETE object, DeleteObjects and presigned URLs. Mint a team-wide or bucket-scoped credential with the master-token-only `POST /api/v1/teams/{teamId}/r2/tokens` route and point standard S3 tooling at the endpoint with the returned access key ID and secret access key. Tokens are revocable and S3 requests are audited. The endpoint currently caps objects at the 4 MiB inline cell-op limit and does not implement multipart uploads or bucket create/delete; see the management API guide for the exact supported operations and error behavior.
+
 ## Limits that apply to both
 
 - Control-plane object operations (`of r2 object ...` and the console object browser) cap an object at 4 MiB, and the plane's JSON request limit makes the practical size smaller. Use the binding from a worker for larger objects.

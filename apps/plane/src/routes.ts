@@ -22,6 +22,7 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
+import { registerR2S3 } from './r2S3.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
 import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
@@ -334,6 +335,7 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
+  registerR2S3(app, sharedDeps)
 
   // The route index the cell-router fleet polls: worker hostname → cell →
   // upstream endpoint. Rows are exactly the hostnames the owning cell's

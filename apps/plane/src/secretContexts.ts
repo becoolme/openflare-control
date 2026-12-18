@@ -42,6 +42,7 @@ export const secretContexts = {
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'credentials'),
   r2MountNextCredentials: (bucketId: string) =>
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'next_credentials'),
+  r2S3TokenSecret: (id: string) => context('plane_r2_s3_tokens', key({ id }), 'secret_enc'),
   containerEnvSnapshot: (snapshotId: string) =>
     context('plane_container_env_snapshots', key({ snapshot_id: snapshotId }), 'ciphertext'),
   containerBuildEnvironment: (containerId: string) =>
