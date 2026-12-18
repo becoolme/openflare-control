@@ -1219,6 +1219,7 @@
         "analytics-engine",
         "d1",
         "k2",
+        "kv",
         "pg",
         "queues",
         "r2",

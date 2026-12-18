@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
@@ -71,7 +72,15 @@ const backendPending = computed(() =>
       (b.backend && !b.checked_at)
   )
 )
-useVisiblePolling(() => refresh(), 3000, backendPending)
+const purges = usePendingPurges('r2')
+const purgePending = computed(() =>
+  purges.anyListed(items.value.filter((b) => !b.backend).map((b) => b.bucket_name))
+)
+useVisiblePolling(
+  () => refresh(),
+  3000,
+  computed(() => backendPending.value || purgePending.value)
+)
 async function probe(it: R2BucketInfo, update = false) {
   const result = await action.run(
     () =>
@@ -229,10 +238,16 @@ async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
   const done = await action.run(() => apiDeleteR2(activeCell.value, rowMenu.item!.bucket_name), {
-    success: it.backend ? t('r2.detachRequested') : t('r2.bucketDeleted'),
+    success: (result) =>
+      it.backend
+        ? t('r2.detachRequested')
+        : result.opId
+          ? t('r2.deleteStarted')
+          : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmDelete.value = false
+    if (!it.backend && done.opId) purges.mark(it.bucket_name)
     await refresh()
   }
 }

@@ -7,7 +7,6 @@
     "DELETE /api/v1/api-keys/{id}",
     "DELETE /api/v1/backup-destinations/{id}",
     "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
-    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
@@ -362,9 +361,6 @@
       "response": ["revoked"]
     },
     "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}": {
-      "response": ["deleted"]
-    },
-    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}": {
       "response": ["deleted"]
     },
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {

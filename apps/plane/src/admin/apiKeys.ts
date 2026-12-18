@@ -201,6 +201,8 @@ export function opScope(input: OpAuthorizationInput): string | null {
           ? (input.payload as Record<string, unknown>).storage
           : undefined
       if (storage === 'vectorize') return 'vectorize:write'
+      if (storage === 'kv') return 'kv:write'
+      if (storage === 'r2') return 'r2:write'
       return null
     }
     default:
