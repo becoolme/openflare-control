@@ -48,6 +48,7 @@ import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
 import { registerCertificates } from './certificates.js'
+import { registerMtlsCertificates } from './mtlsCertificates.js'
 import { registerLogs } from './logs.js'
 import { registerObservability } from './observability.js'
 import { registerOps } from './ops.js'
@@ -251,6 +252,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
   registerCertificates(app, normalizedDeps)
+  registerMtlsCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)

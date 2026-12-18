@@ -94,6 +94,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_mtls_certificates',
+    primaryKey: ['certificate_id'],
+    columns: [
+      {
+        column: 'private_key_enc',
+        context: (row) => secretContexts.mtlsCertificatePrivateKey(value(row, 'certificate_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_git_repositories',
     primaryKey: ['binding_id'],
     columns: [

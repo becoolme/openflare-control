@@ -182,6 +182,7 @@ add(SINGLE, [
   '/api/v1/teams/:teamId/projects/:project',
   '/api/v1/teams/:teamId/projects/:project/environments/:env',
   '/api/v1/teams/:teamId/projects/:project/environments/:env/graph',
+  '/api/v1/teams/:teamId/mtls-certificates/:certificateId',
   '/api/v1/teams/:teamId/registry-credentials/:ref',
   '/api/v1/teams/:teamId/usage',
   '/api/v1/users/:login',
@@ -253,6 +254,7 @@ add(COMPLETE, [
   '/api/v1/teams/:teamId/notifications/channels',
   '/api/v1/teams/:teamId/projects',
   '/api/v1/teams/:teamId/projects/:project/environments',
+  '/api/v1/teams/:teamId/mtls-certificates',
   '/api/v1/teams/:teamId/registry-credentials',
   '/api/v1/users',
 ])

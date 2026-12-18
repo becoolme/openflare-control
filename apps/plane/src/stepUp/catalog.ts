@@ -490,6 +490,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['DELETE /api/v1/teams/:teamId/registry-credentials/:ref'],
     ],
     [
+      'mtls_certificates.create',
+      'high',
+      'Add an mTLS client certificate',
+      ['POST /api/v1/teams/:teamId/mtls-certificates'],
+    ],
+    [
+      'mtls_certificates.rotate',
+      'high',
+      'Rotate an mTLS client certificate',
+      ['PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
+    ],
+    [
+      'mtls_certificates.delete',
+      'medium',
+      'Delete an mTLS client certificate',
+      ['DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
+    ],
+    [
       'git.connection.create',
       'high',
       'Add a git connection credential',

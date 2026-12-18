@@ -2214,6 +2214,26 @@
       "grandfathered": true
     },
     {
+      "code": "OF_MTLS_CERTIFICATE_EXISTS",
+      "meaning": "An mTLS certificate with the same name or leaf certificate material already exists in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_INVALID",
+      "meaning": "Uploaded mTLS certificate or private-key PEM failed structural, chain, expiry or key-match validation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_NOT_FOUND",
+      "meaning": "The requested mTLS certificate does not exist in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_QUOTA_EXCEEDED",
+      "meaning": "The team already stores the maximum number of mTLS certificates.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_NEW_TOKEN",
       "meaning": "",
       "stability": "undecided",

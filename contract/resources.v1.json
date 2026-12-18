@@ -624,6 +624,21 @@
       "runtimeSchemas": []
     },
     {
+      "id": "mtls-certificates",
+      "owner": "mtls-certificates",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "GET /api/v1/teams/{teamId}/mtls-certificates",
+        "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "POST /api/v1/teams/{teamId}/mtls-certificates",
+        "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "notifications",
       "owner": "notifications",
       "api": [
@@ -1123,6 +1138,7 @@
       "management-reads-kv": ["kv"],
       "management-reads-members": ["members"],
       "management-reads-metrics": ["metrics"],
+      "management-reads-mtls-certificates": ["mtls-certificates"],
       "management-reads-pg": ["pg"],
       "management-reads-projects": ["projects"],
       "management-reads-queues": ["queues"],
@@ -1239,6 +1255,7 @@
       "identity-members-typed": ["members"],
       "backup-destinations-typed": ["backups"],
       "registry-credentials-typed": ["registry-credentials"],
+      "mtls-certificates-typed": ["mtls-certificates"],
       "d1-data-operations-typed": ["d1"]
     },
     "runtime": {

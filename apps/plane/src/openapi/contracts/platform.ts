@@ -7,6 +7,7 @@ import { importAcmeJsonQuery } from '../../admin/certificates.js'
 import { cloudflareTokenInput } from '../../admin/cloudflareDns.js'
 import { edgeInput, edgeView } from '../../admin/edgeSecurity.js'
 import { maintenancePruneInput } from '../../admin/logs.js'
+import { mtlsCertificateInput } from '../../admin/mtlsCertificates.js'
 import { createMemberInput, grantMemberRoleInput } from '../../admin/members.js'
 import { alertsQuery, hostQuery } from '../../admin/metrics.js'
 import {
@@ -43,6 +44,7 @@ import {
   BackupDestination,
   BackupSettings,
   ListedCertificate,
+  MtlsCertificate,
   RegistryCredential,
   RetentionReport,
   Team,
@@ -582,6 +584,35 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': {
     summary: 'Disconnect a team Cloudflare DNS token',
+    response: deleted,
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'List team mTLS client certificates',
+    description:
+      'Master-only metadata for outbound client certificates. Private keys and certificate PEM bodies are write-only and never returned; expiry is visible in `notAfter` and `status`.',
+    response: z.looseObject({ certificates: z.array(MtlsCertificate) }),
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Get one team mTLS client certificate',
+    response: MtlsCertificate,
+  },
+  'POST /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'Upload a team mTLS client certificate',
+    description:
+      'Validates that the PEM chain is leaf-first, internally signed and matches the PEM private key, then seals the key at rest. The response is metadata only. Worker binding injection and outbound-fetch integration are part of the runtime follow-up.',
+    body: mtlsCertificateInput,
+    status: 201,
+    response: MtlsCertificate,
+  },
+  'PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Rotate a team mTLS client certificate',
+    description:
+      'Replaces the certificate chain and private key under the stable certificate id and bumps `revision`. The replacement is validated before anything is written; the private key remains write-only.',
+    body: mtlsCertificateInput,
+    response: MtlsCertificate,
+  },
+  'DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Delete a team mTLS client certificate',
     response: deleted,
   },
   'GET /api/v1/teams/:teamId/registry-credentials': {

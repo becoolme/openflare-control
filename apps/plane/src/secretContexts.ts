@@ -24,6 +24,8 @@ export const secretContexts = {
     context('plane_secrets', key({ key: secretKey, worker_id: workerId }), 'value'),
   certificatePrivateKey: (fingerprint: string) =>
     context('plane_certificates', key({ fingerprint }), 'private_key_enc'),
+  mtlsCertificatePrivateKey: (certificateId: string) =>
+    context('plane_mtls_certificates', key({ certificate_id: certificateId }), 'private_key_enc'),
   gitRepositoryBuildEnvironment: (bindingId: string) =>
     context('plane_git_repositories', key({ binding_id: bindingId }), 'build_environment'),
   gitDeploymentBuildEnvironment: (deploymentId: string) =>

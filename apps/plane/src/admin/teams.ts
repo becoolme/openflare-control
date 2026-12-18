@@ -370,6 +370,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_team_bundle_backfills where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
+      await client.query('delete from plane_mtls_certificates where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
       // Bound artifacts already cascaded with their cell ops above; this
       // removes unbound import assets, which carry no op to cascade from.

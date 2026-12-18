@@ -7462,6 +7462,102 @@
       ]
     },
     {
+      "id": "mtls-certificates",
+      "owner": "mtls-certificates",
+      "api": [
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/mtls-certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/mtls-certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-mtls-certificates",
+          "source": "contract/definitions/management-reads-mtls-certificates.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "mtls-certificates-typed",
+          "source": "contract/definitions/mtls-certificates-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.pattern-negative",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.pattern-negative",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.wrong-type"
+      ]
+    },
+    {
       "id": "notifications",
       "owner": "notifications",
       "api": [
