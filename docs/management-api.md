@@ -1534,8 +1534,8 @@ the row so a later DELETE can submit a fresh purge op. A queue DROP is held to
 the stricter result shape: `success:true` must also carry a boolean `dropped`.
 `dropped:true` retires the row. `dropped:false` is accepted as an idempotent
 no-op only when the control plane has no evidence that the queue was used; the
-stored result then carries `reason:"not-found"` so the no-op is explicit. A
-pending or completed `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK` or
+stored result then carries `reason:"not-found"` so the no-op is explicit. An
+unexpired pending or completed `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK` or
 `QUEUE_HTTP_CONFIG` op, or a queue record in the cell's resource history, is
 such evidence: the ack is recorded as FAILED with an error naming the
 contradiction, and the catalog row stays in place for a retry. A cell-supplied

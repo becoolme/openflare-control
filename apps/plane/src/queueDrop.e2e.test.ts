@@ -165,4 +165,28 @@ maybe('queue DROP ack e2e', () => {
       )
     ).toBe(false)
   })
+
+  it('ignores a send that expired before delivery', async () => {
+    const queue = await call('POST', `${base}/queues`, { teamId: team, name: 'expired-send' })
+    expect(queue.status).toBe(201)
+    const queueId = queue.body.data.queue.queue_id as string
+    const send = await call('POST', `${base}/queues/${queueId}/messages`, {
+      messages: [{ body: 'never-delivered', contentType: 'text' }],
+    })
+    expect(send.status).toBe(202)
+    await pool.query("update plane_cell_ops set expires_at=now()-interval '1 hour' where id=$1", [
+      send.body.data.opId,
+    ])
+
+    const drop = await call('DELETE', `${base}/queues/${queueId}`)
+    expect(drop.status).toBe(202)
+    await ackCellOp(drop.body.data.opId, { success: true, dropped: false })
+    const noop = await call('GET', `${base}/ops/${drop.body.data.opId}`)
+    expect(noop.body.data.op.status).toBe('DONE')
+    expect(noop.body.data.op.result).toEqual({
+      success: true,
+      dropped: false,
+      reason: 'not-found',
+    })
+  })
 })

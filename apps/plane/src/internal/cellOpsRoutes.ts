@@ -102,10 +102,10 @@ export const CELL_OPS_PULL_MAX_LIMIT = 100
 
 /** Queue data-plane ops that prove the queue's storage was opened or is
  * about to be used, and therefore that a later `dropped:false` is not an
- * untouched empty queue. EXPIRED ops never reached the cell; FAILED ones may
- * have failed before touching storage, so neither is evidence. */
+ * untouched empty queue. FAILED ops may have failed before touching storage,
+ * and PENDING ops that already expired never reached the cell, so neither is
+ * evidence. */
 const QUEUE_STATE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG']
-const QUEUE_STATE_OP_STATUSES = ['PENDING', 'DONE']
 
 export function parseCellOpsPullLimit(raw: string | null | undefined): number {
   if (raw === null || raw === undefined) return CELL_OPS_PULL_DEFAULT_LIMIT
@@ -745,22 +745,22 @@ export function registerCellOpsAckRoutes(
                   `select exists(
                      select 1 from plane_cell_ops
                       where cell_id=$1 and resource_key=$2
-                        and status = any($3::text[])
-                        and kind = any($4::text[])
+                        and (
+                          status='DONE'
+                          or (
+                            status='PENDING'
+                            and (expires_at is null or expires_at > now())
+                          )
+                        )
+                        and kind = any($3::text[])
                         -- A send racing the DELETE gets a later seq and must
                         -- not turn a real DROP into a contradiction.
-                        and seq < $5
+                        and seq < $4
                    ) or exists(
                      select 1 from plane_resource_history
                       where cell_id=$1 and kind='queue' and resource_id=$2
                    ) as observed`,
-                  [
-                    cellId,
-                    pendingLifecycle.resource_key,
-                    QUEUE_STATE_OP_STATUSES,
-                    QUEUE_STATE_OP_KINDS,
-                    seq,
-                  ]
+                  [cellId, pendingLifecycle.resource_key, QUEUE_STATE_OP_KINDS, seq]
                 )
               ).rows as { observed?: boolean }[]
               queueStateObserved = observed?.observed === true
