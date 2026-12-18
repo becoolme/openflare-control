@@ -57,6 +57,7 @@ Through the control plane, uploads are further limited to 8192 files, 8 MiB per 
 | --- | --- |
 | KV value via control plane / CLI | 1 MiB |
 | KV `expirationTtl` | at least 60 s, not combined with `expiration` |
+| KV `expiration` | at least 60 s in the future, not combined with `expirationTtl` |
 | KV bulk | 1-1000 items, 8 MiB total, not atomic |
 | R2 object via control-plane op | 4 MiB at the cell; 1 MiB JSON request at the plane, so less in practice |
 | R2 bulk delete | 1000 keys |
