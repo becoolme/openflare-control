@@ -22,7 +22,7 @@ const MAX_POLL_MS = 500
  * `PLANE_ACTIVATION_ACK_TIMEOUT_MS`; non-finite values use the default;
  * finite values clamp to [0, MAX], and 0 performs one status read without
  * waiting. */
-export function activationAckTimeoutMs(value: number | undefined): number {
+export function activationAckTimeoutMs(value?: number): number {
   let candidate = value
   if (candidate === undefined) {
     const raw = process.env.PLANE_ACTIVATION_ACK_TIMEOUT_MS
