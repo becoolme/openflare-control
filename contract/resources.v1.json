@@ -1242,6 +1242,7 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
+      "log-exports-typed": ["log-exports"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],

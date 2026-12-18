@@ -6237,7 +6237,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "log-exports-typed",
+          "source": "contract/definitions/log-exports-typed.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.above-max",

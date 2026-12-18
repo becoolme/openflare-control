@@ -9399,6 +9399,215 @@
     },
     {
       "schemaVersion": 1,
+      "id": "log-exports-typed",
+      "version": 1,
+      "owner": "observability",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/teams/{teamId}/log-exports",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "io": "body",
+          "fields": [
+            "batchIntervalMs",
+            "batchSize",
+            "destination",
+            "enabled",
+            "format",
+            "name",
+            "startAtMs",
+            "workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production zod schema createLogExportInput in apps/plane/src/logExport/config.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/logExports.e2e.test.ts creates webhook and S3 exports through real HTTP, including defaults, worker and team scopes, destination validation and operator API-key authorization."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "io": "body",
+          "fields": [
+            "batchIntervalMs",
+            "batchSize",
+            "destination",
+            "enabled",
+            "name"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production zod schema patchLogExportInput in apps/plane/src/logExport/config.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/logExports.e2e.test.ts patches enablement through real HTTP with the master token and a log-exports:write operator key and proves a read-only key is refused."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams/{teamId}/log-exports",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "fields": [
+            "exports[].batchIntervalMs",
+            "exports[].batchSize",
+            "exports[].consecutiveFailures",
+            "exports[].createdAt",
+            "exports[].cursor",
+            "exports[].cursorTsMs",
+            "exports[].destination",
+            "exports[].enabled",
+            "exports[].exportId",
+            "exports[].format",
+            "exports[].lastBatchBytes",
+            "exports[].lastBatchRecords",
+            "exports[].lastDeliveryId",
+            "exports[].lastError",
+            "exports[].lastErrorAt",
+            "exports[].lastSuccessAt",
+            "exports[].leaseExpiresAt",
+            "exports[].name",
+            "exports[].nextAttemptAt",
+            "exports[].startAtMs",
+            "exports[].teamId",
+            "exports[].updatedAt",
+            "exports[].workerId",
+            "exports[].workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts; apps/plane/src/logExports.e2e.test.ts lists exports, checks public destination masking and secret absence, and apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts; apps/plane/src/logExports.e2e.test.ts reads exports through real HTTP, proves foreign-team reads are 404, checks operator API-key admission and observes delivery state transitions; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/teams/{teamId}/log-exports",
+          "method": "POST",
+          "path": "/api/v1/teams/{teamId}/log-exports",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName",
+            "webhookSigningSecret"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts and the one-time webhookSigningSecret provisioning envelope; apps/plane/src/logExports.e2e.test.ts creates exports through real HTTP and asserts the format, masked destination and generated-secret shape; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "export.batchIntervalMs",
+            "export.batchSize",
+            "export.consecutiveFailures",
+            "export.createdAt",
+            "export.cursor",
+            "export.cursorTsMs",
+            "export.destination",
+            "export.enabled",
+            "export.exportId",
+            "export.format",
+            "export.lastBatchBytes",
+            "export.lastBatchRecords",
+            "export.lastDeliveryId",
+            "export.lastError",
+            "export.lastErrorAt",
+            "export.lastSuccessAt",
+            "export.leaseExpiresAt",
+            "export.name",
+            "export.nextAttemptAt",
+            "export.startAtMs",
+            "export.teamId",
+            "export.updatedAt",
+            "export.workerId",
+            "export.workerName",
+            "webhookSigningSecret"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema mirrors mapExport in apps/plane/src/admin/logExports.ts and the conditional one-time webhookSigningSecret envelope; apps/plane/src/logExports.e2e.test.ts patches exports through real HTTP and asserts the updated enabled state and secret non-disclosure; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "method": "DELETE",
+          "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "observability",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The registered OpenAPI response schema is the shared deletion envelope; apps/plane/src/logExports.e2e.test.ts deletes exports through real HTTP and proves later sweeps cannot claim them, and apps/plane/src/openapi.unit.test.ts pins the generated document."
+        }
+      ],
+      "file": "log-exports-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "management-reads-analytics-engine",
       "version": 1,
       "owner": "analytics-engine",
