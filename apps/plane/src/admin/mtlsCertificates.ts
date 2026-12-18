@@ -110,6 +110,24 @@ function auditDetails(
 const metadataColumns = `certificate_id, name, fingerprint, subject, issuer, serial_number,
   chain_certificates, not_before, not_after, revision, created_at, updated_at`
 
+async function withCertificateTransaction<T>(
+  deps: AdminDeps,
+  team: string,
+  fn: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  return withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
+    await client.query('begin')
+    try {
+      const result = await fn(client)
+      await client.query('commit')
+      return result
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    }
+  })
+}
+
 export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/teams/:teamId/mtls-certificates'
 
@@ -163,7 +181,7 @@ export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
     const material = validatedOrControlError(body)
     const details = auditDetails(body.name, material)
     auditHint(c, { details })
-    const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
+    const row = await withCertificateTransaction(deps, team, async (client) => {
       const existing = await rows(
         client,
         `select name, fingerprint from plane_mtls_certificates where team_id=$1`,
@@ -246,7 +264,7 @@ export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
     const material = validatedOrControlError(body)
     const details = auditDetails(body.name, material)
     auditHint(c, { details })
-    const row = await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
+    const row = await withCertificateTransaction(deps, team, async (client) => {
       const existing = await loadCertificate(client, team, certificateId)
       const [conflict] = await rows(
         client,
@@ -323,7 +341,7 @@ export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
       resourceKind: 'mtls_certificate',
       resourceId: certificateId,
     })
-    await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
+    await withCertificateTransaction(deps, team, async (client) => {
       const deleted = await client.query(
         `delete from plane_mtls_certificates
           where team_id=$1 and certificate_id=$2
