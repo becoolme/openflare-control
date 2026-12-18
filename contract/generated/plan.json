@@ -124683,8 +124683,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124732,8 +124731,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124781,8 +124779,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124829,8 +124826,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124877,8 +124873,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124923,8 +124918,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -124946,8 +124940,7 @@
       },
       "expect": {
         "outcome": "accept",
-        "presence": "default",
-        "value": 60000
+        "presence": "absent"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -124970,8 +124963,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 60000,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125019,8 +125011,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125068,8 +125059,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125117,8 +125107,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125165,8 +125154,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125213,8 +125201,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125259,8 +125246,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
@@ -125282,8 +125268,7 @@
       },
       "expect": {
         "outcome": "accept",
-        "presence": "default",
-        "value": 100
+        "presence": "absent"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -125306,8 +125291,7 @@
         "type": "number",
         "optional": true,
         "nullable": false,
-        "defaulted": true,
-        "defaultValue": 100,
+        "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
           "integer": true,
