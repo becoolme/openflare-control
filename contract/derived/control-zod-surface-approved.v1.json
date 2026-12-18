@@ -59326,6 +59326,17 @@
           }
         },
         {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
+          }
+        },
+        {
           "path": "streamingTailConsumers[]",
           "type": "string",
           "optional": false,
@@ -60862,6 +60873,17 @@
             "minimumInclusive": true,
             "maximum": 10000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
           }
         },
         {
@@ -63979,6 +64001,17 @@
             "minimumInclusive": true,
             "maximum": 10000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "sourceMap.text",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8388608
           }
         },
         {

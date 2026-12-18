@@ -27,6 +27,7 @@ import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVers
 import { assertWorkerVarsRevision } from '../workerVarsRevision.js'
 import { assertVersionBindingTargets } from '../versionBindingTargets.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
+import { sourceMapTextError } from '../sourceMaps.js'
 import {
   claimTeamBundle,
   consumeTeamBundleClaimProof,
@@ -112,6 +113,10 @@ export async function createVersionInTransaction(
 ): Promise<CreateVersionResult> {
   assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
   assertSecretsStoreBindings(body.bindings)
+  if (body.sourceMap) {
+    const error = sourceMapTextError(body.sourceMap.text)
+    if (error) throw new OfControlError(400, `Invalid sourceMap: ${error}`)
+  }
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
     (await client.query(sql, params)).rows as Record<string, unknown>[]
   const store = deps.store as unknown as TransactionalVersionStore
@@ -735,6 +740,18 @@ export async function createVersionInTransaction(
     (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
   )
   const result = await store.createVersionWithBindings(input, client)
+  if (body.sourceMap) {
+    const sourceMap = body.sourceMap.text
+    await client.query(
+      `insert into plane_bundle_source_maps (bundle_sha256, sha256, bytes, source_map)
+       values ($1,$2,$3,$4)
+       on conflict (bundle_sha256) do update
+         set sha256=excluded.sha256, bytes=excluded.bytes,
+             source_map=excluded.source_map, created_at=now()
+         where plane_bundle_source_maps.sha256 <> excluded.sha256`,
+      [body.bundleSha256, sha256(sourceMap), Buffer.byteLength(sourceMap, 'utf8'), sourceMap]
+    )
+  }
   if (result.created && bundleQuota === null) {
     await invalidateTeamBundleBackfill(client, owner.team_id)
   }

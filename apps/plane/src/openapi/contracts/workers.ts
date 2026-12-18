@@ -229,7 +229,7 @@ export const workersContracts: Record<string, OperationContract> = {
       'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. `keepVars` and `expectedVarsRevision` have the same merge and optimistic-concurrency semantics as `deploy`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
-      '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
+      '`sourceMap`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
       'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',
     body: deploySourceInput,
     status: 201,

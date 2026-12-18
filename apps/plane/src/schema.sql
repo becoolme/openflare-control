@@ -1237,6 +1237,17 @@ create table if not exists plane_bundle_object_deletions (
   created_at timestamptz not null default now()
 );
 
+-- Private source maps keyed by the bundle artifact they describe. They are
+-- read only by the log-ingest remapper, never by cell/worker ingress routes,
+-- and cascade away with the bundle registry row (unreferenced GC).
+create table if not exists plane_bundle_source_maps (
+  bundle_sha256 text primary key references plane_bundle_objects(digest) on delete cascade,
+  sha256 text not null,
+  bytes integer not null check (bytes >= 0),
+  source_map text not null,
+  created_at timestamptz not null default now()
+);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
 -- bundle retention atomically removes the registry row and its claims. The
