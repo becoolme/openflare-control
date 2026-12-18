@@ -95,6 +95,7 @@ describe('capability bits', () => {
       containerVolumeRestore: false,
       containerStoppedState: false,
       containerStopTimeout: false,
+      versionTrafficSplits: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

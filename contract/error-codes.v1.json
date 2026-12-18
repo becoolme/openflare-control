@@ -2920,6 +2920,16 @@
       "grandfathered": true
     },
     {
+      "code": "OF_VERSION_TRAFFIC_CONFIG_MISMATCH",
+      "meaning": "Traffic-split versions must share one runtime configuration (bindings, vars, crons, quotas) because the snapshot renders worker-level configuration once per worker.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_VERSION_TRAFFIC_INVALID",
+      "meaning": "A weighted version set is malformed: percentages must be integers 1..100 totalling exactly 100, versionIds unique, and the activated path version must be a member.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_VOLUME_BACKUP_BUSY",
       "meaning": "",
       "stability": "undecided",

@@ -261,6 +261,15 @@ maybe('traffic split e2e', () => {
     expect(activeByVersion.get(v2)).toBe(true)
     expect(activeByVersion.get(v3)).toBe(false)
 
+    // The worker list carries the same split through the shared mapWorker
+    // projection, so console list views can badge split workers.
+    const list = await call('GET', `${base}/workers`)
+    const listed = list.body.data.workers.find((w: any) => w.name === worker)
+    expect(listed.trafficSplit).toEqual([
+      { versionId: v1, percentage: 95 },
+      { versionId: v2, percentage: 5 },
+    ])
+
     // ---- advancing the rollout ------------------------------------------
     const advanced = await call('POST', activatePath(v2), {
       versions: [

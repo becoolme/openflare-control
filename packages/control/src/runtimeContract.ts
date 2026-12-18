@@ -122,6 +122,11 @@ export const OF_CONTROL_ONLY_LIMITS: readonly OfControlOnlyLimit[] = [
     reason: 'plane intake nesting bound for JSON vars; the pinned runtime has no matching limit',
   },
   {
+    control: 'OF_MAX_TRAFFIC_SPLIT_VERSIONS',
+    reason:
+      'control-plane intake bound on weighted version sets; the pinned runtime has no traffic-split support (becoolme/openflare#1234)',
+  },
+  {
     control: 'OF_MAX_WORKER_ENV_ENTRIES',
     reason: 'request-side var/secret count; the runtime sees resolved bindings, not this budget',
   },
@@ -152,6 +157,16 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     // plane omits the field and the cell default grace applies.
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
+  },
+  {
+    // The pinned runtime does not report `versionTrafficSplits` yet: the
+    // cell-side weighted routing of `trafficSplit` on `WorkerDesired` lands
+    // with the runtime work tracked by becoolme/openflare#1234. Remove this
+    // entry (and gate on the bit) when a pin bump first reports it; until
+    // then every cell lacks the bit and activation of a weighted version set
+    // fails closed with OF_CELL_CAPABILITY_MISSING at publish time.
+    name: 'versionTrafficSplits',
+    issue: 'becoolme/openflare#1234',
   },
 ]
 

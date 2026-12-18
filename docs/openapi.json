@@ -43133,8 +43133,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_activate",
-        "summary": "Activate (roll back to) an existing version",
-        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.",
+        "summary": "Activate (roll back to) an existing version, optionally as a weighted traffic split",
+        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. An empty body activates the version at 100% of traffic — also the rollback operation, since it always clears any weighted split in the same transaction. A `versions` body creates a gradual deployment: every entry needs a `versionId` and an integer `percentage`, the percentages must total exactly 100, and the path version must be a member. In this iteration every member must share one runtime configuration (bindings, vars, crons, quotas); publication requires cells reporting the `versionTrafficSplits` capability.",
         "tags": [
           "cells",
           "teams",
@@ -43174,6 +43174,48 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "strategy": {
+                    "type": "string",
+                    "const": "percentage"
+                  },
+                  "versions": {
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "versionId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "percentage": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "versionId",
+                        "percentage"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Success",
@@ -43195,6 +43237,34 @@
                           "type": "boolean",
                           "const": true
                         },
+                        "trafficSplit": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "versionId": {
+                                    "type": "string"
+                                  },
+                                  "percentage": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 100
+                                  }
+                                },
+                                "required": [
+                                  "versionId",
+                                  "percentage"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "revision": {
                           "anyOf": [
                             {
@@ -43215,6 +43285,7 @@
                         "workerId",
                         "versionId",
                         "activated",
+                        "trafficSplit",
                         "revision"
                       ]
                     }
@@ -71620,6 +71691,33 @@
               "null"
             ]
           },
+          "trafficSplit": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "versionId": {
+                      "type": "string"
+                    },
+                    "percentage": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "versionId",
+                    "percentage"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "entrypoint": {
             "type": "string"
           },
@@ -71650,6 +71748,7 @@
           "runtime",
           "status",
           "activeVersionId",
+          "trafficSplit",
           "entrypoint",
           "compatibilityDate",
           "statusReason",
