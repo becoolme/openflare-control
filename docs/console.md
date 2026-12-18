@@ -56,7 +56,30 @@ reason they have no schema.
 
 There is no generated operation client: the Console server proxies calls and
 `useConsoleApi.ts` owns the request paths and bodies, so
-`pnpm contract:console-types` regenerates only the schema types.
+`pnpm contract:console-types` regenerates only the schema types. The retired
+`plane-openapi-client.v1.ts` artifact must not be reintroduced unless the
+client is actually adopted; the generated-directory check rejects orphaned
+files there.
+
+Path drift is checked mechanically instead. `pnpm check:console-api-paths`
+parses the TypeScript and Vue script blocks under `app/`, constant-folds local
+string concatenation, template literals and local path helpers, and compares
+each construction with `docs/openapi.json` segment by segment. Dynamic scalar
+parameters must occupy complete path segments and are normally written through
+`encodeURIComponent`/`enc`; when one runtime value intentionally expands to
+several segments (for example a composite key), split and encode those
+segments at the construction site rather than interpolating the composite as
+one segment. Adjacent dynamic values without a separator are rejected because
+the runtime segment count is unknown. When a shared component receives only a
+pre-built base path, the check anchors the remaining static suffix against
+OpenAPI path endings; the base itself is checked where it is constructed.
+Query strings do not take part in operation matching.
+
+`/api/update/*` is the deliberate exception: those browser-facing routes are
+proxied by the Console server to the updater sidecar rather than published as
+Plane management operations. Every such exemption is listed with its reason
+and server-side evidence in `scripts/lib/console-api-paths.mjs`; adding a new
+updater route requires an explicit entry there.
 
 ## Sign-in and sessions
 

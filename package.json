@@ -50,7 +50,8 @@
     "test:contract-bindings": "node scripts/e2e-binding-smoke-matrix.mjs",
     "test:contract-metrics": "node scripts/contract-matrix-metrics.mjs",
     "check:console-i18n": "node scripts/check-console-i18n.mjs",
-    "update:console-i18n": "node scripts/check-console-i18n.mjs --write"
+    "update:console-i18n": "node scripts/check-console-i18n.mjs --write",
+    "check:console-api-paths": "node scripts/check-console-api-paths.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
