@@ -261,6 +261,15 @@ maybe('traffic split e2e', () => {
     expect(activeByVersion.get(v2)).toBe(true)
     expect(activeByVersion.get(v3)).toBe(false)
 
+    // The versions list endpoint agrees: every split member is serving.
+    const versionList = await call('GET', `${base}/teams/${team}/workers/${worker}/versions`)
+    const listActiveByVersion = new Map(
+      versionList.body.data.versions.map((v: any) => [v.versionId, v.isActive])
+    )
+    expect(listActiveByVersion.get(v1)).toBe(true)
+    expect(listActiveByVersion.get(v2)).toBe(true)
+    expect(listActiveByVersion.get(v3)).toBe(false)
+
     // The worker list carries the same split through the shared mapWorker
     // projection, so console list views can badge split workers.
     const list = await call('GET', `${base}/workers`)

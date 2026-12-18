@@ -2078,6 +2078,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_MAX_TRAFFIC_SPLIT_VERSIONS",
+      "meaning": "Control-plane intake bound on the number of versions in one weighted traffic split; a limit constant surfaced in validation messages, not an error code.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_MAX_WORKER_ENV_ENTRIES",
       "meaning": "",
       "stability": "undecided",

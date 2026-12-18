@@ -193,10 +193,9 @@ export async function buildPlaneCellView(
     // path validates membership in the activation transaction) must never
     // silently publish a partial weight set: drop the split projection and
     // serve the primary version whole instead of misrouting traffic.
+    const rowsById = new Map(rows.map((r) => [String(r.id), r]))
     for (const wid of [...splitsByWorker.keys()]) {
-      const declared = parseStoredTrafficSplit(
-        rows.find((r) => String(r.id) === wid)?.traffic_split
-      )
+      const declared = parseStoredTrafficSplit(rowsById.get(wid)?.traffic_split)
       if (!declared || declared.length !== (memberCount.get(wid) ?? 0)) splitsByWorker.delete(wid)
     }
   }

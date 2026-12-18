@@ -442,14 +442,14 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       [id]
     )
     const hostnames = await listWorkerHostnames(deps, id)
+    // Gradual deployment: every weighted member is actively serving,
+    // not only the primary active_version_id pointer.
+    const split = servingVersionId ? parseStoredTrafficSplit(worker.traffic_split) : null
     return c.json({
       data: {
         worker: mapWorker(worker),
         versions: versions.map((version) => {
           const wire = workerVersionWire(version, servingVersionId)
-          // Gradual deployment: every weighted member is actively serving,
-          // not only the primary active_version_id pointer.
-          const split = servingVersionId ? parseStoredTrafficSplit(worker.traffic_split) : null
           if (split) wire.isActive = split.some((entry) => entry.versionId === version.versionId)
           return wire
         }),

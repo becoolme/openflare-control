@@ -302,7 +302,11 @@ export async function activateVersionSetInTransaction(
   publish = true
 ): Promise<void> {
   if (members.length < 2) {
-    throw new OfControlError(400, 'A traffic split requires at least two versions')
+    throw new OfControlError(
+      400,
+      'A traffic split requires at least two versions',
+      'OF_VERSION_TRAFFIC_INVALID'
+    )
   }
   let primary = members[0]!
   for (const member of members) if (member.percentage > primary.percentage) primary = member
