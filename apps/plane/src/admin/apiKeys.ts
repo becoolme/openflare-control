@@ -66,6 +66,7 @@ export const API_KEY_RESOURCES = [
   'containers',
   'browser-run',
   'notifications',
+  'log-exports',
   'observability',
   'vectorize',
   'flagship',

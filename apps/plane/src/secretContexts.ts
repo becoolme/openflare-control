@@ -71,6 +71,8 @@ export const secretContexts = {
     context('plane_notification_channels', key({ channel_id: channelId }), 'url_sealed'),
   notificationChannelSecret: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'secret_sealed'),
+  logExportDestination: (exportId: string) =>
+    context('plane_log_exports', key({ export_id: exportId }), 'destination_sealed'),
   githubAppPrivateKey: (appId: string) =>
     context('plane_github_apps', key({ app_id: appId }), 'private_key_enc'),
   githubAppWebhookSecret: (appId: string) =>

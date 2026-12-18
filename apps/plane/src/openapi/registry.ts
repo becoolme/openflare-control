@@ -69,6 +69,8 @@ export {
   K2Subscription,
   KvNamespace,
   ListedCertificate,
+  LogExport,
+  LogExportDestination,
   MemberApiKey,
   MemberApiKeyPolicy,
   Passkey,

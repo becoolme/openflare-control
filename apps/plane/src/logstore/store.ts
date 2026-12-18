@@ -16,12 +16,15 @@ import {
   isInternalPollRecord,
 } from './internal.js'
 import { maintainLogFiles, readLogDayFiles } from './maintenanceCore.js'
-import { PRAGMAS, SCHEMA } from './schema.js'
+import { logExportGeneration, migrateLogDb, PRAGMAS } from './schema.js'
 import { MAX_OPEN_LOG_DB_HANDLES, dayForTs, writeBatchToConnections } from './writeCore.js'
 import type {
   ClientIpMode,
   InvocationPage,
   InvocationSummary,
+  LogExportScanInput,
+  LogExportScanPosition,
+  LogExportScanResult,
   LogMaintainReport,
   LogPage,
   LogQueryInput,
@@ -68,6 +71,10 @@ interface RawRow {
   asn: number | null
   meta: string | null
   fields: string | null
+}
+
+interface ExportRawRow extends RawRow {
+  export_order_id: number
 }
 
 interface DayFile {
@@ -200,6 +207,14 @@ function rowToLog(row: RawRow, day: string, clientIpMode: ClientIpMode): Written
 const SELECT = `select id, cell_id, worker_id, team_id, boot_id, seq, ts_ms, level, kind, message,
   outcome, status, code, truncated, invocation_id, "trigger", method, url, cpu_ms, wall_ms,
   script_version, client_ip, country, asn, meta, fields from logs`
+
+const EXPORT_SELECT = `select export_order.id as export_order_id, logs.id, logs.cell_id,
+  logs.worker_id, logs.team_id, logs.boot_id, logs.seq, logs.ts_ms, logs.level, logs.kind,
+  logs.message, logs.outcome, logs.status, logs.code, logs.truncated, logs.invocation_id,
+  logs."trigger", logs.method, logs.url, logs.cpu_ms, logs.wall_ms, logs.script_version,
+  logs.client_ip, logs.country, logs.asn, logs.meta, logs.fields
+  from log_export_order export_order
+  join logs on logs.id = export_order.log_id and logs.export_order_id = export_order.id`
 
 const COLUMN_KEYS: Record<string, { sql: string; numeric?: boolean }> = {
   cellId: { sql: 'cell_id' },
@@ -469,7 +484,7 @@ export class LogStore {
     mkdirSync(this.dir, { recursive: true })
     const db = new DatabaseSync(join(this.dir, `${day}.db`))
     for (const pragma of PRAGMAS) db.exec(pragma)
-    db.exec(SCHEMA)
+    migrateLogDb(db)
     this.dbs.set(day, db)
     return db
   }
@@ -604,6 +619,122 @@ export class LogStore {
       hasMore,
       nextCursor: direction === 'desc' && hasMore && page.length ? page.at(-1)!.id : null,
     }
+  }
+
+  /** Insertion-ordered scan used by the batched exporter. Completeness is
+   * keyed by the durable per-day ingestion-order watermark, not by event
+   * timestamp: a late-arriving row is appended to whatever UTC day file its
+   * event time names. Rows are ordered by ingestion within each day and by
+   * day across files, not by event timestamp.
+   *
+   * `positions` are watermarks that are safe if every returned row is
+   * delivered. A day scanned to a fixed snapshot end advances to that end,
+   * including rows excluded by this export's team/worker filter; those rows
+   * never need delivery here and rescanning them forever would make a
+   * worker-scoped export degrade linearly with unrelated log volume. The
+   * snapshot end is read before the scan and included as an upper bound, so
+   * a row inserted concurrently can never be covered by a watermark before
+   * the scan had a chance to see it.
+   */
+  scanForExport(input: LogExportScanInput): LogExportScanResult {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1) {
+      throw new LogWhereError('export scan limit must be a positive integer')
+    }
+    const since = input.since ?? 0
+    const until = input.until ?? this.opts.now?.() ?? Date.now()
+    if (until < since) return { logs: [], hasMore: false, positions: {}, days: [] }
+    const filter = compileFilters({
+      teamIds: input.teamIds,
+      workerIds: input.workerIds,
+      since,
+      // Deliberately no event-time upper bound in SQL. `until` is only the
+      // ingestion snapshot clock used to choose day files; ingest accepts
+      // modestly future-dated rows for clock skew. If such a row were
+      // excluded here while the watermark jumped to the file end, it would
+      // become eligible later behind an already-advanced cursor and be lost.
+      // Exporting it as soon as it is ingested is the complete and simpler
+      // semantic.
+      until: undefined,
+      includeInternal: input.includeInternal,
+      limit: input.limit,
+    })
+    const sinceDay = dayForTs(since)
+    const untilDay = dayForTs(until)
+    const days = this.dayFiles()
+      .map((file) => file.day)
+      .filter((day) => day >= sinceDay && day <= untilDay)
+      .sort((a, b) => a.localeCompare(b))
+    const out: WrittenLogRecord[] = []
+    const positions: Record<string, LogExportScanPosition> = {}
+    let hasMore = false
+
+    for (const day of days) {
+      const db = this.existing(day)
+      if (!db) continue
+      const generation = logExportGeneration(db)
+      const prior = input.cursors?.[day]
+      // A recreated day file starts a new ingestion-order namespace. Progress
+      // made against the deleted file generation must not hide rows appended
+      // to the replacement file, whose sidecar sequence begins again at one.
+      const cursor =
+        prior?.generation === generation && Number.isSafeInteger(prior.orderId) && prior.orderId > 0
+          ? Math.min(prior.orderId, Number.MAX_SAFE_INTEGER)
+          : 0
+      const remaining = input.limit - out.length
+      if (remaining <= 0) {
+        hasMore = true
+        break
+      }
+      const end = db.prepare('select id from log_export_order order by id desc limit 1').get() as
+        { id: number } | undefined
+      const snapshotEnd = end ? Number(end.id) : 0
+      if (snapshotEnd <= cursor) {
+        positions[day] = { orderId: cursor, generation }
+        continue
+      }
+
+      const clauses = [filter.sql, 'export_order.id > ?', 'export_order.id <= ?']
+      const params: SqlValue[] = [...filter.params, cursor, snapshotEnd, remaining + 1]
+      const rows = db
+        .prepare(
+          `${EXPORT_SELECT} where ${clauses.join(' and ')}
+           order by export_order.id asc
+           limit ?`
+        )
+        .all(...params) as unknown as ExportRawRow[]
+      const endOfMatchingRows = rows.length <= remaining
+      const selected = rows.slice(0, remaining)
+      out.push(
+        ...selected.map((row) => ({
+          ...rowToLog(row, day, this.opts.clientIpMode ?? 'full'),
+          exportOrderId: row.export_order_id,
+        }))
+      )
+
+      let high = cursor
+      if (selected.length) high = Math.max(high, selected.at(-1)!.export_order_id)
+      if (endOfMatchingRows) {
+        // The filtered query reached the fixed snapshot end. It is safe to
+        // jump over rows belonging to other teams/workers too: they can never
+        // become eligible for this export later. Rows inserted after the
+        // snapshot have larger AUTOINCREMENT ids and are scanned next time.
+        high = Math.max(high, snapshotEnd)
+      }
+      positions[day] = { orderId: high, generation }
+
+      if (!endOfMatchingRows) {
+        hasMore = true
+        break
+      }
+      if (out.length >= input.limit) {
+        // A full page can be exactly at the end of the store. Report more
+        // conservatively; the immediate extra scan is empty and then idles.
+        hasMore = true
+        break
+      }
+    }
+
+    return { logs: out, hasMore, positions, days }
   }
 
   invocationPage(q: LogQueryInput & { cursor?: string }): InvocationPage {
@@ -903,8 +1034,22 @@ export class LogStore {
     for (const file of this.dayFiles()) {
       const db = this.existing(file.day)
       if (!db) continue
-      const result = db.prepare('delete from logs where team_id = ?').run(teamId)
-      removed += Number(result.changes)
+      db.exec('begin immediate')
+      try {
+        // The sidecar rows are lifecycle state for the log rows, not export
+        // progress (that lives in Postgres). Remove them with the logs so
+        // log_id stays a usable unique key; AUTOINCREMENT still preserves the
+        // high ingestion id even when the sidecar is emptied.
+        db.prepare(
+          'delete from log_export_order where log_id in (select id from logs where team_id = ?)'
+        ).run(teamId)
+        const result = db.prepare('delete from logs where team_id = ?').run(teamId)
+        removed += Number(result.changes)
+        db.exec('commit')
+      } catch (error) {
+        db.exec('rollback')
+        throw error
+      }
     }
     return removed
   }
@@ -918,10 +1063,21 @@ export class LogStore {
     for (const file of this.dayFiles()) {
       const db = this.existing(file.day)
       if (!db) continue
-      const result = db
-        .prepare('delete from logs where cell_id = ? and worker_id = ?')
-        .run(cellId, workerId)
-      removed += Number(result.changes)
+      db.exec('begin immediate')
+      try {
+        db.prepare(
+          `delete from log_export_order
+            where log_id in (select id from logs where cell_id = ? and worker_id = ?)`
+        ).run(cellId, workerId)
+        const result = db
+          .prepare('delete from logs where cell_id = ? and worker_id = ?')
+          .run(cellId, workerId)
+        removed += Number(result.changes)
+        db.exec('commit')
+      } catch (error) {
+        db.exec('rollback')
+        throw error
+      }
     }
     return removed
   }

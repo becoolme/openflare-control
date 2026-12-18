@@ -115,6 +115,8 @@ export function writeBatchToConnections(
        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict (cell_id, worker_id, boot_id, seq) do nothing returning id`
     )
+    const insertExportOrder = db.prepare('insert into log_export_order (log_id) values (?)')
+    const markExportOrder = db.prepare('update logs set export_order_id=? where id=?')
     db.exec('begin immediate')
     try {
       for (const record of rows) {
@@ -162,6 +164,8 @@ export function writeBatchToConnections(
           record.fields ? JSON.stringify(record.fields) : null
         ) as { id: number } | undefined
         if (!inserted) continue
+        const order = insertExportOrder.run(inserted.id)
+        markExportOrder.run(Number(order.lastInsertRowid), inserted.id)
         written.push({
           ...record,
           kind,

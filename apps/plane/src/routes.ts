@@ -207,6 +207,8 @@ export interface AppDeps {
       timing configuration and the sweep cadence read paths use for
       staleness derivation. */
   notifications?: import('./notifications/outbox.js').NotificationsConfig
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('./logExport/config.js').LogExportTransportConfig
   tlsVerification?: {
     probe: import('./tlsProbe.js').TlsProbeFn
     probeConfig: import('./tlsProbe.js').TlsProbeConfig

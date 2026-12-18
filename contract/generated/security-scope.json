@@ -218,14 +218,14 @@
     },
     {
       "method": "DELETE",
-      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
       "scopes": [
         "teamId"
       ]
     },
     {
       "method": "DELETE",
-      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
       "scopes": [
         "teamId"
       ]
@@ -972,14 +972,14 @@
     },
     {
       "method": "GET",
-      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "path": "/api/v1/teams/{teamId}/log-exports",
       "scopes": [
         "teamId"
       ]
     },
     {
       "method": "GET",
-      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
       "scopes": [
         "teamId"
       ]
@@ -1098,6 +1098,13 @@
     {
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
       "scopes": [
         "teamId"
       ]
@@ -1637,7 +1644,7 @@
     },
     {
       "method": "POST",
-      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "path": "/api/v1/teams/{teamId}/log-exports",
       "scopes": [
         "teamId"
       ]
@@ -1904,13 +1911,6 @@
     {
       "method": "PUT",
       "path": "/api/v1/teams/{teamId}/members/{login}",
-      "scopes": [
-        "teamId"
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
       "scopes": [
         "teamId"
       ]

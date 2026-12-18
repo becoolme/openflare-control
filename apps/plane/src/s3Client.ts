@@ -321,7 +321,8 @@ async function send(
   method: string,
   url: string,
   body?: string,
-  options?: S3TransportOptions
+  options?: S3TransportOptions,
+  contentType = 'application/xml'
 ): Promise<{ status: number; text: string }> {
   const signed = signRequest({
     method,
@@ -339,7 +340,7 @@ async function send(
         method,
         headers: {
           ...signed.headers,
-          ...(body !== undefined ? { 'content-type': 'application/xml' } : {}),
+          ...(body !== undefined ? { 'content-type': contentType } : {}),
         },
         body,
         signal: AbortSignal.timeout(30_000),
@@ -578,6 +579,47 @@ export async function getObjectSha256(
     reader.releaseLock()
   }
   return { sha256: hash.digest('hex'), bytes }
+}
+
+/** Write one complete object. Log export batches are small enough for a
+ * single PUT; multipart remains the large volume-backup path. */
+export async function putObject(
+  dest: S3Destination,
+  key: string,
+  body: string,
+  contentType: string,
+  options?: S3TransportOptions
+): Promise<{ etag: string | null }> {
+  const url = objectUrl(dest, key)
+  const signed = signRequest({
+    method: 'PUT',
+    url,
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+    body,
+  })
+  let res: Response
+  try {
+    res = await pinnedRequest(
+      signed.url,
+      {
+        method: 'PUT',
+        headers: { ...signed.headers, 'content-type': contentType },
+        body,
+        signal: AbortSignal.timeout(30_000),
+      },
+      options
+    )
+  } catch (error) {
+    throw new S3RequestError(
+      `S3 PUT failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  const text = await res.text().catch(() => '')
+  if (res.status < 200 || res.status >= 300) throw s3Error('PutObject', res.status, text)
+  return { etag: res.headers.get('etag') }
 }
 
 export async function deleteObject(

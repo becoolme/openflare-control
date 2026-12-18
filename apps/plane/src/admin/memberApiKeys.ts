@@ -104,6 +104,7 @@ const POLICY_LOCK_KEY = 'member-api-key-policy'
  * - `projects` read/write: team projects and their environments.
  * - `notifications` read/write: metric alerts, alert rules, event types and
  *   team notification channels.
+ * - `log-exports` read/write: team log export configuration and delivery state.
  * - `observability` read: logs, invocations, fields and tail (no member
  *   route writes observability settings).
  *
@@ -120,6 +121,8 @@ export const MEMBER_API_KEY_SCOPES = [
   'projects:write',
   'notifications:read',
   'notifications:write',
+  'log-exports:read',
+  'log-exports:write',
   'observability:read',
 ] as const
 
@@ -266,6 +269,11 @@ function memberScopeRequirement(
   // administration. Metric alerts/alert rules feed team notifications.
   if (api && read && segments.length === 5 && segments[2] === 'teams' && segments[4] === 'usage')
     return { type: 'anyOf', scopes: ['teams:read'] }
+  if (api && segments.length >= 5 && segments[2] === 'teams' && segments[4] === 'log-exports') {
+    return read
+      ? { type: 'anyOf', scopes: ['log-exports:read', 'log-exports:write'] }
+      : { type: 'anyOf', scopes: ['log-exports:write'] }
+  }
   if (api && segments.length >= 3 && segments[2] === 'metrics') {
     if (segments[3] === 'alerts' && read) return { type: 'anyOf', scopes: ['notifications:read'] }
     if (segments[3] === 'alert-rules') {

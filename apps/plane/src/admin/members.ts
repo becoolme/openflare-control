@@ -201,6 +201,15 @@ export async function authorizeMemberRoute(
     if (role && (read || role === 'deployer')) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
+  // Team log exports: any grant reads destination metadata and delivery state
+  // (never credential material); deployers write because a destination controls
+  // where copies of team Worker logs are sent.
+  const logExportPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/log-exports(?:\/[^]*)?$/)
+  if (logExportPath) {
+    const role = await teamRole(deps, member.login, logExportPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
   // Standalone containers and their team registry credentials: viewers read
   // (never the password); deployers write only when the team owner enabled
   // `allow_member_container_deploy`.

@@ -288,6 +288,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_log_exports',
+    primaryKey: ['export_id'],
+    columns: [
+      {
+        column: 'destination_sealed',
+        context: (row) => secretContexts.logExportDestination(value(row, 'export_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_github_apps',
     primaryKey: ['app_id'],
     columns: [

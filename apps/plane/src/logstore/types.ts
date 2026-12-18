@@ -30,6 +30,10 @@ export interface WrittenLogRecord extends LogWriteRecord {
   cellId: string
   day: string
   rowId: number
+  /** Monotonic ingestion-order id within the day file. Present only on rows
+   * produced by the exporter scan; it is store-internal and never serialized
+   * by the query or export wire projection. */
+  exportOrderId?: number
   trigger: string | null
   method: string | null
   url: string | null
@@ -84,6 +88,41 @@ export interface LogPage {
   logs: WrittenLogRecord[]
   hasMore: boolean
   nextCursor: string | null
+}
+
+/** Durable export progress inside one UTC day file. `orderId` is the high
+ * ingestion-order sidecar id already covered. The random file generation is
+ * part of the position because deleting and recreating a day file resets that
+ * sequence; a watermark from the previous file generation must never hide
+ * rows in the replacement file. */
+export interface LogExportScanPosition {
+  orderId: number
+  generation: string
+}
+
+/** Input for the exporter's insertion-ordered scan. Ingestion order — not
+ * event timestamp order — is the completeness order because a row may be
+ * ingested late into an older day file. */
+export interface LogExportScanInput {
+  teamIds: readonly string[]
+  workerIds?: readonly string[]
+  since?: number
+  until?: number
+  includeInternal?: boolean
+  limit: number
+  cursors?: Readonly<Record<string, LogExportScanPosition>>
+}
+
+export interface LogExportScanResult {
+  logs: WrittenLogRecord[]
+  hasMore: boolean
+  /** Per-day positions that are safe to persist once every row in `logs` has
+   * been accepted by the destination. Completed days advance to the end
+   * ingestion-order id even when matching rows were absent, so rows belonging
+   * to other exports do not get scanned forever. */
+  positions: Record<string, LogExportScanPosition>
+  /** Retained day files in the scan window, oldest first. */
+  days: string[]
 }
 
 export interface InvocationSummary {
