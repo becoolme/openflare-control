@@ -118,9 +118,26 @@ maybe('queue DROP ack e2e', () => {
         (q: { queue_id: string }) => q.queue_id === queueId
       )
     ).toBe(false)
+
+    // A cell that reports failure inside a DONE ack is also non-success, not
+    // a successful drop that happened to drop nothing.
+    const broken = await call('POST', `${base}/queues`, { teamId: team, name: 'broken' })
+    expect(broken.status).toBe(201)
+    const brokenId = broken.body.data.queue.queue_id as string
+    const brokenDrop = await call('DELETE', `${base}/queues/${brokenId}`)
+    expect(brokenDrop.status).toBe(202)
+    await ackCellOp(brokenDrop.body.data.opId, { success: false, error: 'cell could not drop' })
+    const brokenOp = await call('GET', `${base}/ops/${brokenDrop.body.data.opId}`)
+    expect(brokenOp.body.data.op.status).toBe('FAILED')
+    expect(brokenOp.body.data.op.error).toContain('cell could not drop')
+    expect(
+      (await call('GET', `${base}/queues?teamId=${team}`)).body.data.queues.some(
+        (q: { queue_id: string }) => q.queue_id === brokenId
+      )
+    ).toBe(true)
   })
 
-  it('accepts dropped:false with an explicit reason and ignores later activity', async () => {
+  it('accepts an untouched queue no-op and ignores later activity', async () => {
     const empty = await call('POST', `${base}/queues`, { teamId: team, name: 'never-used' })
     expect(empty.status).toBe(201)
     const emptyId = empty.body.data.queue.queue_id as string
