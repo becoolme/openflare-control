@@ -385,7 +385,7 @@ useVisiblePolling(
     <div
       v-if="trafficSplit"
       role="status"
-      aria-label="Traffic split"
+      :aria-label="t('deployments.splitLabel')"
       style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--ok, #059669) 7%, transparent)"
     >
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">

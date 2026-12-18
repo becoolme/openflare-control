@@ -648,6 +648,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployments.reason': '详情',
   'deployments.activateVersion': '激活此版本',
   'deployments.activated': '{version} 现已在 {name} 上激活',
+  'deployments.splitLabel': '流量分配',
   'deployments.splitTitle': '流量分流已启用',
   'deployments.splitNote': '请求按权重随机分配。激活任意单个版本即可结束分流并恢复其 100% 流量。',
   'deployments.splitAdjust': '调整…',

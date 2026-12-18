@@ -671,6 +671,7 @@ export const en = {
   'deployments.reason': 'Reason',
   'deployments.activateVersion': 'Activate this version',
   'deployments.activated': '{version} is now active on {name}',
+  'deployments.splitLabel': 'Traffic split',
   'deployments.splitTitle': 'Traffic split active',
   'deployments.splitNote':
     'Requests are distributed randomly by weight. Activating any single version ends the split and restores 100% to it.',
