@@ -513,4 +513,128 @@ maybe('deploy hook e2e', () => {
     ).rows
     expect(failedAudit?.outcome).toBe('failed')
   })
+
+  it('revokes a Worker hook on delete and rejects it after same-name recreation', async () => {
+    const name = `recreated-${suffix}`
+    const firstVersion = `v-first-${suffix}`
+    const secondVersion = `v-second-${suffix}`
+    await createWorker(name)
+    await deploySource(name, firstVersion, 'before-delete')
+
+    const created = await call('POST', `${workers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+    const hookId = created.body.data.hook.id as string
+
+    const live = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(live.status).toBe(200)
+    await live.json()
+
+    const deleted = await call('DELETE', `${workers}/${name}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+
+    await createWorker(name)
+    await deploySource(name, secondVersion, 'after-recreate')
+    const beforeTrigger = await latestPublicationRevision(name)
+    const resurrected = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(resurrected.status).toBe(401)
+    expect(((await resurrected.json()) as any).error.code).toBe('OF_DEPLOY_HOOK_INVALID')
+    expect(await latestPublicationRevision(name)).toBe(beforeTrigger)
+  })
+
+  it('revokes a container hook on delete and does not attach it to a recreated namesake', async () => {
+    const name = `delapp-${suffix}`
+    const createdContainer = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(createdContainer.status, JSON.stringify(createdContainer.body)).toBe(201)
+
+    const createdHook = await call('POST', `${containers}/${name}/deploy-hooks`, { label: 'ci' })
+    expect(createdHook.status, JSON.stringify(createdHook.body)).toBe(201)
+    const { path } = createdHook.body.data
+    const hookId = createdHook.body.data.hook.id as string
+    const live = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(live.status).toBe(201)
+    await live.json()
+
+    const deleted = await call('DELETE', `${containers}/${name}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+    const after = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(after.status).toBe(401)
+
+    const recreated = await call('POST', containers, {
+      name,
+      image: 'ghcr.io/acme/api:1.2.3',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(recreated.status, JSON.stringify(recreated.body)).toBe(201)
+    const inherited = await call('GET', `${containers}/${name}/deploy-hooks`)
+    expect(inherited.status).toBe(200)
+    expect(inherited.body.data.hooks).toEqual([])
+    const stillDead = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(stillDead.status).toBe(401)
+  })
+
+  it('revokes legacy orphan hooks when their team is deleted', async () => {
+    const orphanTeam = `hook-team-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: orphanTeam, name: 'hook-team' })).status
+    ).toBe(201)
+    const hookId = `dh-orphan-${suffix}`
+    await pool.query(
+      `insert into plane_deploy_hooks (id, target_kind, target_id, team_id, cell_id, label, token_hash)
+       values ($1,'worker',$2,$3,$4,'legacy orphan',$5)`,
+      [hookId, `${orphanTeam}:gone`, orphanTeam, cell, randomBytes(32).toString('hex')]
+    )
+
+    const deleted = await call('DELETE', `/api/v1/teams/${orphanTeam}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+  })
+
+  it('revokes hooks when cell deletion removes their workers', async () => {
+    const deletedCell = `hookcell-${suffix}`
+    const name = `cellworker-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: deletedCell })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${deletedCell}/workers`, { teamId: team, name })).status
+    ).toBe(201)
+    const created = await call(
+      'POST',
+      `/api/v1/cells/${deletedCell}/teams/${team}/workers/${name}/deploy-hooks`,
+      { label: 'ci' }
+    )
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const { path } = created.body.data
+    const hookId = created.body.data.hook.id as string
+
+    const deleted = await call('DELETE', `/api/v1/cells/${deletedCell}`)
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200)
+    const [stored] = (
+      await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [hookId])
+    ).rows
+    expect(stored.revoked_at).not.toBeNull()
+
+    expect((await call('POST', '/api/v1/cells', { cellId: deletedCell })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${deletedCell}/workers`, { teamId: team, name })).status
+    ).toBe(201)
+    const resurrected = await app.request(`${path}?build=current`, { method: 'POST' })
+    expect(resurrected.status).toBe(401)
+  })
 })

@@ -1526,10 +1526,14 @@ export async function teardownPreview(
         // A cell that never received a publication has no state row; nothing
         // was ever served, so the plain row delete is the whole teardown.
         if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-        await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-          workerId,
-          cellId,
-        ])
+        await deps.pool.query(
+          `with revoked_hooks as (
+             update plane_deploy_hooks set revoked_at=now()
+              where target_kind='worker' and target_id=$1 and revoked_at is null
+           )
+           delete from plane_workers where id=$1 and cluster_id=$2`,
+          [workerId, cellId]
+        )
       }
       // Same post-commit metrics purge as the worker delete route: the
       // preview worker id is deterministic (pr-<n>--<worker>), so its

@@ -604,7 +604,12 @@ create index if not exists plane_worker_tokens_owner on plane_worker_tokens(work
 -- hash of the secret is stored; the plaintext secret is returned once at
 -- creation and thereafter exists only in the caller's hands (the URL is the
 -- credential). Revocation is a timestamp, never a delete, so usage history
--- survives. target_id is the Worker id (`team:name`) or container id.
+-- survives. target_id is the Worker id (`team:name`) or container id. It is
+-- deliberately not a foreign key: the target kind is polymorphic, containers
+-- soft-delete their rows, and audit rows may outlive a team. Every lifecycle
+-- deletion path instead stamps revoked_at in the same transaction, because
+-- worker/team/cell ids can be reused and a live hook must never attach to a
+-- later incarnation.
 create table if not exists plane_deploy_hooks (
   id text primary key,
   target_kind text not null check (target_kind in ('worker', 'app')),

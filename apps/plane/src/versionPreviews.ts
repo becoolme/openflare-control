@@ -514,10 +514,14 @@ export async function teardownVersionPreview(
       )
     } catch (error) {
       if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-      await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-        workerId,
-        cellId,
-      ])
+      await deps.pool.query(
+        `with revoked_hooks as (
+           update plane_deploy_hooks set revoked_at=now()
+            where target_kind='worker' and target_id=$1 and revoked_at is null
+         )
+         delete from plane_workers where id=$1 and cluster_id=$2`,
+        [workerId, cellId]
+      )
     }
     try {
       if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)

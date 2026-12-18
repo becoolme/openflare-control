@@ -481,6 +481,16 @@ class PlaneCellTx {
         }
       }
     }
+    // Deploy-hook URLs are bearer credentials scoped to this exact worker
+    // incarnation. Worker ids are deterministic (`team:name`), so a hook that
+    // survived the delete would silently become valid again for a recreated
+    // namesake. Keep the row for audit history, but revoke it in the same
+    // transaction as the worker delete.
+    await this.client.query(
+      `update plane_deploy_hooks set revoked_at=now()
+        where target_kind='worker' and target_id=$1 and revoked_at is null`,
+      [workerId]
+    )
     const deleted = await this.client.query(
       'delete from plane_workers where id=$1 and cluster_id=$2',
       [workerId, this.clusterId]

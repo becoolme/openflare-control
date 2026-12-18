@@ -2360,6 +2360,14 @@ async function deleteStandaloneContainer(
           where container_id=$1`,
         [id]
       )
+      // Hook URLs are bearer credentials for this container incarnation.
+      // Revocation rides the delete transaction; retaining the row preserves
+      // the usage audit without leaving a live credential behind.
+      await client.query(
+        `update plane_deploy_hooks set revoked_at=now()
+          where target_kind='app' and target_id=$1 and revoked_at is null`,
+        [id]
+      )
       await client.query('delete from plane_hostnames where container_id=$1', [id])
       await client.query('delete from plane_hostname_challenges where container_id=$1', [id])
       await client.query('delete from plane_container_secrets where container_id=$1', [id])

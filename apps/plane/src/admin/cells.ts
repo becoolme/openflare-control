@@ -235,6 +235,26 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
           'OF_CELL_NOT_EMPTY'
         )
       }
+      // Cell deletion bypasses the per-worker DELETE route, but it removes
+      // the same worker incarnations. Match the actual targets being removed
+      // rather than only the denormalized hook cell: hooks for resources
+      // placed elsewhere must stay live, while recreating this cell and a
+      // same-named worker must never resurrect a leaked URL.
+      await client.query(
+        `update plane_deploy_hooks h set revoked_at=now()
+          where h.revoked_at is null and (
+            (h.target_kind='worker' and exists (
+              select 1 from plane_workers w
+               where w.id=h.target_id and w.cluster_id=$1
+            ))
+            or
+            (h.target_kind='app' and exists (
+              select 1 from plane_containers c
+               where c.container_id=h.target_id and c.cluster_id=$1
+            ))
+          )`,
+        [cell]
+      )
       await client.query(
         'delete from plane_workers where cluster_id in (select cell_id from plane_cells where cell_id=$1)',
         [cell]
