@@ -36,7 +36,7 @@ function normalizedLines(text) {
     .replaceAll('\r', '\n')
     .split('\n')
     .map((line) => line.trimEnd())
-    .filter((line, index, lines) => line.length > 0 || index < lines.length - 1)
+    .filter((line) => line.length > 0)
 }
 
 /** Keep the end of a noisy child-process stream. Compose writes progress
