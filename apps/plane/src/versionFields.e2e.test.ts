@@ -1296,6 +1296,7 @@ maybe('version-scoped fields', () => {
       d1: true,
       queue: true,
       r2: true,
+      storagePurge: true,
     })
 
     const kv = (
@@ -1338,7 +1339,9 @@ maybe('version-scoped fields', () => {
         resourceId: kv.namespaceId as string,
         label: 'KV namespace',
         remove: async () => {
-          expect((await call('DELETE', `${root}/kv/namespaces/${kv.namespaceId}`)).status).toBe(200)
+          // KV/R2 deletion is an async purge: the catalog row stays until the
+          // cell acks completion, and activation refuses it meanwhile.
+          expect((await call('DELETE', `${root}/kv/namespaces/${kv.namespaceId}`)).status).toBe(202)
         },
       },
       {
@@ -1376,7 +1379,7 @@ maybe('version-scoped fields', () => {
         resourceId: bucketName,
         label: 'R2 bucket',
         remove: async () => {
-          expect((await call('DELETE', `${root}/r2/buckets/${bucketName}`)).status).toBe(200)
+          expect((await call('DELETE', `${root}/r2/buckets/${bucketName}`)).status).toBe(202)
         },
       },
     ]

@@ -1241,6 +1241,7 @@ const bucketDeleteLabel = computed(() =>
 function syncBucketInfo(updated: R2BucketInfo) {
   bucketInfo.value = { ...updated }
 }
+const purges = usePendingPurges('r2')
 function openBucketDelete() {
   bucketDeleteTyped.value = ''
   confirmBucketDelete.value = true
@@ -1254,6 +1255,7 @@ async function submitBucketDelete() {
   })
   if (done !== undefined) {
     confirmBucketDelete.value = false
+    if (!remote && done?.opId) purges.mark(bucket.value)
     await router.push('/r2')
   }
 }

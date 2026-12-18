@@ -71,7 +71,15 @@ const backendPending = computed(() =>
       (b.backend && !b.checked_at)
   )
 )
-useVisiblePolling(() => refresh(), 3000, backendPending)
+const purges = usePendingPurges('r2')
+const purgePending = computed(() =>
+  purges.anyListed(items.value.filter((b) => !b.backend).map((b) => b.bucket_name))
+)
+useVisiblePolling(
+  () => refresh(),
+  3000,
+  computed(() => backendPending.value || purgePending.value)
+)
 async function probe(it: R2BucketInfo, update = false) {
   const result = await action.run(
     () =>
@@ -238,6 +246,7 @@ async function submitDelete() {
   })
   if (done !== undefined) {
     confirmDelete.value = false
+    if (!it.backend && done.opId) purges.mark(it.bucket_name)
     await refresh()
   }
 }

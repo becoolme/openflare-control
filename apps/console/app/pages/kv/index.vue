@@ -21,6 +21,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.namespaces ?? [])
+const purges = usePendingPurges('kv')
+const purgePending = computed(() => purges.anyListed(items.value.map((n) => n.namespaceId)))
+useVisiblePolling(() => refresh(), 3000, purgePending)
 
 const query = useResourceListFilter('kv', activeCell)
 const filtered = computed(() => {
@@ -77,6 +80,7 @@ async function submitDelete() {
   const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleteStarted') })
   if (done !== undefined) {
     confirmDelete.value = false
+    purges.mark(it.namespaceId)
     await refresh()
   }
 }

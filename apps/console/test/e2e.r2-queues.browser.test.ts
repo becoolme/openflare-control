@@ -471,7 +471,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${pubName}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
-    await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count()).toBe(0)
+    // The row stays until the cell acks the async purge; the list keeps
+    // refreshing while a bucket this tab deleted is still listed.
+    await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count(), T).toBe(0)
     expect(await bucketRow(pubName)).toBeUndefined()
 
     // Detach: the remote-backed bucket asks the cell to verify no unfinished
@@ -851,7 +853,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await confirmBucket.click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
     await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
-    expect(await bucketRow(objBucket)).toBeUndefined()
+    await expect.poll(() => bucketRow(objBucket), T).toBeUndefined()
     await page.context().close()
   }, 60_000)
 

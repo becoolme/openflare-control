@@ -285,6 +285,9 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     if ('tenantId' in body.payload || 'namespaceId' in body.payload) {
       throw new OfControlError(400, 'Scope fields are server-injected')
     }
+    // Validate the cell payload before taking a connection so malformed
+    // input fails with a 400 without touching the database.
+    const cellPayload = kvCellPayload(body.kind, body.payload)
     const opId = randomUUID()
     const submitter = opSubmitter(c)
     const client = await deps.pool.connect()
@@ -307,7 +310,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
           cell,
           opId,
           body.kind,
-          kvCellPayload(body.kind, body.payload),
+          cellPayload,
           body.expiresAt ?? null,
           ...opSubmitterValues(submitter),
         ]

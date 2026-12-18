@@ -576,12 +576,14 @@ async function copyId() {
   }
 }
 const confirmNsDelete = ref(false)
+const purges = usePendingPurges('kv')
 async function submitNsDelete() {
   const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), {
     success: () => t('kv.deleteStarted'),
   })
   if (done !== undefined) {
     confirmNsDelete.value = false
+    purges.mark(nsId.value)
     await router.push('/kv')
   }
 }
