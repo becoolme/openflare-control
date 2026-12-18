@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "container-pre-deploy-backups",
+  "version": 1,
+  "owner": "containers",
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "deployment.preDeployBackups[].backupId",
+        "deployment.preDeployBackups[].bytes",
+        "deployment.preDeployBackups[].sha256",
+        "deployment.preDeployBackups[].status",
+        "deployment.preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "deployment.preDeployBackups[].backupId",
+        "deployment.preDeployBackups[].bytes",
+        "deployment.preDeployBackups[].sha256",
+        "deployment.preDeployBackups[].status",
+        "deployment.preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "deployment.preDeployBackups[].backupId",
+        "deployment.preDeployBackups[].bytes",
+        "deployment.preDeployBackups[].sha256",
+        "deployment.preDeployBackups[].status",
+        "deployment.preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "deployments[].preDeployBackups[].backupId",
+        "deployments[].preDeployBackups[].bytes",
+        "deployments[].preDeployBackups[].sha256",
+        "deployments[].preDeployBackups[].status",
+        "deployments[].preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "services[].deployment.preDeployBackups[].backupId",
+        "services[].deployment.preDeployBackups[].bytes",
+        "services[].deployment.preDeployBackups[].sha256",
+        "services[].deployment.preDeployBackups[].status",
+        "services[].deployment.preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Compose deploy returns each service's ContainerDeployment from openapi/registry.ts, so it carries the same pre-deploy backup list; apps/plane/src/volumeBackups.e2e.test.ts covers the gate."
+    }
+  ]
+}
