@@ -409,7 +409,12 @@ export function createApp(deps: AppDeps): Hono {
     }),
     teardown: (ids: string[]) =>
       teardownPreviews(
-        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        {
+          pool: deps.pool,
+          signing: deps.signing ?? null,
+          metrics: deps.metrics,
+          ...(deps.logstore ? { logstore: deps.logstore } : {}),
+        },
         ids
       ),
     wake: (ids: string[]) =>
