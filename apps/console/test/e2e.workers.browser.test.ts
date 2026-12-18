@@ -368,6 +368,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const manage = dialog.getByRole('link', { name: 'Manage GitHub installations' })
     expect(await manage.getAttribute('href')).toBe('/settings#github')
     await manage.click()
+    // Switching the source to git is unsaved create-dialog work, so leaving
+    // for settings asks first.
+    const guard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    await guard.getByRole('button', { name: 'Discard', exact: true }).click()
     await page.waitForURL('**/settings#github')
     await page.locator('#github').waitFor()
     await page.context().close()
