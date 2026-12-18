@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import I18nText from '~/components/I18nText.vue'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
@@ -58,14 +59,43 @@ describe('console locale catalogs', () => {
     }
     walk(appRoot)
     const missing = new Set<string>()
+    const catalogKeys = Object.keys(en)
     for (const file of files) {
-      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)) {
+      const source = readFileSync(file, 'utf8')
+      const aliases = /\bt\s*:\s*tr\b/.test(source) ? ['t', 'tr'] : ['t']
+      for (const match of source.matchAll(/<I18nText\b[^>]*\bkeypath="([^"]+)"/g)) {
         const key = match[1]!
-        // Dynamic keys are concatenated from a literal prefix ending in a dot.
-        if (!key.endsWith('.') && !(key in en)) missing.add(`${key} (${file})`)
+        if (!(key in en)) missing.add(`${key} (${file})`)
+      }
+      for (const alias of aliases) {
+        for (const match of source.matchAll(new RegExp(`\\b${alias}\\(([^\\n,)]*)`, 'g'))) {
+          for (const keyMatch of match[1]!.matchAll(/'([^']+)'/g)) {
+            const key = keyMatch[1]!
+            // Dynamic keys are concatenated from a literal prefix ending in a dot.
+            if (key.includes('.') && !key.endsWith('.') && !(key in en))
+              missing.add(`${key} (${file})`)
+          }
+        }
+        for (const match of source.matchAll(
+          new RegExp('\\b' + alias + '\\(\\s*`([^`]+?)\\$\\{', 'g')
+        )) {
+          const prefix = match[1]!
+          if (!catalogKeys.some((key) => key.startsWith(prefix)))
+            missing.add(`${prefix}* (${file})`)
+        }
       }
     }
     expect([...missing]).toEqual([])
+  })
+
+  it('resolves every structured container validation code', () => {
+    const source = readFileSync(join(process.cwd(), 'app/utils/standaloneContainers.ts'), 'utf8')
+    const missing: string[] = []
+    for (const match of source.matchAll(/validationError\(\s*'([^']+)'/g)) {
+      const key = `appsNew.validation.${match[1]!}`
+      if (!(key in en)) missing.push(key)
+    }
+    expect(missing).toEqual([])
   })
 
   it('resolves every static breadcrumb label while dynamic names pass through', () => {
@@ -132,6 +162,46 @@ describe('translate and useI18n', () => {
       '\u56e2\u961f team-a \u5728 cell-a \u4e0a\u8fd8\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
     )
     expect(translate('en', 'missing.key')).toBe('missing.key')
+  })
+
+  it('interpolates rich slot content without losing translation order', () => {
+    useI18n().setLocale('zh-CN')
+    const wrapper = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.servedAtFirstPort',
+        params: { hostname: 'api.example.com' },
+      },
+      slots: {
+        hostname: '<span class="mono" data-domain-preview>api.example.com</span>',
+      },
+    })
+    const expected = translate('zh-CN', 'appsNew.servedAtFirstPort', {
+      hostname: 'api.example.com',
+    })
+    expect(wrapper.element.textContent).toBe(expected)
+    expect(wrapper.get('[data-domain-preview]').classes()).toContain('mono')
+
+    const plain = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.servedAtFirstPort',
+        params: { hostname: 'api.example.com' },
+      },
+    })
+    expect(plain.element.textContent).toBe(expected)
+
+    const repeated = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.imageVersionHint',
+        params: { image: 'postgres:17', major: 17 },
+      },
+      slots: {
+        image: '<span class="mono">postgres:17</span>',
+        major: '17',
+      },
+    })
+    expect(repeated.element.textContent).toBe(
+      translate('zh-CN', 'appsNew.imageVersionHint', { image: 'postgres:17', major: 17 })
+    )
   })
 
   it('persists the choice, updates <html lang> and exposes a reactive locale', () => {

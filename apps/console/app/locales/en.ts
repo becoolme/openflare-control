@@ -2878,10 +2878,11 @@ export const en = {
   'appsNew.buildAvailabilityLoadFailed': 'Image build availability could not be loaded: {error}',
   'appsNew.checkingBuildAvailability': 'Checking image build availability…',
   'appsNew.buildsDisabled': 'Image builds are disabled on this control plane ({flag}).',
-  'appsNew.uploadDisabledUseCommand': 'Use this command once an operator enables builds.',
+  'appsNew.uploadBuildsDisabled':
+    'Image builds are disabled on this control plane ({flag}). Use {command} once an operator enables builds.',
   'appsNew.githubBuildsDisabled': 'GitHub imports are refused until an operator enables builds.',
   'appsNew.uploadDropHint':
-    'Drop a project folder, a .zip or a .tar.gz: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
+    'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',
   'appsNew.uploadDisabledCommandReference':
     'The command is shown for reference but will be refused until an operator enables builds.',
@@ -2889,8 +2890,9 @@ export const en = {
   'appsNew.openUploadPanel': 'Open the upload panel',
   'appsNew.createdHeading': '{name} created',
   'appsNew.deploying': 'deploying',
+  'appsNew.generatedSecretsOnlyOnce': 'only once',
   'appsNew.generatedSecretsOnce':
-    'Generated secrets are shown only once. Copy them now — afterwards they can only be replaced, not read.',
+    'Generated secrets are shown {once}. Copy them now — afterwards they can only be replaced, not read.',
   'appsNew.internalUrl': 'Internal URL',
   'appsNew.publicHostnames': 'Public hostnames',
   'appsNew.managedRoutesHint':
@@ -2921,7 +2923,8 @@ export const en = {
   'appsNew.loadingTemplates': 'Loading templates…',
   'appsNew.templatesLoadFailed': 'Templates could not be loaded: {error}',
   'appsNew.tcpUnsupported': 'This cell does not support TCP ports yet.',
-  'appsNew.noOfficialTemplates': 'No official templates are available for this cell.',
+  'appsNew.noOfficialTemplates':
+    'No official templates are available for this cell. Choose Custom image to continue.',
   'appsNew.templateSettings': '{name} settings',
   'appsNew.templateAppNameAria': 'Template app name',
   'appsNew.internalConnectHint': 'Other services connect to {address}.',
@@ -2942,6 +2945,7 @@ export const en = {
   'appsNew.catalogStatusFilterAria': 'Catalog status filter',
   'appsNew.allTemplates': 'All templates',
   'appsNew.status.deployable': 'Deployable',
+  'appsNew.statusFilter.compatibleCurrent': 'Compatible current',
   'appsNew.status.cellGap': 'Cell gap',
   'appsNew.status.platformGap': 'Platform gap',
   'appsNew.status.networkUnsupported': 'Network unsupported',
@@ -2953,7 +2957,8 @@ export const en = {
   'appsNew.catalogServiceOne': '{count} service',
   'appsNew.catalogServiceMany': '{count} services',
   'appsNew.verificationLabel': 'verification {verification}',
-  'appsNew.noCatalogMatches': 'No catalog templates match this filter.',
+  'appsNew.noCatalogMatches':
+    'No catalog templates match this filter. Adjust the search or status filter.',
   'appsNew.showMore': 'Show {count} more of {total}',
   'appsNew.loadingTemplateSettings': 'Loading template settings…',
   'appsNew.compatibilityNotRun':
@@ -2992,7 +2997,8 @@ export const en = {
   'appsNew.catalogVolumeSizeAria': 'Volume {name} size',
   'appsNew.settings': 'Settings',
   'appsNew.settingsBlankHint': 'blank keeps the template default or generated value',
-  'appsNew.noEditableSettings': 'This template has no editable environment settings.',
+  'appsNew.noEditableSettings':
+    'This template has no editable environment settings. Continue with the template defaults.',
   'appsNew.secretBadge': 'secret',
   'appsNew.generatedBadge': 'generated',
   'appsNew.automaticBadge': 'automatic',
@@ -3036,7 +3042,7 @@ export const en = {
   'appsNew.volumeSizeIndexAria': 'Volume {index} size',
   'appsNew.volumeReadOnlyAria': 'Volume {index} read-only',
   'appsNew.addVolume': 'Add volume',
-  'appsNew.selectCellTeamFirst': 'Select a cell and team first.',
+  'appsNew.selectCellTeamFirst': 'Select a cell and team first, then create the app.',
   'appsNew.createApp': 'Create app',
   'appsNew.requestFailed': 'request failed',
   'appsNew.chooseTemplate': 'Choose a template.',
@@ -3056,6 +3062,64 @@ export const en = {
   'appsNew.validation.reservedName': '"{name}" is reserved by the console; pick another name.',
   'appsNew.validation.projectDnsLabel': 'Project name must be a lowercase DNS label.',
   'appsNew.validation.environmentDnsLabel': 'Environment name must be a lowercase DNS label.',
+  'appsNew.validation.mountPathAbsolute': 'Mount path must be absolute.',
+  'appsNew.validation.mountPathRoot': 'Mount path cannot be the root directory.',
+  'appsNew.validation.mountPathTooLong': 'Mount path must be at most 256 characters.',
+  'appsNew.validation.mountPathCharacters':
+    'Mount path may only contain ASCII letters, digits, ".", "_", "-" and "/".',
+  'appsNew.validation.mountPathNormalized':
+    'Mount path must be normalized (no trailing slash, "." or "..").',
+  'appsNew.validation.mountPathForbiddenRoot': 'Mount path cannot be under {root}.',
+  'appsNew.validation.volumeSize': 'Enter a whole number from 1 to 100 GB.',
+  'appsNew.validation.imageRequired': 'Image is required.',
+  'appsNew.validation.imageNoSpaces': 'Image reference cannot contain spaces.',
+  'appsNew.validation.portsRequired': 'Expose at least one port.',
+  'appsNew.validation.portsMax': 'At most 16 ports.',
+  'appsNew.validation.portNameDns': 'Port name "{name}" must be a lowercase DNS label.',
+  'appsNew.validation.portNameDuplicate': 'Port name "{name}" is used twice.',
+  'appsNew.validation.portNumberRange': 'Port "{name}" needs a container port between 1 and 65535.',
+  'appsNew.validation.httpHealthCheckTcpPort': 'An HTTP health check cannot target a TCP port.',
+  'appsNew.validation.tcpPortsMax': 'At most 4 TCP ports.',
+  'appsNew.validation.replicasRange': 'Replicas must be between 1 and 8.',
+  'appsNew.validation.stopTimeoutRange':
+    'Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.',
+  'appsNew.validation.volumeOneReplica': 'A container with volumes runs exactly one replica.',
+  'appsNew.validation.instancePresetRequired': 'Choose an instance size.',
+  'appsNew.validation.healthCheckPortExposed': 'Health check must target one of the exposed ports.',
+  'appsNew.validation.healthCheckPathSlash': 'Health check path must start with "/".',
+  'appsNew.validation.healthCheckIntervalPositive':
+    'Health check interval must be a positive integer.',
+  'appsNew.validation.healthCheckTimeoutPositive':
+    'Health check timeout must be a positive integer.',
+  'appsNew.validation.healthCheckRetriesPositive':
+    'Health check retries must be a positive integer.',
+  'appsNew.validation.healthCheckStartPeriodNegative':
+    'Health check start period cannot be negative.',
+  'appsNew.validation.domainRequired': 'Add a domain or pick another domain option.',
+  'appsNew.validation.invalidHostname': '"{hostname}" is not a valid hostname.',
+  'appsNew.validation.domainDuplicateDetailed': 'Domain {host} is listed twice.',
+  'appsNew.validation.domainExposedPort': 'Domain {host} must route to an exposed port.',
+  'appsNew.validation.domainHttpPort': 'Domain {host} must route to an HTTP port.',
+  'appsNew.validation.envVariableName':
+    'Variable "{name}" must start with a letter or underscore; letters, digits, underscores.',
+  'appsNew.validation.envVariableDuplicate': 'Variable {name} is defined twice.',
+  'appsNew.validation.secretMissingValue': 'Secret {name} has no value.',
+  'appsNew.validation.volumeNameDns': 'Volume name "{name}" must be a lowercase DNS label.',
+  'appsNew.validation.volumeDuplicateNamed': 'Volume {name} is defined twice.',
+  'appsNew.validation.volumeMountPath': '{name}: {error}',
+  'appsNew.validation.volumeMountDuplicate': 'Two volumes mount at {mountPath}.',
+  'appsNew.validation.volumeSizeNamed': 'Volume {name}: {error}',
+  'appsNew.validation.majorRequired': 'Choose a version.',
+  'appsNew.validation.catalogTemplateRequired': 'Choose a catalog template.',
+  'appsNew.validation.catalogTemplateUnavailable': 'This template cannot be deployed on this cell.',
+  'appsNew.validation.serviceContainerNameTooLong':
+    'Service container name {container} is longer than 63 characters.',
+  'appsNew.validation.catalogSettingRequired': 'Setting {key} is required.',
+  'appsNew.validation.catalogServiceSettingRequired': '{service}: Setting {key} is required.',
+  'appsNew.validation.catalogVolumeSizeRange': 'Volume {name} size must be between 1 and 100 GB.',
+  'appsNew.validation.catalogServiceVolumeSize':
+    '{service}: Volume {name} size must be between 1 and 100 GB.',
+  'appsNew.validation.catalogDomainInvalid': 'Domain for port {port} must be a valid hostname.',
   'appsNew.validation.databaseName':
     'Database name must start with a letter or "_"; use lowercase letters, digits and "_".',
   'appsNew.validation.templateVolumeSize': 'Volume size must be between 1 and 100 GB.',
@@ -3071,7 +3135,6 @@ export const en = {
   'appsNew.validation.volumeDuplicate': 'This volume is defined twice.',
   'appsNew.validation.mountDuplicate': 'Another volume already mounts here.',
   'appsNew.validation.catalogHostnameDuplicate': 'This hostname is used for another port.',
-  'appsNew.validation.catalogVolumeSize': 'Enter a whole number from 1 to 100 GB.',
   'appsNew.validation.settingRequired': 'This setting is required.',
   'resourceHistory.noSamples': 'No samples in this period.',
   'resourceHistory.tryLongerPeriod': 'Try a longer period.',

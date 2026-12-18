@@ -215,7 +215,7 @@ describe('ux feedback: pages', () => {
 
   it('explains a missing cell/team instead of silently ignoring Create app', () => {
     const s = src('app/pages/apps/new.vue')
-    expect(s.match(/Select a cell and team first/g)?.length).toBeGreaterThanOrEqual(4)
+    expect(s.match(/appsNew\.selectCellTeamFirst/g)?.length).toBeGreaterThanOrEqual(4)
     expect(s).toContain(':disabled="action.pending.value || !activeCell || !team"')
   })
 

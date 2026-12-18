@@ -209,6 +209,41 @@ export const alertText = confirmValue ? 'yes' : 'no'
     expect(reducedResult.stderr).toContain('check-console-i18n.mjs --write')
   })
 
+  it('checks positional files against only their own baseline entries', () => {
+    const copy = `<template><section><h2>Source settings</h2></section></template>`
+    const root = fixture({
+      'components/Staged.vue': copy,
+      'components/Unrelated.vue': `<template><section><h2>Unrelated copy</h2></section></template>`,
+    })
+    const baseline = writeBaseline(root, {
+      'components/Staged.vue': { template: 1, imperative: 0 },
+      'components/Unrelated.vue': { template: 0, imperative: 0 },
+    })
+    const result = runGuard([
+      '--root',
+      root,
+      '--baseline',
+      baseline,
+      join(root, 'apps/console/app/components/Staged.vue'),
+    ])
+    expect(result.status, result.stderr).toBe(0)
+
+    const increased = fixture({
+      'components/Staged.vue': copy.replace('</section>', '<p>More copy</p></section>'),
+    })
+    const increasedResult = runGuard([
+      '--root',
+      increased,
+      '--baseline',
+      writeBaseline(increased, {
+        'components/Staged.vue': { template: 1, imperative: 0 },
+      }),
+      join(increased, 'apps/console/app/components/Staged.vue'),
+    ])
+    expect(increasedResult.status).toBe(1)
+    expect(increasedResult.stderr).toContain('template count 2 exceeds baseline 1')
+  })
+
   it('gives files absent from the baseline zero tolerance', () => {
     const root = fixture({
       'components/New.vue': `<template><h2>New hardcoded copy</h2></template>`,

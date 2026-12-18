@@ -15,6 +15,7 @@ import NewContainerPage from '~/pages/apps/new.vue'
 import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import I18nText from '~/components/I18nText.vue'
 import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
@@ -24,6 +25,7 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
+import { translate, useI18n } from '~/composables/useI18n'
 
 const api = vi.fn()
 const push = vi.fn()
@@ -52,6 +54,7 @@ const container = {
 }
 
 beforeEach(() => {
+  useI18n().setLocale('en')
   api.mockReset()
   push.mockReset()
   refresh.mockReset()
@@ -121,7 +124,10 @@ beforeEach(() => {
   }))
     vi.stubGlobal(name, value)
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  useI18n().setLocale('en')
+  vi.unstubAllGlobals()
+})
 
 function mountPage(page: Component) {
   return mount(
@@ -149,6 +155,7 @@ function mountPage(page: Component) {
           }),
           AppUploadDropZone,
           AppUploadPanel,
+          I18nText,
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -303,6 +310,19 @@ describe('new standalone container wizard', () => {
     expect(focusSpy).toHaveBeenCalled()
     focusSpy.mockRestore()
     expect(api).not.toHaveBeenCalledWith(expect.stringContaining('/containers'), expect.anything())
+  })
+
+  it('localizes validation errors in the selected locale', async () => {
+    useI18n().setLocale('zh-CN')
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const alert = w.get('ul[role="alert"]').text()
+    expect(alert).toContain(translate('zh-CN', 'appsNew.validation.dnsLabel'))
+    expect(alert).toContain(translate('zh-CN', 'appsNew.validation.imageRequired'))
+    expect(alert).not.toContain('Name must be a lowercase DNS label')
+    expect(alert).not.toContain('Image is required.')
   })
 
   it('posts the create body and opens the new container', async () => {
