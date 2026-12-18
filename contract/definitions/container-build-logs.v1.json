@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "container-build-logs",
+  "version": 1,
+  "owner": "containers",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+      "fields": [
+        "logs[].attempt",
+        "logs[].bytes",
+        "logs[].createdAt",
+        "logs[].stage",
+        "logs[].truncated"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerBuildLogs.e2e.test.ts reads the stage summaries after the trusted runner wrote prepare and build captures for a queued build, asserting attempt, stage, byte count, timestamp and the preserved truncated flag. apps/plane/src/authz.e2e.test.ts pins the read boundary for another team, viewers, worker tokens and non-container keys."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+      "fields": [
+        "log.attempt",
+        "log.bytes",
+        "log.createdAt",
+        "log.stage",
+        "log.stderr",
+        "log.stdout",
+        "log.truncated"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerBuildLogs.e2e.test.ts reads one capture through the public container route and asserts the stored stdout/stderr, the preserved truncated flag and that the push credential was already redacted by the runner write path. A missing attempt/stage pair and a deployment without a build are 404."
+    }
+  ]
+}

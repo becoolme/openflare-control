@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "container-env-typed",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "io": "body",
+      "fields": ["value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema containerVarValueInput in apps/plane/src/containerSpec.ts (used by the handler in apps/plane/src/admin/standaloneContainers.ts) is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/standaloneContainers.e2e.test.ts exercises the route via real HTTP."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "io": "body",
+      "fields": ["asFile", "value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema containerSecretValueInput in apps/plane/src/containerSpec.ts (used by the handler in apps/plane/src/admin/standaloneContainers.ts) is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/standaloneContainers.e2e.test.ts exercises the route via real HTTP."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "fields": ["vars[].key", "vars[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it sets, lists and deletes vars and proves the list returns key/value pairs; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "fields": ["key", "revision", "value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it sets a var through the real route and reads it back; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "fields": ["deleted", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it deletes a var through the real route and reads the remaining vars back; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "fields": ["keys[]"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it stores a secret and proves the list returns only key names, never values; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "fields": ["key", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it stores a secret through the real route, proves the response carries no value, and reads the key list back; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "fields": ["deleted", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it deletes a secret through the real route and proves the key disappears from the list; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+      "fields": [
+        "volumes[].createdAt",
+        "volumes[].mountPath",
+        "volumes[].name",
+        "volumes[].readOnly",
+        "volumes[].sizeGb",
+        "volumes[].usedBytes",
+        "volumes[].usedBytesAt",
+        "volumes[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/standaloneContainers.ts; it lists the container volumes through the real route including reported usage after a cell report; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}
