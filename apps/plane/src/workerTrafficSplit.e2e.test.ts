@@ -279,6 +279,21 @@ maybe('traffic split e2e', () => {
       { versionId: v2, percentage: 5 },
     ])
 
+    // Audit: the split activation is recorded with the weighted set in the
+    // event details, so split changes are reconstructable after the fact.
+    const auditRows = (
+      await pool.query(
+        `select details from plane_audit_events
+          where action='worker.activate' and resource_id=$1 order by id desc limit 1`,
+        [`${cell}/${worker}`]
+      )
+    ).rows
+    expect(auditRows).toHaveLength(1)
+    expect(auditRows[0]!.details.trafficSplit).toEqual([
+      { versionId: v1, percentage: 95 },
+      { versionId: v2, percentage: 5 },
+    ])
+
     // ---- advancing the rollout ------------------------------------------
     const advanced = await call('POST', activatePath(v2), {
       versions: [
@@ -321,6 +336,16 @@ maybe('traffic split e2e', () => {
     expect(afterRollback.trafficSplit).toBeUndefined()
     expect(afterRollback.activeVersion.versionId).toBe(v1)
     expect(afterRollback.activeVersion.artifactDigest).toBe(stable.digest)
+    // The rollback audit event records the split being cleared.
+    const rollbackAudit = (
+      await pool.query(
+        `select details from plane_audit_events
+          where action='worker.activate' and resource_id=$1 order by id desc limit 1`,
+        [`${cell}/${worker}`]
+      )
+    ).rows
+    expect(rollbackAudit[0]!.details.trafficSplit).toBeNull()
+    expect(rollbackAudit[0]!.details.versionId).toBe(v1)
 
     // ---- capability gating fails closed ---------------------------------
     await deployVersion(v2, canary.digest, canary.bytes)

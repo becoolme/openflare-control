@@ -173,7 +173,9 @@ export async function buildPlaneCellView(
               (entry.value->>'percentage')::int as percentage, entry.ordinality as ord,
               v.row as version_row
          from plane_workers w
-         cross join lateral jsonb_array_elements(w.traffic_split) with ordinality as entry(value, ordinality)
+         cross join lateral jsonb_array_elements(
+           case when jsonb_typeof(w.traffic_split) = 'array' then w.traffic_split else '[]'::jsonb end
+         ) with ordinality as entry(value, ordinality)
          join plane_versions v on v.worker_id=w.id and v.version_id=entry.value->>'versionId'
         where w.id = any($1::text[])
         order by w.id, entry.ordinality`,

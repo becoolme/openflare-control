@@ -596,12 +596,23 @@ describe('worker deployments publications', () => {
       ],
     })
 
-    // Ending the split is plain activation of the primary member — no body,
-    // the plane clears the weighted set atomically.
+    // Ending the split is plain activation of the primary member, behind
+    // the same confirmation dialog as every activation — no body, the
+    // plane clears the weighted set atomically.
     consoleApiMock.mockClear()
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'End split')!
+      .trigger('click')
+    await flush()
+    // The dialog opens but nothing is posted yet.
+    expect(
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/activate'))
+    ).toHaveLength(0)
+    await wrapper
+      .get('[role="alertdialog"]')
+      .findAll('button')
+      .find((button) => button.text() === 'Activate')!
       .trigger('click')
     await flush()
     const rollback = consoleApiMock.mock.calls.find(([path]) => String(path).includes('/activate'))
