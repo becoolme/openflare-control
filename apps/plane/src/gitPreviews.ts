@@ -53,6 +53,7 @@ import { secretContexts } from './secretContexts.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 import { previewTokenSha256, previewWorkerName } from './previewNaming.js'
+import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -1431,6 +1432,14 @@ async function deleteAppPreviewContainerRows(
       where container_id=$1 and deleted_at is null`,
     [input.containerId]
   )
+  // Preview containers accept the ordinary app deploy-hook management routes
+  // while they are live. Their teardown is still the target deletion, so the
+  // bearer URLs die in the same transaction rather than surviving as orphans.
+  await client.query(
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='app' and target_id=$1 and revoked_at is null`,
+    [input.containerId]
+  )
   await client.query('delete from plane_hostnames where container_id=$1', [input.containerId])
   await client.query('delete from plane_hostname_challenges where container_id=$1', [
     input.containerId,
@@ -1526,10 +1535,7 @@ export async function teardownPreview(
         // A cell that never received a publication has no state row; nothing
         // was ever served, so the plain row delete is the whole teardown.
         if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-        await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-          workerId,
-          cellId,
-        ])
+        await deleteWorkerRowAndRevokeDeployHooks(deps.pool, workerId, cellId)
       }
       // Same post-commit metrics purge as the worker delete route: the
       // preview worker id is deterministic (pr-<n>--<worker>), so its

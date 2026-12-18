@@ -43,6 +43,7 @@ import {
   versionPreviewWorkerName,
 } from './previewNaming.js'
 import { PREVIEW_TOKEN_PARAM, PREVIEW_LIVE_SQL, DEFAULT_PREVIEWS_MAX } from './gitPreviews.js'
+import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
 
 export const VERSION_PREVIEW_LIVE_STATUSES = ['ACTIVE', 'TEARDOWN_PENDING'] as const
 export const VERSION_PREVIEW_TERMINAL_STATUSES = ['DELETED', 'EXPIRED', 'ORPHANED'] as const
@@ -514,10 +515,7 @@ export async function teardownVersionPreview(
       )
     } catch (error) {
       if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-      await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-        workerId,
-        cellId,
-      ])
+      await deleteWorkerRowAndRevokeDeployHooks(deps.pool, workerId, cellId)
     }
     try {
       if (deps.metrics) purgeWorkerMetrics(deps.metrics, cellId, workerId)
