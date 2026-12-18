@@ -1549,15 +1549,18 @@ export async function teardownPreview(
           error,
         })
       }
-      try {
-        await purgeWorkerLogs(deps, cellId, workerId)
-      } catch (error) {
-        console.warn('preview worker logs cleanup failed', {
-          cell: cellId,
-          worker: workerId,
-          error,
-        })
-      }
+    }
+    // Purge even when the worker row is already gone: a retried teardown
+    // after a crash between worker deletion and this step must still remove
+    // leftover log rows for the deterministic preview worker id.
+    try {
+      await purgeWorkerLogs(deps, cellId, workerId)
+    } catch (error) {
+      console.warn('preview worker logs cleanup failed', {
+        cell: cellId,
+        worker: workerId,
+        error,
+      })
     }
   }
   await deps.pool.query(

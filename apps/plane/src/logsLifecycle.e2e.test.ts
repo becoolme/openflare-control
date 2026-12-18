@@ -92,6 +92,8 @@ maybe('worker logs lifecycle purge e2e', () => {
   })
   afterAll(async () => {
     await pool.query('delete from plane_logs where cell_id=$1', [cell]).catch(() => {})
+    await pool.query('delete from plane_git_previews where cell_id=$1', [cell]).catch(() => {})
+    await pool.query('delete from plane_version_previews where cell_id=$1', [cell]).catch(() => {})
     await pool.query('delete from plane_workers where cluster_id=$1', [cell]).catch(() => {})
     await pool
       .query('delete from plane_teams where team_id like $1', [`%-${suffix}`])
@@ -186,11 +188,19 @@ maybe('worker logs lifecycle purge e2e', () => {
     }
     try {
       expect((await deleteWorker(team, 'api')).status).toBe(200)
+      expect(warn).toHaveBeenCalledWith(
+        'worker logs cleanup failed',
+        expect.objectContaining({ cell, worker: workerId })
+      )
     } finally {
       logstore.deleteWorkerRows = original
+      warn.mockRestore()
     }
-    expect(warn).toHaveBeenCalled()
-    warn.mockRestore()
+    const worker = await pool.query('select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      workerId,
+      cell,
+    ])
+    expect(worker.rows).toHaveLength(0)
     // The legacy-table purge still ran despite the logstore failure.
     const legacy = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
@@ -288,5 +298,91 @@ maybe('worker logs lifecycle purge e2e', () => {
         limit: 100,
       }).logs
     ).toEqual([])
+  })
+
+  it('preview teardowns purge leftover logs when the worker row is already gone', async () => {
+    const gitTeam = `pgr-${suffix}`
+    await createTeam(gitTeam)
+    const gitWorkerId = `${gitTeam}:pr-2--api`
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,$3,'leftover-git-log')`,
+      [cell, gitWorkerId, NOW]
+    )
+    logstore.writeBatchInline(cell, 'boot-1', [
+      logRecord(cell, gitWorkerId, NOW, 'leftover-git-log'),
+    ])
+    const gitPreviewId = randomBytes(13).toString('hex')
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, team_id, cell_id, provider, pr_number, is_fork, head_sha,
+          base_worker_id, worker_id, worker_name, target_type, hostname, access_mode,
+          access_token_sha256, status, worker_created, expires_at)
+       values ($1,$2,$3,'github',2,false,$4,$7,$5,$6,'worker','pr-2--api.preview.example.com',
+               'TOKEN',$8,'TEARDOWN_PENDING',true,now()+interval '1 day')`,
+      [
+        gitPreviewId,
+        gitTeam,
+        cell,
+        'a'.repeat(40),
+        gitWorkerId,
+        'pr-2--api',
+        `${gitTeam}:api`,
+        'b'.repeat(64),
+      ]
+    )
+    expect(await teardownPreview({ pool, signing, metrics, logstore }, gitPreviewId)).toBe(
+      'TORN_DOWN'
+    )
+
+    const versionTeam = `pvr-${suffix}`
+    await createTeam(versionTeam)
+    const versionWorkerId = `${versionTeam}:vp-2-api-deadbeef`
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,$3,'leftover-version-log')`,
+      [cell, versionWorkerId, NOW]
+    )
+    logstore.writeBatchInline(cell, 'boot-1', [
+      logRecord(cell, versionWorkerId, NOW, 'leftover-version-log'),
+    ])
+    const versionPreviewId = `pv${randomBytes(12).toString('hex')}`
+    await pool.query(
+      `insert into plane_version_previews
+         (preview_id, team_id, cell_id, base_worker_id, base_worker_name, version_id,
+          preview_worker_id, preview_worker_name, preview_version_id, hostname,
+          access_mode, access_token_sha256, status, teardown_status, expires_at)
+       values ($1,$2,$3,$4,'api','v-base',$5,$6,'v-preview',
+               'vp2.preview.example.com','TOKEN',$7,'TEARDOWN_PENDING','DELETED',
+               now()+interval '1 day')`,
+      [
+        versionPreviewId,
+        versionTeam,
+        cell,
+        `${versionTeam}:api`,
+        versionWorkerId,
+        'vp-2-api-deadbeef',
+        'b'.repeat(64),
+      ]
+    )
+    expect(
+      await teardownVersionPreview({ pool, signing, metrics, logstore }, versionPreviewId)
+    ).toBe('TORN_DOWN')
+
+    for (const workerId of [gitWorkerId, versionWorkerId]) {
+      const legacy = await pool.query(
+        'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
+        [cell, workerId]
+      )
+      expect(legacy.rows[0]!.n).toBe(0)
+      expect(
+        logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        }).logs
+      ).toEqual([])
+    }
   })
 })
