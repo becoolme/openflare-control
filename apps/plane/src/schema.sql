@@ -1237,6 +1237,23 @@ create table if not exists plane_bundle_object_deletions (
   created_at timestamptz not null default now()
 );
 
+-- Private source maps keyed by the owning Worker and bundle artifact they
+-- describe. They are read only by the log-ingest remapper, never by
+-- cell/worker ingress routes, and cascade away with the worker or bundle
+-- registry row (unreferenced GC). Worker scoping keeps a shared bundle digest
+-- from letting one tenant overwrite another tenant's mappings.
+create table if not exists plane_bundle_source_maps (
+  worker_id text not null references plane_workers(id) on delete cascade,
+  bundle_sha256 text not null references plane_bundle_objects(digest) on delete cascade,
+  sha256 text not null,
+  bytes integer not null check (bytes >= 0),
+  source_map text not null,
+  created_at timestamptz not null default now(),
+  primary key (worker_id, bundle_sha256)
+);
+create index if not exists plane_bundle_source_maps_bundle
+  on plane_bundle_source_maps (bundle_sha256);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
 -- bundle retention atomically removes the registry row and its claims. The
