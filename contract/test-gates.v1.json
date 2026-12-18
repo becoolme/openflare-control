@@ -519,6 +519,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/storagePurge.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because storage purge enqueue, retry and catalog retirement are SQL transaction/advisory-lock semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/versionPreviews.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

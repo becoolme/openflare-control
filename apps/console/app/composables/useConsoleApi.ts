@@ -1638,10 +1638,20 @@ export function apiCreateKv(cell: string, teamId: string, title: string) {
   })
 }
 
+export interface ResourceDeleteResponse {
+  deleted?: boolean
+  opId?: string
+  status?: string
+  statusUrl?: string
+}
+
 export function apiDeleteKv(cell: string, namespaceId: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
 export function apiCreateR2(
@@ -1657,9 +1667,12 @@ export function apiCreateR2(
 }
 
 export function apiDeleteR2(cell: string, bucketName: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
 export function apiCreateQueue(cell: string, teamId: string, name: string) {

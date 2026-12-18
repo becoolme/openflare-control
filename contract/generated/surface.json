@@ -4204,19 +4204,59 @@
       "queryFields": [],
       "responseFields": [
         {
-          "path": "deleted",
+          "path": "channel",
           "type": "literal",
           "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
             "literalValues": [
-              true
+              "cell"
             ]
           },
           "values": [
-            true
+            "cell"
           ]
+        },
+        {
+          "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "PURGE_PENDING"
+            ]
+          },
+          "values": [
+            "PURGE_PENDING"
+          ]
+        },
+        {
+          "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -4321,19 +4361,59 @@
           "branches": [
             [
               {
-                "path": "deleted",
+                "path": "opId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "seq",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "channel",
                 "type": "literal",
                 "optional": false,
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
                   "literalValues": [
-                    true
+                    "cell"
                   ]
                 },
                 "values": [
-                  true
+                  "cell"
                 ]
+              },
+              {
+                "path": "status",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "PURGE_PENDING"
+                  ]
+                },
+                "values": [
+                  "PURGE_PENDING"
+                ]
+              },
+              {
+                "path": "statusUrl",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
               }
             ],
             [
@@ -4365,6 +4445,23 @@
                 "optional": false,
                 "nullable": false,
                 "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "deleted",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    true
+                  ]
+                },
+                "values": [
+                  true
+                ]
               }
             ]
           ]

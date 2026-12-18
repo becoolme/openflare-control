@@ -127,6 +127,36 @@ async function assertNoPendingDrop(
   }
 }
 
+// A catalog row whose STORAGE_PURGE is still pending is midway through
+// deletion: binding (or re-activating) it now would either die with the
+// retirement or resurrect the keyspace the purge is erasing.
+async function assertNoPendingStoragePurge(
+  client: PoolClient,
+  clusterId: string,
+  phase: VersionBindingTargetPhase,
+  storage: 'kv' | 'r2',
+  label: string,
+  binding: VersionBindingTargetShape,
+  resourceId: string,
+  physicalId: string
+): Promise<void> {
+  const [purging] = await queryRows(
+    client,
+    `select 1 from plane_cell_ops
+      where cell_id=$1 and resource_key=$2 and kind='STORAGE_PURGE' and status='PENDING'
+        and payload->>'storage'=$3
+      limit 1`,
+    [clusterId, physicalId, storage]
+  )
+  if (purging) {
+    throw phaseError(
+      phase,
+      new OfControlError(400, `${label} deletion is pending`),
+      `${label} deletion is pending ${bindingDescription(binding, resourceId)}`
+    )
+  }
+}
+
 // KV bindings name the logical namespace id. New shared-storage rows are
 // routed to their physical incarnation when the version is inserted; legacy
 // rows (`shared_storage=false`) deliberately keep the logical id as their
@@ -162,16 +192,38 @@ async function assertKvTarget(
         `; pinned namespace ${JSON.stringify(pinnedPhysicalId)}`
       )
     }
+    await assertNoPendingStoragePurge(
+      client,
+      clusterId,
+      phase,
+      'kv',
+      'KV namespace',
+      binding,
+      resourceId,
+      pinnedPhysicalId
+    )
     return
   }
 
   const [namespace] = await queryRows(
     client,
-    `select 1 from plane_kv_namespaces
+    `select physical_id from plane_kv_namespaces
       where namespace_id=$1 and team_id=$2 and cluster_id=$3 for share`,
     [resourceId, teamId, clusterId]
   )
-  if (namespace) return
+  if (namespace) {
+    await assertNoPendingStoragePurge(
+      client,
+      clusterId,
+      phase,
+      'kv',
+      'KV namespace',
+      binding,
+      resourceId,
+      String(namespace.physical_id)
+    )
+    return
+  }
   const [retired] = await queryRows(
     client,
     `select 1 from plane_retired_kv_namespaces
@@ -238,20 +290,42 @@ async function assertR2Target(
         `; pinned bucket ${JSON.stringify(pinnedBucketId)}`
       )
     }
+    await assertNoPendingStoragePurge(
+      client,
+      clusterId,
+      phase,
+      'r2',
+      'R2 bucket',
+      binding,
+      resourceId,
+      pinnedBucketId
+    )
     await assertR2MountReady(client, phase, binding, resourceId, pinnedBucketId)
     return
   }
 
-  const rows = await queryRows(
+  const [bucket] = await queryRows(
     client,
-    `select 1 from plane_r2_buckets
+    `select bucket_id from plane_r2_buckets
       where team_id=$2 and cluster_id=$3 and (
         (shared_storage and (bucket_name=$1 or bucket_id=$1))
         or ((not shared_storage) and bucket_name=$1)
       ) for share`,
     [resourceId, teamId, clusterId]
   )
-  if (rows.length > 0) return
+  if (bucket) {
+    await assertNoPendingStoragePurge(
+      client,
+      clusterId,
+      phase,
+      'r2',
+      'R2 bucket',
+      binding,
+      resourceId,
+      String(bucket.bucket_id)
+    )
+    return
+  }
   const [retired] = await queryRows(
     client,
     `select 1 from plane_retired_r2_buckets
