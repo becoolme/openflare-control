@@ -323,13 +323,13 @@ async function remove() {
             >
           </label>
           <template v-if="product === 'mTLS'">
-            <label>Certificate chain PEM
+            <label>{{ t('bindingResources.mtlsChainPem') }}
               <textarea v-model="certificatePem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
             </label>
-            <label>Private key PEM
+            <label>{{ t('bindingResources.mtlsPrivateKeyPem') }}
               <textarea v-model="privateKeyPem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
             </label>
-            <p class="muted" style="font-size: 12.5px; margin: 0">The private key is write-only after upload. Rotation replaces both values under the same certificate id and bumps its revision.</p>
+            <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
           </template>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>

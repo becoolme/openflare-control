@@ -3748,6 +3748,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'alerts.deleteBody': '其未解决的告警将在下一轮评估时标记为已解决。此操作无法撤销。',
   'alerts.deleteAction': '删除规则',
   'bindingResources.discardBody': '此资源中未保存的编辑将丢失。',
+  'bindingResources.mtlsChainPem': '证书链 PEM',
+  'bindingResources.mtlsPrivateKeyPem': '私钥 PEM',
+  'bindingResources.mtlsWriteOnlyHint':
+    '上传后私钥为只写。轮换会在同一证书 ID 下替换这两个值，并递增其修订版本。',
   'notifications.rotateSecretTitle': '轮换签名密钥？',
   'notifications.deleteTitle': '删除通知通道？',
   'notifications.confirmRotateAction': '轮换签名密钥',

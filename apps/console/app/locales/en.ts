@@ -3923,6 +3923,10 @@ export const en = {
   'alerts.deleteBody': 'Its open alerts resolve on the next round. This cannot be undone.',
   'alerts.deleteAction': 'Delete rule',
   'bindingResources.discardBody': 'Your unsaved edits to this resource will be lost.',
+  'bindingResources.mtlsChainPem': 'Certificate chain PEM',
+  'bindingResources.mtlsPrivateKeyPem': 'Private key PEM',
+  'bindingResources.mtlsWriteOnlyHint':
+    'The private key is write-only after upload. Rotation replaces both values under the same certificate id and bumps its revision.',
   'notifications.rotateSecretTitle': 'Rotate signing secret?',
   'notifications.deleteTitle': 'Delete notification channel?',
   'notifications.confirmRotateAction': 'Rotate signing secret',
