@@ -346,8 +346,9 @@ function maskComments(source, markup) {
 }
 
 const BROWSER_DIALOG_PATTERNS = [
-  /\b(?:window|globalThis|self)\s*\.\s*(?:confirm|alert|prompt)\b/g,
-  /(?<![\w$.])(?:confirm|alert|prompt)\s*\(/g,
+  /\b(?:window|globalThis|self)\s*(?:\?\s*)?\.\s*(?:confirm|alert|prompt)\b/g,
+  /\b(?:window|globalThis|self)\s*\[\s*['"`](?:confirm|alert|prompt)['"`]\s*\]/g,
+  /(?<![\w$.])(?:confirm|alert|prompt)\s*(?:\?\s*\.)?\s*\(/g,
 ]
 
 function lineAtIndex(source, index) {

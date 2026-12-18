@@ -114,6 +114,12 @@ export function warn() {
 export function name() {
   return prompt('Name?')
 }
+export function optional() {
+  return window?.confirm?.('Really?') && confirm?.('Really?')
+}
+export function bracketed() {
+  return window['alert']('Heads up')
+}
 `,
     })
     const result = runGuard(['--root', root])
@@ -122,6 +128,9 @@ export function name() {
     expect(result.stderr).toContain('components/BadTs.ts:2: confirm')
     expect(result.stderr).toContain('components/BadTs.ts:5: window.alert')
     expect(result.stderr).toContain('components/BadTs.ts:8: prompt')
+    expect(result.stderr).toContain('components/BadTs.ts:11: window?.confirm')
+    expect(result.stderr).toContain('components/BadTs.ts:11: confirm?.(')
+    expect(result.stderr).toContain(`components/BadTs.ts:14: window['alert']`)
   })
 
   it('ignores browser-dialog text inside comments and unrelated identifiers', () => {
@@ -216,8 +225,8 @@ export const alertText = confirmValue ? 'yes' : 'no'
       'components/Unrelated.vue': `<template><section><h2>Unrelated copy</h2></section></template>`,
     })
     const baseline = writeBaseline(root, {
-      'components/Staged.vue': { template: 1, imperative: 0 },
-      'components/Unrelated.vue': { template: 0, imperative: 0 },
+      'components/Staged.vue': { template: 1 },
+      'components/Unrelated.vue': { template: 0 },
     })
     const result = runGuard([
       '--root',
@@ -236,7 +245,7 @@ export const alertText = confirmValue ? 'yes' : 'no'
       increased,
       '--baseline',
       writeBaseline(increased, {
-        'components/Staged.vue': { template: 1, imperative: 0 },
+        'components/Staged.vue': { template: 1 },
       }),
       join(increased, 'apps/console/app/components/Staged.vue'),
     ])

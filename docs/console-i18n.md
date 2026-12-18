@@ -66,6 +66,26 @@ browser-native `window.confirm`, `window.alert` and `window.prompt` calls (and
 bare global calls) under `apps/console/app`. Use `UiDialog` with `alert` and
 localized consequence copy instead.
 
+## Hard-coded copy baseline
+
+`scripts/check-console-i18n.mjs` also scans console templates for user-visible
+English copy and enforces `scripts/console-i18n-baseline.json` as a shrink-only
+ratchet. Counts are per file; files absent from the baseline have zero
+tolerance. lint-staged checks staged `.vue` files against their own entries,
+and the CI quality lane scans the whole console.
+
+When migrating copy out of a file, regenerate the baseline in the same commit
+with:
+
+```sh
+pnpm update:console-i18n
+```
+
+Do not raise a count or add an entry for a new file. If a short protocol or
+format sample is intentionally untranslated, put an adjacent
+`<!-- i18n-ignore: <reason> -->` comment by it and regenerate the baseline if
+the file's count changes.
+
 ## Translating more pages
 
 Navigation, sign-in, the worker list and detail pages, deployments, logs,
