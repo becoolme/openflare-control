@@ -28,6 +28,7 @@ import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
 // @ts-expect-error -- same
 import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
+import type { S3TransportOptions } from '../../plane/src/s3Client.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
@@ -119,7 +120,7 @@ export async function bootHarness(
     /** Volume-backup encryption recipients the plane is configured with. */
     backupAgeRecipients?: readonly string[]
     /** Test-only S3 transport override for plane-dialed volume-backup requests. */
-    backupS3Transport?: unknown
+    backupS3Transport?: S3TransportOptions
   } = {}
 ): Promise<Harness> {
   // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be

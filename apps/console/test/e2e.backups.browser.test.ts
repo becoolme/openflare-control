@@ -10,7 +10,7 @@
  * volume. A loopback S3 stub stores the real multipart-upload bytes the plane
  * independently verifies and the cell later downloads.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
@@ -88,6 +88,7 @@ describe.skipIf(!run)(
       startStatus: number
       uploadStatus: number
       completeStatus: number
+      partMethod: string | null
       partUrlSigned: boolean
     }[] = []
     const prepareDownloads: {
@@ -127,6 +128,7 @@ describe.skipIf(!run)(
         startStatus: 0,
         uploadStatus: 0,
         completeStatus: 0,
+        partMethod: null,
         partUrlSigned: false,
       }
       backupExecutions.push(execution)
@@ -144,7 +146,10 @@ describe.skipIf(!run)(
       const part = await cellRequest('POST', `volume-backups/${op.id}/parts/1`, {})
       const partBody = (await part.json()) as { data?: { url: string; method: string } }
       if (!partBody.data) return { status: 'FAILED', error: `part url ${part.status}` }
+      execution.partMethod = partBody.data.method
       execution.partUrlSigned = partBody.data.url.includes('X-Amz-Signature=')
+      if (partBody.data.method !== 'PUT')
+        return { status: 'FAILED', error: 'part method is not PUT' }
       const uploaded = await fetch(partBody.data.url, { method: 'PUT', body: archive })
       execution.uploadStatus = uploaded.status
       const etag = uploaded.headers.get('etag')
@@ -220,10 +225,9 @@ describe.skipIf(!run)(
         const staged = stagedVolumes.get(stageId)
         if (!staged) return { status: 'FAILED', error: `missing staged volume ${stageId}` }
         const targetVolumeId = String(p.volumeId)
-        preRestoreVolumes.set(
-          PRE_RESTORE_VOLUME,
-          clone(liveVolumes.get(targetVolumeId) ?? new Map())
-        )
+        const live = liveVolumes.get(targetVolumeId)
+        if (!live) return { status: 'FAILED', error: `unknown target volume ${targetVolumeId}` }
+        preRestoreVolumes.set(PRE_RESTORE_VOLUME, clone(live))
         liveVolumes.set(targetVolumeId, clone(staged))
         stagedVolumes.delete(stageId)
         return {
@@ -296,7 +300,7 @@ describe.skipIf(!run)(
         req.on('end', () => {
           const body = Buffer.concat(chunks)
           if (req.method === 'POST' && url.searchParams.has('uploads')) {
-            const uploadId = `up-${createHash('md5').update(String(Date.now())).digest('hex')}`
+            const uploadId = `up-${randomBytes(8).toString('hex')}`
             s3Uploads.set(uploadId, { key, parts: new Map() })
             res.writeHead(200, { 'content-type': 'application/xml', connection: 'close' })
             res.end(
@@ -306,7 +310,7 @@ describe.skipIf(!run)(
           }
           if (req.method === 'PUT' && url.searchParams.has('partNumber')) {
             const upload = s3Uploads.get(url.searchParams.get('uploadId') ?? '')
-            if (!upload) {
+            if (!upload || upload.key !== key) {
               res.writeHead(404, { connection: 'close' })
               res.end('<Error><Code>NoSuchUpload</Code></Error>')
               return
@@ -321,7 +325,7 @@ describe.skipIf(!run)(
           }
           if (req.method === 'POST' && url.searchParams.has('uploadId')) {
             const upload = s3Uploads.get(url.searchParams.get('uploadId') ?? '')
-            if (!upload) {
+            if (!upload || upload.key !== key) {
               res.writeHead(404, { connection: 'close' })
               res.end('<Error><Code>NoSuchUpload</Code></Error>')
               return
@@ -504,7 +508,9 @@ describe.skipIf(!run)(
         recipients: [RECIPIENT],
         compression: 'zstd',
       })
-      expect(JSON.stringify(backupOp.payload)).not.toMatch(/http|secret|AKID|X-Amz|objectKey/)
+      expect(JSON.stringify(backupOp.payload)).not.toMatch(
+        /http|accessKey|access_key|secret|AKID|X-Amz|objectKey/
+      )
       await expect.poll(() => backupExecutions[0]?.completeStatus, { timeout: 10_000 }).toBe(200)
       const backupExecution = backupExecutions[0]!
       expect(backupExecution).toMatchObject({
@@ -513,6 +519,7 @@ describe.skipIf(!run)(
         startStatus: 200,
         uploadStatus: 200,
         completeStatus: 200,
+        partMethod: 'PUT',
         partUrlSigned: true,
       })
       expect(backupExecution.objectKey).toBeTruthy()
@@ -553,7 +560,9 @@ describe.skipIf(!run)(
       })
       // The cell must fetch object location material through its authenticated
       // internal channel; bearer credentials and URLs never ride in the op.
-      expect(JSON.stringify(prepareOp.payload)).not.toMatch(/http|secret|AKID|X-Amz|objectKey/)
+      expect(JSON.stringify(prepareOp.payload)).not.toMatch(
+        /http|accessKey|access_key|secret|AKID|X-Amz|objectKey/
+      )
 
       await expect.poll(() => prepareDownloads.length, { timeout: 10_000 }).toBe(1)
       expect(prepareDownloads[0]).toMatchObject({
@@ -621,7 +630,9 @@ describe.skipIf(!run)(
         phase: 'apply',
         stageId: STAGE_ID,
       })
-      expect(JSON.stringify(applyOp.payload)).not.toMatch(/http|secret|AKID|X-Amz|objectKey/)
+      expect(JSON.stringify(applyOp.payload)).not.toMatch(
+        /http|accessKey|access_key|secret|AKID|X-Amz|objectKey/
+      )
 
       await expect
         .poll(() => page.locator('[data-restore-status]').getAttribute('data-restore-status'), {

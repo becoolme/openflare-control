@@ -13,6 +13,7 @@ import {
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VolumeBackups from '~/components/VolumeBackups.vue'
+import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
 import BackupSystemSettings from '~/components/BackupSystemSettings.vue'
 import BackupsPage from '~/pages/backups.vue'
 import VolumesPage from '~/pages/apps/[name]/volumes.vue'
@@ -105,6 +106,44 @@ const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
   lastBackup: null,
   lastSuccessAt: null,
   active: false,
+  ...over,
+})
+
+const restoreRecord = (over: Partial<VolumeRestore> = {}): VolumeRestore => ({
+  id: 'vres_1',
+  backupId: 'vbk_1',
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  sourceCellId: 'cell-1',
+  targetCellId: 'cell-1',
+  containerId: 'ctr_pg',
+  volumeName: 'data',
+  containerName: 'db',
+  status: 'READY',
+  destinationId: 'dest1',
+  objectKey: 'p/volumes/team-1/vol_pg/backup.tar.zst.age',
+  bytes: 2048,
+  sha256: 'a'.repeat(64),
+  payloadKind: 'volume-tar',
+  payloadFacts: {},
+  validation: 'volume-shape',
+  applyMode: 'swap-existing',
+  recipientPublicKey: 'age1' + 'q'.repeat(58),
+  preRestoreGraceDays: 7,
+  prepareOpId: '00000000-0000-4000-8000-000000000001',
+  applyOpId: null,
+  stageId: 'stage-swap',
+  prepareResult: { bytes: 1024, fileCount: 2, phase: 'prepare', validation: 'volume-shape' },
+  applyResult: null,
+  confirmedBy: null,
+  confirmedAt: null,
+  error: null,
+  errorCode: null,
+  createdAt: '2026-12-07T10:02:00.000Z',
+  startedAt: null,
+  preparedAt: '2026-12-07T10:03:00.000Z',
+  applyStartedAt: null,
+  finishedAt: null,
   ...over,
 })
 
@@ -613,6 +652,32 @@ describe('Backups → Apps', () => {
     expect(failed.text()).toContain('E_VOLUME_BACKUP_NO_SPACE')
     expect(failed.text()).toContain('disk full')
     expect(failed.text()).not.toContain('Copy prepare command')
+  })
+
+  it('resumes only swap-existing restores in the console apply flow', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) return { backups: [backup()] }
+      if (path.endsWith('/restores'))
+        return {
+          restores: [
+            restoreRecord({
+              id: 'vres_require',
+              applyMode: 'require-empty',
+              stageId: 'stage-empty',
+            }),
+            restoreRecord({ id: 'vres_swap', stageId: 'stage-swap' }),
+          ],
+        }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    await w.get('[data-restore-open="vbk_1"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-restore-stage-id]').text()).toBe('stage-swap')
+    expect(w.text()).not.toContain('stage-empty')
   })
 
   it('loads older history pages and filters without dropping signed links', async () => {

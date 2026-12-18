@@ -354,9 +354,10 @@ async function openRestore(b: VolumeBackup) {
       `${restoreVolumePath(b.volumeId)}/restores`
     )
     if (seq !== restoreSeq || restoreBackup.value?.id !== b.id) return
+    const swapRestores = res.restores.filter((entry) => entry.applyMode === 'swap-existing')
     restore.value =
-      res.restores.find((entry) => RESTORE_RESUMABLE_STATUSES.has(entry.status)) ??
-      res.restores.find((entry) => entry.backupId === b.id) ??
+      swapRestores.find((entry) => RESTORE_RESUMABLE_STATUSES.has(entry.status)) ??
+      swapRestores.find((entry) => entry.backupId === b.id) ??
       null
   } catch (e) {
     if (seq === restoreSeq && restoreBackup.value?.id === b.id)

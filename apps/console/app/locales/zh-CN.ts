@@ -2743,14 +2743,14 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'volumeRestore.apply': '应用恢复',
   'volumeRestore.preparing': '正在单元上准备暂存副本…',
   'volumeRestore.applying': '正在单元上应用暂存副本…',
-  'volumeRestore.done': '恢复已应用。在线卷现在包含已验证的备份内容。',
+  'volumeRestore.done': '恢复已应用。完成时，在线卷包含已验证的备份内容。',
   'volumeRestore.prepareAnother': '准备另一次恢复',
   'volumeRestore.endedWithoutResult': '恢复结束时没有结果。',
   'volumeRestore.prepareIntro':
     '单元会下载、验证、解密并将此备份解压缩到新的暂存卷。在你明确应用恢复之前，不会改动在线卷。',
   'volumeRestore.recipientKey': 'Age 接收方公钥',
   'volumeRestore.recipientHint':
-    '使用为备份配置的 Age 接收方之一。操作负载不携带对象存储凭据或下载 URL；单元会通过其经过身份验证的内部通道获取它们。',
+    '使用为备份配置的 Age 接收方之一；相应私钥必须已通过带外方式提供给目标单元。操作负载不携带对象存储凭据或下载 URL；单元会通过其经过身份验证的内部通道获取它们。',
   'volumeRestore.prepare': '准备恢复',
   'apps.catalog.stack.badge': '{count} 个服务',
   'apps.catalog.stack.servicesTitle': '服务',

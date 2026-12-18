@@ -2852,14 +2852,14 @@ export const en = {
   'volumeRestore.preparing': 'Preparing the staged copy on the cell…',
   'volumeRestore.applying': 'Applying the staged copy on the cell…',
   'volumeRestore.done':
-    'Restore applied. The live volume now contains the verified backup contents.',
+    'Restore applied. At completion, the live volume contained the verified backup contents.',
   'volumeRestore.prepareAnother': 'Prepare another restore',
   'volumeRestore.endedWithoutResult': 'The restore ended without a result.',
   'volumeRestore.prepareIntro':
     'The cell downloads, verifies, decrypts and extracts this backup into a new staging volume. The live volume is not touched until you explicitly apply the restore.',
   'volumeRestore.recipientKey': 'Age recipient public key',
   'volumeRestore.recipientHint':
-    'Use one of the age recipients configured for backups. The operation payload carries no object-storage credentials or download URLs; the cell fetches those through its authenticated internal channel.',
+    'Use one of the age recipients configured for backups; the matching private key must already be available to the target cell out of band. The operation payload carries no object-storage credentials or download URLs; the cell fetches those through its authenticated internal channel.',
   'volumeRestore.prepare': 'Prepare restore',
   'apps.catalog.stack.badge': '{count} services',
   'apps.catalog.stack.servicesTitle': 'Services',
