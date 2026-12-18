@@ -1002,6 +1002,7 @@ describe('new app from a multi-service catalog stack', () => {
   })
 
   it('lists every created app and shows each generated secret once, grouped by service', async () => {
+    const databaseUrl = 'postgres://postgres:example@myplausible-db.internal:5432/plausible_db'
     const w = await openPlausible({
       container: {
         name: 'myplausible',
@@ -1020,6 +1021,7 @@ describe('new app from a multi-service catalog stack', () => {
         },
       ],
       generatedSecrets: [
+        { service: 'web', name: 'DATABASE_URL', value: databaseUrl },
         { service: 'web', name: 'SECRET_KEY_BASE', value: 'web-secret-value' },
         { service: 'db', name: 'POSTGRES_PASSWORD', value: 'db-secret-value' },
       ],
@@ -1036,7 +1038,13 @@ describe('new app from a multi-service catalog stack', () => {
     ])
     const groups = w.findAll('[data-generated-service]')
     expect(groups.map((el) => el.attributes('data-generated-service'))).toEqual(['web', 'db'])
-    expect(w.findAll('[data-generated-secret]')).toHaveLength(2)
+    expect(w.findAll('[data-generated-secret]')).toHaveLength(3)
+    const webSecrets = groups[0]!.findAll('[data-generated-secret]')
+    expect(webSecrets).toHaveLength(2)
+    await webSecrets[0]!.get('button').trigger('click')
+    expect(copy).toHaveBeenLastCalledWith(databaseUrl)
+    await webSecrets[1]!.get('button').trigger('click')
+    expect(copy).toHaveBeenLastCalledWith('web-secret-value')
     expect(w.get('[data-generated-service="db"]').text()).toContain('db-secret-value')
     expect(w.get('[data-generated-service="db"]').text()).not.toContain('web-secret-value')
     expect(w.text().split('db-secret-value').length - 1).toBe(1)
