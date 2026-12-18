@@ -1,7 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { applyClientIpMode, applyClientIpModeToMeta } from './clientIp.js'
+import { applyClientIpModeToMeta } from './clientIp.js'
+import {
+  IngestWriterClient,
+  idleIngestWriterStatus,
+  siblingWorkerUrl,
+  type IngestWriterStatus,
+} from '../ingestWriter.js'
 import {
   INTERNAL_LOG_KIND,
   INTERNAL_POLL_HOSTS,
@@ -9,7 +15,9 @@ import {
   INTERNAL_PROBE_ENTRYPOINT,
   isInternalPollRecord,
 } from './internal.js'
+import { maintainLogFiles, readLogDayFiles } from './maintenanceCore.js'
 import { PRAGMAS, SCHEMA } from './schema.js'
+import { MAX_OPEN_LOG_DB_HANDLES, dayForTs, writeBatchToConnections } from './writeCore.js'
 import type {
   ClientIpMode,
   InvocationPage,
@@ -23,6 +31,13 @@ import type {
   RequestBodyMode,
   WrittenLogRecord,
 } from './types.js'
+
+export { MAX_LOG_DAYS_PER_BATCH, MAX_OPEN_LOG_DB_HANDLES, dayForTs } from './writeCore.js'
+
+/** Largest ingest write queue retained in the plane process. Overflow fails
+ * the push with a retryable 503 instead of buffering unbounded request
+ * payloads in memory while SQLite is busy. */
+export const LOG_INGEST_WRITER_QUEUE_MAX = 16
 
 type SqlValue = string | number | null
 
@@ -60,27 +75,8 @@ interface DayFile {
   bytes: number
 }
 
-const DAY = /^(\d{4}-\d{2}-\d{2})\.db$/
 const CURSOR = /^(\d{4}-\d{2}-\d{2}):(\d+)$/
 const DAY_MS = 24 * 60 * 60 * 1000
-// Same future allowance as the push parser, so a direct writeBatch caller
-// cannot name day files far in the future either.
-const MAX_FUTURE_SKEW_MS = DAY_MS
-/**
- * Most distinct UTC day files one write batch may open. A normal cell flush
- * covers the current day (plus its neighbours around midnight); a batch
- * naming more days than this keeps only the newest days and drops the rest,
- * so one request cannot force the creation of hundreds of day databases.
- */
-export const MAX_LOG_DAYS_PER_BATCH = 8
-/**
- * Most day databases held open at once. The least-recently-used handle is
- * closed (its file stays on disk and reopens on next use) when a new day
- * would exceed the cap, so the open-handle count is bounded no matter how
- * many distinct days are touched over time.
- */
-export const MAX_OPEN_LOG_DB_HANDLES = 16
-
 export const LOG_CURSOR_PATTERN = /^\d{4}-\d{2}-\d{2}:\d+$/
 
 /**
@@ -105,10 +101,6 @@ export const MAX_STATS_GROUPS = 1_000
 export const MAX_STATS_ROWS = 100_000
 export const MAX_INVOCATION_PAGE_LIMIT = 1_000
 
-export function dayForTs(tsMs: number): string {
-  return new Date(tsMs).toISOString().slice(0, 10)
-}
-
 function parseJsonObject(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null
   try {
@@ -119,31 +111,6 @@ function parseJsonObject(raw: string | null): Record<string, unknown> | null {
   } catch {
     // ignore: a malformed stored JSON value is treated as absent metadata
     return null
-  }
-}
-
-const text = (value: unknown, max: number): string | null =>
-  typeof value === 'string' && value ? value.slice(0, max) : null
-const finite = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null
-const integer = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isSafeInteger(value) ? value : null
-
-export function metaColumns(meta: Record<string, unknown> | null, clientIpMode: ClientIpMode) {
-  const geo =
-    meta?.geo && typeof meta.geo === 'object' && !Array.isArray(meta.geo)
-      ? (meta.geo as Record<string, unknown>)
-      : null
-  return {
-    trigger: text(meta?.trigger, 32),
-    method: text(meta?.method, 16),
-    url: text(meta?.url, 2048),
-    cpuMs: finite(meta?.cpuMs),
-    wallMs: finite(meta?.wallMs),
-    scriptVersion: text(meta?.scriptVersion, 128),
-    clientIp: applyClientIpMode(text(meta?.clientIp, 128), clientIpMode),
-    country: text(geo?.country, 32),
-    asn: integer(geo?.asn),
   }
 }
 
@@ -414,6 +381,7 @@ function cursorParts(cursor: string | undefined): { day: string; id: number } | 
 
 export class LogStore {
   private readonly dbs = new Map<string, DatabaseSync>()
+  private writer: IngestWriterClient | null = null
 
   constructor(
     private readonly dir: string,
@@ -423,6 +391,7 @@ export class LogStore {
       maxBytes?: number
       requestBodyMode?: RequestBodyMode
       now?: () => number
+      ingestQueueMax?: number
     } = {}
   ) {
     mkdirSync(dir, { recursive: true })
@@ -512,137 +481,67 @@ export class LogStore {
     return this.open(day)
   }
 
-  writeBatch(
+  /** Synchronous write against the store's read connections. This inline
+   * path is kept for focused store tests and maintenance tooling; the ingest
+   * route uses {@link writeBatch}, whose SQLite work runs in the writer
+   * worker. Both paths execute the same transactional implementation. */
+  writeBatchInline(
     cellId: string,
     bootId: string,
     records: readonly LogWriteRecord[]
   ): WrittenLogRecord[] {
+    return writeBatchToConnections({ open: (day) => this.open(day) }, cellId, bootId, records, {
+      nowMs: this.opts.now?.() ?? Date.now(),
+      clientIpMode: this.opts.clientIpMode ?? 'full',
+      retentionDays: this.opts.retentionDays ?? 7,
+    })
+  }
+
+  /**
+   * Ingest a batch through the dedicated writer worker. The returned promise
+   * resolves only after the worker confirms the transactional commit, so the
+   * push route keeps its durable-acknowledgement semantics without blocking
+   * the request-serving event loop while SQLite writes.
+   */
+  async writeBatch(
+    cellId: string,
+    bootId: string,
+    records: readonly LogWriteRecord[]
+  ): Promise<WrittenLogRecord[]> {
     if (!records.length) return []
-    const written: WrittenLogRecord[] = []
-    // Defense in depth behind the push parser's retention check: never open
-    // a day file that maintenance would delete as expired (or one far in
-    // the future). Dropped records are simply absent from the result, which
-    // the ingest route reports as `dropped`; failing the whole batch would
-    // make a cell retry a poison batch forever.
-    const nowMs = this.opts.now?.() ?? Date.now()
-    const retentionDays = this.opts.retentionDays ?? 7
-    const earliestMs =
-      retentionDays > 0 ? Math.floor((nowMs - retentionDays * DAY_MS) / DAY_MS) * DAY_MS : null
-    const latestMs = nowMs + MAX_FUTURE_SKEW_MS
-    const byDay = new Map<string, LogWriteRecord[]>()
-    const clientIpMode = this.opts.clientIpMode ?? 'full'
-    for (const record of records) {
-      if (
-        !Number.isSafeInteger(record.tsMs) ||
-        record.tsMs <= 0 ||
-        record.tsMs > latestMs ||
-        (earliestMs !== null && record.tsMs < earliestMs)
-      )
-        continue
-      const day = dayForTs(record.tsMs)
-      const list = byDay.get(day) ?? []
-      list.push(record)
-      byDay.set(day, list)
+    return await this.ingestWriter().call<WrittenLogRecord[]>('writeBatch', {
+      cellId,
+      bootId,
+      records,
+      policy: {
+        nowMs: this.opts.now?.() ?? Date.now(),
+        clientIpMode: this.opts.clientIpMode ?? 'full',
+        retentionDays: this.opts.retentionDays ?? 7,
+      },
+    })
+  }
+
+  ingestWriterStatus(): IngestWriterStatus {
+    return (
+      this.writer?.status() ??
+      idleIngestWriterStatus(this.opts.ingestQueueMax ?? LOG_INGEST_WRITER_QUEUE_MAX)
+    )
+  }
+
+  private ingestWriter(): IngestWriterClient {
+    if (!this.writer) {
+      this.writer = new IngestWriterClient({
+        name: 'log',
+        workerUrl: siblingWorkerUrl(import.meta.url, 'writeWorker'),
+        workerData: { dir: this.dir },
+        maxPending: this.opts.ingestQueueMax ?? LOG_INGEST_WRITER_QUEUE_MAX,
+      })
     }
-    if (byDay.size > MAX_LOG_DAYS_PER_BATCH) {
-      // Keep the newest days; day strings sort chronologically.
-      const keep = new Set([...byDay.keys()].sort().slice(-MAX_LOG_DAYS_PER_BATCH))
-      for (const day of [...byDay.keys()]) if (!keep.has(day)) byDay.delete(day)
-    }
-    for (const [day, rows] of byDay) {
-      const db = this.open(day)
-      const insert = db.prepare(
-        `insert into logs
-           (cell_id, worker_id, team_id, boot_id, seq, ts_ms, level, kind, message, outcome,
-            status, code, truncated, invocation_id, "trigger", method, url, cpu_ms, wall_ms,
-            script_version, client_ip, country, asn, meta, fields)
-         values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-         on conflict (cell_id, worker_id, boot_id, seq) do nothing returning id`
-      )
-      db.exec('begin immediate')
-      try {
-        for (const record of rows) {
-          // The same address reaches disk through the meta JSON and its
-          // allowlisted headers, so the privacy mode has to run on that
-          // object as well as on the dedicated column.
-          const meta = applyClientIpModeToMeta(record.meta, clientIpMode)
-          const columns = metaColumns(meta, clientIpMode)
-          // Relabel internal runtime polls here as well as in the push
-          // parser, so direct writeBatch callers store (and the live
-          // tail publishes) the distinct internal kind too.
-          const kind = isInternalPollRecord({
-            kind: record.kind,
-            message: record.message,
-            url: columns.url,
-            meta,
-          })
-            ? INTERNAL_LOG_KIND
-            : record.kind
-          const inserted = insert.get(
-            cellId,
-            record.workerId,
-            record.teamId,
-            bootId || record.bootId,
-            record.seq,
-            record.tsMs,
-            record.level,
-            kind,
-            record.message,
-            record.outcome,
-            record.status,
-            record.code,
-            record.truncated ? 1 : 0,
-            record.invocationId,
-            columns.trigger,
-            columns.method,
-            columns.url,
-            columns.cpuMs,
-            columns.wallMs,
-            columns.scriptVersion,
-            columns.clientIp,
-            columns.country,
-            columns.asn,
-            meta ? JSON.stringify(meta) : null,
-            record.fields ? JSON.stringify(record.fields) : null
-          ) as { id: number } | undefined
-          if (!inserted) continue
-          written.push({
-            ...record,
-            kind,
-            // The live tail publishes this object, so it must carry the same
-            // scrubbed meta that went to disk.
-            meta,
-            id: `${day}:${inserted.id}`,
-            rowId: inserted.id,
-            day,
-            cellId,
-            ...columns,
-          })
-        }
-        db.exec('commit')
-      } catch (error) {
-        db.exec('rollback')
-        throw error
-      }
-    }
-    return written
+    return this.writer
   }
 
   private dayFiles(): DayFile[] {
-    mkdirSync(this.dir, { recursive: true })
-    const files: DayFile[] = []
-    for (const name of readdirSync(this.dir)) {
-      const match = DAY.exec(name)
-      if (!match) continue
-      const base = join(this.dir, name)
-      let bytes = statSync(base).size
-      for (const suffix of ['-wal', '-shm']) {
-        const sidecar = base + suffix
-        if (existsSync(sidecar)) bytes += statSync(sidecar).size
-      }
-      files.push({ day: match[1]!, bytes })
-    }
-    return files.sort((a, b) => a.day.localeCompare(b.day))
+    return readLogDayFiles(this.dir)
   }
 
   private relevantDays(q: LogQueryInput, direction: 'asc' | 'desc'): string[] {
@@ -1010,57 +909,61 @@ export class LogStore {
     return removed
   }
 
-  maintain(overrides: { retentionDays?: number; maxBytes?: number } = {}): LogMaintainReport {
-    const retentionDays = overrides.retentionDays ?? this.opts.retentionDays ?? 7
-    const maxBytes = overrides.maxBytes ?? this.opts.maxBytes ?? 0
-    const files = this.dayFiles()
-    const before = files.reduce((sum, file) => sum + file.bytes, 0)
-    const now = this.opts.now?.() ?? Date.now()
-    const cutoff = retentionDays > 0 ? dayForTs(now - retentionDays * DAY_MS) : null
-    let deleted = 0
-    const remove = (day: string) => {
+  /** Inline maintenance for focused store tests and maintenance tooling. */
+  maintainInline(overrides: { retentionDays?: number; maxBytes?: number } = {}): LogMaintainReport {
+    return maintainLogFiles(
+      this.dir,
+      {
+        close: (day) => {
+          const db = this.dbs.get(day)
+          if (db) {
+            db.close()
+            this.dbs.delete(day)
+          }
+        },
+      },
+      {
+        nowMs: this.opts.now?.() ?? Date.now(),
+        retentionDays: overrides.retentionDays ?? this.opts.retentionDays ?? 7,
+        maxBytes: overrides.maxBytes ?? this.opts.maxBytes ?? 0,
+      }
+    ).report
+  }
+
+  /** Run retention on the writer worker, ordered behind every queued ingest
+   * batch. The worker closes its own write handles before unlinking day files;
+   * the read handles closed here are then harmless even if a concurrent query
+   * already holds one open. */
+  async maintain(
+    overrides: { retentionDays?: number; maxBytes?: number } = {}
+  ): Promise<LogMaintainReport> {
+    const result = await this.ingestWriter().call<{
+      report: LogMaintainReport
+      deletedDays: string[]
+    }>('maintain', {
+      nowMs: this.opts.now?.() ?? Date.now(),
+      retentionDays: overrides.retentionDays ?? this.opts.retentionDays ?? 7,
+      maxBytes: overrides.maxBytes ?? this.opts.maxBytes ?? 0,
+    })
+    for (const day of result.deletedDays) {
       const db = this.dbs.get(day)
       if (db) {
         db.close()
         this.dbs.delete(day)
       }
-      for (const suffix of ['', '-wal', '-shm'])
-        rmSync(join(this.dir, `${day}.db${suffix}`), { force: true })
-      deleted++
     }
-    let kept = files
-    if (cutoff) {
-      for (const file of files) if (file.day < cutoff) remove(file.day)
-      kept = this.dayFiles()
-    }
-    let after = kept.reduce((sum, file) => sum + file.bytes, 0)
-    let trimmed = false
-    const currentDay = dayForTs(now)
-    if (maxBytes > 0 && after > maxBytes) {
-      for (const file of kept) {
-        if (after <= maxBytes) break
-        // The current day holds every log ingested today, including batches
-        // the cell already saw acknowledged. Deleting it would erase live
-        // tenant data and let the next write recreate an empty file that
-        // maintenance deletes again. A single noisy day over the cap is
-        // reported instead of trimmed.
-        if (file.day === currentDay) continue
-        remove(file.day)
-        after -= file.bytes
-        trimmed = true
-      }
-    }
-    return {
-      deletedFiles: deleted,
-      bytesBefore: before,
-      bytesAfter: after,
-      trimmedForSize: trimmed,
-      currentDayOverCap: maxBytes > 0 && after > maxBytes,
-    }
+    return result.report
   }
 
   close(): void {
     for (const db of this.dbs.values()) db.close()
     this.dbs.clear()
+    this.writer?.close()
+  }
+
+  async closeAsync(): Promise<void> {
+    for (const db of this.dbs.values()) db.close()
+    this.dbs.clear()
+    await this.writer?.closeAsync()
   }
 }

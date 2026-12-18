@@ -30,9 +30,9 @@ describe('logstore deleteTeamRows', () => {
     const dayMs = 24 * 60 * 60 * 1000
     const now = Date.now()
     // rows in two distinct day files for the doomed team, plus control rows
-    store.writeBatch('cell-1', 'boot-1', [record('dead-team', 'w1', now)])
-    store.writeBatch('cell-1', 'boot-1', [record('dead-team', 'w2', now - 2 * dayMs)])
-    store.writeBatch('cell-1', 'boot-1', [record('other-team', 'w1', now)])
+    store.writeBatchInline('cell-1', 'boot-1', [record('dead-team', 'w1', now)])
+    store.writeBatchInline('cell-1', 'boot-1', [record('dead-team', 'w2', now - 2 * dayMs)])
+    store.writeBatchInline('cell-1', 'boot-1', [record('other-team', 'w1', now)])
 
     const before = store.query({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
     expect(before).toHaveLength(3)

@@ -366,14 +366,28 @@ export function createApp(deps: AppDeps): Hono {
     })
   }
 
-  app.get('/healthz', (c) => c.json({ ok: true }))
+  app.get('/healthz', (c) =>
+    c.json({
+      ok: true,
+      ingestWriters: {
+        metrics: deps.metrics.ingestWriterStatus(),
+        logs: deps.logstore?.ingestWriterStatus() ?? null,
+      },
+    })
+  )
 
   // Optional Prometheus exposition. The endpoint is not registered at all
   // without a token, so a stock installation cannot leak metrics by accident.
   // Scrape it over loopback or a private network; the bearer token is a
   // second gate, not a substitute for network placement.
   if (deps.prometheus) {
-    app.route('/', createPrometheusApp(deps.metrics, deps.prometheus))
+    app.route(
+      '/',
+      createPrometheusApp(deps.metrics, deps.prometheus, () => [
+        { writer: 'metrics', ...deps.metrics.ingestWriterStatus() },
+        ...(deps.logstore ? [{ writer: 'logs', ...deps.logstore.ingestWriterStatus() }] : []),
+      ])
+    )
   }
 
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the

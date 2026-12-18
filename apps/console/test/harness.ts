@@ -71,7 +71,7 @@ export interface Harness {
    *  store the ingest endpoint writes and every log API reads. Records keep
    *  the given `seq`/`tsMs`; omitted columns take the ingest defaults. The
    *  owning team defaults to the `team:` prefix of a worker id. */
-  seedLogs: (cellId: string, records: SeedLog[]) => void
+  seedLogs: (cellId: string, records: SeedLog[]) => Promise<void>
   close: () => Promise<void>
 }
 
@@ -256,8 +256,8 @@ export async function bootHarness(
       await new Promise((r) => setTimeout(r, 200))
     }
   }
-  const seedLogs = (cellId: string, records: SeedLog[]) => {
-    logstore.writeBatch(
+  const seedLogs = async (cellId: string, records: SeedLog[]): Promise<void> => {
+    await logstore.writeBatch(
       cellId,
       '',
       records.map((record) => ({
