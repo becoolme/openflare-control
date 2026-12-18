@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "id": "mtls-certificates-typed",
+  "version": 1,
+  "owner": "mtls-certificates",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/teams/{teamId}/mtls-certificates",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "io": "body",
+      "fields": ["certificatePem", "name", "privateKeyPem"],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema mtlsCertificateInput in apps/plane/src/admin/mtlsCertificates.ts is imported by both the handler and the OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts, so the document cannot drift from validation; apps/plane/src/mtlsCertificates.e2e.test.ts sends create and rotation bodies through the real routes against PostgreSQL."
+    },
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "io": "body",
+      "fields": ["certificatePem", "name", "privateKeyPem"],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema mtlsCertificateInput in apps/plane/src/admin/mtlsCertificates.ts is imported by both the handler and the OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts, so the document cannot drift from validation; apps/plane/src/mtlsCertificates.e2e.test.ts sends create and rotation bodies through the real routes against PostgreSQL."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/teams/{teamId}/mtls-certificates",
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "fields": [
+        "certificateId",
+        "chainCertificates",
+        "createdAt",
+        "fingerprint",
+        "issuer",
+        "name",
+        "notAfter",
+        "notBefore",
+        "revision",
+        "serialNumber",
+        "status",
+        "subject",
+        "updatedAt"
+      ],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The response mapping in apps/plane/src/admin/mtlsCertificates.ts is the MtlsCertificate schema registered in apps/plane/src/openapi/contracts/platform.ts; apps/plane/src/mtlsCertificates.e2e.test.ts reads back create and rotation responses through the real routes and asserts that certificate and private-key PEM material is absent."
+    },
+    {
+      "operation": "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "fields": [
+        "certificateId",
+        "chainCertificates",
+        "createdAt",
+        "fingerprint",
+        "issuer",
+        "name",
+        "notAfter",
+        "notBefore",
+        "revision",
+        "serialNumber",
+        "status",
+        "subject",
+        "updatedAt"
+      ],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The response mapping in apps/plane/src/admin/mtlsCertificates.ts is the MtlsCertificate schema registered in apps/plane/src/openapi/contracts/platform.ts; apps/plane/src/mtlsCertificates.e2e.test.ts reads back create and rotation responses through the real routes and asserts that certificate and private-key PEM material is absent."
+    },
+    {
+      "operation": "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "fields": ["deleted"],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The delete response is registered in apps/plane/src/openapi/contracts/platform.ts and returned by apps/plane/src/admin/mtlsCertificates.ts; apps/plane/src/mtlsCertificates.e2e.test.ts deletes through the real route and verifies subsequent reads answer 404."
+    }
+  ]
+}
