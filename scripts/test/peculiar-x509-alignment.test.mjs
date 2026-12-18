@@ -40,14 +40,14 @@ function checkAlignment({ planePackage, lock }) {
   assert.ok(planeX509, `apps/plane must resolve ${X509} in pnpm-lock.yaml`)
   assert.ok(planeWebauthn, `apps/plane must resolve ${WEBAUTHN} in pnpm-lock.yaml`)
   assert.equal(
-    keyVersion(planePackage.dependencies?.[X509]),
-    keyVersion(planeX509),
-    `apps/plane package.json and pnpm-lock.yaml must pin the same ${X509}`
+    planePackage.dependencies?.[X509],
+    plane[X509]?.specifier,
+    `apps/plane package.json and pnpm-lock.yaml must declare the same ${X509}`
   )
   assert.equal(
-    keyVersion(planePackage.dependencies?.[WEBAUTHN]),
-    keyVersion(planeWebauthn),
-    `apps/plane package.json and pnpm-lock.yaml must pin the same ${WEBAUTHN}`
+    planePackage.dependencies?.[WEBAUTHN],
+    plane[WEBAUTHN]?.specifier,
+    `apps/plane package.json and pnpm-lock.yaml must declare the same ${WEBAUTHN}`
   )
 
   const webauthnX509 = snapshot(lock, WEBAUTHN, planeWebauthn).dependencies?.[X509]
@@ -72,8 +72,8 @@ function checkAlignment({ planePackage, lock }) {
   assert.ok(planeAsn1, `${X509} snapshot must declare ${ASN1_SCHEMA}`)
   assert.ok(webauthnAsn1, `${WEBAUTHN} snapshot must declare ${ASN1_SCHEMA}`)
   assert.equal(
-    keyVersion(planeAsn1),
-    keyVersion(webauthnAsn1),
+    planeAsn1,
+    webauthnAsn1,
     `apps/plane (${planeAsn1}) and ${WEBAUTHN} (${webauthnAsn1}) must share one ${ASN1_SCHEMA} copy`
   )
 
@@ -81,8 +81,8 @@ function checkAlignment({ planePackage, lock }) {
     entry.startsWith(`${ASN1_SCHEMA}@`)
   )
   assert.deepEqual(
-    [...new Set(asn1Snapshots.map((entry) => keyVersion(entry.slice(ASN1_SCHEMA.length + 1))))],
-    [keyVersion(planeAsn1)],
+    [...new Set(asn1Snapshots)],
+    [`${ASN1_SCHEMA}@${planeAsn1}`],
     `pnpm-lock.yaml must contain only one ${ASN1_SCHEMA} copy`
   )
 }
@@ -130,11 +130,20 @@ for (const [name, mutate, message] of [
     /must share one @peculiar\/asn1-schema copy/,
   ],
   [
-    'plane package.json drifts from the lockfile x509 pin',
+    'lockfile carries a second asn1-schema instance with another peer set',
+    (files) => {
+      files.lock.snapshots[`${ASN1_SCHEMA}@2.11.1(asn1js@3.1.0)`] = {
+        dependencies: { asn1js: '3.1.0' },
+      }
+    },
+    /must contain only one @peculiar\/asn1-schema copy/,
+  ],
+  [
+    'plane package.json drifts from the lockfile x509 declaration',
     (files) => {
       files.planePackage.dependencies[X509] = '3.1.0'
     },
-    /must pin the same @peculiar\/x509/,
+    /must declare the same @peculiar\/x509/,
   ],
 ]) {
   test(`x509 alignment rejects ${name}`, () => {
