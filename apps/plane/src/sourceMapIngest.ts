@@ -82,7 +82,8 @@ export async function remapExceptionLogRecords(
   }>(
     `select v.version_id, v.worker_id, s.source_map, s.sha256
        from plane_versions v
-       join plane_bundle_source_maps s on s.bundle_sha256 = v.bundle_sha256
+       join plane_bundle_source_maps s
+         on s.worker_id = v.worker_id and s.bundle_sha256 = v.bundle_sha256
       where v.version_id = any($1::text[])`,
     [versionIds]
   )

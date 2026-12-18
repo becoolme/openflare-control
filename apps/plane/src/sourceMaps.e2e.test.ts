@@ -151,11 +151,13 @@ maybe('source map upload and log remapping e2e', () => {
     })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const stored = await pool.query(
-      'select sha256, bytes, source_map from plane_bundle_source_maps where bundle_sha256=$1',
-      [digest]
+      `select worker_id, sha256, bytes, source_map from plane_bundle_source_maps
+        where worker_id=$1 and bundle_sha256=$2`,
+      [workerId, digest]
     )
     expect(stored.rows).toHaveLength(1)
     expect(stored.rows[0]).toMatchObject({
+      worker_id: workerId,
       sha256: sha256(sourceMap),
       bytes: Buffer.byteLength(sourceMap, 'utf8'),
       source_map: sourceMap,
@@ -198,8 +200,9 @@ maybe('source map upload and log remapping e2e', () => {
 
     // A corrupt stored map falls back to the raw trace without dropping the event.
     await pool.query(
-      'update plane_bundle_source_maps set source_map=$2, sha256=$3 where bundle_sha256=$1',
-      [digest, '{corrupt', sha256('{corrupt')]
+      `update plane_bundle_source_maps set source_map=$3, sha256=$4
+        where worker_id=$1 and bundle_sha256=$2`,
+      [workerId, digest, '{corrupt', sha256('{corrupt')]
     )
     const fallback = await app.request(`/api/internal/clusters/${cell}/of/logs`, {
       method: 'POST',

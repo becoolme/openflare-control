@@ -812,6 +812,39 @@ describe('cell log ingest accounting and post-commit failures', () => {
     expect(stored.logs[0]?.message).toBe('TypeError: boom\n    at handler (src/active.ts:1:1)')
   })
 
+  it('does not apply another worker source map to a tenant log', async () => {
+    const h = logsHarness({
+      activeVersions: { 'team-a:api': 'v-shared' },
+      sourceMaps: [
+        {
+          versionId: 'v-shared',
+          workerId: 'team-a:other',
+          sha256: 'd'.repeat(64),
+          sourceMap: JSON.stringify({
+            version: 3,
+            file: 'worker.js',
+            sources: ['src/other.ts'],
+            names: [],
+            mappings: 'AAAA',
+          }),
+        },
+      ],
+    })
+    const raw = 'TypeError: boom\n    at handler (worker.js:1:5)'
+    const res = await push(h.app, [
+      {
+        ...logRecord(1),
+        level: 'error',
+        kind: 'exception',
+        invocationId: 'inv-cross',
+        message: raw,
+      },
+    ])
+    expect(res.status).toBe(200)
+    const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    expect(stored.logs[0]?.message).toBe(raw)
+  })
+
   it('stores the raw trace when the source map is corrupt or lookup fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {

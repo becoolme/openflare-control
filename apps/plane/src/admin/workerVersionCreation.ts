@@ -743,13 +743,20 @@ export async function createVersionInTransaction(
   if (body.sourceMap) {
     const sourceMap = body.sourceMap.text
     await client.query(
-      `insert into plane_bundle_source_maps (bundle_sha256, sha256, bytes, source_map)
-       values ($1,$2,$3,$4)
-       on conflict (bundle_sha256) do update
+      `insert into plane_bundle_source_maps
+         (worker_id, bundle_sha256, sha256, bytes, source_map)
+       values ($1,$2,$3,$4,$5)
+       on conflict (worker_id, bundle_sha256) do update
          set sha256=excluded.sha256, bytes=excluded.bytes,
              source_map=excluded.source_map, created_at=now()
          where plane_bundle_source_maps.sha256 <> excluded.sha256`,
-      [body.bundleSha256, sha256(sourceMap), Buffer.byteLength(sourceMap, 'utf8'), sourceMap]
+      [
+        workerId,
+        body.bundleSha256,
+        sha256(sourceMap),
+        Buffer.byteLength(sourceMap, 'utf8'),
+        sourceMap,
+      ]
     )
   }
   if (result.created && bundleQuota === null) {
