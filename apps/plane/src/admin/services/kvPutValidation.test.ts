@@ -15,12 +15,17 @@ const PATH = `/api/v1/cells/${CELL}/kv/namespaces/${NAMESPACE_ID}/ops`
 const VALUE_BASE64 = Buffer.from('v', 'utf8').toString('base64')
 
 function harness() {
+  // Only op inserts are recorded; transaction control and the namespace
+  // advisory lock taken by the admission path are not part of the contract
+  // under test.
   const queries: { sql: string; values: unknown[] }[] = []
+  const query = async (sql: string, values: unknown[] = []) => {
+    if (/insert into plane_cell_ops/i.test(sql)) queries.push({ sql, values })
+    return { rows: [], rowCount: 1 }
+  }
   const pool = {
-    query: async (sql: string, values: unknown[] = []) => {
-      queries.push({ sql, values })
-      return { rows: [], rowCount: 1 }
-    },
+    query,
+    connect: async () => ({ query, release: () => undefined }),
   }
   const deps = { pool } as unknown as AdminDeps
   const app = new Hono()
