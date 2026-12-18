@@ -55,18 +55,7 @@ export interface CellInfo {
   endpointsUpdatedAt?: string | null
 }
 
-export interface WorkerInfo {
-  pendingTemplate?: { name: string; attemptId: string }
-  workerId: string
-  teamId: string
-  name: string
-  status: string
-  activeVersionId: string | null
-  entrypoint: string
-  compatibilityDate: string
-  statusReason: string | null
-  deployedAt: string | null
-}
+export type WorkerInfo = import('~/types/worker').WorkerInfo
 
 export type GitDeploymentStatus =
   | 'QUEUED'

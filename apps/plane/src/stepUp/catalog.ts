@@ -991,6 +991,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
     [
+      'containers.move',
+      'medium',
+      'Move a container service to another project environment',
+      [`POST ${CONTAINER}/move`],
+    ],
+    [
       'containers.deploy',
       'medium',
       'Deploy a container service',
