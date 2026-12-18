@@ -26,8 +26,10 @@ import {
   policyFormFrom,
   policyPayload,
   policySummary,
+  restorableBackup,
   restoreApplyCommand,
   restoreCommand,
+  restoreEvidence,
   settingsPayload,
   unavailableReason,
   type BackupableVolume,
@@ -221,6 +223,32 @@ describe('volume backup helpers', () => {
     expect(restoreApplyCommand(backup())).toContain('--apply')
     expect(restoreApplyCommand(backup())).toContain('restore-plan-vbk_1.json')
     expect(restoreApplyCommand(backup())).toContain('--confirm')
+  })
+
+  it('admits only successful backups with complete object metadata as restore sources', () => {
+    expect(restorableBackup(backup())).toBe(true)
+    expect(restorableBackup(backup({ status: 'FAILED' }))).toBe(false)
+    expect(restorableBackup(backup({ deletedAt: '2026-12-08T00:00:00Z' }))).toBe(false)
+    expect(restorableBackup(backup({ objectKey: null }))).toBe(false)
+    expect(restorableBackup(backup({ destinationId: null }))).toBe(false)
+    expect(restorableBackup(backup({ sha256: null }))).toBe(false)
+    expect(restorableBackup(backup({ bytes: null }))).toBe(false)
+  })
+
+  it('extracts staged-restore verification evidence without trusting the shape', () => {
+    expect(
+      restoreEvidence({
+        bytes: 15_204_352,
+        fileCount: 1_204,
+        preRestoreVolume: 'of-prerestore-vol-01-01',
+      })
+    ).toEqual({ bytes: 15_204_352, fileCount: 1_204, preRestoreVolume: 'of-prerestore-vol-01-01' })
+    expect(restoreEvidence(null)).toEqual({ bytes: null, fileCount: null, preRestoreVolume: null })
+    expect(restoreEvidence({ bytes: '15204352', fileCount: 0, preRestoreVolume: 7 })).toEqual({
+      bytes: null,
+      fileCount: 0,
+      preRestoreVolume: null,
+    })
   })
 
   it('splits the error code off the failure message', () => {

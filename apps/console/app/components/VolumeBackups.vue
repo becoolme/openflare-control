@@ -4,14 +4,18 @@ import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { formatBytes } from '~/utils/format'
+import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
+import { useI18n } from '~/composables/useI18n'
 import {
   backupFailure,
   backupStatusTone,
   policyFormFrom,
   policyPayload,
   policySummary,
+  restorableBackup,
   restoreApplyCommand,
   restoreCommand,
+  restoreEvidence,
   unavailableReason,
   type BackupableVolume,
   type PolicyFieldErrorKey,
@@ -28,6 +32,7 @@ const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBy
  * manages per-volume policies, manual runs and the backup history.
  */
 const action = useAction()
+const { t } = useI18n()
 const { copy } = useCopy()
 const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
   consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(
@@ -284,6 +289,150 @@ async function toggleProtected(b: VolumeBackup) {
   const item = history.value?.find((entry) => entry.id === b.id)
   if (item) Object.assign(item, done.backup)
   await refresh()
+}
+
+// ---- cell-executed staged restore ----
+const RESTORE_RESUMABLE_STATUSES = new Set<VolumeRestore['status']>([
+  'PREPARE_PENDING',
+  'PREPARING',
+  'READY',
+  'APPLY_PENDING',
+  'APPLYING',
+])
+const RESTORE_POLL_STATUSES = new Set<VolumeRestore['status']>([
+  'PREPARE_PENDING',
+  'PREPARING',
+  'APPLY_PENDING',
+  'APPLYING',
+])
+const restoreBackup = shallowRef<VolumeBackup | null>(null)
+const restore = ref<VolumeRestore | null>(null)
+const restoreLoading = ref(false)
+const restoreError = ref<string | null>(null)
+const restoreRecipient = ref('')
+const applyStageInput = ref('')
+let restoreSeq = 0
+let restoreFetchSeq = 0
+
+const restoreVolumePath = (volumeId: string) =>
+  `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}`
+const restoreErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const restoreStageMatches = computed(
+  () => !!restore.value?.stageId && applyStageInput.value.trim() === restore.value.stageId
+)
+const restorePolling = computed(
+  () => !!restore.value && RESTORE_POLL_STATUSES.has(restore.value.status)
+)
+useVisiblePolling(() => void refreshRestore(), 1500, restorePolling)
+
+function closeRestore() {
+  if (action.pending.value) return
+  ++restoreSeq
+  ++restoreFetchSeq
+  restoreBackup.value = null
+  restore.value = null
+  restoreLoading.value = false
+  restoreError.value = null
+  restoreRecipient.value = ''
+  applyStageInput.value = ''
+}
+
+function resetRestoreForm() {
+  restore.value = null
+  restoreError.value = null
+  restoreRecipient.value = ''
+  applyStageInput.value = ''
+}
+
+async function openRestore(b: VolumeBackup) {
+  const seq = ++restoreSeq
+  restoreBackup.value = b
+  resetRestoreForm()
+  restoreLoading.value = true
+  try {
+    const res = await consoleApi<{ restores: VolumeRestore[] }>(
+      `${restoreVolumePath(b.volumeId)}/restores`
+    )
+    if (seq !== restoreSeq || restoreBackup.value?.id !== b.id) return
+    restore.value =
+      res.restores.find((entry) => RESTORE_RESUMABLE_STATUSES.has(entry.status)) ??
+      res.restores.find((entry) => entry.backupId === b.id) ??
+      null
+  } catch (e) {
+    if (seq === restoreSeq && restoreBackup.value?.id === b.id)
+      restoreError.value = restoreErrorMessage(e)
+  } finally {
+    if (seq === restoreSeq) restoreLoading.value = false
+  }
+}
+
+async function refreshRestore() {
+  const backup = restoreBackup.value
+  const current = restore.value
+  if (!backup || !current) return
+  const seq = restoreSeq
+  const fetchSeq = ++restoreFetchSeq
+  try {
+    const res = await consoleApi<{ restore: VolumeRestore }>(
+      `${restoreVolumePath(backup.volumeId)}/restores/${encodeURIComponent(current.id)}`
+    )
+    if (fetchSeq === restoreFetchSeq && seq === restoreSeq && restore.value?.id === current.id) {
+      restore.value = res.restore
+      restoreError.value = null
+    }
+  } catch (e) {
+    if (fetchSeq === restoreFetchSeq && seq === restoreSeq && restore.value?.id === current.id)
+      restoreError.value = restoreErrorMessage(e)
+  }
+}
+
+async function prepareRestore() {
+  const backup = restoreBackup.value
+  if (!backup || action.pending.value) return
+  restoreError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi<{ restore: VolumeRestore }>(
+        `${restoreVolumePath(backup.volumeId)}/backups/${encodeURIComponent(backup.id)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ recipientPublicKey: restoreRecipient.value.trim() }),
+        }
+      ),
+    { success: t('volumeRestore.prepareStarted') }
+  )
+  if (done === undefined) {
+    restoreError.value = action.error.value
+    return
+  }
+  restore.value = done.restore
+  applyStageInput.value = ''
+  void refreshRestore()
+}
+
+async function applyRestore() {
+  const backup = restoreBackup.value
+  const current = restore.value
+  if (!backup || !current?.stageId || !restoreStageMatches.value || action.pending.value) return
+  restoreError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi<{ restore: VolumeRestore }>(
+        `${restoreVolumePath(backup.volumeId)}/restores/${encodeURIComponent(current.id)}/apply`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ confirm: true, stageId: current.stageId }),
+        }
+      ),
+    { success: t('volumeRestore.applyStarted') }
+  )
+  if (done === undefined) {
+    restoreError.value = action.error.value
+    return
+  }
+  restore.value = done.restore
+  applyStageInput.value = ''
+  void refreshRestore()
 }
 </script>
 
@@ -753,6 +902,16 @@ async function toggleProtected(b: VolumeBackup) {
         </dl>
         <div v-if="b.status === 'DONE' && !b.deletedAt" class="vb-protect">
           <UiButton
+            v-if="restorableBackup(b)"
+            size="sm"
+            variant="primary"
+            type="button"
+            :disabled="action.pending.value"
+            :data-restore-open="b.id"
+            @click="openRestore(b)"
+            >{{ t('volumeRestore.open') }}</UiButton
+          >
+          <UiButton
             size="sm"
             variant="secondary"
             type="button"
@@ -795,11 +954,215 @@ async function toggleProtected(b: VolumeBackup) {
         class="dlg-hint"
         style="margin: 0"
       >
-        Run both commands on the cell host that owns the volume. Prepare leaves the live volume
-        untouched; apply requires the container to be stopped, keeps the old volume as an automatic
-        pre-restore backup, and rolls back if the swap fails. Each loaded page carries its own
-        download links, which expire after an hour; reload or reopen this history for fresh ones.
+        Offline/disaster-recovery fallback: run both commands on the cell host that owns the volume.
+        Prepare leaves the live volume untouched; apply requires the container to be stopped, keeps
+        the old volume as an automatic pre-restore backup, and rolls back if the swap fails. Each
+        loaded page carries its own download links, which expire after an hour; reload or reopen
+        this history for fresh ones.
       </p>
+    </div>
+  </UiDialog>
+
+  <UiDialog
+    :open="restoreBackup"
+    width="min(620px, 100%)"
+    top
+    :static="action.pending.value"
+    @close="closeRestore"
+  >
+    <template #title>{{
+      t('volumeRestore.title', {
+        container: restoreBackup?.containerName ?? '',
+        volume: restoreBackup?.volumeName ?? '',
+      })
+    }}</template>
+    <div class="dlg-body vb-restore-dialog" data-restore-dialog>
+      <p v-if="restoreLoading" class="muted" style="margin: 0">{{ t('common.loading') }}</p>
+      <p
+        v-if="restoreError"
+        role="alert"
+        data-restore-error
+        style="color: var(--err); font-size: 12.5px; margin: 0"
+        >{{ restoreError }}</p
+      >
+
+      <template v-if="!restoreLoading && restore">
+        <div class="vb-restore-status" :data-restore-status="restore.status">
+          <span class="st" :class="backupStatusTone(restore.status)" style="font-size: 12.5px"
+            ><i></i>{{ restore.status.toLowerCase().replaceAll('_', ' ') }}</span
+          >
+          <span class="sm mono muted">{{ restore.id }}</span>
+          <span class="sm muted"
+            >{{ t('volumeRestore.backup') }} <span class="mono">{{ restore.backupId }}</span></span
+          >
+          <span class="sm muted"
+            >{{ t('common.cell') }} <span class="mono">{{ restore.targetCellId }}</span></span
+          >
+        </div>
+
+        <template v-if="restore.status === 'READY'">
+          <dl class="vb-kv" data-restore-evidence>
+            <template v-if="restore.stageId"
+              ><dt>{{ t('volumeRestore.stageId') }}</dt
+              ><dd class="mono" data-restore-stage-id>{{ restore.stageId }}</dd></template
+            >
+            <template v-if="restoreEvidence(restore.prepareResult).fileCount != null"
+              ><dt>{{ t('volumeRestore.files') }}</dt
+              ><dd data-restore-prepare-file-count>{{
+                restoreEvidence(restore.prepareResult).fileCount
+              }}</dd></template
+            >
+            <template v-if="restoreEvidence(restore.prepareResult).bytes != null"
+              ><dt>{{ t('volumeRestore.bytes') }}</dt
+              ><dd
+                ><UiNum
+                  :value="restoreEvidence(restore.prepareResult).bytes!"
+                  kind="bytes"
+                  data-restore-prepare-bytes /></dd
+            ></template>
+          </dl>
+          <p class="muted" style="font-size: 13px; margin: 0" data-restore-ready-copy>
+            {{ t('volumeRestore.readyCopy') }}
+          </p>
+          <form class="dlg-body" data-restore-apply-form @submit.prevent="applyRestore">
+            <label class="dlg-field"
+              >{{ t('volumeRestore.confirmStage') }}
+              <input
+                v-model="applyStageInput"
+                class="inp mono"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                required
+                autofocus
+                data-restore-stage-input
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton
+                variant="secondary"
+                type="button"
+                :disabled="action.pending.value"
+                @click="closeRestore"
+                >{{ t('common.cancel') }}</UiButton
+              >
+              <UiButton
+                variant="primary"
+                type="submit"
+                :disabled="action.pending.value || !restoreStageMatches"
+                data-restore-apply-submit
+                >{{ t('volumeRestore.apply') }}</UiButton
+              >
+            </div>
+          </form>
+        </template>
+
+        <p
+          v-else-if="restore.status === 'PREPARE_PENDING' || restore.status === 'PREPARING'"
+          class="muted"
+          style="margin: 0"
+          data-restore-progress
+          >{{ t('volumeRestore.preparing') }}</p
+        >
+        <p
+          v-else-if="restore.status === 'APPLY_PENDING' || restore.status === 'APPLYING'"
+          class="muted"
+          style="margin: 0"
+          data-restore-progress
+          >{{ t('volumeRestore.applying') }}</p
+        >
+
+        <template v-else-if="restore.status === 'DONE'">
+          <p style="margin: 0" data-restore-done
+            ><strong>{{ t('volumeRestore.done') }}</strong></p
+          >
+          <dl class="vb-kv" data-restore-apply-evidence>
+            <template v-if="restoreEvidence(restore.applyResult).fileCount != null"
+              ><dt>{{ t('volumeRestore.files') }}</dt
+              ><dd data-restore-file-count>{{
+                restoreEvidence(restore.applyResult).fileCount
+              }}</dd></template
+            >
+            <template v-if="restoreEvidence(restore.applyResult).bytes != null"
+              ><dt>{{ t('volumeRestore.bytes') }}</dt
+              ><dd
+                ><UiNum
+                  :value="restoreEvidence(restore.applyResult).bytes!"
+                  kind="bytes"
+                  data-restore-bytes /></dd
+            ></template>
+            <template v-if="restoreEvidence(restore.applyResult).preRestoreVolume"
+              ><dt>{{ t('volumeRestore.preRestoreVolume') }}</dt
+              ><dd class="mono" data-restore-prerestore-volume>{{
+                restoreEvidence(restore.applyResult).preRestoreVolume
+              }}</dd></template
+            >
+          </dl>
+          <div class="dlg-acts">
+            <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
+              t('volumeRestore.prepareAnother')
+            }}</UiButton>
+            <UiButton variant="primary" type="button" @click="closeRestore">{{
+              t('common.close')
+            }}</UiButton>
+          </div>
+        </template>
+
+        <template v-else>
+          <p style="margin: 0; color: var(--err)" data-restore-failed>{{
+            restore.error ?? t('volumeRestore.endedWithoutResult')
+          }}</p>
+          <div class="dlg-acts">
+            <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
+              t('volumeRestore.prepareAnother')
+            }}</UiButton>
+            <UiButton variant="primary" type="button" @click="closeRestore">{{
+              t('common.close')
+            }}</UiButton>
+          </div>
+        </template>
+      </template>
+
+      <form
+        v-if="!restoreLoading && !restore"
+        class="dlg-body"
+        data-restore-prepare-form
+        @submit.prevent="prepareRestore"
+      >
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('volumeRestore.prepareIntro') }}
+        </p>
+        <label class="dlg-field"
+          >{{ t('volumeRestore.recipientKey') }}
+          <input
+            v-model="restoreRecipient"
+            class="inp mono"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            required
+            autofocus
+            data-restore-recipient
+          />
+        </label>
+        <p class="dlg-hint" style="margin: 0">{{ t('volumeRestore.recipientHint') }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeRestore"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            type="submit"
+            :disabled="action.pending.value || !restoreRecipient.trim()"
+            data-restore-prepare-submit
+            >{{ t('volumeRestore.prepare') }}</UiButton
+          >
+        </div>
+      </form>
     </div>
   </UiDialog>
 </template>
