@@ -2362,6 +2362,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await review.click()
     await diff.getByRole('button', { name: 'Activate this version' }).click()
     await diff.waitFor({ state: 'detached' })
+    const activation = page.getByRole('alertdialog')
+    await expect
+      .poll(() => activation.textContent())
+      .toContain(`Activating version ${first} replaces currently-serving version`)
+    await activation.getByRole('button', { name: 'Activate', exact: true }).click()
+    await activation.waitFor({ state: 'detached' })
     // server-side truth: the active version pointer moved
     const deadline = Date.now() + 12_000
     let activeNow = ''

@@ -300,11 +300,19 @@ const pasteText = ref('')
 const pasteError = ref<string | null>(null)
 const pasteTarget = ref<'vars' | 'secrets'>('vars')
 const pasteBusy = ref(false)
+const confirmDiscardPasteOpen = ref(false)
 function closePaste() {
   // Closing mid-save would strand the loop's failure report on a hidden
   // dialog while the remaining entries keep submitting.
   if (pasteBusy.value) return
-  if (pasteText.value && !window.confirm(t('envVars.confirmDiscardPaste'))) return
+  if (pasteText.value) {
+    confirmDiscardPasteOpen.value = true
+    return
+  }
+  pasteOpen.value = false
+}
+function discardPasteAndClose() {
+  confirmDiscardPasteOpen.value = false
   pasteOpen.value = false
 }
 
@@ -722,6 +730,36 @@ async function copyEnv() {
           >{{
             pasteBusy || action.pending.value ? t('common.saving') : t('envVars.saveEntries')
           }}</UiButton
+        >
+      </div>
+    </div>
+  </UiDialog>
+
+  <UiDialog
+    :open="confirmDiscardPasteOpen"
+    :title="t('common.discardUnsavedTitle')"
+    width="420px"
+    alert
+    :static="pasteBusy"
+    @close="confirmDiscardPasteOpen = false"
+  >
+    <div class="dlg-body">
+      <p class="muted" style="font-size: 13px; margin: 0">{{
+        t('envVars.confirmDiscardPasteBody')
+      }}</p>
+      <div class="dlg-acts">
+        <UiButton
+          variant="secondary"
+          :disabled="pasteBusy"
+          @click="confirmDiscardPasteOpen = false"
+          >{{ t('common.cancel') }}</UiButton
+        >
+        <UiButton
+          variant="primary"
+          style="background: var(--err)"
+          :disabled="pasteBusy"
+          @click="discardPasteAndClose"
+          >{{ t('envVars.discardPaste') }}</UiButton
         >
       </div>
     </div>

@@ -48,6 +48,93 @@ function vueFiles(dir) {
   return out
 }
 
+function sourceFiles(dir) {
+  const out = []
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry)
+    if (statSync(path).isDirectory()) out.push(...sourceFiles(path))
+    else if (entry.endsWith('.vue') || entry.endsWith('.ts')) out.push(path)
+  }
+  return out
+}
+
+function blankRange(chars, start, end) {
+  for (let i = start; i < end; i++) if (chars[i] !== '\n') chars[i] = ' '
+}
+
+function maskJsComments(chars, source, bodyStart, bodyEnd) {
+  let i = bodyStart
+  let quote = ''
+  while (i < bodyEnd) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (quote) {
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (ch === quote) quote = ''
+      i++
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      i++
+      continue
+    }
+    if (ch === '/' && next === '/') {
+      const start = i
+      while (i < bodyEnd && source[i] !== '\n') i++
+      blankRange(chars, start, i)
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const start = i
+      i += 2
+      while (i < bodyEnd && !(source[i] === '*' && source[i + 1] === '/')) i++
+      i = Math.min(bodyEnd, i + 2)
+      blankRange(chars, start, i)
+      continue
+    }
+    i++
+  }
+}
+
+/** Blank JS/TS and HTML comments while preserving offsets and newlines. */
+function maskComments(source, markup) {
+  const chars = source.split('')
+  if (!markup) {
+    maskJsComments(chars, source, 0, source.length)
+    return chars.join('')
+  }
+  for (const match of source.matchAll(/<!--[\s\S]*?-->/g))
+    blankRange(chars, match.index ?? 0, (match.index ?? 0) + match[0].length)
+  for (const block of source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) {
+    const bodyStart = (block.index ?? 0) + block[0].indexOf('>') + 1
+    maskJsComments(chars, source, bodyStart, bodyStart + block[1].length)
+  }
+  return chars.join('')
+}
+
+const BROWSER_DIALOG_PATTERNS = [
+  /\b(?:window|globalThis|self)\s*\.\s*(?:confirm|alert|prompt)\b/g,
+  /(?<![\w$.])(?:confirm|alert|prompt)\s*\(/g,
+]
+
+export function findBrowserDialogCalls(source, markup = false) {
+  const masked = maskComments(source, markup)
+  const found = new Map()
+  for (const pattern of BROWSER_DIALOG_PATTERNS) {
+    for (const match of masked.matchAll(pattern)) {
+      const index = match.index ?? 0
+      if (found.has(index)) continue
+      const line = lineAt(source, index)
+      found.set(index, { index, line, text: match[0] })
+    }
+  }
+  return [...found.values()].sort((a, b) => a.index - b.index)
+}
+
 function blankOut(text) {
   return text.replace(/[^\n]/g, ' ')
 }
@@ -158,6 +245,16 @@ function main() {
     const findings = findUserVisibleLiterals(text)
     if (findings.length) findingsByFile.set(rel, { file, text, findings })
   }
+  const dialogCalls = []
+  for (const file of sourceFiles(appRoot)) {
+    const rel = relative(appRoot, file).split('\\').join('/')
+    if (rel.startsWith('locales/')) continue
+    const text = readFileSync(file, 'utf8')
+    for (const finding of findBrowserDialogCalls(text, file.endsWith('.vue')))
+      dialogCalls.push(
+        `apps/console/app/${rel}:${finding.line}: ${finding.text.trim()} (use UiDialog alert instead)`
+      )
+  }
   const unallowlisted = []
   let allowedCount = 0
   for (const [rel, entry] of [...findingsByFile.entries()].sort(([a], [b]) => a.localeCompare(b))) {
@@ -182,6 +279,11 @@ function main() {
       process.exit(1)
     }
   }
+  if (dialogCalls.length) {
+    console.error('Browser-native confirm/alert/prompt calls are forbidden:')
+    for (const line of dialogCalls) console.error(`  ${line}`)
+    process.exit(1)
+  }
   if (unallowlisted.length) {
     console.error(
       'Hard-coded user-visible text in templates without useI18n() ' +
@@ -196,7 +298,7 @@ function main() {
   }
   console.log(
     `Console i18n guard passed: ${noI18nCount} file(s) without useI18n(), ` +
-      `${allowedCount} allowlisted literal file(s).`
+      `${allowedCount} allowlisted literal file(s), 0 browser-native dialog calls.`
   )
 }
 

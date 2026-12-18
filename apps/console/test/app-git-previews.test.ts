@@ -26,7 +26,7 @@ const base = apiPath + '/git-deploy'
 const sha = 'a'.repeat(40)
 const global = {
   components: { UiButton, UiBadge, GitBuildVariables },
-  stubs: { UiIcon: true },
+  stubs: { UiIcon: true, teleport: true },
 }
 
 const settings = {
@@ -191,15 +191,14 @@ describe('app pull request previews panel', () => {
     expect((saveCall![1] as { body: { ttlSeconds: number } }).body.ttlSeconds).toBe(90 * 86400)
   })
 
-  it('confirms before reloading or closing dirty app preview settings', async () => {
+  it('confirms in alert dialogs before reloading or closing dirty app preview settings', async () => {
     respond([])
     const panel = await open()
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
+    const alertDialog = () => panel.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
     const ttl = panel.get('input[name="ttl"]')
     await ttl.setValue(1)
     await panel
@@ -207,42 +206,55 @@ describe('app pull request previews panel', () => {
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    expect(alertDialog().text()).toContain(
+      'Reload preview settings and discard the unsaved changes?'
+    )
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('1')
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(panel.find('[role="alertdialog"]').exists()).toBe(false)
 
     const details = panel.get('details')
     const summary = details.get('summary')
     const declinedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(declinedClose)
+    await flushPromises()
     expect(declinedClose.defaultPrevented).toBe(true)
-    expect(confirmDialog).toHaveBeenCalled()
+    expect(alertDialog().text()).toContain('Close and discard the unsaved preview setting changes?')
     expect((details.element as HTMLDetailsElement).open).toBe(true)
-    confirmDialog.mockReturnValue(true)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect((details.element as HTMLDetailsElement).open).toBe(true)
+
     const acceptedClose = new MouseEvent('click', { bubbles: true, cancelable: true })
     summary.element.dispatchEvent(acceptedClose)
-    expect(acceptedClose.defaultPrevented).toBe(true)
-    expect((details.element as HTMLDetailsElement).open).toBe(false)
     await flushPromises()
+    expect(acceptedClose.defaultPrevented).toBe(true)
+    await dialogButton('Discard and close').trigger('click')
+    await flushPromises()
+    expect((details.element as HTMLDetailsElement).open).toBe(false)
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('2')
 
     ;(details.element as HTMLDetailsElement).open = true
     await details.trigger('toggle')
     await flushPromises()
     await panel.get('input[name="ttl"]').setValue(1)
-    confirmDialog.mockReturnValue(false)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
+    await flushPromises()
+    await dialogButton('Cancel').trigger('click')
     await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('1')
-    confirmDialog.mockReturnValue(true)
     await panel
       .findAll('button')
       .find((button) => button.text() === 'Reload')!
       .trigger('click')
     await flushPromises()
+    await dialogButton('Reload').trigger('click')
+    await flushPromises()
     expect((panel.get('input[name="ttl"]').element as HTMLInputElement).value).toBe('2')
-    confirmDialog.mockReset()
   })
 
   it('lists live previews with status, URL, expiry and quota usage; terminal rows are opt-in', async () => {

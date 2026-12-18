@@ -35,6 +35,14 @@ function dialogButton(text: string) {
     (button) => button.textContent?.trim() === text
   )
 }
+function alertDialogElement() {
+  return document.body.querySelector<HTMLElement>('[role="alertdialog"]')
+}
+function alertDialogButton(text: string) {
+  return Array.from(alertDialogElement()?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent?.trim() === text
+  )
+}
 
 function deferredApi() {
   let resolveApi!: (value: { revision: number }) => void
@@ -113,13 +121,7 @@ describe('EnvVarsSecrets worker variable guidance', () => {
 })
 
 describe('EnvVarsSecrets paste dialog', () => {
-  it('confirms before discarding pasted entries on Cancel', async () => {
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
+  it('confirms in an alert dialog before discarding pasted entries on Cancel', async () => {
     const wrapper = mount(EnvVarsSecrets, {
       props: { path: '/api/v1/x', vars: [], secretKeys: [] },
       global: { components: { UiButton, UiIcon } },
@@ -138,13 +140,22 @@ describe('EnvVarsSecrets paste dialog', () => {
     await nextTick()
     dialogButton('Cancel')!.click()
     await nextTick()
-    expect(confirmDialog).toHaveBeenCalledWith('Discard the pasted entries?')
+    expect(alertDialogElement()?.textContent).toContain('Discard unsaved changes?')
+    expect(alertDialogElement()?.textContent).toContain('pasted entries have not been saved')
     expect(dialogElement()).toBeTruthy()
     expect(dialogElement()!.querySelector('textarea')!.value).toBe('TOKEN=secret')
 
-    confirmDialog.mockReturnValue(true)
+    alertDialogButton('Cancel')!.click()
+    await nextTick()
+    expect(alertDialogElement()).toBeNull()
+    expect(dialogElement()!.querySelector('textarea')!.value).toBe('TOKEN=secret')
+
     dialogButton('Cancel')!.click()
     await nextTick()
+    expect(alertDialogElement()).toBeTruthy()
+    alertDialogButton('Discard entries')!.click()
+    await nextTick()
+    expect(alertDialogElement()).toBeNull()
     expect(dialogElement()).toBeNull()
     wrapper.unmount()
   })
