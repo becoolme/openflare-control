@@ -188,6 +188,10 @@ maybe('batched worker-log exports e2e', () => {
     })
     expect(patch.status).toBe(200)
     expect(patch.body.data.export.enabled).toBe(false)
+    // An unrelated patch must not reapply the create-time cadence defaults
+    // over the operator's configured values.
+    expect(patch.body.data.export.batchIntervalMs).toBe(5_000)
+    expect(patch.body.data.export.batchSize).toBe(2)
     expect(patch.body.data.webhookSigningSecret).toBeUndefined()
 
     const removed = await api('DELETE', `/api/v1/teams/${team}/log-exports/${created.exportId}`)
@@ -201,7 +205,7 @@ maybe('batched worker-log exports e2e', () => {
     const strict = await call(strictApp, 'POST', `/api/v1/teams/${team}/log-exports`, {
       name: 'loopback',
       workerName: 'api',
-      destination: { type: 'webhook', url: 'http://127.0.0.1:9000/hook' },
+      destination: { type: 'webhook', url: 'https://127.0.0.1:9000/hook' },
     })
     expect(strict.status).toBe(400)
   })
@@ -235,6 +239,33 @@ maybe('batched worker-log exports e2e', () => {
     expect((await call(app, 'GET', exportPath, undefined, narrow)).status).toBe(403)
     expect((await call(app, 'PATCH', exportPath, { enabled: true }, writer)).status).toBe(200)
     expect((await call(app, 'DELETE', exportPath, undefined, writer)).status).toBe(200)
+  })
+
+  it('can replace an unreadable sealed destination without depending on the old plaintext', async () => {
+    const create = await api('POST', `/api/v1/teams/${team}/log-exports`, {
+      name: 'destination-repair',
+      workerName: 'api',
+      destination: { type: 'webhook', url: `${hookBase}/hooks/logs` },
+    })
+    expect(create.status).toBe(201)
+    const exportId = create.body.data.export.exportId as string
+    await pool.query('update plane_log_exports set destination_sealed=$2 where export_id=$1', [
+      exportId,
+      'corrupt-sealed-value',
+    ])
+    const patch = await api('PATCH', `/api/v1/teams/${team}/log-exports/${exportId}`, {
+      destination: {
+        type: 's3',
+        endpoint: 'https://s3.example.com',
+        bucket: 'logs',
+        accessKeyId: 'repair-access',
+        secretAccessKey: 'repair-secret',
+        region: 'auto',
+      },
+    })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200)
+    expect(patch.body.data.export.destination).toMatchObject({ type: 's3', bucket: 'logs' })
+    expect((await api('DELETE', `/api/v1/teams/${team}/log-exports/${exportId}`)).status).toBe(200)
   })
 
   it('delivers signed NDJSON batches, retries without loss after receiver failure, and stops after delete', async () => {
@@ -471,7 +502,9 @@ maybe('batched worker-log exports e2e', () => {
     })
     expect(create.status).toBe(201)
     const exportId = create.body.data.export.exportId as string
-    await pool.query('delete from plane_workers where id=$1', [`${team}:api`])
+    expect((await api('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/api`)).status).toBe(
+      200
+    )
     const rows = await pool.query(
       'select count(*)::int as n from plane_log_exports where export_id=$1',
       [exportId]

@@ -24,13 +24,14 @@ const workerName = z
   .min(1)
   .max(63)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-const batchIntervalMs = z
+const batchIntervalMsValue = z
   .number()
   .int()
   .min(LOG_EXPORT_MIN_INTERVAL_MS)
   .max(LOG_EXPORT_MAX_INTERVAL_MS)
-  .default(LOG_EXPORT_DEFAULT_INTERVAL_MS)
-const batchSize = z.number().int().min(1).max(LOG_EXPORT_MAX_BATCH_RECORDS).default(100)
+const batchIntervalMs = batchIntervalMsValue.default(LOG_EXPORT_DEFAULT_INTERVAL_MS)
+const batchSizeValue = z.number().int().min(1).max(LOG_EXPORT_MAX_BATCH_RECORDS)
+const batchSize = batchSizeValue.default(100)
 const s3Prefix = z
   .string()
   .trim()
@@ -86,8 +87,8 @@ export const patchLogExportInput = z
   .strictObject({
     name: exportName.optional(),
     destination: logExportDestinationInput.optional(),
-    batchIntervalMs: batchIntervalMs.optional(),
-    batchSize: batchSize.optional(),
+    batchIntervalMs: batchIntervalMsValue.optional(),
+    batchSize: batchSizeValue.optional(),
     enabled: z.boolean().optional(),
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined), {

@@ -56909,13 +56909,11 @@
                     ]
                   },
                   "batchIntervalMs": {
-                    "default": 60000,
                     "type": "integer",
                     "minimum": 5000,
                     "maximum": 3600000
                   },
                   "batchSize": {
-                    "default": 100,
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 500

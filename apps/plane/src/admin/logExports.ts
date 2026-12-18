@@ -231,7 +231,17 @@ export function registerLogExports(app: Hono, deps: AdminDeps): void {
     let destinationKind: string | null = null
     if (body.destination !== undefined) {
       await validateLogExportDestination(body.destination, deps.logExports?.network ?? {})
-      const provisioned = provisionDestination(body.destination, decryptDestination(deps, current))
+      // A complete destination replacement must remain a repair path even
+      // when the old sealed value is corrupt. The old plaintext is needed
+      // only to preserve an existing webhook signing secret for a webhook
+      // patch that deliberately omitted `secret`.
+      const existing =
+        body.destination.type === 'webhook' &&
+        !body.destination.secret &&
+        current.destination_kind === 'webhook'
+          ? decryptDestination(deps, current)
+          : undefined
+      const provisioned = provisionDestination(body.destination, existing)
       generatedWebhookSecret = provisioned.generatedWebhookSecret
       destinationKind = body.destination.type
       sealedDestination = deps.secrets.encrypt(
@@ -272,7 +282,7 @@ export function registerLogExports(app: Hono, deps: AdminDeps): void {
       resourceId: String(current.export_id),
       details: {
         changed: Object.keys(body).filter((key) => body[key as keyof typeof body] !== undefined),
-        destinationType: body.destination?.type ?? decryptDestination(deps, current).type,
+        destinationType: body.destination?.type ?? String(current.destination_kind),
       },
     })
     const updated = await loadExport(deps, team, String(current.export_id))

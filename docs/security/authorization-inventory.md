@@ -958,12 +958,13 @@ keys carry the same scope names and are additionally intersected with their
 configured team subset.
 
 Members reach only exports owned by their own teams. Any team grant can read
-masked destination metadata and delivery state; `deployer` writes because a
-destination controls where copies of team Worker logs leave the plane. The
-export id is always looked up together with the URL team, so a foreign-team
-id answers 404 rather than leaking existence. Create, update and delete are
-step-up actions (`teams.log_export.*`) and audited without destination secret
-material.
+masked destination metadata and delivery state (the S3 access key id is
+public metadata, as in backup destinations; secret keys are not returned);
+`deployer` writes because a destination controls where copies of team Worker
+logs leave the plane. The export id is always looked up together with the URL
+team, so a foreign-team id answers 404 rather than leaking existence. Create,
+update and delete are step-up actions (`teams.log_export.*`) and audited
+without destination secret material.
 
 The sealed destination JSON contains the webhook signing secret or the S3
 credential pair. List/read responses return only masked public metadata;

@@ -202,7 +202,7 @@ export async function authorizeMemberRoute(
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Team log exports: any grant reads destination metadata and delivery state
-  // (never credential material); deployers write because a destination controls
+  // (never secret credential material); deployers write because a destination controls
   // where copies of team Worker logs are sent.
   const logExportPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/log-exports(?:\/[^]*)?$/)
   if (logExportPath) {

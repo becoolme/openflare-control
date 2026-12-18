@@ -39280,8 +39280,7 @@
           "type": "number",
           "optional": true,
           "nullable": false,
-          "defaulted": true,
-          "defaultValue": 60000,
+          "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",
             "integer": true,
@@ -39296,8 +39295,7 @@
           "type": "number",
           "optional": true,
           "nullable": false,
-          "defaulted": true,
-          "defaultValue": 100,
+          "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",
             "integer": true,

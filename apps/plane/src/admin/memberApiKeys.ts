@@ -269,11 +269,6 @@ function memberScopeRequirement(
   // administration. Metric alerts/alert rules feed team notifications.
   if (api && read && segments.length === 5 && segments[2] === 'teams' && segments[4] === 'usage')
     return { type: 'anyOf', scopes: ['teams:read'] }
-  if (api && segments.length >= 5 && segments[2] === 'teams' && segments[4] === 'log-exports') {
-    return read
-      ? { type: 'anyOf', scopes: ['log-exports:read', 'log-exports:write'] }
-      : { type: 'anyOf', scopes: ['log-exports:write'] }
-  }
   if (api && segments.length >= 3 && segments[2] === 'metrics') {
     if (segments[3] === 'alerts' && read) return { type: 'anyOf', scopes: ['notifications:read'] }
     if (segments[3] === 'alert-rules') {
