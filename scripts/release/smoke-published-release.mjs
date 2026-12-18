@@ -106,11 +106,11 @@ async function downloadQuickstartAssets({ owner, repo, tag, fetchImpl }) {
     download('image-digests.txt.sigstore.json'),
     download('openflare-compose.tar.gz'),
   ])
-  const missing = [
-    ['image-digests.txt', digests],
-    ['image-digests.txt.sigstore.json', sigstore],
-    ['openflare-compose.tar.gz', compose],
-  ]
+  const missing = Object.entries({
+    'image-digests.txt': digests,
+    'image-digests.txt.sigstore.json': sigstore,
+    'openflare-compose.tar.gz': compose,
+  })
     .filter(([, result]) => result.missing)
     .map(([asset]) => asset)
   if (missing.length) {
@@ -292,7 +292,7 @@ export async function smokePublishedRelease({
 }
 
 function parseArgs(argv) {
-  const args = { checkout: '.' }
+  const args = { tag: '', expectedCommit: '', checkout: '.' }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (
