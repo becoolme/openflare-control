@@ -434,22 +434,19 @@ doctor_ipv4_to_int() {
   printf '%s' $(((10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d))
 }
 
-# CIDR membership, not string equality: the functional topology requirement
-# is that the router's TCP peer address is inside one trusted proxy range.
+# CIDR membership for a live proxy address. A persisted OF_TRUSTED_CIDR may
+# legitimately use any accepted prefix; the router itself is checked exact.
 doctor_ipv4_cidr_contains() {
   local cidr=$1 target=$2
-  local network prefix target_int network_int target_network_int host_bits width
+  local network prefix target_int network_int host_bits
   network=${cidr%/*}
   prefix=${cidr#*/}
   [[ $cidr == */* && $prefix =~ ^[0-9]+$ ]] || return 1
-  ((prefix >= 0 && prefix <= 32)) || return 1
+  ((10#$prefix >= 0 && 10#$prefix <= 32)) || return 1
   network_int=$(doctor_ipv4_to_int "$network") || return 1
   target_int=$(doctor_ipv4_to_int "$target") || return 1
-  host_bits=$((32 - prefix))
-  width=$((1 << host_bits))
-  network_int=$((network_int - (network_int % width)))
-  target_network_int=$((target_int - (target_int % width)))
-  [[ $network_int == "$target_network_int" ]]
+  host_bits=$((32 - 10#$prefix))
+  ((network_int >> host_bits == target_int >> host_bits))
 }
 
 

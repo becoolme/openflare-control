@@ -8453,6 +8453,26 @@ test_doctor_healthy_install_passes() {
 test_doctor_rendered_cell_config_drift() {
   test_begin 'doctor detects rendered cell config drift against the live topology'
 
+  # CIDR membership must compare the masked network bits, not the raw host
+  # bits modulo the prefix width. Broad-but-valid persisted ranges (the
+  # renderer accepts any prefix from /1) must still contain the proxy.
+  doctor_ipv4_cidr_contains '172.31.42.0/24' '172.31.42.250' || {
+    test_fail 'a /24 did not contain an address in its subnet'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '128.0.0.0/1' '200.0.0.0' || {
+    test_fail 'a /1 did not contain an address in its half of the space'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '0.0.0.0/0' '203.0.113.10' || {
+    test_fail 'a /0 did not contain an arbitrary address'
+    return 1
+  }
+  if doctor_ipv4_cidr_contains '172.31.42.0/25' '172.31.42.250'; then
+    test_fail 'a /25 contained an address outside its subnet'
+    return 1
+  fi
+
   # The incident shape: the rendered list still trusts pinned/stale addresses,
   # but none of its CIDRs contains the router address Docker actually assigned.
   doctor_test_fixture doctor-render-router-drift
@@ -8492,7 +8512,7 @@ test_doctor_rendered_cell_config_drift() {
   doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.248/32\] do not contain the live Traefik IP 172\.31\.42\.250' || return 1
 
   # Cell identity is compose-resolved from OF_CELL_ID (default local) and must
-  # match what cell-init wrote into every cell config consumer.
+  # match the of-host config cell-init rendered.
   doctor_test_fixture doctor-render-cell-drift
   sed -i.bak 's/cellId = "local"/cellId = "stale-cell"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
   rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
@@ -8520,12 +8540,13 @@ EOF_RENDER_CONTAINERS
   doctor_test_expect_line '^PASS  cell-render +listenAddr 172\.31\.42\.10:19001 matches the Containers overlay endpoint' || return 1
 
   # A template newer than the rendered output is the staleness signal: the
-  # checkout moved forward but cell-init never re-ran.
+  # checkout moved forward but cell-init never re-ran. Use a non-of-host file
+  # so the test covers the whole rendered set, not just the file parsed above.
   doctor_test_fixture doctor-render-stale
-  touch -t 201901010000 "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  touch -t 201901010000 "$DOCTOR_TEST_CELL_CONFIG_DIR/cell-controller.toml"
   doctor_test_run
   assert_eq 1 "$DOCTOR_TEST_RC" "stale render doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
-  doctor_test_expect_line '^FAIL  render-mtime +rendered config is older than checkout templates: of-host\.toml \(' || return 1
+  doctor_test_expect_line '^FAIL  render-mtime +rendered config is older than checkout templates: cell-controller\.toml \(' || return 1
   doctor_test_expect_line '-> re-run cell-init with the container' || return 1
 }
 
