@@ -947,6 +947,34 @@ path-masked because the URL itself is the credential. Delivery egress goes throu
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
 
+## Worker-log exports
+
+`GET/POST /api/v1/teams/:teamId/log-exports` and
+`GET/PATCH/DELETE /api/v1/teams/:teamId/log-exports/:exportId` use the
+`log-exports` operator API-key resource: `log-exports:read` for reads and
+`log-exports:write` for mutations. Like other operator keys, the credential
+is installation-wide and is not pinned to the team in the URL; member API
+keys carry the same scope names and are additionally intersected with their
+configured team subset.
+
+Members reach only exports owned by their own teams. Any team grant can read
+masked destination metadata and delivery state; `deployer` writes because a
+destination controls where copies of team Worker logs leave the plane. The
+export id is always looked up together with the URL team, so a foreign-team
+id answers 404 rather than leaking existence. Create, update and delete are
+step-up actions (`teams.log_export.*`) and audited without destination secret
+material.
+
+The sealed destination JSON contains the webhook signing secret or the S3
+credential pair. List/read responses return only masked public metadata;
+a generated webhook signing secret appears once in the write response that
+generated it. Delivery errors are redacted with the exact destination keys,
+webhook signing secret and credential-bearing webhook URL parts before they
+are stored or logged. Webhook egress uses the notification SSRF policy;
+S3-compatible endpoints use the private-network object-store policy while
+loopback, link-local and metadata endpoints remain rejected. Pinned by
+`logExports.e2e.test.ts`.
+
 ## Metric alert rules
 
 `GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE

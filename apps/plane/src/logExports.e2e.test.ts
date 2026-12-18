@@ -410,6 +410,59 @@ maybe('batched worker-log exports e2e', () => {
     await api('DELETE', `/api/v1/teams/${team}/log-exports/${exportId}`)
   })
 
+  it('redacts reflected destination credential material from stored delivery errors', async () => {
+    const accessKeyId = `akexp_SENTINEL_${Math.random().toString(16).slice(2, 10)}`
+    // `"`, `/`, `+` and `=` make the raw, URL-encoded and base64 forms distinct.
+    const secretAccessKey = `skexp_SENTINEL_${Math.random().toString(16).slice(2, 10)}"/+=`
+    const leaky = `endpoint echoed ${accessKeyId} ${secretAccessKey} ${encodeURIComponent(secretAccessKey)} ${Buffer.from(secretAccessKey).toString('base64')}`
+    const s3Transport: LogExportTransportConfig = {
+      putObject: async () => {
+        throw new Error(leaky)
+      },
+    }
+    const create = await api('POST', `/api/v1/teams/${team}/log-exports`, {
+      name: 's3-leak-check',
+      workerName: 'api',
+      destination: {
+        type: 's3',
+        endpoint: 'https://s3.example.com',
+        bucket: 'logs',
+        accessKeyId,
+        secretAccessKey,
+        region: 'auto',
+      },
+      batchSize: 10,
+      startAtMs: Date.now() - 60_000,
+    })
+    expect(create.status).toBe(201)
+    const exportId = create.body.data.export.exportId as string
+    logstore.writeBatchInline(cell, 'boot-1', [
+      logRecord(`${team}:api`, Date.now(), 90, 'leak-check-line'),
+    ])
+
+    expect((await sweep(s3Transport)).claimed).toBe(1)
+    const forms = [
+      accessKeyId,
+      secretAccessKey,
+      encodeURIComponent(secretAccessKey),
+      Buffer.from(secretAccessKey).toString('base64'),
+    ]
+    const state = await pool.query('select last_error from plane_log_exports where export_id=$1', [
+      exportId,
+    ])
+    const storedError = String(state.rows[0]?.last_error ?? '')
+    expect(storedError).toContain('[redacted]')
+    for (const form of forms) expect(storedError).not.toContain(form)
+    const read = await api('GET', `/api/v1/teams/${team}/log-exports/${exportId}`)
+    expect(read.status).toBe(200)
+    // The access key id is public destination metadata (as in the backup
+    // destination API); the secret key must never appear in any form.
+    const responseText = JSON.stringify(read.body)
+    for (const form of forms.slice(1)) expect(responseText).not.toContain(form)
+    expect(read.body.data.export.lastError).not.toContain(accessKeyId)
+    await api('DELETE', `/api/v1/teams/${team}/log-exports/${exportId}`)
+  })
+
   it('cascades worker-scoped export configuration when the worker is deleted', async () => {
     const create = await api('POST', `/api/v1/teams/${team}/log-exports`, {
       name: 'worker-scoped',

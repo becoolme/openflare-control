@@ -536,7 +536,7 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability`, `vectorize`, `flagship` and
+`containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship` and
 `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
@@ -591,6 +591,7 @@ list is fixed at creation — keys have no update route):
 | `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings                                                                                     |
 | `projects:read`, `projects:write`           | team projects and project environments                                                                                                   |
 | `notifications:read`, `notifications:write` | metric alerts, alert rules, notification event types and team notification channels                                                      |
+| `log-exports:read`, `log-exports:write`     | team worker-log export configuration and delivery state                                                                                  |
 | `observability:read`                        | observability logs, invocations, fields, operations and tail (no write surface)                                                          |
 
 The other operator-key resources (`kv`, `d1`, `r2`, `queues`, `k2`,
@@ -1800,6 +1801,32 @@ The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
 it reads the same store and requires the same `observability:read` API-key
 scope. New log batches are no longer written to the legacy PostgreSQL
 `plane_logs` table; the table remains for this release.
+
+### Batched worker-log exports
+
+`GET/POST /api/v1/teams/{teamId}/log-exports` and
+`GET/PATCH/DELETE /api/v1/teams/{teamId}/log-exports/{exportId}` manage
+team-owned batched NDJSON exports of the retained worker logs. An export is
+scoped either to one worker or to the whole team (including later-created
+workers) and delivers at least once to a signed HTTPS webhook or an
+S3-compatible object store.
+
+The create and patch bodies carry destination credential material, but list
+and read responses never return webhook signing secrets or object-store
+secret keys. A generated webhook signing secret is returned once by the write
+that generated it. Operator API keys use `log-exports:read` /
+`log-exports:write`; member API keys use the same scope names. Members need a
+deployer grant for writes, while any team grant can read masked destination
+metadata and delivery state. Create, update and delete are step-up actions
+and audited.
+
+Delivery state on the read response (`consecutiveFailures`, `lastError`,
+`nextAttemptAt`, `lastSuccessAt`, `lastDeliveryId`, `lastBatchRecords` and
+`lastBatchBytes`) is the primary failure-observability surface. Watermarks
+move only after destination acknowledgement; the retained logstore is the
+bounded outage spool and export does not extend retention. Delivery format,
+object keys, signature verification, retry and deletion semantics are covered
+in [log-exports.md](log-exports.md).
 
 ### User-defined metric alert rules
 

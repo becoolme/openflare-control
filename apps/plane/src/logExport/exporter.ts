@@ -15,10 +15,11 @@ import {
 } from './batch.js'
 import type { LogStore } from '../logstore/index.js'
 import type { LogExportScanPosition } from '../logstore/types.js'
-import { sendWebhook as defaultSendWebhook } from '../notifications/webhook.js'
+import { sendWebhook as defaultSendWebhook, webhookUrlSecrets } from '../notifications/webhook.js'
 import { prefixedKey, putObject as defaultPutObject } from '../s3Client.js'
 import type { SecretsCipher } from '../secretsCipher.js'
 import { secretContexts } from '../secretContexts.js'
+import { redactText } from '../redaction.js'
 
 const DEFAULT_LEASE_MS = 120_000
 const DEFAULT_CLAIM_LIMIT = 20
@@ -51,10 +52,25 @@ interface ClaimedLogExport {
 }
 
 const millis = (value: unknown): number => Number(value)
-function errorText(error: unknown): string {
+
+/** Exact credential material a destination endpoint can reflect back through
+ * an error message. Access keys are included as well as secret keys because
+ * the pair is sensitive operational material even though the access key is
+ * not by itself a signing secret. URL userinfo and common credential shapes
+ * are masked by the shared redactor's pattern layer. */
+function destinationErrorSecrets(destination: StoredLogExportDestination | null): string[] {
+  if (!destination) return []
+  if (destination.type === 'webhook') {
+    return [...webhookUrlSecrets(destination.url), destination.secret]
+  }
+  return [destination.accessKeyId, destination.secretAccessKey]
+}
+
+function errorText(error: unknown, secrets: Iterable<string | null | undefined> = []): string {
   const text = error instanceof Error ? error.message : String(error)
   return (
-    text.replaceAll(/\s+/g, ' ').trim().slice(0, ERROR_TEXT_CAP) || 'log export delivery failed'
+    redactText(text, secrets).replaceAll(/\s+/g, ' ').trim().slice(0, ERROR_TEXT_CAP) ||
+    'log export delivery failed'
   )
 }
 
@@ -239,7 +255,7 @@ async function finishFailure(
   deps: LogExporterDeps,
   row: ClaimedLogExport,
   owner: string,
-  error: unknown
+  failureText: string
 ) {
   const failures = millis(row.consecutive_failures) + 1
   const backoffMs = logExportBackoffMs(failures)
@@ -253,7 +269,7 @@ async function finishFailure(
             last_error_at=now(),
             updated_at=now()
       where export_id=$1 and lease_owner=$5`,
-    [row.export_id, backoffMs, failures, errorText(error), owner]
+    [row.export_id, backoffMs, failures, failureText, owner]
   )
   return { failures, backoffMs }
 }
@@ -317,9 +333,9 @@ export async function processClaimedLogExport(
   row: ClaimedLogExport,
   owner: string
 ): Promise<void> {
-  let batch: LogExportBatch | null = null
+  let destination: StoredLogExportDestination | null = null
   try {
-    const destination = parseStoredLogExportDestination(
+    destination = parseStoredLogExportDestination(
       deps.secrets.decrypt(
         row.destination_sealed,
         secretContexts.logExportDestination(row.export_id)
@@ -342,7 +358,7 @@ export async function processClaimedLogExport(
       limit: millis(row.batch_size),
       cursors: positions,
     })
-    batch = buildLogExportBatch(scan.logs, millis(row.batch_size), LOG_EXPORT_MAX_BATCH_BYTES)
+    const batch = buildLogExportBatch(scan.logs, millis(row.batch_size), LOG_EXPORT_MAX_BATCH_BYTES)
     const safePositions = logExportPositionsForDelivered(scan.logs, scan.positions, batch.records)
     if (batch.records.length === 0) {
       await finishIdle(deps, row, owner, safePositions, scan.days)
@@ -354,11 +370,12 @@ export async function processClaimedLogExport(
     const delayMs = caughtUp ? millis(row.batch_interval_ms) : 0
     await finishSuccess(deps, row, owner, batch, delayMs, safePositions, scan.days)
   } catch (error) {
+    const failureText = errorText(error, destinationErrorSecrets(destination))
     try {
-      const failure = await finishFailure(deps, row, owner, error)
+      const failure = await finishFailure(deps, row, owner, failureText)
       console.warn(
         `[openflare-plane] log export ${row.export_id} failed ` +
-          `(${failure.failures} consecutive, retry in ${failure.backoffMs}ms): ${errorText(error)}`
+          `(${failure.failures} consecutive, retry in ${failure.backoffMs}ms): ${failureText}`
       )
     } catch (finishError) {
       // Losing the state update is operational too: the lease will recover the

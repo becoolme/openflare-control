@@ -44,10 +44,11 @@ The create body has this shape:
 }
 ```
 
-Omit `workerName` for a team-wide export. `batchIntervalMs` may be 5 seconds
-to 1 hour and defaults to 60 seconds. `batchSize` may be 1 to 500 records and
-defaults to 100. `startAtMs` defaults to creation time; setting an earlier
-time exports retained rows back to that event time, subject to log retention.
+Omit `workerName` for a team-wide export. A team may configure at most 20
+exports. `batchIntervalMs` may be 5 seconds to 1 hour and defaults to 60
+seconds. `batchSize` may be 1 to 500 records and defaults to 100. `startAtMs`
+defaults to creation time; setting an earlier time exports retained rows back
+to that event time, subject to log retention.
 
 Destination credentials are encrypted at rest. Secret keys and webhook signing
 secrets are never returned by list or read responses. For a webhook
@@ -122,9 +123,10 @@ keys are deterministic:
 <prefix>/<team>/<worker-or-team>/<yyyy>/<mm>/<dd>/<export-id>-<payload-sha256>.ndjson
 ```
 
-`worker-or-team` is the worker id for a worker-scoped export and `team` for a
-team-wide export. Because the key includes the payload digest, retrying an
-identical batch overwrites the same object instead of creating another copy.
+`worker-or-team` is the worker id with `:` replaced by `-` for a
+worker-scoped export, and `team` for a team-wide export. Because the key
+includes the payload digest, retrying an identical batch overwrites the same
+object instead of creating another copy.
 If a write was acknowledged remotely but the plane did not observe the
 response, and more rows arrive before the retry, the retried batch can have a
 different digest and therefore a different object key; consumers must tolerate
@@ -194,6 +196,6 @@ log with the export id, consecutive-failure count and next backoff.
 Deleting a worker cascades worker-scoped export configuration. Team-wide
 exports continue for the team's remaining workers, while rows belonging to the
 deleted worker are purged by the existing log lifecycle. Deleting an export
-removes its durable row and watermarks, so future sweeps cannot claim it. At
-most one delivery already in flight can finish after either deletion; no
-retry loop remains.
+removes its durable row and watermarks, so future sweeps cannot claim it. A
+delivery already in flight can finish after either deletion; no retry loop
+remains.

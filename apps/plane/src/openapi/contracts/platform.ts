@@ -188,7 +188,7 @@ export const platformContracts: Record<string, OperationContract> = {
   'DELETE /api/v1/teams/:teamId/log-exports/:exportId': {
     summary: 'Delete a team worker-log export',
     description:
-      'Deletes the durable export row. Future sweeps cannot claim it; at most one already in-flight delivery can complete, after which no retry loop remains.',
+      'Deletes the durable export row. Future sweeps cannot claim it; an already in-flight delivery can complete, after which no retry loop remains.',
     response: deleted,
   },
 

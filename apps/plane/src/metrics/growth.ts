@@ -50,6 +50,7 @@ export const TABLE_GROWTH_TABLES = [
   'plane_image_builds',
   'plane_logs',
   'plane_log_exports',
+  'plane_log_export_cursors',
   'plane_meter_batches',
   'plane_notification_deliveries',
   'plane_publications',
