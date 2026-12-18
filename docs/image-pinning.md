@@ -306,7 +306,7 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:20-bookworm-slim`                   | `sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0` |
 | `node:22-bookworm-slim`                   | `sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070` |
 | `node:24-bookworm-slim`                   | `sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8` |
-| `node:26-bookworm-slim`                   | `sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f` |
+| `node:26-bookworm-slim`                   | `sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
 | `python:3.11-slim`                        | `sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` |
 | `python:3.12-slim`                        | `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` |
@@ -338,7 +338,9 @@ unit is **upstream reference + digest + tests/docs**:
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
 Dockerfiles, compose files, GitHub Actions and npm dependencies (grouped
-weekly at the repository root, with Node major updates ignored). A dependabot
+weekly at the repository root, with Node major updates ignored and
+`@peculiar/x509` major 3 ignored until `@simplewebauthn/server` moves off the
+x509 2 line). A dependabot
 bump is only part of the update unit above: land it together with the inventory
 table and test-map changes, or the regression test correctly rejects the drift.
 

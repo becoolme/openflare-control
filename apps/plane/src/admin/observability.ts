@@ -10,6 +10,7 @@ import {
 } from './authSessions.js'
 import { memberCredentialUsable } from '../mfa/store.js'
 import {
+  observabilityLogRecord,
   LogWhereError,
   LOG_CURSOR_PATTERN,
   MAX_AGGREGATION_WINDOW_MS,
@@ -549,35 +550,7 @@ export function parseWhere(input: unknown): LogWhereClause[] {
 }
 
 function mapRecord(row: WrittenLogRecord) {
-  return {
-    id: row.id,
-    cursor: row.id,
-    cellId: row.cellId,
-    workerId: row.workerId,
-    teamId: row.teamId,
-    bootId: row.bootId,
-    seq: row.seq,
-    tsMs: row.tsMs,
-    level: row.level,
-    kind: row.kind,
-    message: row.message,
-    outcome: row.outcome,
-    status: row.status,
-    code: row.code,
-    truncated: row.truncated,
-    invocationId: row.invocationId,
-    meta: row.meta,
-    fields: row.fields,
-    trigger: row.trigger,
-    method: row.method,
-    url: row.url,
-    cpuMs: row.cpuMs,
-    wallMs: row.wallMs,
-    scriptVersion: row.scriptVersion,
-    clientIp: row.clientIp,
-    country: row.country,
-    asn: row.asn,
-  }
+  return observabilityLogRecord(row)
 }
 
 async function memberTeams(deps: AdminDeps, login: string): Promise<string[]> {

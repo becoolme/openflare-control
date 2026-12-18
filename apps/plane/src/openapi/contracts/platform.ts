@@ -7,6 +7,7 @@ import { importAcmeJsonQuery } from '../../admin/certificates.js'
 import { cloudflareTokenInput } from '../../admin/cloudflareDns.js'
 import { edgeInput, edgeView } from '../../admin/edgeSecurity.js'
 import { maintenancePruneInput } from '../../admin/logs.js'
+import { mtlsCertificateInput } from '../../admin/mtlsCertificates.js'
 import { createMemberInput, grantMemberRoleInput } from '../../admin/members.js'
 import { alertsQuery, hostQuery } from '../../admin/metrics.js'
 import {
@@ -22,6 +23,7 @@ import {
   patchRegistryCredentialInput,
 } from '../../admin/registryCredentials.js'
 import { createTeamInput, patchTeamInput } from '../../admin/teams.js'
+import { createLogExportInput, patchLogExportInput } from '../../logExport/config.js'
 import {
   backupSettingsInput,
   volumeBackupHistoryQuery,
@@ -43,6 +45,8 @@ import {
   BackupDestination,
   BackupSettings,
   ListedCertificate,
+  LogExport,
+  MtlsCertificate,
   RegistryCredential,
   RetentionReport,
   Team,
@@ -149,6 +153,45 @@ export const platformContracts: Record<string, OperationContract> = {
       logRetentionDays: z.number().int(),
     }),
   },
+  // ---------------------------------------------------------- log exports
+  'GET /api/v1/teams/:teamId/log-exports': {
+    summary: 'List team worker-log exports',
+    description:
+      'Team-owned batched NDJSON log exports. Destination secrets are never returned; delivery state fields (`consecutiveFailures`, `lastError`, cursor and timestamps) are the primary failure observability surface.',
+    response: z.looseObject({ exports: z.array(LogExport) }),
+  },
+  'POST /api/v1/teams/:teamId/log-exports': {
+    summary: 'Create a team worker-log export',
+    description:
+      'Creates an at-least-once batched NDJSON export to a signed HTTPS webhook or S3-compatible object storage. Omit `workerName` for all current and future Workers in the team. If the webhook secret is omitted, the plane generates one and returns it once as `webhookSigningSecret`.',
+    body: createLogExportInput,
+    status: 201,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'GET /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Read a team worker-log export',
+    response: z.looseObject({ export: LogExport }),
+  },
+  'PATCH /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Update a team worker-log export',
+    description:
+      'Changes cadence, enablement or the complete destination. The delivery cursor is not reset. For a webhook destination, omitting `secret` preserves the existing webhook secret; when changing from S3 to webhook without a secret, a new secret is generated and returned once.',
+    body: patchLogExportInput,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'DELETE /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Delete a team worker-log export',
+    description:
+      'Deletes the durable export row. Future sweeps cannot claim it; an already in-flight delivery can complete, after which no retry loop remains.',
+    response: deleted,
+  },
+
   // ------------------------------------------------------------- backups
   'POST /api/v1/backups': {
     summary: 'Enqueue a system backup',
@@ -582,6 +625,35 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': {
     summary: 'Disconnect a team Cloudflare DNS token',
+    response: deleted,
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'List team mTLS client certificates',
+    description:
+      'Master-only metadata for outbound client certificates. Private keys and certificate PEM bodies are write-only and never returned; expiry is visible in `notAfter` and `status`.',
+    response: z.looseObject({ certificates: z.array(MtlsCertificate) }),
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Get one team mTLS client certificate',
+    response: MtlsCertificate,
+  },
+  'POST /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'Upload a team mTLS client certificate',
+    description:
+      'Validates that the PEM chain is leaf-first, internally signed and matches the PEM private key, then seals the key at rest. The response is metadata only. Worker binding injection and outbound-fetch integration are part of the runtime follow-up.',
+    body: mtlsCertificateInput,
+    status: 201,
+    response: MtlsCertificate,
+  },
+  'PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Rotate a team mTLS client certificate',
+    description:
+      'Replaces the certificate chain and private key under the stable certificate id and bumps `revision`. The replacement is validated before anything is written; the private key remains write-only.',
+    body: mtlsCertificateInput,
+    response: MtlsCertificate,
+  },
+  'DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Delete a team mTLS client certificate',
     response: deleted,
   },
   'GET /api/v1/teams/:teamId/registry-credentials': {

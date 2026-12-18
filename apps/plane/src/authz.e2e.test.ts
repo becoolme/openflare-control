@@ -314,6 +314,25 @@ maybe('authorization negative matrix e2e', () => {
       }
     })
 
+    it('team mTLS certificates are master-only before the handler, not teams:read/write', async () => {
+      const base = '/api/v1/teams/authz-a/mtls-certificates'
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${base}/missing`],
+        ['POST', base, {}],
+        ['PUT', `${base}/missing`, {}],
+        ['DELETE', `${base}/missing`],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(res.body.error.code).toBe('OF_API_KEY_SCOPE')
+        }
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,
@@ -2308,6 +2327,45 @@ maybe('authorization negative matrix e2e', () => {
 
     afterAll(async () => {
       await setAllowA(false)
+    })
+
+    it('team members are isolated on worker-log exports and only deployers write them', async () => {
+      const collectionA = '/api/v1/teams/authz-a/log-exports'
+      const destination = {
+        type: 's3',
+        endpoint: 'https://minio.example.com',
+        bucket: 'authz-logs',
+        accessKeyId: 'authz-access',
+        secretAccessKey: 'authz-secret',
+        region: 'auto',
+      }
+      const deployerMutation = { ...deployerSession, 'x-openflare-console-request': '1' }
+      const viewerMutation = { ...viewerSession, 'x-openflare-console-request': '1' }
+      const created = await call('POST', collectionA, deployerMutation, {
+        name: 'authz-log-export',
+        workerName: 'app',
+        destination,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const exportId = created.body.data.export.exportId as string
+      const detailA = `${collectionA}/${exportId}`
+      try {
+        expect((await call('GET', collectionA, viewerSession)).status).toBe(200)
+        expect((await call('PATCH', detailA, viewerMutation, { enabled: false })).status).toBe(403)
+        expect((await call('GET', '/api/v1/teams/authz-b/log-exports', viewerSession)).status).toBe(
+          403
+        )
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, viewerSession)).status
+        ).toBe(403)
+        // Even a master caller cannot use the id through the wrong team URL:
+        // ownership is part of the lookup, so existence does not leak across teams.
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, admin)).status
+        ).toBe(404)
+      } finally {
+        expect((await call('DELETE', detailA, deployerMutation)).status).toBe(200)
+      }
     })
 
     it('the API refuses a path that percent-encodes an unreserved character', async () => {

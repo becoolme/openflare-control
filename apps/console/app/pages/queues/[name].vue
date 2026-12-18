@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
@@ -170,6 +171,9 @@ const deadLetterTarget = computed(() => {
 const editing = ref(false)
 const delayInput = ref<number | ''>(0)
 const delayValid = computed(() => intInRange(delayInput.value, 0, 86400))
+const delayDirty = computed(
+  () => editing.value && delayInput.value !== (queue.value?.delivery_delay_seconds ?? 0)
+)
 function startEdit() {
   delayInput.value = queue.value?.delivery_delay_seconds ?? 0
   editing.value = true
@@ -231,6 +235,7 @@ const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
 )
 const canSend = computed(() => !!sendBody.value.trim() && !sendError.value && sendDelayValid.value)
+const sendDirty = computed(() => showSend.value && sendBody.value !== '')
 /** Idempotency key for the send intent in the open dialog. Kept across an
  *  unknown outcome so pressing Publish again (or a later retry with the
  *  same body) replays the original op instead of delivering twice; dropped
@@ -407,12 +412,24 @@ async function queueOperation(
 const maxRetries = ref<number | ''>(3)
 const deadLetterQueue = ref('')
 const configDirty = ref(false)
+const configBaseline = ref({ maxRetries: 3 as number | '', deadLetterQueue: '' })
 watch(queue, (value, old) => {
   if (configDirty.value && value?.queue_id === old?.queue_id) return
   maxRetries.value = value?.http_max_retries ?? 3
   deadLetterQueue.value = value?.http_dead_letter_queue ?? ''
+  configBaseline.value = {
+    maxRetries: maxRetries.value,
+    deadLetterQueue: deadLetterQueue.value,
+  }
   configDirty.value = false
 })
+const pullConfigDirty = computed(
+  () =>
+    configDirty.value &&
+    (maxRetries.value !== configBaseline.value.maxRetries ||
+      deadLetterQueue.value !== configBaseline.value.deadLetterQueue)
+)
+useDirtyGuard(computed(() => delayDirty.value || pullConfigDirty.value || sendDirty.value))
 const dlqName = computed(() => deadLetterQueue.value.trim())
 const dlqError = computed(() => {
   if (!dlqName.value) return ''

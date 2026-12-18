@@ -52,3 +52,9 @@ updates:
     ignore:
       - dependency-name: node
         update-types: ['version-update:semver-major']
+      # @peculiar/x509 3 and @simplewebauthn/server's x509 2 line register
+      # algorithm providers in the same global tsyringe container and would
+      # break certificate issuance at runtime. Hold major 3 until
+      # @simplewebauthn/server moves to x509 3 and asn1-schema 3 (#2113).
+      - dependency-name: '@peculiar/x509'
+        versions: ['3.x']

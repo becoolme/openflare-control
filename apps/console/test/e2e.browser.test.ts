@@ -551,6 +551,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect(await panel.getByRole('button', { name: 'Deploy changes' }).isDisabled()).toBe(true)
       expect(await panel.getByRole('button', { name: 'Save version' }).isEnabled()).toBe(true)
       await page.getByRole('link', { name: 'Settings', exact: true }).last().click()
+      // The SCALE candidate is unsaved, so leaving the page asks first.
+      const guard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+      await guard.getByRole('button', { name: 'Discard', exact: true }).click()
       const active = page.getByRole('region', { name: 'Active compatibility' })
       await active.getByText('META', { exact: true }).waitFor()
       expect(await active.textContent()).toContain('2025-01-01')
@@ -2362,6 +2365,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await review.click()
     await diff.getByRole('button', { name: 'Activate this version' }).click()
     await diff.waitFor({ state: 'detached' })
+    const activation = page.getByRole('alertdialog')
+    await expect
+      .poll(() => activation.textContent())
+      .toContain(`Activating version ${first} replaces currently-serving version`)
+    await activation.getByRole('button', { name: 'Activate', exact: true }).click()
+    await activation.waitFor({ state: 'detached' })
     // server-side truth: the active version pointer moved
     const deadline = Date.now() + 12_000
     let activeNow = ''

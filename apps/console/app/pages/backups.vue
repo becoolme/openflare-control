@@ -2,6 +2,8 @@
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -121,6 +123,15 @@ const emptyDestForm = () => ({
   prefix: 'openflare-backups',
 })
 
+function snapshotDestForm() {
+  return { ...destForm }
+}
+const destFormBaseline = ref(snapshotDestForm())
+const destFormDirty = computed(
+  () => showDestForm.value && !sameVersionValue(destForm, destFormBaseline.value)
+)
+useDirtyGuard(destFormDirty, { contextSensitive: false })
+
 function clearDestFieldErrors() {
   for (const field of Object.keys(destFieldErrors) as (keyof typeof destFieldErrors)[])
     destFieldErrors[field] = ''
@@ -129,6 +140,7 @@ function clearDestFieldErrors() {
 function openAddDestination() {
   editingDest.value = null
   Object.assign(destForm, emptyDestForm())
+  destFormBaseline.value = snapshotDestForm()
   destError.value = null
   clearDestFieldErrors()
   showDestForm.value = true
@@ -148,6 +160,7 @@ function openEditDestination(dest: Destination) {
     region: dest.region,
     prefix: dest.prefix,
   })
+  destFormBaseline.value = snapshotDestForm()
   destError.value = null
   clearDestFieldErrors()
   showDestForm.value = true

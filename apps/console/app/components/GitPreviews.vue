@@ -11,6 +11,7 @@ import {
 } from '~/composables/useConsoleApi'
 import { useCopy as moduleUseCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 import { safeHttpUrl } from '~/utils/safeHttpUrl'
 
@@ -92,6 +93,27 @@ const ttlErrorId = `${ttlInputId}-error`
 const saved = ref(false)
 const tornDownCount = ref(0)
 const confirmSave = ref(false)
+type DiscardIntent =
+  | { kind: 'open'; details: HTMLDetailsElement }
+  | { kind: 'close'; details: HTMLDetailsElement }
+  | { kind: 'reload' }
+const discardIntent = ref<DiscardIntent | null>(null)
+const discardCopy = computed(() => {
+  const intent = discardIntent.value
+  if (!intent) return null
+  if (intent.kind === 'close') {
+    return {
+      title: t('common.discardUnsavedTitle'),
+      body: t('gitPreviews.confirmCloseDiscard'),
+      confirm: t('gitPreviews.discardCloseAction'),
+    }
+  }
+  return {
+    title: t('common.discardUnsavedTitle'),
+    body: t('gitPreviews.confirmReloadDiscard'),
+    confirm: t('runtimeSettings.reload'),
+  }
+})
 const { copy } = copyService()
 
 function isLive(status: string) {
@@ -161,6 +183,7 @@ function formSnapshot() {
 const dirty = computed(
   () => settings.value !== null && baseline.value !== '' && formSnapshot() !== baseline.value
 )
+useDirtyGuard(dirty)
 
 function pluralUnit(value: number, unit: 'day' | 'hour') {
   const key =
@@ -296,17 +319,14 @@ async function run(fn: () => Promise<void>, ttlValidation = false) {
   }
 }
 
-async function toggle(event: Event) {
+function toggle(event: Event) {
   const details = event.target as HTMLDetailsElement
   if (details.open) {
     if (dirty.value) {
-      if (!window.confirm(t('gitPreviews.confirmReloadDiscard'))) {
-        details.open = false
-        return
-      }
-      discardEdits()
+      discardIntent.value = { kind: 'open', details }
+      return
     }
-    await run(load)
+    void run(load)
   } else {
     confirm.value = ''
     confirmSave.value = false
@@ -319,9 +339,30 @@ function closeDetails(event: MouseEvent) {
   const details = (event.currentTarget as HTMLElement).closest('details')
   if (!details?.open || !dirty.value) return
   event.preventDefault()
-  if (!window.confirm(t('gitPreviews.confirmCloseDiscard'))) return
+  discardIntent.value = { kind: 'close', details }
+}
+
+function cancelDiscard() {
+  const intent = discardIntent.value
+  discardIntent.value = null
+  if (intent?.kind === 'open') intent.details.open = false
+}
+
+function confirmDiscard() {
+  const intent = discardIntent.value
+  if (!intent) return
+  discardIntent.value = null
+  if (intent.kind === 'reload') {
+    invalidateSave()
+    void run(load)
+    return
+  }
   discardEdits()
-  details.open = false
+  if (intent.kind === 'close') {
+    intent.details.open = false
+    return
+  }
+  void run(load)
 }
 
 function invalidateSave() {
@@ -330,7 +371,10 @@ function invalidateSave() {
   tornDownCount.value = 0
 }
 async function reloadPreviews() {
-  if (dirty.value && !window.confirm(t('gitPreviews.confirmReloadDiscard'))) return
+  if (dirty.value) {
+    discardIntent.value = { kind: 'reload' }
+    return
+  }
   invalidateSave()
   await run(load)
 }
@@ -730,6 +774,30 @@ const label = (status: string) => {
             : t('gitPreviews.emptyDisabled')
       }}</p>
     </template>
+    <UiDialog
+      :open="!!discardIntent && !!discardCopy"
+      :title="discardCopy?.title"
+      width="420px"
+      alert
+      :static="pending"
+      @close="cancelDiscard"
+    >
+      <div v-if="discardCopy" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ discardCopy.body }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="pending" @click="cancelDiscard">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="pending"
+            @click="confirmDiscard"
+            >{{ discardCopy.confirm }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </details>
 </template>
 <style scoped>

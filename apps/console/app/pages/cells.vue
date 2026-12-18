@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 definePageMeta({
   nav: 'Cells',
   crumbs: () => [{ label: 'cells' }],
@@ -19,7 +21,18 @@ const fmtDate = (iso: string | null | undefined) =>
 const endpointDialog = ref(false)
 const endpointCell = ref<CellInfo | null>(null)
 const endpointText = ref('')
+const endpointBaseline = ref<string[]>([])
 const endpointError = ref<string | null>(null)
+function endpointLines(text: string) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+}
+const endpointDirty = computed(
+  () => endpointDialog.value && !sameVersionValue(endpointLines(endpointText.value), endpointBaseline.value)
+)
+useDirtyGuard(endpointDirty, { contextSensitive: false })
 
 const confirmClearEndpoints = ref(false)
 /* Covers the whole submit, including the freshness refresh before a clear:
@@ -33,6 +46,7 @@ function closeEndpoints() {
 function openEndpoints(cell: CellInfo) {
   endpointCell.value = cell
   endpointText.value = (cell.endpoints ?? []).join('\n')
+  endpointBaseline.value = [...(cell.endpoints ?? [])]
   endpointError.value = null
   confirmClearEndpoints.value = false
   endpointDialog.value = true

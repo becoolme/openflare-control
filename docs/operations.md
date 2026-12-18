@@ -1192,6 +1192,22 @@ restored plane database can never re-sign a revision a cell already applied.
 - Signing secret: back it up separately; losing it means re-trusting a new key
   on every cell.
 
+Releases before asynchronous KV/R2 deletion removed the catalog row first, so
+an upgraded installation can contain bytes that no management API resource
+represents. To clean those pre-fix orphans, first establish the exact owning
+team and physical storage id from a database backup or runtime evidence, then
+confirm that the current database has no catalog row, version binding, or
+pending `STORAGE_PURGE` for that id; never infer the prefix from a mutable KV
+title or bucket display name. Quiesce writers (or stop the cell) and use the
+storage backend's own tooling to delete only the exact physical scope: KV keys
+under `of:kv:<team>:<physical-namespace>:` together with that namespace's
+`of:kx`/`of:ke` indexes, or cell-local R2 objects under
+`of/<team>/<physical-bucket>/` in the S3-compatible layout (the equivalent
+`<tenant>/<bucket>/` directory in the filesystem backend). Remote `ofp-` proxy
+prefixes are customer-owned and are never purge targets. If the exact physical
+identity cannot be proven, leave the bytes in place and investigate from a
+backup rather than deleting a broader prefix.
+
 ## Disaster recovery
 
 The installer state (`OPENFLARE_CONFIG_ROOT`, normally `/var/lib/openflare`) and

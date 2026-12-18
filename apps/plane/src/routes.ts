@@ -22,6 +22,7 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
+import { registerR2S3 } from './r2S3.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
 import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
@@ -206,6 +207,8 @@ export interface AppDeps {
       timing configuration and the sweep cadence read paths use for
       staleness derivation. */
   notifications?: import('./notifications/outbox.js').NotificationsConfig
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('./logExport/config.js').LogExportTransportConfig
   tlsVerification?: {
     probe: import('./tlsProbe.js').TlsProbeFn
     probeConfig: import('./tlsProbe.js').TlsProbeConfig
@@ -334,6 +337,7 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
+  registerR2S3(app, sharedDeps)
 
   // The route index the cell-router fleet polls: worker hostname → cell →
   // upstream endpoint. Rows are exactly the hostnames the owning cell's
@@ -409,7 +413,12 @@ export function createApp(deps: AppDeps): Hono {
     }),
     teardown: (ids: string[]) =>
       teardownPreviews(
-        { pool: deps.pool, signing: deps.signing ?? null, metrics: deps.metrics },
+        {
+          pool: deps.pool,
+          signing: deps.signing ?? null,
+          metrics: deps.metrics,
+          ...(deps.logstore ? { logstore: deps.logstore } : {}),
+        },
         ids
       ),
     wake: (ids: string[]) =>

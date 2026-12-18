@@ -94,6 +94,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_mtls_certificates',
+    primaryKey: ['certificate_id'],
+    columns: [
+      {
+        column: 'private_key_enc',
+        context: (row) => secretContexts.mtlsCertificatePrivateKey(value(row, 'certificate_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_git_repositories',
     primaryKey: ['binding_id'],
     columns: [
@@ -153,6 +163,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
       {
         column: 'next_credentials',
         context: (row) => secretContexts.r2MountNextCredentials(value(row, 'bucket_id')),
+      },
+    ],
+  },
+  {
+    table: 'plane_r2_s3_tokens',
+    primaryKey: ['id'],
+    columns: [
+      {
+        column: 'secret_enc',
+        context: (row) => secretContexts.r2S3TokenSecret(value(row, 'id')),
       },
     ],
   },
@@ -264,6 +284,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
       {
         column: 'secret_sealed',
         context: (row) => secretContexts.notificationChannelSecret(value(row, 'channel_id')),
+      },
+    ],
+  },
+  {
+    table: 'plane_log_exports',
+    primaryKey: ['export_id'],
+    columns: [
+      {
+        column: 'destination_sealed',
+        context: (row) => secretContexts.logExportDestination(value(row, 'export_id')),
       },
     ],
   },

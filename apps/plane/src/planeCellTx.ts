@@ -487,6 +487,18 @@ class PlaneCellTx {
       [workerId, this.clusterId]
     )
     if (deleted.rowCount === 0) throw new OfControlError(404, 'Worker not found')
+    // Deploy-hook URLs are bearer credentials scoped to this exact worker
+    // incarnation. Worker ids are deterministic (`team:name`), so a hook that
+    // survived the delete would silently become valid again for a recreated
+    // namesake. Revoke after the delete statement has taken the row lock: hook
+    // minting locks the same row, so a concurrent mint is either included in
+    // this update or can no longer resolve the deleted incarnation. Keep the
+    // row for audit history, but revoke it in the same transaction.
+    await this.client.query(
+      `update plane_deploy_hooks set revoked_at=now()
+        where target_kind='worker' and target_id=$1 and revoked_at is null`,
+      [workerId]
+    )
     await this.client.query('delete from plane_cell_ops where worker_id=$1', [workerId])
   }
 

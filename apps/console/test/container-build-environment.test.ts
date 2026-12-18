@@ -16,7 +16,7 @@ const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
 
 const global = {
   components: { UiButton, GitBuildVariables },
-  stubs: { UiIcon: true },
+  stubs: { UiIcon: true, teleport: true },
 }
 
 type PutCall = {
@@ -139,29 +139,28 @@ describe('ContainerBuildSettings', () => {
     expect((channel.element as HTMLTextAreaElement).value).toBe('stable')
   })
 
-  it('confirms before reloading unsaved build-variable edits', async () => {
+  it('confirms in an alert dialog before reloading unsaved build-variable edits', async () => {
     servePlane(stored)
     const wrapper = mountSettings()
     await flushPromises()
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
     const value = wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
     await value.setValue('beta')
-    const readsBefore = api.mock.calls.filter(
-      ([path, call]) => path === envPath && !(call as PutCall | undefined)?.method
-    ).length
+    const reads = () =>
+      api.mock.calls.filter(
+        ([path, call]) => path === envPath && !(call as PutCall | undefined)?.method
+      ).length
+    const readsBefore = reads()
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((candidate) => candidate.text() === text)!
 
     await button(wrapper, 'Reload').trigger('click')
     await flushPromises()
-    expect(
-      api.mock.calls.filter(
-        ([path, call]) => path === envPath && !(call as PutCall | undefined)?.method
-      )
-    ).toHaveLength(readsBefore)
+    expect(reads()).toBe(readsBefore)
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain('discards the unsaved build variable changes')
     expect(
       (
         wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
@@ -169,8 +168,20 @@ describe('ContainerBuildSettings', () => {
       ).value
     ).toBe('beta')
 
-    confirmDialog.mockReturnValue(true)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(reads()).toBe(readsBefore)
+    expect(
+      (
+        wrapper.findAll('textarea[aria-label="Build variable value"]')[1]!
+          .element as HTMLTextAreaElement
+      ).value
+    ).toBe('beta')
+
     await button(wrapper, 'Reload').trigger('click')
+    await flushPromises()
+    await dialogButton('Reload').trigger('click')
     await flushPromises()
     expect(
       (
@@ -178,7 +189,7 @@ describe('ContainerBuildSettings', () => {
           .element as HTMLTextAreaElement
       ).value
     ).toBe('stable')
-    confirmDialog.mockReset()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
   })
 
   it('adds an entry, marks it secret and saves it behind If-Match', async () => {

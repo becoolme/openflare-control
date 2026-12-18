@@ -604,7 +604,12 @@ create index if not exists plane_worker_tokens_owner on plane_worker_tokens(work
 -- hash of the secret is stored; the plaintext secret is returned once at
 -- creation and thereafter exists only in the caller's hands (the URL is the
 -- credential). Revocation is a timestamp, never a delete, so usage history
--- survives. target_id is the Worker id (`team:name`) or container id.
+-- survives. target_id is the Worker id (`team:name`) or container id. It is
+-- deliberately not a foreign key: the target kind is polymorphic, containers
+-- soft-delete their rows, and audit rows may outlive a team. Every lifecycle
+-- deletion path instead stamps revoked_at in the same transaction, because
+-- worker/team/cell ids can be reused and a live hook must never attach to a
+-- later incarnation.
 create table if not exists plane_deploy_hooks (
   id text primary key,
   target_kind text not null check (target_kind in ('worker', 'app')),
@@ -787,6 +792,33 @@ create table if not exists plane_certificates (
 alter table plane_certificates
   add column if not exists matched_hostnames text[] not null default '{}';
 create index if not exists plane_certificates_not_after on plane_certificates (not_after);
+
+-- Team-owned client certificates for outbound mTLS bindings. The public chain
+-- is retained because the trusted egress path needs to present it; the private
+-- key is write-only through the management API and must always be v2 sealed.
+-- `revision` bumps on rotation so later render-input/snapshot integration can
+-- propagate replacement and deletion through the normal publication path.
+create table if not exists plane_mtls_certificates (
+  certificate_id text primary key check (certificate_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null check (length(name) between 1 and 100),
+  fingerprint text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+  subject text not null,
+  issuer text not null,
+  serial_number text not null,
+  certificate_pem text not null,
+  private_key_enc text not null check (private_key_enc like 'enc:v2:%'),
+  chain_certificates integer not null check (chain_certificates between 1 and 10),
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  revision bigint not null default 1 check (revision > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name),
+  unique (team_id, fingerprint)
+);
+create index if not exists plane_mtls_certificates_team_expiry
+  on plane_mtls_certificates (team_id, not_after);
 
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
@@ -1232,6 +1264,23 @@ create table if not exists plane_bundle_object_deletions (
   created_at timestamptz not null default now()
 );
 
+-- Private source maps keyed by the owning Worker and bundle artifact they
+-- describe. They are read only by the log-ingest remapper, never by
+-- cell/worker ingress routes, and cascade away with the worker or bundle
+-- registry row (unreferenced GC). Worker scoping keeps a shared bundle digest
+-- from letting one tenant overwrite another tenant's mappings.
+create table if not exists plane_bundle_source_maps (
+  worker_id text not null references plane_workers(id) on delete cascade,
+  bundle_sha256 text not null references plane_bundle_objects(digest) on delete cascade,
+  sha256 text not null,
+  bytes integer not null check (bytes >= 0),
+  source_map text not null,
+  created_at timestamptz not null default now(),
+  primary key (worker_id, bundle_sha256)
+);
+create index if not exists plane_bundle_source_maps_bundle
+  on plane_bundle_source_maps (bundle_sha256);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
 -- bundle retention atomically removes the registry row and its claims. The
@@ -1452,6 +1501,25 @@ alter table plane_kv_namespaces add column if not exists shared_storage boolean 
 -- Keep legacy name-based R2 bindings in their original object prefix.
 alter table plane_r2_buckets add column if not exists shared_storage boolean not null default false;
 alter table plane_versions add column if not exists r2_binding_routes jsonb not null default '{}';
+-- S3-compatible R2 endpoint credentials. Secrets are sealed with the plane
+-- secrets cipher and bound to (table, id, column); bucket_id pins a token to
+-- the physical bucket so deleting and recreating the same name cannot revive
+-- an old credential.
+create table if not exists plane_r2_s3_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  label text not null,
+  access_key_id text not null unique,
+  secret_enc text not null,
+  bucket_id text references plane_r2_buckets(bucket_id) on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+create index if not exists plane_r2_s3_tokens_team
+  on plane_r2_s3_tokens(team_id, created_at desc, id desc);
 create table if not exists plane_retired_r2_buckets (
   bucket_id text primary key,
   bucket_name text not null,
@@ -1594,6 +1662,69 @@ create index if not exists plane_logs_cell_ts on plane_logs (cell_id, ts_ms desc
 create index if not exists plane_logs_worker_ts_id on plane_logs (cell_id, worker_id, ts_ms desc, id desc);
 create index if not exists plane_logs_worker_id on plane_logs (cell_id, worker_id, id);
 create index if not exists plane_logs_created on plane_logs (created_at);
+
+-- Batched worker-log export configuration. The destination JSON is one
+-- cipher-sealed value (`enc:v2:`); it contains either the HTTPS webhook URL
+-- plus signing secret or the S3-compatible endpoint, bucket and credential
+-- pair. The cursor columns name the last acknowledged logstore row for
+-- operator observability; authoritative completion state is the per-day
+-- ingestion-order watermark below because a late-ingested row can belong to
+-- an older UTC day file. Delivery is at-least-once: watermarks move only after a
+-- destination accepts the batch, while the retained logstore itself is the
+-- bounded outage spool.
+create table if not exists plane_log_exports (
+  export_id text primary key check (export_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  worker_id text references plane_workers(id) on delete cascade,
+  name text not null,
+  enabled boolean not null default true,
+  destination_kind text not null check (destination_kind in ('webhook','s3')),
+  destination_sealed text not null,
+  batch_interval_ms integer not null
+    check (batch_interval_ms between 5000 and 3600000),
+  batch_size integer not null check (batch_size between 1 and 500),
+  format text not null default 'ndjson' check (format = 'ndjson'),
+  start_ts_ms bigint not null check (start_ts_ms >= 0),
+  cursor text,
+  cursor_ts_ms bigint check (cursor_ts_ms >= 0),
+  next_attempt_at timestamptz not null default now(),
+  lease_owner text,
+  lease_expires_at timestamptz,
+  consecutive_failures integer not null default 0 check (consecutive_failures >= 0),
+  last_error text,
+  last_error_at timestamptz,
+  last_success_at timestamptz,
+  last_delivery_id text,
+  last_batch_records integer check (last_batch_records >= 0),
+  last_batch_bytes integer check (last_batch_bytes >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((lease_owner is null) = (lease_expires_at is null))
+);
+create index if not exists plane_log_exports_team
+  on plane_log_exports(team_id, created_at, export_id);
+create index if not exists plane_log_exports_due
+  on plane_log_exports(next_attempt_at) where enabled;
+create index if not exists plane_log_exports_lease
+  on plane_log_exports(lease_expires_at) where lease_expires_at is not null;
+
+-- Insertion-order high-watermarks for batched log export. Log rows are
+-- partitioned by event UTC day but appended in ingestion order inside each
+-- file; one watermark per retained day is therefore what makes export
+-- complete even when a row is ingested late into an older day. The random
+-- generation identifies the file incarnation: deleting and recreating a day
+-- file resets its SQLite ingestion sequence, and stale progress from the old
+-- incarnation must never hide rows in the new one. Rows are updated only
+-- after destination acknowledgement, so a crash or uncertain response
+-- replays the batch (at-least-once) instead of dropping it.
+create table if not exists plane_log_export_cursors (
+  export_id text not null references plane_log_exports(export_id) on delete cascade,
+  day text not null check (day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  order_id bigint not null check (order_id >= 0),
+  generation text not null,
+  updated_at timestamptz not null default now(),
+  primary key (export_id, day)
+);
 
 create table if not exists plane_d1_ops (
   id text primary key,
@@ -3695,7 +3826,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
 end
 $$;
 drop index if exists plane_audit_events_team;
@@ -5581,6 +5712,25 @@ create table if not exists plane_security_events (
 );
 create index if not exists plane_security_events_expiry on plane_security_events(observed_at);
 create index if not exists plane_security_events_recent on plane_security_events(team_id, observed_at desc);
+
+-- Upgrade migration for hooks issued before target deletion revoked them.
+-- The row is retained for audit, but no bearer URL may remain live when its
+-- worker incarnation is gone or its container incarnation is soft-deleted.
+-- This stays idempotent rather than using a one-shot marker: rows written by
+-- a pre-fix binary during a rolling upgrade are caught by a later boot.
+update plane_deploy_hooks h
+   set revoked_at=now()
+ where h.revoked_at is null
+   and (
+     (h.target_kind='worker' and not exists (
+       select 1 from plane_workers w where w.id=h.target_id
+     ))
+     or
+     (h.target_kind='app' and not exists (
+       select 1 from plane_containers c
+        where c.container_id=h.target_id and c.deleted_at is null
+     ))
+   );
 
 -- Render-inputs cache invalidation watermark. Every table whose rows feed
 -- GET /api/internal/clusters/:clusterId/of/render-inputs has a trigger that

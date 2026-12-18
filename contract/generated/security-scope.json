@@ -218,7 +218,21 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
       "scopes": [
         "teamId"
       ]
@@ -240,6 +254,13 @@
     {
       "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/r2/tokens/{tokenId}",
       "scopes": [
         "teamId"
       ]
@@ -958,6 +979,34 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels",
       "scopes": [
         "teamId"
@@ -1014,6 +1063,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/registry-credentials",
       "scopes": [
         "teamId"
@@ -1063,6 +1119,13 @@
     {
       "method": "PATCH",
       "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/log-exports/{exportId}",
       "scopes": [
         "teamId"
       ]
@@ -1602,6 +1665,20 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/teams/{teamId}/log-exports",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/teams/{teamId}/notifications/channels",
       "scopes": [
         "teamId"
@@ -1638,6 +1715,13 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/projects/{project}/environments",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/r2/tokens",
       "scopes": [
         "teamId"
       ]
@@ -1855,6 +1939,13 @@
     {
       "method": "PUT",
       "path": "/api/v1/teams/{teamId}/members/{login}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
       "scopes": [
         "teamId"
       ]

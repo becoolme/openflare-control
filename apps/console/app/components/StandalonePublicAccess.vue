@@ -9,6 +9,7 @@ import {
   type StandaloneContainer,
   type TemplateConnection,
 } from '~/utils/standaloneContainers'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /**
  * Connection info (template containers) and public TCP exposure
  * (containers-public-tcp-design) for a standalone container's Overview tab.
@@ -120,10 +121,22 @@ interface Editing {
   originalHint?: boolean
   existing: boolean
   cidrs: string
+  initialCidrs: string
   showUnverifiedConnection: boolean
+  initialShowUnverifiedConnection: boolean
   confirm: boolean
 }
 const editing = ref<Editing | null>(null)
+const editingDirty = computed(() => {
+  const current = editing.value
+  return (
+    current !== null &&
+    (current.cidrs !== current.initialCidrs ||
+      current.showUnverifiedConnection !== current.initialShowUnverifiedConnection ||
+      current.confirm)
+  )
+})
+useDirtyGuard(editingDirty)
 const parsed = computed(() => (editing.value ? splitCidrs(editing.value.cidrs) : []))
 const cidrErrors = computed(() =>
   parsed.value.map(cidrError).filter((e): e is string => e !== null)
@@ -142,7 +155,9 @@ function openExpose(portName: string) {
     portName,
     existing: false,
     showUnverifiedConnection: false,
+    initialShowUnverifiedConnection: false,
     cidrs: '',
+    initialCidrs: '',
     confirm: false,
   }
 }
@@ -152,7 +167,9 @@ function openEdit(p: ContainerPublicPort) {
     existing: true,
     originalHint: p.showUnverifiedConnection ?? false,
     showUnverifiedConnection: p.showUnverifiedConnection ?? false,
+    initialShowUnverifiedConnection: p.showUnverifiedConnection ?? false,
     cidrs: p.allowCidrs.join('\n'),
+    initialCidrs: p.allowCidrs.join('\n'),
     confirm: false,
   }
 }

@@ -27,4 +27,5 @@ useHead({
   <NuxtLayout>
     <NuxtPage />
   </NuxtLayout>
+  <DirtyGuardDialog />
 </template>

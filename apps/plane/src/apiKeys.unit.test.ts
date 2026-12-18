@@ -35,6 +35,17 @@ describe('API key scope matrix', () => {
     }
   )
 
+  it.each(['GET', 'HEAD', 'PUT', 'POST', 'DELETE'])(
+    '%s on team mTLS certificates is master-only, not teams:*',
+    (method) => {
+      const certificates = ['api', 'v1', 'teams', ':teamId', 'mtls-certificates']
+      expect(staticScopeRequirement(method, certificates)).toEqual({ type: 'none' })
+      expect(staticScopeRequirement(method, [...certificates, ':certificateId'])).toEqual({
+        type: 'none',
+      })
+    }
+  )
+
   it('still classifies ordinary team routes by the teams resource', () => {
     expect(staticScopeRequirement('GET', ['api', 'v1', 'teams', ':teamId'])).toEqual({
       type: 'anyOf',
@@ -273,6 +284,12 @@ describe('vectorize scope', () => {
     expect(
       opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'vectorize' } })
     ).toBe('vectorize:write')
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'kv' } })).toBe(
+      'kv:write'
+    )
+    expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'r2' } })).toBe(
+      'r2:write'
+    )
     // Unknown/other storage discriminators stay unclassifiable (fail closed).
     expect(opScope({ channel: 'cell', kind: 'STORAGE_PURGE', payload: { storage: 'other' } })).toBe(
       null

@@ -536,7 +536,7 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability`, `vectorize`, `flagship` and
+`containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship` and
 `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
@@ -591,6 +591,7 @@ list is fixed at creation — keys have no update route):
 | `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings                                                                                     |
 | `projects:read`, `projects:write`           | team projects and project environments                                                                                                   |
 | `notifications:read`, `notifications:write` | metric alerts, alert rules, notification event types and team notification channels                                                      |
+| `log-exports:read`, `log-exports:write`     | team worker-log export configuration and delivery state                                                                                  |
 | `observability:read`                        | observability logs, invocations, fields, operations and tail (no write surface)                                                          |
 
 The other operator-key resources (`kv`, `d1`, `r2`, `queues`, `k2`,
@@ -777,18 +778,18 @@ request previews per team (default 10).
 
 Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
 
-| Method | Path                                               | Purpose                                                  |
-| ------ | -------------------------------------------------- | -------------------------------------------------------- |
-| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                             |
-| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`           |
-| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames       |
-| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings        |
-| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`               |
-| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames) |
-| GET    | `.../versions`                                     | version history                                          |
-| POST   | `.../versions`                                     | create a version (see below)                             |
-| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)          |
-| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call   |
+| Method | Path                                               | Purpose                                                                           |
+| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                      |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                    |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                 |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                        |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics) |
+| GET    | `.../versions`                                     | version history                                                                   |
+| POST   | `.../versions`                                     | create a version (see below)                                                      |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                   |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                            |
 
 Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row
@@ -1312,6 +1313,24 @@ Traefik's file provider and removes them when they enter the renewal takeover
 window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
 renew before expiry. See [acme-json-import.md](acme-json-import.md).
 
+**Team mTLS client certificates.** `POST /api/v1/teams/{team}/mtls-certificates`
+accepts `name`, `certificatePem` and `privateKeyPem`. The chain must contain
+only PEM certificate blocks in leaf-first order, each certificate signed by the
+next; the leaf must be unexpired and the private key must match its public key.
+A team may store at most 100 certificates, and duplicate names or duplicate leaf
+material conflict. `GET /api/v1/teams/{team}/mtls-certificates` and
+`GET .../mtls-certificates/{certificateId}` return metadata only: fingerprint,
+subject, issuer, serial number, chain length, validity times, `status`
+(`not-yet-valid`, `active` or `expired`), revision and timestamps. Certificate
+PEM bodies and private keys are never returned. `PUT .../{certificateId}`
+rotates name and material under the stable certificate id and bumps `revision`;
+`DELETE .../{certificateId}` removes both. The private key is sealed with
+`PLANE_SECRETS_KEY` under the row-bound `enc:v2` format, rotation and deletion
+are audited without key material, and every route in this family is
+master-token-only. These rows are the control-plane certificate inventory for
+outbound mTLS bindings; worker binding injection and the egress fetch path are
+separate runtime integration work.
+
 ### Bundles
 
 | Method | Path                                    | Purpose                                                                                                                                                                                           |
@@ -1346,8 +1365,8 @@ reads (recent ops for that resource); there is no per-resource GET-by-id alias
 | Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                       |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                                                                                                                                                       |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`; cell-local DELETE queues `STORAGE_PURGE` and returns `202 {opId}`; S3-compatible endpoint (`/s3/...` or root path style) with team token routes `GET/POST/DELETE /api/v1/teams/{teamId}/r2/tokens`                                   |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                               |
 | Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                          |
 | K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                         |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                 |
@@ -1366,6 +1385,37 @@ recreate is needed to rename. The new name must be free in the owning team on
 that cell (409 otherwise), and a rename while a storage purge is pending is
 rejected with 409. Deployments that reference a database or stream by name
 must be updated to the new name; references by id are unaffected.
+
+### S3-compatible R2 endpoint
+
+The plane exposes a path-style S3 API for R2 buckets on the plane origin. Use
+`--endpoint-url https://<plane>/s3` (or the plane origin directly); only
+`GET/HEAD/PUT/DELETE` (plus `POST ?delete` for DeleteObjects) are accepted and every request must be signed with AWS
+Signature Version 4 over the `s3` service. The credential scope region is
+accepted as signed (`auto` works for AWS CLI with `--region auto`). Supported
+operations are ListBuckets (`GET /`), HeadBucket (`HEAD /{bucket}`),
+GetBucketLocation (`GET /{bucket}?location`), ListObjectsV2
+(`GET /{bucket}?list-type=2`), Get/Head/Put/Delete object, and DeleteObjects
+(`POST /{bucket}?delete`). Presigned query-string URLs generated by AWS SDK
+presigners are accepted; header-signed requests allow 15 minutes of clock skew,
+presigned URLs expire at `X-Amz-Date + X-Amz-Expires` (maximum 7 days), and
+incoming request bodies are capped at the same 4 MiB inline cell-op limit as
+the management R2 operations. Multipart uploads and CreateBucket/DeleteBucket
+are not implemented in this phase and return `501 NotImplemented`.
+
+Create S3 API credentials with the master-token-only token routes:
+
+| Request                                             | Behavior                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/teams/{teamId}/r2/tokens`              | List up to 200 newest token records (`truncated` true when older rows exist). Secrets are never returned.                                                                                                                                                                                             |
+| `POST /api/v1/teams/{teamId}/r2/tokens`             | Create `{label, bucketName?, expiresAt?}`. Returns `{token:{accessKeyId, secretAccessKey, ...}}` once; the secret is sealed at rest. Omit `bucketName` for team-wide access or pin the token to one bucket (resolved to its physical bucket ID, so recreating a bucket does not revive an old token). |
+| `DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}` | Revoke the token idempotently; the next S3 request fails with `InvalidAccessKeyId`.                                                                                                                                                                                                                   |
+
+S3 requests authenticate as the owning token, are restricted to the token's
+team (and optional bucket) with no caller-supplied scope fields, and are
+recorded in the audit log under actor kind `r2_token`. Cross-team bucket names
+return `NoSuchBucket` and never create a cell operation. Token creation and
+revocation are audited as `r2.s3_token.create` / `r2.s3_token.revoke`.
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 
@@ -1408,6 +1458,21 @@ and target, and the Worker keeps serving its current version. Shared-storage
 KV/R2 activation validates the version's pinned physical incarnation, so a
 same-name replacement is never substituted for the deleted resource.
 
+Deleting a cell-local KV namespace or R2 bucket is asynchronous. After the
+reference check the plane submits `STORAGE_PURGE` for the server-minted
+physical id and returns `202 {opId, seq, channel:"cell",
+status:"PURGE_PENDING", statusUrl}`. Repeated deletes reuse the pending op.
+The catalog row stays visible until the cell reports `complete:true`, but it
+is already retired: pending data operations are canceled once, new data
+operations and new bindings are rejected, and activation of an inactive
+version that points at the resource fails closed. An incomplete purge ack is
+requeued with backoff; a failed, expired, or permanently incomplete purge
+leaves the catalog row so a later DELETE can submit a fresh pass. A cell
+without both `storagePurge` and the relevant `kv`/`r2` backend capability
+returns 409 and leaves the resource intact. R2 proxy buckets remain the
+exception documented above: detaching the OpenFlare mapping never deletes
+objects in the remote bucket.
+
 Legacy rows return `shared_storage: false`. Existing versions keep their
 original addresses, and the compatibility identity is narrower than the
 shared-storage one: a legacy KV binding is valid only by its logical
@@ -1416,7 +1481,10 @@ physical ids are not catalog aliases. Legacy rows are not tombstoned when
 deleted, so a later deploy to one takes the same 400 never-declared path
 rather than the shared-storage 409. A name-based R2 binding or a logical
 KV binding can contain different data from the management browser. Inspect
-both stores before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
+both stores before migrating. Because one legacy catalog row can represent
+both keyspaces while `STORAGE_PURGE` can attest only the physical one,
+deleting such a KV namespace or cell-local R2 bucket returns 409 rather than
+pretending the whole resource was removed. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
 K2 streams are cell/team-scoped ownership records. The stream routes have
 their own API-key scope: reads need `k2:read` and mutations (create,
@@ -1655,7 +1723,10 @@ log records timestamped before that retention window are refused at ingest.
 Deleting a team also purges its log rows immediately in both stores — log rows
 key on the deterministic worker id (`team:name`), so without the purge a
 recreated team id with a same-named worker would inherit the dead tenant's
-retained logs.
+retained logs. Deleting a worker (including preview teardown) purges that
+worker's log rows in both stores for the same reason: a worker recreated with
+the same name starts with a clean log view instead of interleaving the dead
+instance's retained entries.
 A single ingest batch may open at most 8 day files (the newest days win) and
 the store keeps at most 16 day databases open at once, evicting the
 least-recently-used handle.
@@ -1730,6 +1801,32 @@ The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
 it reads the same store and requires the same `observability:read` API-key
 scope. New log batches are no longer written to the legacy PostgreSQL
 `plane_logs` table; the table remains for this release.
+
+### Batched worker-log exports
+
+`GET/POST /api/v1/teams/{teamId}/log-exports` and
+`GET/PATCH/DELETE /api/v1/teams/{teamId}/log-exports/{exportId}` manage
+team-owned batched NDJSON exports of the retained worker logs. An export is
+scoped either to one worker or to the whole team (including later-created
+workers) and delivers at least once to a signed HTTPS webhook or an
+S3-compatible object store.
+
+The create and patch bodies carry destination credential material, but list
+and read responses never return webhook signing secrets or object-store
+secret keys. A generated webhook signing secret is returned once by the write
+that generated it. Operator API keys use `log-exports:read` /
+`log-exports:write`; member API keys use the same scope names. Members need a
+deployer grant for writes, while any team grant can read masked destination
+metadata and delivery state. Create, update and delete are step-up actions
+and audited.
+
+Delivery state on the read response (`consecutiveFailures`, `lastError`,
+`nextAttemptAt`, `lastSuccessAt`, `lastDeliveryId`, `lastBatchRecords` and
+`lastBatchBytes`) is the primary failure-observability surface. Watermarks
+move only after destination acknowledgement; the retained logstore is the
+bounded outage spool and export does not extend retention. Delivery format,
+object keys, signature verification, retry and deletion semantics are covered
+in [log-exports.md](log-exports.md).
 
 ### User-defined metric alert rules
 

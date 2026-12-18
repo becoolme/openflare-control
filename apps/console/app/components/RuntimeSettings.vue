@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 type Value = string | boolean | number
 interface Field {
@@ -50,6 +51,7 @@ const changes = computed(() => {
   return result
 })
 const dirty = computed(() => Object.keys(changes.value).length > 0)
+useDirtyGuard(dirty, { contextSensitive: false })
 const path = '/api/v1/system/settings'
 async function load() {
   const result = await action.run(() => consoleApi<{ groups: Group[] }>(path))

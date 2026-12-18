@@ -300,6 +300,78 @@ export const BackupDestination = named(
     'legacy endpoint userinfo is masked.'
 )
 
+export const MtlsCertificate = named(
+  'MtlsCertificate',
+  z.looseObject({
+    certificateId: z.string().regex(/^[a-z0-9]{26}$/),
+    name: z.string(),
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    subject: z.string(),
+    issuer: z.string(),
+    serialNumber: z.string(),
+    chainCertificates: z.number().int(),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    status: z.enum(['not-yet-valid', 'active', 'expired']),
+    revision: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'Metadata for one team mTLS client certificate. The certificate chain and private key are never returned; expiry is explicit through `notAfter` and `status`.'
+)
+
+export const LogExportDestination = named(
+  'LogExportDestination',
+  z.union([
+    z.looseObject({
+      type: z.literal('webhook'),
+      url: z.string(),
+      secretConfigured: z.literal(true),
+    }),
+    z.looseObject({
+      type: z.literal('s3'),
+      endpoint: z.string(),
+      bucket: z.string(),
+      accessKeyId: z.string(),
+      region: z.string(),
+      prefix: z.string(),
+      secretAccessKeyConfigured: z.literal(true),
+    }),
+  ]),
+  'Public destination metadata. Webhook URLs are masked when they carry query credentials; signing secrets and object-store secret keys are write-only.'
+)
+
+export const LogExport = named(
+  'LogExport',
+  z.looseObject({
+    exportId: z.string(),
+    teamId: z.string(),
+    workerId: z.string().nullable(),
+    workerName: z.string().nullable(),
+    name: z.string(),
+    enabled: z.boolean(),
+    destination: LogExportDestination,
+    format: z.literal('ndjson'),
+    batchIntervalMs: z.number().int(),
+    batchSize: z.number().int(),
+    startAtMs: z.number().int(),
+    cursor: z.string().nullable(),
+    cursorTsMs: z.number().int().nullable(),
+    nextAttemptAt: timestamp,
+    leaseExpiresAt: timestamp,
+    consecutiveFailures: z.number().int(),
+    lastError: z.string().nullable(),
+    lastErrorAt: timestamp,
+    lastSuccessAt: timestamp,
+    lastDeliveryId: z.string().nullable(),
+    lastBatchRecords: z.number().int().nullable(),
+    lastBatchBytes: z.number().int().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One team-owned batched worker-log export and its operator-visible delivery state.'
+)
+
 export const RegistryCredential = named(
   'RegistryCredential',
   z.looseObject({

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import {
   settingsPayload,
   type BackupSettings,
@@ -24,6 +25,26 @@ const form = reactive<{
   retentionCount: number | string | null
   retentionDays: number | string | null
 }>({ scheduleHours: null, retentionCount: null, retentionDays: null })
+const settingsBaseline = ref<{
+  scheduleHours: number | string | null
+  retentionCount: number | string | null
+  retentionDays: number | string | null
+}>({ scheduleHours: null, retentionCount: null, retentionDays: null })
+const blankAsNull = (value: number | string | null) => (value === '' ? null : value)
+const settingsDirty = computed(
+  () =>
+    blankAsNull(form.scheduleHours) !== blankAsNull(settingsBaseline.value.scheduleHours) ||
+    blankAsNull(form.retentionCount) !== blankAsNull(settingsBaseline.value.retentionCount) ||
+    blankAsNull(form.retentionDays) !== blankAsNull(settingsBaseline.value.retentionDays)
+)
+useDirtyGuard(settingsDirty, { contextSensitive: false })
+function snapshotSettingsForm() {
+  settingsBaseline.value = {
+    scheduleHours: form.scheduleHours,
+    retentionCount: form.retentionCount,
+    retentionDays: form.retentionDays,
+  }
+}
 watch(
   () => data.value?.settings,
   (s) => {
@@ -31,6 +52,7 @@ watch(
     form.scheduleHours = s.scheduleHours
     form.retentionCount = s.retentionCount
     form.retentionDays = s.retentionDays
+    snapshotSettingsForm()
   },
   { immediate: true }
 )
@@ -66,8 +88,10 @@ async function save() {
     () => consoleApi('/api/v1/backups/settings', { method: 'PUT', body: JSON.stringify(body) }),
     { success: 'backup settings saved — backup-runner applies them within a minute' }
   )
-  if (done !== undefined) await refresh()
-  else if (action.error.value) errors.value = [action.error.value]
+  if (done !== undefined) {
+    snapshotSettingsForm()
+    await refresh()
+  } else if (action.error.value) errors.value = [action.error.value]
 }
 </script>
 

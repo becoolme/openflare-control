@@ -7,6 +7,7 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSelect from '~/components/ui/Select.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import type { GitDetectionPreview } from '~/types/generated/plane-openapi.v1'
 
 const api = vi.fn()
@@ -311,6 +312,7 @@ describe('GitHub app import', () => {
     mockApi(generatedPreview())
     const w = mountImport()
     await chooseRepository(w)
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('[data-git-root]').setValue('apps/web')
     await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
@@ -320,6 +322,8 @@ describe('GitHub app import', () => {
     expect(w.get('[data-detected-framework]').text()).toBe('Next.js')
     expect((w.get('[data-git-port]').element as HTMLInputElement).value).toBe('3000')
 
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
     await w.get('[data-override-start]').setValue('node server.js')
     await w.get('[data-override-port]').setValue('4000')
     await flushPromises()
@@ -345,6 +349,8 @@ describe('GitHub app import', () => {
       },
     })
     expect(push).toHaveBeenCalledWith('/apps/site/deployments?team=team-1')
+    expect(dirtyGuardActive.value).toBe(false)
+    w.unmount()
   })
 
   it('shows the no-match state and refuses to create until detection succeeds', async () => {

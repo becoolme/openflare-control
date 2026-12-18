@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref, watch, computed } from 'vue'
 import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -55,10 +56,13 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     .findAll('button')
     .find((b) => b.text().includes('New rule'))!
     .trigger('click')
+  expect(dirtyGuardActive.value).toBe(false)
   await w.get('input[maxlength="80"]').setValue('Test')
+  expect(dirtyGuardActive.value).toBe(true)
   await w.get('select').setValue('web')
   await w.get('form').trigger('submit')
   await flushPromises()
+  expect(dirtyGuardActive.value).toBe(false)
   expect(api.mock.calls[1]?.[1]).toMatchObject({
     method: 'PUT',
     body: {

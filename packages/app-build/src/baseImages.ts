@@ -40,7 +40,7 @@ export const APP_BASE_IMAGE_DIGESTS: Readonly<Record<string, string>> = Object.f
   'node:24-bookworm-slim':
     'sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8',
   'node:26-bookworm-slim':
-    'sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f',
+    'sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e',
   'python:3.9-slim': 'sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b',
   'python:3.10-slim': 'sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d',
   'python:3.11-slim': 'sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34',

@@ -326,6 +326,56 @@ maybe('member api keys e2e', () => {
     ).toBe(200)
   })
 
+  it('bounds worker-log exports by member key scope, team subset and role', async () => {
+    const member = await createMember('log-export-scope')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const writeKey = await createKey(signed.token, {
+      label: 'team a log exports write',
+      expiresAt,
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['log-exports:write'],
+    })
+    const readKey = await createKey(signed.token, {
+      label: 'team a log exports read',
+      expiresAt,
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['log-exports:read'],
+    })
+    const writeToken = writeKey.body.data.key.token as string
+    const readToken = readKey.body.data.key.token as string
+    const collectionA = `/api/v1/teams/${teamA}/log-exports`
+    const created = await call('POST', collectionA, bearer(writeToken), {
+      name: 'member-key-log-export',
+      destination: {
+        type: 's3',
+        endpoint: 'https://minio.example.com',
+        bucket: 'member-key-logs',
+        accessKeyId: 'member-key-access',
+        secretAccessKey: 'member-key-secret',
+        region: 'auto',
+      },
+    })
+    expect(created.status, created.text).toBe(201)
+    const exportId = created.body.data.export.exportId as string
+    const detailA = `${collectionA}/${exportId}`
+    try {
+      expect((await call('GET', detailA, bearer(readToken))).status).toBe(200)
+      expect((await call('PATCH', detailA, bearer(readToken), { enabled: false })).status).toBe(403)
+      // Write does not imply read in the exact method/scope model, even
+      // though a successful mutation response returns the updated row.
+      expect((await call('GET', detailA, bearer(writeToken))).status).toBe(403)
+      // The key team subset is enforced before the member's team-B deployer grant.
+      expect(
+        (await call('GET', `/api/v1/teams/${teamB}/log-exports`, bearer(writeToken))).status
+      ).toBe(403)
+    } finally {
+      await master('DELETE', detailA)
+    }
+  })
+
   it('bounds observability reads to the key team subset', async () => {
     const member = await createMember('obs-scope')
     const signed = await signIn(member.login, member.credential)

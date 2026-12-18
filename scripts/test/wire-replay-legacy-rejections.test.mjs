@@ -4,6 +4,8 @@ import test from 'node:test'
 import {
   durableObjectUsageAddition,
   expectedControlRejections,
+  mainReleaseAckAdditions,
+  pinnedAckTrafficSplitsAddition,
   releaseAckAdditions,
   releaseCellReportAdditions,
   sameIssues,
@@ -13,6 +15,7 @@ test('reviewed legacy rejection inventory covers release and pinned consumers ex
   assert.deepEqual(
     [...expectedControlRejections.keys()].sort(),
     [
+      'main/pinned/ack',
       'main/pinned/cell-report',
       'main/release/ack',
       'main/release/cell-report',
@@ -21,8 +24,12 @@ test('reviewed legacy rejection inventory covers release and pinned consumers ex
       'pinned/release/cell-report',
     ].sort()
   )
+  assert.deepEqual(expectedControlRejections.get('pinned/release/ack'), releaseAckAdditions)
+  assert.deepEqual(expectedControlRejections.get('main/release/ack'), mainReleaseAckAdditions)
+  assert.deepEqual(expectedControlRejections.get('main/pinned/ack'), [
+    pinnedAckTrafficSplitsAddition,
+  ])
   for (const producer of ['pinned', 'main']) {
-    assert.deepEqual(expectedControlRejections.get(`${producer}/release/ack`), releaseAckAdditions)
     assert.deepEqual(
       expectedControlRejections.get(`${producer}/release/cell-report`),
       releaseCellReportAdditions

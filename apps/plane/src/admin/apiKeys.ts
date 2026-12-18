@@ -66,6 +66,7 @@ export const API_KEY_RESOURCES = [
   'containers',
   'browser-run',
   'notifications',
+  'log-exports',
   'observability',
   'vectorize',
   'flagship',
@@ -201,6 +202,8 @@ export function opScope(input: OpAuthorizationInput): string | null {
           ? (input.payload as Record<string, unknown>).storage
           : undefined
       if (storage === 'vectorize') return 'vectorize:write'
+      if (storage === 'kv') return 'kv:write'
+      if (storage === 'r2') return 'r2:write'
       return null
     }
     default:
@@ -298,8 +301,9 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
  * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
  * plus imported TLS certificates, whose cell endpoint returns decrypted
- * private keys to the materializer, and the team secrets store, whose values
- * are consumed by that team's workers.
+ * private keys to the materializer, team mTLS client certificates, whose
+ * private keys are sealed for outbound use, and the team secrets store,
+ * whose values are consumed by that team's workers.
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
@@ -314,6 +318,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'deploy-hooks',
   'member-api-keys',
   'certificates',
+  'mtls-certificates',
   'edge-security',
   'cloudflare-tokens',
   'secrets-store',

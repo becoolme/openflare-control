@@ -39,6 +39,7 @@ export const AUDIT_ACTOR_KINDS = [
   'git_runner',
   'system',
   'deploy_hook',
+  'r2_token',
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const

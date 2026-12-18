@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../app/composables/useConsoleApi', () => mocks)
 
 import D1DetailPage from '~/pages/d1/[db].vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { clearD1History, d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
 import { workerPath } from '~/utils/workerPath'
 
@@ -171,6 +172,29 @@ describe('D1 SQL query history privacy', () => {
     expect(wrapper.findAll('.d1-hist-i')).toHaveLength(0)
     // Alice's entry is untouched and only the principal-scoped key holds it.
     expect(localStorage.getItem(aliceKey)).toBe(JSON.stringify(['SELECT secret FROM users']))
+  })
+
+  it('registers unsubmitted SQL edits and marks submitted SQL clean', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    const editor = wrapper.get('textarea[aria-label="SQL"]')
+    await editor.setValue('SELECT 42')
+    expect(dirtyGuardActive.value).toBe(true)
+
+    await editor.setValue("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;")
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await editor.setValue('SELECT 42')
+    const run = wrapper.findAll('button').find((button) => button.text() === 'Run query')!
+    await run.trigger('click')
+    await flushPromises()
+    expect(mocks.consoleApi).toHaveBeenCalledWith(
+      '/api/v1/cells/cell-a/d1/databases/db-a/query',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('clears every D1 history key and keeps unrelated keys', () => {
