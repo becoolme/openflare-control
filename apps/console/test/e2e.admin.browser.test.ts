@@ -425,6 +425,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await row('workers').locator('select').selectOption('both')
     await row('kv').locator('select').selectOption('read')
     await row('backups').locator('select').selectOption('write')
+    await row('log-exports').locator('select').selectOption('write')
     await row('observability').locator('select').selectOption('read')
     await row('vectorize').locator('select').selectOption('write')
     await row('system').locator('select').selectOption('read')
@@ -439,6 +440,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(scoped.scopes.sort()).toEqual([
       'backups:write',
       'kv:read',
+      'log-exports:write',
       'observability:read',
       'system:read',
       'vectorize:write',
