@@ -464,6 +464,7 @@ doctor_check_rendered_cell_config() {
   local mountpoint rendered router_container router_ip='' traefik_container traefik_ip=''
   local actual_cell expected_cell actual_listen expected_listen listen_scope
   local trusted_raw pinned_entry rendered_cidrs_text missing_pinned=''
+  local unexpected_entry unexpected_entries=''
   local template_dir name template rendered_other rendered_mtime template_mtime delta
   local missing_mtime='' stale_mtime=''
   local -a rendered_cidrs=()
@@ -545,6 +546,23 @@ doctor_check_rendered_cell_config() {
       doctor_report FAIL cell-render "rendered trustedCidrs [$rendered_cidrs_text] lack pinned OF_TRUSTED_CIDR entries [$missing_pinned]" "$hint"
     else
       doctor_report PASS cell-render "rendered trustedCidrs include pinned OF_TRUSTED_CIDR entries [$trusted_raw]"
+    fi
+
+    # Required entries are not enough: a hand-added live router CIDR must not
+    # hide a stale or over-broad entry that cell-init would not render. The
+    # rendered set is exactly the persisted OF_TRUSTED_CIDR list plus the live
+    # router host CIDR.
+    if [[ $router_ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      for unexpected_entry in "${rendered_cidrs[@]}"; do
+        doctor_array_contains_exact "$unexpected_entry" "${pinned_cidrs[@]}" && continue
+        [[ $unexpected_entry == "$router_ip/32" ]] && continue
+        unexpected_entries+="${unexpected_entries:+,}$unexpected_entry"
+      done
+      if [[ -n $unexpected_entries ]]; then
+        doctor_report FAIL cell-render "rendered trustedCidrs contain entries cell-init would not render: [$unexpected_entries]" "$hint"
+      else
+        doctor_report PASS cell-render 'trustedCidrs contain no entries beyond the pinned proxies'
+      fi
     fi
   fi
 

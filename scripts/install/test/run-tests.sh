@@ -8415,6 +8415,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  cell-render +trustedCidrs pin the live cell-router IP 172\.31\.42\.248/32' || return 1
   doctor_test_expect_line '^PASS  cell-render +trustedCidrs trust the live Traefik IP 172\.31\.42\.250' || return 1
   doctor_test_expect_line '^PASS  cell-render +rendered trustedCidrs include pinned OF_TRUSTED_CIDR entries \[172\.31\.42\.250/32\]' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs contain no entries beyond the pinned proxies' || return 1
   doctor_test_expect_line '^PASS  cell-render +cellId local matches OF_CELL_ID' || return 1
   doctor_test_expect_line '^PASS  cell-render +listenAddr 0\.0\.0\.0:8080 matches the base compose endpoint' || return 1
   doctor_test_expect_line '^PASS  render-mtime +rendered configs are no older than the checkout templates' || return 1
@@ -8483,15 +8484,15 @@ test_doctor_rendered_cell_config_drift() {
   doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.251/32\] do not pin the live cell-router IP 172\.31\.42\.248/32' || return 1
   doctor_test_expect_line '-> re-run cell-init with the container' || return 1
 
-  # Exactness matters as well as reachability: replacing the router /32 with
-  # the whole compose subnet would let unrelated containers spoof forwarded
-  # client identity, so it is drift even though the live address is inside it.
+  # Exactness matters as well as reachability. Appending the live router /32
+  # must not hide a stale proxy or an over-broad subnet that cell-init would
+  # never render, since either one would still be trusted as a client-IP hop.
   doctor_test_fixture doctor-render-router-cidr
-  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.0\/24/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.248\/32", "172.31.42.251\/32", "172.31.42.0\/24/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
   rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
   doctor_test_run
-  assert_eq 1 "$DOCTOR_TEST_RC" "widened router CIDR doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
-  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.0/24\] do not pin the live cell-router IP 172\.31\.42\.248/32' || return 1
+  assert_eq 1 "$DOCTOR_TEST_RC" "extra trusted CIDR doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs contain entries cell-init would not render: \[172\.31\.42\.251/32,172\.31\.42\.0/24\]' || return 1
 
   # The persisted pinned proxy CIDR must survive cell-init's render exactly;
   # trusting only the router would hide a stale or hand-edited Traefik entry.
