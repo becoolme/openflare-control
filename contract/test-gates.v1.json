@@ -937,6 +937,12 @@
       "owner": "r2",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database to exercise token storage, cell-op submission/ack and audit rows for the S3-compatible R2 endpoint; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/sourceMaps.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because source map storage, cascade and log ingest remapping run through SQL transaction and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
     }
   ]
 }
