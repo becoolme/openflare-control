@@ -94,6 +94,20 @@ function checkPolicy({ ci, releaseSecurity, dependabot }) {
     [nodeMajor['update-types'] ?? []].flat().includes('version-update:semver-major'),
     'npm dependabot must keep the Node-major ignore policy'
   )
+  const x509Major = (npm.ignore ?? []).find(
+    (entry) => entry['dependency-name'] === '@peculiar/x509'
+  )
+  assert.ok(x509Major, 'npm dependabot must hold @peculiar/x509 major 3 until #2113')
+  assert.deepEqual(
+    [x509Major.versions ?? []].flat(),
+    ['3.x'],
+    'npm dependabot must hold @peculiar/x509 major 3 until #2113'
+  )
+  assert.equal(
+    x509Major['update-types'],
+    undefined,
+    'npm dependabot must hold only @peculiar/x509 major 3'
+  )
 }
 
 test('PR CI runs the static security gate and production audit, and dependabot watches npm', () =>
@@ -247,6 +261,23 @@ for (const [name, mutate, message] of [
       npm.ignore = [{ 'dependency-name': 'node', 'update-types': ['version-update:semver-minor'] }]
     },
     /Node-major ignore policy/,
+  ],
+  [
+    'dependabot x509 major hold removed from npm',
+    (files) => {
+      const npm = files.dependabot.updates.find((update) => update['package-ecosystem'] === 'npm')
+      npm.ignore = npm.ignore.filter((entry) => entry['dependency-name'] !== '@peculiar/x509')
+    },
+    /hold @peculiar\/x509 major 3/,
+  ],
+  [
+    'dependabot x509 hold weakened for npm',
+    (files) => {
+      const npm = files.dependabot.updates.find((update) => update['package-ecosystem'] === 'npm')
+      const entry = npm.ignore.find((item) => item['dependency-name'] === '@peculiar/x509')
+      entry.versions = ['2.x']
+    },
+    /hold @peculiar\/x509 major 3/,
   ],
 ]) {
   test(`security CI policy rejects ${name}`, () => {
