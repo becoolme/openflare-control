@@ -339,6 +339,14 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     }
     body.once('close', dispose)
     body.once('error', dispose)
+    // Diagnostic: a runner reporting "0 compressed bytes read" means the
+    // stream it received was empty even though this handler verified the
+    // spool. Log the spool facts so a truncation can be attributed to the
+    // spool, the read or the transfer instead of guessed at.
+    console.log(
+      `[image-builds] context ${id} attempt ${parsedAttempt}: ` +
+        `spooled=${spooled.bytes} claimed=${access.bytes} path=${spooled.path}`
+    )
     return new Response(Readable.toWeb(body) as never, {
       status: 200,
       headers: {
