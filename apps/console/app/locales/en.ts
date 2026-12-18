@@ -94,6 +94,8 @@ export const en = {
   'common.enable': 'Enable',
   'common.disable': 'Disable',
 
+  'dirtyGuard.discardChanges': 'You have unsaved changes. Leaving now will discard them.',
+
   'nav.group.compute': 'Compute',
   'nav.group.storage': 'Storage & Databases',
   'nav.group.observability': 'Observability',
@@ -615,7 +617,6 @@ export const en = {
   'worker.versionSaved': 'Version saved',
   'worker.deployed': 'deployed {name}',
   'worker.deployFailed': 'Deploy failed',
-  'worker.discardDeployChanges': 'Discard unsaved source and version-setting changes?',
   'worker.deleteTitle': 'Delete {name}?',
   'worker.deleteBody':
     'This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
@@ -3927,9 +3928,6 @@ export const en = {
   'notifications.confirmRotateAction': 'Rotate signing secret',
   'notifications.confirmDeleteAction': 'Delete channel',
   'gitPreviews.discardCloseAction': 'Discard and close',
-  'worker.discardDeployAction': 'Discard changes',
-  'worker.files.discardBody': 'Leaving this page discards your unsaved file edits.',
-  'worker.files.discardAction': 'Discard changes',
   'apps.discardUploadBody':
     'The packed project has not been uploaded yet. Discarding it cannot be undone.',
   'apps.discardUploadAction': 'Discard upload',

@@ -2,6 +2,7 @@
 import { nextTick } from 'vue'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { randomUuid } from '~/utils/randomUuid'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
@@ -279,6 +280,11 @@ const createTeamIdError = computed(() =>
     ? t('workers.teamIdInvalid')
     : ''
 )
+const createTeamDirty = computed(
+  () => overlays.isOpen('createTeam') && (createTeamName.value !== '' || createTeamId.value !== '')
+)
+useDirtyGuard(createTeamDirty, { contextSensitive: false })
+
 function openCreateTeam() {
   createTeamName.value = ''
   createTeamId.value = ''
@@ -316,6 +322,7 @@ async function submitCreateTeam() {
 /* ---------- create worker (real) ---------- */
 const createName = ref('')
 const createTemplate = ref<string>('hello')
+const createTemplateBaseline = ref<string>('hello')
 /** Switching to a cell without an opt-in feature drops its template. */
 watch(templates, (list) => {
   if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
@@ -369,11 +376,27 @@ function openCreate(templateKey?: string) {
   gitInstallCommand.value = ''
   gitSource.value = null
   createTemplate.value = templateKey ?? 'hello'
+  createTemplateBaseline.value = createTemplate.value
   createError.value = null
   createSubmitted.value = false
   createServerNameError.value = ''
   overlays.toggle('create')
 }
+
+const createWorkerDirty = computed(
+  () =>
+    overlays.isOpen('create') &&
+    (createName.value !== '' ||
+      createTemplate.value !== createTemplateBaseline.value ||
+      gitSource.value !== null ||
+      gitDirectory.value !== '.' ||
+      gitInstallCommand.value !== '' ||
+      gitBuildCommand.value !== '' ||
+      gitBuildEnvironment.value.some(
+        (entry) => entry.name !== '' || entry.value !== '' || entry.secret
+      ))
+)
+useDirtyGuard(createWorkerDirty)
 
 async function submitCreate() {
   createError.value = null

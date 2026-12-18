@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Member API keys (`ofp_`): the member's self-service automation credentials.
  * Creation goes through the normal console API helper, so a required fresh
  * second-factor confirmation opens the shared step-up dialog automatically. */
@@ -97,6 +98,16 @@ async function loadAll() {
 onMounted(() => void loadAll())
 
 const expiryMax = computed(() => policy.value?.maxExpiryDays ?? 90)
+const defaultExpiryDays = computed(() => Math.min(90, expiryMax.value))
+const apiKeyDirty = computed(
+  () =>
+    label.value !== '' ||
+    password.value !== '' ||
+    expiryDays.value !== defaultExpiryDays.value ||
+    restrictTeams.value ||
+    restrictScopes.value
+)
+useDirtyGuard(apiKeyDirty, { contextSensitive: false })
 const expiryUseable = computed(
   () =>
     Number.isInteger(expiryDays.value) &&

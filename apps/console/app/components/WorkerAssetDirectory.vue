@@ -9,6 +9,7 @@ const props = defineProps<{
   config: Record<string, unknown>
   busy: boolean
 }>()
+const emit = defineEmits<{ dirty: [dirty: boolean] }>()
 const { t } = useI18n()
 const entries = ref<{ file: File; path: string }[]>([])
 const excludedPaths = ref<string[]>([])
@@ -93,41 +94,63 @@ watch(
   },
   { immediate: true }
 )
+const defaultHtmlHandling = computed(() => manifest.value?.htmlHandling ?? 'auto-trailing-slash')
+const defaultFallbackHandling = computed(() => manifest.value?.notFoundHandling ?? 'none')
+const defaultRouting = computed(() =>
+  typeof props.config.assetsRouting === 'string'
+    ? props.config.assetsRouting
+    : assetBindings.value.length
+      ? 'BINDING_ONLY'
+      : 'ASSETS_FIRST'
+)
+const defaultRuleText = computed(() =>
+  Array.isArray(props.config.assetsRunWorkerFirst)
+    ? props.config.assetsRunWorkerFirst.join('\n')
+    : ''
+)
+const defaultBasePath = computed(() =>
+  typeof props.config.assetsBasePath === 'string' ? props.config.assetsBasePath : '/'
+)
 const html = computed({
-  get: () => htmlEdit.value ?? manifest.value?.htmlHandling ?? 'auto-trailing-slash',
+  get: () => htmlEdit.value ?? defaultHtmlHandling.value,
   set: (v: string) => {
     htmlEdit.value = v
   },
 })
 const fallback = computed({
-  get: () => fallbackEdit.value ?? manifest.value?.notFoundHandling ?? 'none',
+  get: () => fallbackEdit.value ?? defaultFallbackHandling.value,
   set: (v: string) => {
     fallbackEdit.value = v
   },
 })
 const routing = computed({
-  get: () =>
-    routingEdit.value ??
-    (typeof props.config.assetsRouting === 'string'
-      ? props.config.assetsRouting
-      : assetBindings.value.length
-        ? 'BINDING_ONLY'
-        : 'ASSETS_FIRST'),
+  get: () => routingEdit.value ?? defaultRouting.value,
   set: (value: string) => {
     routingEdit.value = value
   },
 })
 const ruleText = computed({
-  get: () =>
-    rulesEdit.value ??
-    (Array.isArray(props.config.assetsRunWorkerFirst)
-      ? props.config.assetsRunWorkerFirst.join('\n')
-      : ''),
+  get: () => rulesEdit.value ?? defaultRuleText.value,
   set: (value: string) => {
     rulesEdit.value = value
   },
 })
 const rules = computed(() => ruleText.value.split(/\r?\n/).filter((rule) => rule.length > 0))
+const policyEdited = computed(
+  () =>
+    (htmlEdit.value !== null && htmlEdit.value !== defaultHtmlHandling.value) ||
+    (fallbackEdit.value !== null && fallbackEdit.value !== defaultFallbackHandling.value)
+)
+const routeSettingsEdited = computed(
+  () =>
+    (routingEdit.value !== null && routingEdit.value !== defaultRouting.value) ||
+    (rulesEdit.value !== null && rulesEdit.value !== defaultRuleText.value) ||
+    (basePathEdit.value !== null && basePathEdit.value !== defaultBasePath.value)
+)
+const assetsDirty = computed(
+  () => entries.value.length > 0 || policyEdited.value || routeSettingsEdited.value
+)
+watchEffect(() => emit('dirty', assetsDirty.value))
 const bindingNameError = computed(() =>
   /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value.trim())
     ? ''
@@ -187,12 +210,8 @@ async function prepare() {
     assetsBasePath:
       routing.value === 'BINDING_ONLY' || basePath.value === '/' ? null : basePath.value,
   }
-  const policyEdited =
-    (htmlEdit.value !== null &&
-      htmlEdit.value !== (manifest.value?.htmlHandling ?? 'auto-trailing-slash')) ||
-    (fallbackEdit.value !== null &&
-      fallbackEdit.value !== (manifest.value?.notFoundHandling ?? 'none'))
-  if (!entries.value.length && !policyEdited) {
+  const policyChanged = policyEdited.value
+  if (!entries.value.length && !policyChanged) {
     return assetBinding.value &&
       (routingEdit.value !== null || rulesEdit.value !== null || basePathEdit.value !== null)
       ? routeSettings

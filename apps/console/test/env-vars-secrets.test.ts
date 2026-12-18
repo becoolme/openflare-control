@@ -6,6 +6,7 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const api = vi.fn()
 
@@ -117,6 +118,31 @@ describe('EnvVarsSecrets worker variable guidance', () => {
     )
     expect(wrapper.text()).not.toContain('Environment variables')
     wrapper.unmount()
+  })
+})
+
+describe('EnvVarsSecrets dirty state', () => {
+  it('tracks inline variable input and reverted edits', async () => {
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [{ key: 'TOKEN', value: 'one' }], secretKeys: [] },
+      global: { components: { UiButton, UiIcon } },
+    })
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await inputByLabel(wrapper, 'Variable value').setValue('draft')
+    expect(dirtyGuardActive.value).toBe(true)
+    await inputByLabel(wrapper, 'Variable value').setValue('')
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await buttonByText(wrapper, 'Edit').trigger('click')
+    expect(dirtyGuardActive.value).toBe(false)
+    await inputByLabel(wrapper, 'New value for TOKEN').setValue('two')
+    expect(dirtyGuardActive.value).toBe(true)
+    await inputByLabel(wrapper, 'New value for TOKEN').setValue('one')
+    expect(dirtyGuardActive.value).toBe(false)
+    wrapper.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
   })
 })
 

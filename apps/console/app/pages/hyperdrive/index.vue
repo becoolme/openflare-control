@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 interface HyperdriveRow {
   hyperdrive_id: string
@@ -46,6 +47,15 @@ const createOrigin = ref('')
 const createUser = ref('')
 const createPassword = ref('')
 const createError = ref<string | null>(null)
+const createDirty = computed(
+  () =>
+    createOpen.value &&
+    (createName.value !== '' ||
+      createOrigin.value !== '' ||
+      createUser.value !== '' ||
+      createPassword.value !== '')
+)
+useDirtyGuard(createDirty)
 // Live feedback while typing: connection parameters the runtime applies
 // (?sslmode=…) stay on the origin, but ones it does not understand are a
 // certain plane rejection — surface that before the round trip.

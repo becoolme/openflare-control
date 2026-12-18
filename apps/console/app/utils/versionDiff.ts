@@ -62,7 +62,7 @@ const canonical = (value: unknown): unknown => {
   return value
 }
 
-const same = (a: unknown, b: unknown): boolean =>
+export const sameVersionValue = (a: unknown, b: unknown): boolean =>
   JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
 
 const pretty = (value: unknown): string => {
@@ -124,7 +124,7 @@ export function diffVersions(
   const before = versions.find((version) => version.versionId === from)
   const after = versions.find((version) => version.versionId === to)
   if (!before || !after) return []
-  return FIELD_ORDER.filter((key) => !same(before[key], after[key])).map((key) => ({
+  return FIELD_ORDER.filter((key) => !sameVersionValue(before[key], after[key])).map((key) => ({
     key,
     label: FIELD_LABELS[key] ?? key,
     before: pretty(before[key]),

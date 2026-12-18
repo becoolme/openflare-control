@@ -91,6 +91,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.enable': '启用',
   'common.disable': '禁用',
 
+  'dirtyGuard.discardChanges': '您有未保存的更改，离开后将丢失这些更改。',
+
   'nav.group.compute': '计算',
   'nav.group.storage': '存储与数据库',
   'nav.group.observability': '可观测性',
@@ -593,7 +595,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.versionSaved': '版本已保存',
   'worker.deployed': '已部署 {name}',
   'worker.deployFailed': '部署失败',
-  'worker.discardDeployChanges': '放弃未保存的源代码和版本设置更改？',
   'worker.deleteTitle': '删除 {name}？',
   'worker.deleteBody': '这会删除该 Worker 及其版本、主机名、变量和密钥。删除立即生效且无法撤销。',
 
@@ -3752,9 +3753,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'notifications.confirmRotateAction': '轮换签名密钥',
   'notifications.confirmDeleteAction': '删除通道',
   'gitPreviews.discardCloseAction': '放弃并关闭',
-  'worker.discardDeployAction': '放弃更改',
-  'worker.files.discardBody': '离开此页面将丢弃未保存的文件编辑。',
-  'worker.files.discardAction': '放弃更改',
   'apps.discardUploadBody': '已打包的项目尚未上传。放弃后无法恢复。',
   'apps.discardUploadAction': '放弃上传',
   'registryCredentials.deleteTitle': '删除注册表凭据“{name}”？',

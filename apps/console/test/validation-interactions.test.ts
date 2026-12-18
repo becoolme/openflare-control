@@ -125,6 +125,7 @@ describe('validation interaction regressions', () => {
     })
     const add = wrapper.findAll('button').find((button) => button.text() === 'Add JSON variable')!
     await add.trigger('click')
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false])
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Enter a JSON value')
     expect(wrapper.text()).not.toContain('Use 1–64 letters')
@@ -134,12 +135,14 @@ describe('validation interaction regressions', () => {
     expect(wrapper.text()).toContain('Enter a JSON value')
     expect(wrapper.text()).toContain('Use 1–64 letters')
     expect(wrapper.emitted('change')).toBeUndefined()
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false])
   })
 
   it('confirms in an alert dialog before reloading unsaved JSON variable edits', async () => {
     const editor = defineComponent({
-      emits: ['editing'],
-      template: '<button type="button" data-edit @click="$emit(\'editing\', true)">edit</button>',
+      emits: ['editing', 'dirty'],
+      template:
+        '<button type="button" data-edit @click="$emit(\'editing\', true); $emit(\'dirty\', true)">edit</button>',
     })
     const wrapper = mount(WorkerJsonVariables, {
       props: {
@@ -180,6 +183,34 @@ describe('validation interaction regressions', () => {
     await flushPromises()
     expect(wrapper.emitted('reload')).toHaveLength(1)
   })
+  it('treats reverted JSON variable edits as clean when reloading', async () => {
+    const editor = defineComponent({
+      emits: ['change', 'editing'],
+      template: `
+        <button type="button" data-dirty @click="$emit('change', { FEATURES: false })">dirty</button>
+        <button type="button" data-clean @click="$emit('change', { FEATURES: true })">clean</button>`,
+    })
+    const wrapper = mount(WorkerJsonVariables, {
+      props: {
+        path: '/worker',
+        supported: true,
+        version: 'version-1',
+        values: { FEATURES: true },
+      },
+      global: { components: { JsonVariableEditor: editor, UiButton } },
+    })
+
+    await wrapper.get('[data-dirty]').trigger('click')
+    await wrapper.get('[data-clean]').trigger('click')
+    await wrapper.setProps({ version: 'version-2' })
+    const reload = wrapper.findAll('button').find((button) => button.text() === 'Reload variables')!
+    await reload.trigger('click')
+
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(wrapper.emitted('reload')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('toasts and notes the revision beside the button when JSON variables deploy', async () => {
     consoleApiMock.mockReset()
     toastOk.mockClear()

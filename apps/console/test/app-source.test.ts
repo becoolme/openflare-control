@@ -23,6 +23,7 @@ import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.fn()
@@ -200,7 +201,9 @@ describe('app source settings', () => {
     const w = mountSettings()
     await flushPromises()
     expect(w.get('[data-app-source-settings]').text()).toContain('Source')
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('input[aria-label="Repository"]').setValue('acme/shop')
+    expect(dirtyGuardActive.value).toBe(true)
     await w.get('input[aria-label="Branch"]').setValue('release')
     await w.get('input[aria-label="Root directory"]').setValue('apps/web')
     await w.get('input[aria-label="Watch paths"]').setValue('packages/shared/**')
@@ -217,6 +220,7 @@ describe('app source settings', () => {
       buildArgs: {},
     })
     expect(toastOk).toHaveBeenCalledWith('Repository connected')
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('renders the app source panel in zh-CN without untranslated English copy', async () => {

@@ -6,6 +6,7 @@ import {
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
@@ -41,6 +42,7 @@ const effectiveReadonly = computed(
 const dirty = computed(
   () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
+useDirtyGuard(dirty)
 const path = computed(() => (props.apiPath ? `${props.apiPath}/build-environment` : ''))
 
 function messageOf(e: unknown): string {

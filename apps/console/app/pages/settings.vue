@@ -24,6 +24,8 @@ import {
 } from '~/composables/useConsoleApi'
 import { useToasts } from '~/composables/useToast'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import { safeHttpUrl } from '~/utils/safeHttpUrl'
@@ -100,6 +102,18 @@ const gitInstallationFieldErrors = reactive<Record<GitInstallationValidationFiel
   webhookSecretRef: '',
 })
 
+const gitInstallationBaseline = ref<GitInstallationDraft | null>(null)
+function snapshotGitInstallationForm(): GitInstallationDraft {
+  return JSON.parse(JSON.stringify(gitInstallationForm)) as GitInstallationDraft
+}
+const gitInstallationDirty = computed(
+  () =>
+    gitInstallationDialogOpen.value &&
+    gitInstallationBaseline.value !== null &&
+    !sameVersionValue(gitInstallationForm, gitInstallationBaseline.value)
+)
+useDirtyGuard(gitInstallationDirty, { contextSensitive: false })
+
 function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.installationId = installation?.installationId ?? ''
   gitInstallationForm.appId = installation?.appId ?? ''
@@ -110,6 +124,7 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
     installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
   gitInstallationForm.webhookSecretRef =
     installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+  gitInstallationBaseline.value = snapshotGitInstallationForm()
 }
 
 function clearGitInstallationFieldErrors() {
@@ -304,6 +319,18 @@ const gitConnectionFieldErrors = reactive<Record<GitConnectionValidationField, s
   status: '',
 })
 
+const gitConnectionBaseline = ref<GitConnectionDraft | null>(null)
+function snapshotGitConnectionForm(): GitConnectionDraft {
+  return JSON.parse(JSON.stringify(gitConnectionForm)) as GitConnectionDraft
+}
+const gitConnectionDirty = computed(
+  () =>
+    gitConnectionDialogOpen.value &&
+    gitConnectionBaseline.value !== null &&
+    !sameVersionValue(gitConnectionForm, gitConnectionBaseline.value)
+)
+useDirtyGuard(gitConnectionDirty, { contextSensitive: false })
+
 function fillGitConnectionForm(connection?: GitConnectionInfo) {
   gitConnectionForm.provider = connection?.provider ?? 'gitlab'
   gitConnectionForm.displayName = connection?.displayName ?? ''
@@ -312,6 +339,7 @@ function fillGitConnectionForm(connection?: GitConnectionInfo) {
   gitConnectionForm.accessToken = ''
   gitConnectionForm.status = connection?.status ?? 'ACTIVE'
   gitConnectionForm.rotateWebhookSecret = false
+  gitConnectionBaseline.value = snapshotGitConnectionForm()
 }
 
 function clearGitConnectionFieldErrors() {

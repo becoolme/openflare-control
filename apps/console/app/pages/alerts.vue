@@ -5,6 +5,8 @@
  *  plane's maintenance round and notify through the alert.firing event. */
 import { nextTick, useTemplateRef } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import type { MetricAlert } from '~/composables/useConsoleApi'
 
 definePageMeta({
@@ -108,6 +110,11 @@ const defaults = () => ({
   rate: false,
 })
 const draft = ref(defaults())
+const draftBaseline = ref(defaults())
+const alertDraftDirty = computed(
+  () => showForm.value && !sameVersionValue(draft.value, draftBaseline.value)
+)
+useDirtyGuard(alertDraftDirty, { contextSensitive: false })
 // True while a new-rule draft still carries the scope defaults() picked. It
 // clears once the operator picks a scope (Platform-wide included), so a team
 // list that lands after New rule was opened fills in the first team without
@@ -116,6 +123,7 @@ const scopeIsDefault = ref(true)
 watch(teams, (t) => {
   if (editingRule.value || !scopeIsDefault.value || draft.value.scope || !t.length) return
   draft.value.scope = t[0]!.teamId
+  draftBaseline.value = { ...draftBaseline.value, scope: t[0]!.teamId }
 })
 
 const teamBuckets = ['container', 'tenant']
@@ -196,6 +204,7 @@ async function focusForm() {
 async function openForm() {
   editingRule.value = null
   draft.value = defaults()
+  draftBaseline.value = JSON.parse(JSON.stringify(draft.value)) as typeof draft.value
   scopeIsDefault.value = true
   submitted.value = false
   submitError.value = null
@@ -227,6 +236,7 @@ async function openEdit(rule: AlertRule) {
     rate: rule.rate,
   }
   initialMatchText.value = draft.value.match
+  draftBaseline.value = JSON.parse(JSON.stringify(draft.value)) as typeof draft.value
   submitted.value = false
   submitError.value = null
   showForm.value = true

@@ -211,6 +211,12 @@ describe('app head binding', () => {
     )
   }
 
+  it('mounts the shared dirty-guard dialog outside layout-dependent pages', () => {
+    stubRoute({ path: '/workspace', meta: {} })
+    mountApp()
+    expect(document.body.querySelector('[data-stub="DirtyGuardDialog"]')).not.toBeNull()
+  })
+
   it('binds <html lang> and the title to the active locale', async () => {
     stubRoute({
       path: '/workers',

@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import {
   Suspense,
   computed,
@@ -26,6 +26,9 @@ import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
 import { translate, useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
+
+enableAutoUnmount(afterEach)
 
 const api = vi.fn()
 const push = vi.fn()
@@ -367,6 +370,21 @@ describe('new standalone container wizard', () => {
     expect(push).toHaveBeenCalledWith('/apps/api?team=team-1')
   })
 
+  it('registers image-form edits with the shared dirty guard only while dirty', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    const name = w.get('input[aria-label="Name"]')
+    await name.setValue('api')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
+
+    await name.setValue('')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+  })
+
   it('refuses names that collide with console pages under /apps', async () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
@@ -438,11 +456,14 @@ describe('new container from a template', () => {
     await flushPromises()
     expect(w.find('input[aria-label="Image reference"]').exists()).toBe(false)
     expect(w.get('[data-template="postgres"]').attributes('aria-pressed')).toBe('true')
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('input[aria-label="Template app name"]').setValue('db')
     await w.get('select[aria-label="Version"]').setValue('19')
     expect(w.get('[data-version-note]').text()).toBe('New major.')
     await w.get('input[aria-label="Database"]').setValue('shop')
     await w.get('input[aria-label="Volume size"]').setValue(20)
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
     await w.get('form').trigger('submit')
     await flushPromises()
 
@@ -453,6 +474,7 @@ describe('new container from a template', () => {
       templateInput: { database: 'shop', volumeGb: 20 },
     })
     expect(push).not.toHaveBeenCalled()
+    expect(dirtyGuardActive.value).toBe(false)
     expect(w.get('[data-generated-secret]').text()).toContain('pw123')
     expect(w.get('[data-connection="internal"]').text()).toContain('db.internal:5432/shop')
     const copyBtn = w.get('[data-generated-secret] button')

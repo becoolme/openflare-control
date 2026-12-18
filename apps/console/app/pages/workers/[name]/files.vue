@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
@@ -143,18 +143,20 @@ const dirty = computed(
 const anyDirty = computed(() =>
   moduleFiles.value.some((f) => !f.readOnly && f.text !== originalText(f.name))
 )
+const filesDirty = computed(() => dirty.value || anyDirty.value)
+useDirtyGuard(filesDirty)
 watch(dirty, (d) => {
   if (d && (deployPhase.value === 'live' || deployPhase.value === 'stale')) deployPhase.value = 'idle'
 })
-const originals = new Map<string, string>()
+const originals = ref(new Map<string, string>())
 function originalText(n: string): string {
-  return originals.get(n) ?? ''
+  return originals.value.get(n) ?? ''
 }
 watch(
   moduleFiles,
   (fs) => {
-    originals.clear()
-    for (const f of fs) originals.set(f.name, f.text)
+    originals.value.clear()
+    for (const f of fs) originals.value.set(f.name, f.text)
   },
   { immediate: true }
 )
@@ -277,6 +279,10 @@ async function save() {
     deployPhase.value = 'idle'
     return
   }
+  // The plane accepted exactly these module bytes. Mark them clean at once;
+  // the later detail refresh only confirms normalization/convergence and may
+  // lag behind the successful write.
+  for (const f of moduleFiles.value) originals.value.set(f.name, f.text)
   loadedVersionId.value = null
   await refresh()
   if (filesDisposed) return
@@ -294,26 +300,6 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
-const leaveConfirmOpen = ref(false)
-let leaveConfirmResolve: ((confirmed: boolean) => void) | null = null
-function askLeaveConfirmation(): Promise<boolean> {
-  return new Promise((resolve) => {
-    leaveConfirmResolve?.(false)
-    leaveConfirmResolve = resolve
-    leaveConfirmOpen.value = true
-  })
-}
-function answerLeaveConfirmation(confirmed: boolean) {
-  leaveConfirmOpen.value = false
-  const resolve = leaveConfirmResolve
-  leaveConfirmResolve = null
-  resolve?.(confirmed)
-}
-onBeforeRouteLeave(async () => {
-  if (!(dirty.value || anyDirty.value)) return true
-  return await askLeaveConfirmation()
-})
-
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
     return t('worker.files.deploying')
@@ -380,28 +366,6 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
       </section>
     </div>
   </div>
-  <UiDialog
-    :open="leaveConfirmOpen"
-    :title="t('common.discardUnsavedTitle')"
-    width="420px"
-    alert
-    @close="answerLeaveConfirmation(false)"
-  >
-    <div class="dlg-body">
-      <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.files.discardBody') }}</p>
-      <div class="dlg-acts">
-        <UiButton variant="secondary" @click="answerLeaveConfirmation(false)">{{
-          t('common.cancel')
-        }}</UiButton>
-        <UiButton
-          variant="primary"
-          style="background: var(--err)"
-          @click="answerLeaveConfirmation(true)"
-          >{{ t('worker.files.discardAction') }}</UiButton
-        >
-      </div>
-    </div>
-  </UiDialog>
 </template>
 
 <style scoped>

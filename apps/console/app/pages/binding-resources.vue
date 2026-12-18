@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
 const { t } = useI18n()
 const { activeCell } = useCellSelection()
@@ -82,6 +83,7 @@ function formSnapshot() {
   })
 }
 const formDirty = computed(() => editing.value && formSnapshot() !== editSnapshot.value)
+useDirtyGuard(formDirty)
 function loadedReferences(etag: string, referenced: boolean) {
   secretEtag.value = etag
   secretReferenced.value = referenced

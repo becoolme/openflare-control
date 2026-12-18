@@ -2,6 +2,7 @@
 import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
@@ -14,6 +15,7 @@ const savedVariables = ref<GitBuildVariable[]>([])
 const dirty = computed(
   () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
+useDirtyGuard(dirty)
 const revision = ref('')
 const confirmReloadOpen = ref(false)
 const pending = ref(false)

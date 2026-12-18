@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
@@ -327,7 +328,19 @@ const uploadContentType = ref('text/plain')
 const uploadItems = ref<UploadItem[]>([])
 const customMetadata = ref('')
 const uploading = ref(false)
+const uploadDirty = computed(
+  () =>
+    uploadOpen.value &&
+    (uploadText.value !== '' ||
+      customMetadata.value !== '' ||
+      uploadItems.value.some((item) => item.status !== 'done'))
+)
+useDirtyGuard(uploadDirty)
 const dragOver = ref(false)
+watch([activeCell, bucket, prefixPath], () => {
+  uploadOpen.value = false
+  dragOver.value = false
+})
 const metadataCheck = computed(() =>
   parseCustomMetadata(customMetadata.value, {
     invalidJson: t('r2Objects.upload.errorMetadataJson'),
