@@ -1811,7 +1811,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       hostname: 'extra.example.com',
     })
     expect(conflict.status).toBe(409)
-    expect(conflict.body.error?.message).toBe('Hostname already claimed')
+    expect(conflict.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-hosts'`
+    )
 
     // invalid hostnames are rejected with a 400 the settings page echoes inline
     const invalid = await api('POST', `${wpath('e2e-other')}/hostnames`, {
@@ -1831,7 +1833,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       name: 'e2e-blocked',
     })
     expect(blocked.status).toBe(409)
-    expect(blocked.body.error?.message).toBe('Hostname already claimed')
+    expect(blocked.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-other'`
+    )
 
     // detach — same path as the Remove button; deleting twice is a readable 404
     const detach = await api('DELETE', `${wpath('e2e-hosts')}/hostnames/extra.example.com`)
