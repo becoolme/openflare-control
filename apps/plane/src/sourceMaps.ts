@@ -63,6 +63,7 @@ export function sourceMapTextError(text: string): string | null {
   try {
     parsed = JSON.parse(text)
   } catch {
+    // ignore: invalid JSON is reported to the caller as a validation message
     return 'source map must be valid JSON'
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

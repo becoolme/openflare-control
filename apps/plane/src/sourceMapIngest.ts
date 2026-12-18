@@ -110,7 +110,7 @@ export async function remapExceptionLogRecords(
       const remapped = remapStackTrace(record.message, map)
       if (remapped !== record.message) output[i] = { ...record, message: remapped }
     } catch {
-      // A corrupt map or unexpected decoder failure falls back to the raw trace.
+      // ignore: a corrupt map or decoder failure falls back to the raw trace
     }
   }
   return output
