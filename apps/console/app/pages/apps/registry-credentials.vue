@@ -183,7 +183,7 @@ async function rotate(c: RegistryCredential) {
 async function remove(c: RegistryCredential) {
   if (
     !window.confirm(
-      `Delete registry credential "${c.name}"? Containers can no longer pull with it.`
+      `Delete registry credential "${c.name}"? Containers can no longer pull with it. This cannot be undone.`
     )
   )
     return
