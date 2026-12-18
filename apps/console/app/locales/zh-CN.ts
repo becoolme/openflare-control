@@ -33,6 +33,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'locale.label': '语言',
   'locale.en': 'English',
   'locale.zh-CN': '简体中文',
+  'locale.zh-TW': '繁體中文',
 
   'common.cancel': '取消',
   'common.close': '关闭',

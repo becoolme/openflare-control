@@ -36,8 +36,8 @@ export default defineNuxtConfig({
       meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
       // Runs before first paint so a saved (or system) light theme never flashes dark.
       // The language script mirrors useI18n's resolution (saved choice, then a
-      // Chinese browser language) so <html lang> is correct even before the
-      // app bundle loads and binds it reactively through useHead.
+      // Chinese browser language, traditional or simplified) so <html lang> is correct
+      // even before the app bundle loads and binds it reactively through useHead.
       script: [
         {
           tagPosition: 'head',
@@ -47,7 +47,7 @@ export default defineNuxtConfig({
         {
           tagPosition: 'head',
           innerHTML:
-            "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}",
+            "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'&&l!=='zh-TW'){l='en';var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];for(var i=0;i<ls.length;i++){var x=String(ls[i]).toLowerCase();if(x.indexOf('zh')!==0)continue;var p=x.split('-');l=x.indexOf('hant')>=0||p.indexOf('tw')>=0||p.indexOf('hk')>=0||p.indexOf('mo')>=0?'zh-TW':'zh-CN';break}}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}",
         },
       ],
       link: [
