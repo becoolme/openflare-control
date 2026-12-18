@@ -338,7 +338,9 @@ unit is **upstream reference + digest + tests/docs**:
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
 Dockerfiles, compose files, GitHub Actions and npm dependencies (grouped
-weekly at the repository root, with Node major updates ignored). A dependabot
+weekly at the repository root, with Node major updates ignored and
+`@peculiar/x509` major 3 ignored until `@simplewebauthn/server` moves off the
+x509 2 line). A dependabot
 bump is only part of the update unit above: land it together with the inventory
 table and test-map changes, or the regression test correctly rejects the drift.
 
