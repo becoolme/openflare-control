@@ -1,0 +1,297 @@
+name: Real-machine installer verification
+
+# Manual, main-only, destructive-capable verification of the published operator
+# CLI on a real host (colo001 by default). This is deliberately
+# workflow_dispatch-only: it talks to a machine outside the GitHub runner, may
+# install Docker and may reconfigure an existing installation.
+#
+# The default mode is `preflight`, which exercises the release asset download,
+# checksum, SSH transport and the operator CLI's real host checks without
+# changing the machine. `install` requires an explicit confirmation string and
+# is meant for the post-release smoke run; it also runs `install.sh doctor`
+# once so the backward-compatible shim stays covered.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to verify (e.g. v0.14.1)
+        required: true
+        type: string
+      mode:
+        description: preflight (read-only), doctor (read-only), or install
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - preflight
+          - doctor
+          - install
+      confirm:
+        description: For install, type install:<release_tag>; ignored otherwise
+        required: false
+        default: ''
+        type: string
+      remote_env_file:
+        description: Remote file with the installer env (Cloudflare tokens, secrets, paths)
+        required: false
+        default: '~/.openflare-test/env'
+        type: string
+      remote_config_file:
+        description: Remote non-secret answer file for ofctl install --config
+        required: false
+        default: '~/.openflare-test/answers.env'
+        type: string
+
+permissions:
+  contents: read
+
+# One real machine, one run at a time. A queued run must not race a live
+# install or its rollback.
+concurrency:
+  group: real-machine-install
+  cancel-in-progress: false
+
+jobs:
+  real-install:
+    name: ${{ inputs.mode }} on the real host
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Only main may operate the real host. The environment is the external
+    # approval and secret boundary: configure it with required reviewers,
+    # restrict its deployment branches to main, and keep REAL_INSTALL_* only
+    # as environment secrets. The in-workflow ref/actor checks below fail
+    # closed before checkout as defense in depth.
+    if: github.ref == 'refs/heads/main'
+    environment: real-install
+    env:
+      TAG: ${{ inputs.release_tag }}
+      MODE: ${{ inputs.mode }}
+      CONFIRM: ${{ inputs.confirm }}
+      REMOTE_ENV_FILE: ${{ inputs.remote_env_file }}
+      REMOTE_CONFIG_FILE: ${{ inputs.remote_config_file }}
+    steps:
+      # Verify before checkout or secret use: this step executes no code from
+      # the dispatch ref, and it fails closed unless the dispatcher is an
+      # admin/maintain collaborator on an exact main dispatch.
+      - name: Verify the real-install actor and ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != 'workflow_dispatch' ] || [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::real-machine installer verification is authorized only from a manual dispatch on main, got event '$EVENT_NAME' ref '$REF'"
+            exit 1
+          fi
+          if ! printf '%s' "$ACTOR" | grep -Eq '^[A-Za-z0-9-]+$'; then
+            echo "::error::refusing to authorize real-machine installer verification for actor '$ACTOR'"
+            exit 1
+          fi
+          if ! role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq '.role_name // .permission'); then
+            echo "::error::cannot read repository permission for actor '$ACTOR'; refusing to authorize"
+            exit 1
+          fi
+          case "$role" in
+            admin|maintain) ;;
+            *)
+              echo "::error::actor '$ACTOR' has repository role '$role'; real-install authorization requires admin or maintain"
+              exit 1
+              ;;
+          esac
+          echo "real-machine installer verification authorized for actor $ACTOR from $REF"
+
+      - name: Validate inputs and required secrets
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+          SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::release_tag must be a strict release tag, got '$TAG'"
+            exit 1
+          fi
+          if [[ "$MODE" == "install" && "$CONFIRM" != "install:$TAG" ]]; then
+            echo "::error::install requires confirm=install:$TAG (got '$CONFIRM')"
+            exit 1
+          fi
+          for name in REMOTE_HOST REMOTE_USER SSH_KEY KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing secret $name; configure the real-install environment"
+              exit 1
+            fi
+          done
+          # Both paths are interpolated into the remote shell command, so only
+          # plain path characters are accepted (no quotes, $, backticks or spaces).
+          if [[ ! "$REMOTE_ENV_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::remote_env_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
+            exit 1
+          fi
+          if [[ ! "$REMOTE_CONFIG_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::remote_config_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
+            exit 1
+          fi
+          if [[ "$REMOTE_HOST" == *[[:space:]]* || "$REMOTE_USER" == *[[:space:]]* ]]; then
+            echo "::error::Host and user must not contain whitespace"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Prepare SSH trust and key
+        env:
+          SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.REAL_INSTALL_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+          test -s "$HOME/.ssh/id_ed25519"
+          test -s "$HOME/.ssh/known_hosts"
+
+      - name: Download and verify the published operator CLI and installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern ofctl --pattern ofctl.sha256 \
+            --pattern install.sh --pattern install.sh.sha256 --dir dist
+          cd dist
+          sha256sum -c ofctl.sha256
+          bash -n ofctl
+          sha256sum -c install.sh.sha256
+          bash -n install.sh
+          printf 'ofctl_sha256=%s\n' "$(sha256sum ofctl | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          printf 'installer_sha256=%s\n' "$(sha256sum install.sh | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Copy the release assets and confirm the bytes on the host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_ofctl="/tmp/openflare-ofctl-$TAG"
+          remote_install="/tmp/openflare-install-$TAG.sh"
+          scp -q "${ssh_opts[@]}" dist/ofctl "$REMOTE_USER@$REMOTE_HOST:$remote_ofctl"
+          scp -q "${ssh_opts[@]}" dist/install.sh "$REMOTE_USER@$REMOTE_HOST:$remote_install"
+          remote_ofctl_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            "sha256sum '$remote_ofctl' | cut -d' ' -f1")
+          if [[ "$remote_ofctl_sha" != "$ofctl_sha256" ]]; then
+            echo "::error::ofctl checksum changed in transit"
+            exit 1
+          fi
+          remote_install_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            "sha256sum '$remote_install' | cut -d' ' -f1")
+          if [[ "$remote_install_sha" != "$installer_sha256" ]]; then
+            echo "::error::installer checksum changed in transit"
+            exit 1
+          fi
+
+      - name: Preflight the real host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            'set -euo pipefail; . /etc/os-release; printf "os=%s %s\n" "$ID" "$VERSION_ID"; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04; uname -m; (docker version --format "{{.Server.Version}}" 2>/dev/null || echo docker-missing)'
+
+      - name: Resolve the remote env and answer-file paths
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_home=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" 'printf %s "$HOME"')
+          env_file="$REMOTE_ENV_FILE"
+          if [[ "$env_file" == "~/"* ]]; then
+            env_file="$remote_home/${env_file#\~/}"
+          fi
+          config_file="$REMOTE_CONFIG_FILE"
+          if [[ "$config_file" == "~/"* ]]; then
+            config_file="$remote_home/${config_file#\~/}"
+          fi
+          case "$env_file" in
+            /*) ;;
+            *) echo "::error::remote_env_file must be absolute or start with ~/"; exit 1 ;;
+          esac
+          case "$config_file" in
+            /*) ;;
+            *) echo "::error::remote_config_file must be absolute or start with ~/"; exit 1 ;;
+          esac
+          echo "REMOTE_ENV_FILE=$env_file" >> "$GITHUB_ENV"
+          echo "REMOTE_CONFIG_FILE=$config_file" >> "$GITHUB_ENV"
+          echo "Using remote installer env $env_file"
+          echo "Using remote non-secret answer file $config_file"
+
+      - name: Run the operator CLI on the real host
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_ofctl="/tmp/openflare-ofctl-$TAG"
+          remote_install="/tmp/openflare-install-$TAG.sh"
+          runner="set -euo pipefail
+            if [[ -f \"$REMOTE_ENV_FILE\" ]]; then
+              set -a; . \"$REMOTE_ENV_FILE\"; set +a
+            elif [[ \"$MODE\" == \"install\" ]]; then
+              echo \"FATAL: installer env file $REMOTE_ENV_FILE is missing\" >&2
+              exit 1
+            fi
+            case \"$MODE\" in
+              preflight)
+                sudo -E bash \"$remote_ofctl\" install --release-tag \"$TAG\" --stage preflight --non-interactive --verbose
+                ;;
+              doctor)
+                sudo -E bash \"$remote_ofctl\" doctor
+                sudo -E bash \"$remote_ofctl\" status --json
+                ;;
+              install)
+                if [[ ! -f \"$REMOTE_CONFIG_FILE\" ]]; then
+                  echo \"FATAL: non-secret answer file $REMOTE_CONFIG_FILE is missing\" >&2
+                  exit 1
+                fi
+                sudo -E bash \"$remote_ofctl\" install --non-interactive --config \"$REMOTE_CONFIG_FILE\" --release-tag \"$TAG\" --yes --install-docker
+                sudo -E bash \"$remote_ofctl\" doctor
+                sudo -E bash \"$remote_ofctl\" status --json
+                # Backward-compatible path: exercise install.sh exactly once
+                # after the ofctl install so the shim cannot silently rot.
+                sudo -E bash \"$remote_install\" doctor
+                ;;
+              *)
+                echo \"FATAL: unsupported mode $MODE\" >&2; exit 1
+                ;;
+            esac"
+          ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" "$runner" 2>&1 | tee "real-install-$TAG-$MODE.log"
+
+      - name: Remove the copied release assets
+        if: always()
+        env:
+          REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
+          REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$REMOTE_USER@$REMOTE_HOST" "rm -f '/tmp/openflare-install-$TAG.sh' '/tmp/openflare-ofctl-$TAG'" || true
+
+      - name: Preserve the run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-install-${{ inputs.release_tag }}-${{ inputs.mode }}
+          path: real-install-*.log
+          if-no-files-found: warn
+          retention-days: 14

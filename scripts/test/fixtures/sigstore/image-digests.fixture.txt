@@ -1,0 +1,17 @@
+# sigstore verification test fixture — NOT release evidence
+# This file mimics the image-digests.txt shape so the real-cosign interop
+# test exercises realistic content. Its digests are synthetic.
+# commit: 0000000000000000000000000000000000000000
+
+ghcr.io/becoolme/openflare-host@sha256:a3b5bcb8ac41efac99df55fb3706b0a81ee27d5765626a60004c981aad009345
+ghcr.io/becoolme/openflare-provider@sha256:6f8c242800ba5462f150a904d42a2779208f75776eab78bab40a5fea78155768
+ghcr.io/becoolme/openflare-sql@sha256:1c95b5c659154b2802d82b0e718a216f6c301575ba77dd0afc689aee83d9ff44
+ghcr.io/becoolme/openflare-cell-controller@sha256:e68c6dca612c7295e5483ef4ab735b04ea324256d8d3b4dae79099ae4301d545
+ghcr.io/becoolme/openflare-container-agent@sha256:f71a6de337839d0bd7bd5fc82dacfa5c192a9e0b878bfc0cf391796a5b2229ad
+ghcr.io/becoolme/openflare-plane@sha256:8b2ca75b11fe5cdd5f5fca621cb6369f7e16c9be3951861d47a2007054d20460
+ghcr.io/becoolme/openflare-console@sha256:0b1ed96c489f0d946b9c3ba987c1c40028b230fe170fad49323b62c6817b5f80
+ghcr.io/becoolme/openflare-updater@sha256:2026ce92a9f5c3d20ad55710a7a54ff15a720f00ea7a4e8569bcce141763685a
+ghcr.io/becoolme/openflare-git-builder@sha256:2c4cdae09fc7f3304f6faa13787130d6da9f4025614b3365ec2c21be728a5848
+ghcr.io/becoolme/openflare-git-runner@sha256:7c341ada276d02c82fb5ef0de8dcb330d8655e636e4797ffda2c2a3f7a70e043
+ghcr.io/becoolme/openflare-cell-router@sha256:499b63e911a3dd059c68f200e695e22631de2a1d42322dc72fe8f6eaa02081a2
+ghcr.io/becoolme/openflare-backup-runner@sha256:2aecf5e9e2e6469f07f52574fc356951933c02d84d6fb951c0106cb48646e0f9

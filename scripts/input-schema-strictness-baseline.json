@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Reviewed exceptions to the strict request input schema gate. Entries are allowed only for legitimate unknown-key inputs; this baseline is shrink-only and stale entries fail the check.",
+  "entries": [
+    {
+      "file": "apps/plane/src/admin/mfa.ts",
+      "symbol": "passkeyAssertionInput",
+      "reason": "WebAuthn browser assertion responses may legitimately carry additional extension fields."
+    },
+    {
+      "file": "apps/plane/src/admin/mfa.ts",
+      "symbol": "passkeyAttestationInput",
+      "reason": "WebAuthn browser attestation responses may legitimately carry additional extension fields."
+    }
+  ]
+}
