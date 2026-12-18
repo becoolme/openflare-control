@@ -191,7 +191,7 @@ OpenFlare does not read your Cloudflare account. You export from Cloudflare with
 of kv bulk put keys.json --namespace api-cache
 ```
 
-`keys.json` is the JSON array that bulk put accepts. Constraints through the control plane: values must be UTF-8 and at most 1 MiB; `expiration_ttl` must be at least 60 seconds and cannot be combined with `expiration`; a bulk call carries 1 to 1000 items and at most 8 MiB, and is **not atomic**, so a failed call can leave a partial write. Split large exports into batches and re-run failed batches.
+`keys.json` is the JSON array that bulk put accepts. Constraints through the control plane: values must be UTF-8 and at most 1 MiB; `expiration_ttl` must be at least 60 seconds and `expiration` at least 60 seconds in the future, and they cannot be combined; a bulk call carries 1 to 1000 items and at most 8 MiB, and is **not atomic**, so a failed call can leave a partial write. Split large exports into batches and re-run failed batches.
 
 ### D1
 
