@@ -8,6 +8,7 @@ import {
 } from '../browserRunArtifacts.js'
 import { browserRunPayloadForCell } from '../browserRunPayload.js'
 import { secretContexts } from '../secretContexts.js'
+import { normalizeQueueDropAck } from './queueDropAck.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
@@ -98,6 +99,13 @@ function volumeAckError(error: unknown, result: unknown): string | null {
  */
 export const CELL_OPS_PULL_DEFAULT_LIMIT = 64
 export const CELL_OPS_PULL_MAX_LIMIT = 100
+
+/** Queue data-plane ops that prove the queue's storage was opened or is
+ * about to be used, and therefore that a later `dropped:false` is not an
+ * untouched empty queue. EXPIRED ops never reached the cell; FAILED ones may
+ * have failed before touching storage, so neither is evidence. */
+const QUEUE_STATE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG']
+const QUEUE_STATE_OP_STATUSES = ['PENDING', 'DONE']
 
 export function parseCellOpsPullLimit(raw: string | null | undefined): number {
   if (raw === null || raw === undefined) return CELL_OPS_PULL_DEFAULT_LIMIT
@@ -728,19 +736,53 @@ export function registerCellOpsAckRoutes(
               await tx.query('rollback')
               return -1
             }
+            const isQueueDrop =
+              pendingLifecycle?.kind === 'DROP' && lifecyclePayload?.kind === 'queue'
+            let queueStateObserved = false
+            if (status === 'DONE' && isQueueDrop) {
+              const [observed] = (
+                await tx.query(
+                  `select exists(
+                     select 1 from plane_cell_ops
+                      where cell_id=$1 and resource_key=$2
+                        and status = any($3::text[])
+                        and kind = any($4::text[])
+                        -- A send racing the DELETE gets a later seq and must
+                        -- not turn a real DROP into a contradiction.
+                        and seq < $5
+                   ) or exists(
+                     select 1 from plane_resource_history
+                      where cell_id=$1 and kind='queue' and resource_id=$2
+                   ) as observed`,
+                  [
+                    cellId,
+                    pendingLifecycle.resource_key,
+                    QUEUE_STATE_OP_STATUSES,
+                    QUEUE_STATE_OP_KINDS,
+                    seq,
+                  ]
+                )
+              ).rows as { observed?: boolean }[]
+              queueStateObserved = observed?.observed === true
+            }
+            const normalizedAck =
+              status === 'DONE' && isQueueDrop
+                ? normalizeQueueDropAck(status, ack.result, ack.error, queueStateObserved)
+                : {
+                    status,
+                    result: ack.result ?? null,
+                    error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                  }
+            const opStatus = normalizedAck.status
+            const opResult = normalizedAck.result ?? null
+            const opError = normalizedAck.error
             const r = await tx.query(
               `update plane_cell_ops
                  set status=$1, result=$2, error=$3, finished_at=clock_timestamp(),
                    payload=case when kind='BROWSER_RUN' then payload-'token' else payload end
               where cell_id=$4 and seq=$5 and status='PENDING'
               returning id, kind, payload, resource_key`,
-              [
-                status,
-                ack.result ?? null,
-                typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
-                cellId,
-                seq,
-              ]
+              [opStatus, opResult, opError, cellId, seq]
             )
             const done = r.rows[0] as
               { id: string; kind: string; payload: unknown; resource_key: string } | undefined
@@ -748,7 +790,7 @@ export function registerCellOpsAckRoutes(
               volumeFailure = await applyVolumeBackupAck(
                 tx,
                 done.id,
-                status,
+                opStatus,
                 volumeRef,
                 volumeAckError(ack.error, ack.result)
               )
@@ -758,7 +800,7 @@ export function registerCellOpsAckRoutes(
                 tx,
                 cellId,
                 done.id,
-                status,
+                opStatus,
                 restoreRef,
                 volumeAckError(ack.error, ack.result)
               )
@@ -774,8 +816,8 @@ export function registerCellOpsAckRoutes(
                   where op_id=$1 and status in ('PENDING','RUNNING')`,
                 [
                   done.id,
-                  status,
-                  status === 'DONE' ? JSON.stringify(execDone) : null,
+                  opStatus,
+                  opStatus === 'DONE' ? JSON.stringify(execDone) : null,
                   typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
                 ]
               )
@@ -793,7 +835,7 @@ export function registerCellOpsAckRoutes(
               )
               if (
                 m &&
-                status === 'DONE' &&
+                opStatus === 'DONE' &&
                 (ack.result as { emptyUploads?: boolean })?.emptyUploads === true
               ) {
                 await tx.query(
@@ -809,7 +851,7 @@ export function registerCellOpsAckRoutes(
               } else if (m) {
                 await tx.query(
                   'update plane_r2_mounts set detach_op=null,probe_key=null,last_probe=$2,checked_at=now() where bucket_id=$1',
-                  [m.bucket_id, status === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
+                  [m.bucket_id, opStatus === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
                 )
               }
             }
@@ -818,7 +860,7 @@ export function registerCellOpsAckRoutes(
                 { reachable?: boolean; empty?: boolean; readWrite?: boolean } | undefined
               const requiresWrite = (done.payload as { writeTest?: boolean })?.writeTest === true
               const ok =
-                status === 'DONE' &&
+                opStatus === 'DONE' &&
                 result?.reachable === true &&
                 (!requiresWrite || result.readWrite === true)
               const {
@@ -864,7 +906,7 @@ export function registerCellOpsAckRoutes(
                 'delete from plane_r2_mounts where probe_id=$1 and temporary_until is not null',
                 [done.id]
               )
-            if (done && status === 'DONE' && done.kind === 'DROP') {
+            if (done && opStatus === 'DONE' && done.kind === 'DROP') {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>
               // DONE is a cell claim, not proof of storage deletion. Only a
@@ -929,7 +971,7 @@ export function registerCellOpsAckRoutes(
                 }
               }
             }
-            if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
+            if (done && opStatus === 'DONE' && done.kind === 'STORAGE_PURGE') {
               const p = done.payload as Record<string, unknown> | null
               const storage = p?.storage
               if (
