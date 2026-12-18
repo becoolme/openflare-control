@@ -296,6 +296,14 @@ jobs:
             "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
           sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
             "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          # Diagnostic for the e2e-build-pipeline lane: the build-runner
+          # refuses a workspace root whose mode is not 0700, and the reason a
+          # correctly chmodded host directory can still look wrong inside the
+          # container is what this prints. Remove once the lane is green.
+          echo "--- build-runner workspace modes (host view) ---"
+          stat -c '%a %u:%g %n' "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
+            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          ls -ld "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_CONFIG_ROOT/build-runner-workspace"
           # The git-runner process is root and refuses a workspace root that is
           # not its own mode-0700 directory. Without an explicit source the host
           # daemon would create the default bind source 0755, as the installer
@@ -372,6 +380,20 @@ jobs:
           [ -n "$commit" ] || { echo 'no exact OPENFLARE_CLI_COMMIT in the CLI lock' >&2; exit 1; }
           echo "OPENFLARE_CLI_COMMIT=$commit" >> "$GITHUB_ENV"
       - run: docker compose up -d --build
+      - name: Diagnostic — build-runner workspace view from inside the container
+        # The runner rejects a workspace root whose mode is not 0700. When the
+        # host directory is 0700 but the container sees something else, the
+        # bind-mount mapping is the cause; this prints both sides.
+        run: |
+          set -uo pipefail
+          echo "--- host ---"
+          stat -c '%a %u:%g %n' "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" || true
+          echo "--- container ---"
+          docker compose exec -T build-runner sh -c \
+            'id; stat -c "%a %u:%g %n" "$BUILD_RUNNER_WORKSPACE_ROOT"; mount | grep -F "$BUILD_RUNNER_WORKSPACE_ROOT" || true' \
+            || echo "build-runner is not running (it exits on the workspace check)"
+          echo "--- last build-runner log lines ---"
+          docker compose logs --no-color --tail 20 build-runner || true
       - name: Real build pipeline e2e
         run: node scripts/e2e-build-pipeline.mjs
       - name: Framework fixtures build and boot through upload and GitHub sources
