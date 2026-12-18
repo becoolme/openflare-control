@@ -44,7 +44,7 @@ import {
   sha256,
 } from './context.js'
 import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
-import { UndeclaredStorageBindingError } from './workerVersionCreation.js'
+import { UndeclaredStorageBindingError } from '../versionBindingTargets.js'
 import { workerVersionWire } from './workerVersionIdentifiers.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
