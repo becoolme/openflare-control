@@ -353,6 +353,15 @@ export async function createVersionPreview(
         ])
       }
 
+      // Carry the source map across to the preview Worker so exception logs
+      // from the preview clone still remap to original source locations.
+      const sourceMapRow = await client.query<{ source_map: string }>(
+        `select source_map from plane_bundle_source_maps
+          where worker_id=$1 and bundle_sha256=$2`,
+        [baseWorkerId, source.bundleSha256]
+      )
+      const sourceMapText = sourceMapRow.rows[0]?.source_map
+
       const selfClasses = new Set<string>(source.exportedClassNames ?? [])
       const selfPrefix = `${baseWorkerId}:`
       const bindings = (source.bindings ?? []).map((binding) => {
@@ -397,6 +406,7 @@ export async function createVersionPreview(
         assetsRunWorkerFirst: source.assetsRunWorkerFirst ?? [],
         ...(source.assetsBasePath ? { assetsBasePath: source.assetsBasePath } : {}),
         ...(selfClasses.size ? { exportedClassNames: [...selfClasses].sort() } : {}),
+        ...(sourceMapText ? { sourceMap: { text: sourceMapText } } : {}),
       } as unknown as VersionBody
 
       const createdVersion = await createVersionInTransaction(

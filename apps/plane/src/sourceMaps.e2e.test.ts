@@ -162,6 +162,19 @@ maybe('source map upload and log remapping e2e', () => {
       bytes: Buffer.byteLength(sourceMap, 'utf8'),
       source_map: sourceMap,
     })
+    // The source map is private: neither the management bundle route nor the
+    // cell bundle route serves it.
+    const sourceMapDigest = sha256(sourceMap)
+    const publicFetch = await app.request(`${base}/bundles/${sourceMapDigest}`, {
+      method: 'GET',
+      headers: auth,
+    })
+    expect(publicFetch.status).toBe(404)
+    const cellFetch = await app.request(
+      `/api/internal/clusters/${cell}/of/bundles/${sourceMapDigest}`,
+      { headers: { authorization: `Bearer ${CELL_TOKEN}` } }
+    )
+    expect(cellFetch.status).toBe(404)
 
     const raw = 'TypeError: boom\n    at handler (worker.js:1:5)'
     const push = await app.request(`/api/internal/clusters/${cell}/of/logs`, {
