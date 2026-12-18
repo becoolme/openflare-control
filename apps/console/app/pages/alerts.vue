@@ -347,7 +347,11 @@ async function toggle(rule: AlertRule) {
 }
 
 async function remove(rule: AlertRule) {
-  if (!window.confirm(`Delete alert rule '${rule.name}'? Its open alerts resolve on the next round.`))
+  if (
+    !window.confirm(
+      `Delete alert rule '${rule.name}'? Its open alerts resolve on the next round. This cannot be undone.`
+    )
+  )
     return
   const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
     success: `${rule.name} deleted`,

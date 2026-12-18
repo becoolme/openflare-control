@@ -277,7 +277,7 @@ async function remove() {
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
-            <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
+            <p v-else class="muted" style="font-size: 13px">This resource is removed. This cannot be undone.</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
