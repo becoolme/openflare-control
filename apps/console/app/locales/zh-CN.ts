@@ -2733,6 +2733,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'volumeRestore.prepareStarted': '恢复准备已开始',
   'volumeRestore.applyStarted': '恢复应用已开始',
   'volumeRestore.backup': '备份',
+  'volumeRestore.otherBackup':
+    '另一个备份（{backup}）正在对此卷执行恢复。请先完成或等待该恢复结束，再准备其他备份；此对话框已关联到该恢复。',
   'volumeRestore.stageId': '暂存 ID',
   'volumeRestore.files': '文件数',
   'volumeRestore.bytes': '字节数',

@@ -678,6 +678,29 @@ describe('Backups → Apps', () => {
 
     expect(w.get('[data-restore-stage-id]').text()).toBe('stage-swap')
     expect(w.text()).not.toContain('stage-empty')
+    expect(w.find('[data-restore-other-backup]').exists()).toBe(false)
+  })
+
+  it('discloses when the volume already has an active restore for another backup', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) return { backups: [backup()] }
+      if (path.endsWith('/restores'))
+        return {
+          restores: [
+            restoreRecord({ id: 'vres_other', backupId: 'vbk_other', stageId: 'stage-other' }),
+          ],
+        }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    await w.get('[data-restore-open="vbk_1"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-restore-other-backup]').text()).toContain('vbk_other')
+    expect(w.get('[data-restore-stage-id]').text()).toBe('stage-other')
+    expect(w.find('[data-restore-prepare-form]').exists()).toBe(false)
   })
 
   it('loads older history pages and filters without dropping signed links', async () => {

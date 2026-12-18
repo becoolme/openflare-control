@@ -320,6 +320,13 @@ const restoreErrorMessage = (e: unknown) => (e instanceof Error ? e.message : St
 const restoreStageMatches = computed(
   () => !!restore.value?.stageId && applyStageInput.value.trim() === restore.value.stageId
 )
+const restoreForOtherBackup = computed(
+  () =>
+    !!restore.value &&
+    !!restoreBackup.value &&
+    restore.value.backupId !== restoreBackup.value.id &&
+    RESTORE_RESUMABLE_STATUSES.has(restore.value.status)
+)
 const restorePolling = computed(
   () => !!restore.value && RESTORE_POLL_STATUSES.has(restore.value.status)
 )
@@ -967,7 +974,6 @@ async function applyRestore() {
   <UiDialog
     :open="restoreBackup"
     width="min(620px, 100%)"
-    top
     :static="action.pending.value"
     @close="closeRestore"
   >
@@ -977,10 +983,13 @@ async function applyRestore() {
         volume: restoreBackup?.volumeName ?? '',
       })
     }}</template>
-    <div class="dlg-body vb-restore-dialog" data-restore-dialog>
-      <p v-if="restoreLoading" class="muted" style="margin: 0">{{ t('common.loading') }}</p>
+    <div class="vb-restore-dialog" data-restore-dialog>
+      <p v-if="restoreLoading" class="dlg-body muted" style="margin: 0; padding-bottom: 18px">{{
+        t('common.loading')
+      }}</p>
       <p
         v-if="restoreError"
+        class="dlg-body"
         role="alert"
         data-restore-error
         style="color: var(--err); font-size: 12.5px; margin: 0"
@@ -988,43 +997,51 @@ async function applyRestore() {
       >
 
       <template v-if="!restoreLoading && restore">
-        <div class="vb-restore-status" :data-restore-status="restore.status">
-          <span class="st" :class="backupStatusTone(restore.status)" style="font-size: 12.5px"
-            ><i></i>{{ restore.status.toLowerCase().replaceAll('_', ' ') }}</span
-          >
-          <span class="sm mono muted">{{ restore.id }}</span>
-          <span class="sm muted"
-            >{{ t('volumeRestore.backup') }} <span class="mono">{{ restore.backupId }}</span></span
-          >
-          <span class="sm muted"
-            >{{ t('common.cell') }} <span class="mono">{{ restore.targetCellId }}</span></span
-          >
+        <div class="dlg-body">
+          <div class="vb-restore-status" :data-restore-status="restore.status">
+            <span class="st" :class="backupStatusTone(restore.status)" style="font-size: 12.5px"
+              ><i></i>{{ restore.status.toLowerCase().replaceAll('_', ' ') }}</span
+            >
+            <span class="sm mono muted">{{ restore.id }}</span>
+            <span class="sm muted"
+              >{{ t('volumeRestore.backup') }}
+              <span class="mono">{{ restore.backupId }}</span></span
+            >
+            <span class="sm muted"
+              >{{ t('common.cell') }} <span class="mono">{{ restore.targetCellId }}</span></span
+            >
+          </div>
+          <p v-if="restoreForOtherBackup" class="dlg-hint" data-restore-other-backup>
+            {{ t('volumeRestore.otherBackup', { backup: restore.backupId }) }}
+          </p>
         </div>
 
         <template v-if="restore.status === 'READY'">
-          <dl class="vb-kv" data-restore-evidence>
-            <template v-if="restore.stageId"
-              ><dt>{{ t('volumeRestore.stageId') }}</dt
-              ><dd class="mono" data-restore-stage-id>{{ restore.stageId }}</dd></template
-            >
-            <template v-if="restoreEvidence(restore.prepareResult).fileCount != null"
-              ><dt>{{ t('volumeRestore.files') }}</dt
-              ><dd data-restore-prepare-file-count>{{
-                restoreEvidence(restore.prepareResult).fileCount
-              }}</dd></template
-            >
-            <template v-if="restoreEvidence(restore.prepareResult).bytes != null"
-              ><dt>{{ t('volumeRestore.bytes') }}</dt
-              ><dd
-                ><UiNum
-                  :value="restoreEvidence(restore.prepareResult).bytes!"
-                  kind="bytes"
-                  data-restore-prepare-bytes /></dd
-            ></template>
-          </dl>
-          <p class="muted" style="font-size: 13px; margin: 0" data-restore-ready-copy>
-            {{ t('volumeRestore.readyCopy') }}
-          </p>
+          <div class="dlg-body">
+            <dl class="vb-kv" data-restore-evidence>
+              <template v-if="restore.stageId"
+                ><dt>{{ t('volumeRestore.stageId') }}</dt
+                ><dd class="mono" data-restore-stage-id>{{ restore.stageId }}</dd></template
+              >
+              <template v-if="restoreEvidence(restore.prepareResult).fileCount != null"
+                ><dt>{{ t('volumeRestore.files') }}</dt
+                ><dd data-restore-prepare-file-count>{{
+                  restoreEvidence(restore.prepareResult).fileCount
+                }}</dd></template
+              >
+              <template v-if="restoreEvidence(restore.prepareResult).bytes != null"
+                ><dt>{{ t('volumeRestore.bytes') }}</dt
+                ><dd
+                  ><UiNum
+                    :value="restoreEvidence(restore.prepareResult).bytes!"
+                    kind="bytes"
+                    data-restore-prepare-bytes /></dd
+              ></template>
+            </dl>
+            <p class="muted" style="font-size: 13px; margin: 0" data-restore-ready-copy>
+              {{ t('volumeRestore.readyCopy') }}
+            </p>
+          </div>
           <form class="dlg-body" data-restore-apply-form @submit.prevent="applyRestore">
             <label class="dlg-field"
               >{{ t('volumeRestore.confirmStage') }}
@@ -1060,20 +1077,20 @@ async function applyRestore() {
 
         <p
           v-else-if="restore.status === 'PREPARE_PENDING' || restore.status === 'PREPARING'"
-          class="muted"
-          style="margin: 0"
+          class="dlg-body muted"
+          style="margin: 0; padding-bottom: 18px"
           data-restore-progress
           >{{ t('volumeRestore.preparing') }}</p
         >
         <p
           v-else-if="restore.status === 'APPLY_PENDING' || restore.status === 'APPLYING'"
-          class="muted"
-          style="margin: 0"
+          class="dlg-body muted"
+          style="margin: 0; padding-bottom: 18px"
           data-restore-progress
           >{{ t('volumeRestore.applying') }}</p
         >
 
-        <template v-else-if="restore.status === 'DONE'">
+        <div v-else-if="restore.status === 'DONE'" class="dlg-body">
           <p style="margin: 0" data-restore-done
             ><strong>{{ t('volumeRestore.done') }}</strong></p
           >
@@ -1107,9 +1124,9 @@ async function applyRestore() {
               t('common.close')
             }}</UiButton>
           </div>
-        </template>
+        </div>
 
-        <template v-else>
+        <div v-else class="dlg-body">
           <p style="margin: 0; color: var(--err)" data-restore-failed>{{
             restore.error ?? t('volumeRestore.endedWithoutResult')
           }}</p>
@@ -1121,7 +1138,7 @@ async function applyRestore() {
               t('common.close')
             }}</UiButton>
           </div>
-        </template>
+        </div>
       </template>
 
       <form
@@ -1252,6 +1269,12 @@ async function applyRestore() {
 .vb-kv dd {
   margin: 0;
   word-break: break-all;
+}
+.vb-restore-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
 }
 .vb-restore pre {
   margin: 0 0 6px;

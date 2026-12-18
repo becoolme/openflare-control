@@ -713,7 +713,7 @@ describe.skipIf(!run)(
           'backup.volume_restore.apply_done',
         ])
       )
-      expect(JSON.stringify(audit.map((r) => r.details))).not.toMatch(/X-Amz-Signature/)
+      expect(JSON.stringify(audit.map((r) => r.details))).not.toMatch(/AKID|X-Amz-Signature/)
     })
   }
 )

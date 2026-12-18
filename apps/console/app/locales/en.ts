@@ -2841,6 +2841,8 @@ export const en = {
   'volumeRestore.prepareStarted': 'restore prepare started',
   'volumeRestore.applyStarted': 'restore apply started',
   'volumeRestore.backup': 'Backup',
+  'volumeRestore.otherBackup':
+    'Another backup ({backup}) already has an active restore for this volume. Finish it or wait for it to end before preparing a different backup; this dialog is attached to that restore.',
   'volumeRestore.stageId': 'Stage id',
   'volumeRestore.files': 'Files',
   'volumeRestore.bytes': 'Bytes',
