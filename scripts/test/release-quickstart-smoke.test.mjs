@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { parse as parseYaml } from 'yaml'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { smokePublishedRelease } from '../release/smoke-published-release.mjs'
@@ -227,5 +228,46 @@ test('an archive is never extracted when cosign verification fails', async (t) =
     calls.some(([file]) => file === 'tar'),
     false,
     'tar extraction ran despite failed authentication'
+  )
+})
+
+test('release publication verifies the complete quickstart contract after upload', () => {
+  const workflow = new URL('../../.github/workflows/release-images.yml', import.meta.url)
+  const assets = parseYaml(readFileSync(workflow, 'utf8')).jobs['release-assets']
+  const assetAssertion = assets.steps.find(
+    (step) => step.name === 'Assert the asset contract is published'
+  )
+  const quickstartSmoke = assets.steps.find(
+    (step) => step.name === 'Smoke the published quickstart contract'
+  )
+  assert.ok(assetAssertion, 'post-upload asset contract assertion missing')
+  assert.ok(quickstartSmoke, 'post-publish quickstart smoke step missing')
+  assert.equal(quickstartSmoke.if, "steps.gate.outputs.digests == 'true'")
+  assert.match(
+    quickstartSmoke.run,
+    /scripts\/release\/smoke-published-release\.mjs/,
+    'quickstart smoke must execute the published-release verifier'
+  )
+  for (const requiredArg of [
+    '--tag "$TAG"',
+    '--commit "$RELEASE_SHA"',
+    '--checkout .',
+    '--cosign /tmp/cosign',
+  ]) {
+    assert.ok(
+      quickstartSmoke.run.includes(requiredArg),
+      `quickstart smoke is missing ${requiredArg}`
+    )
+  }
+  assert.ok(
+    assets.steps.indexOf(assetAssertion) < assets.steps.indexOf(quickstartSmoke),
+    'the quickstart smoke must run after the post-upload asset assertion'
+  )
+
+  const cutRelease = readFileSync(new URL('../cut-release.mjs', import.meta.url), 'utf8')
+  assert.match(
+    cutRelease,
+    /for \(const image of COMPOSE_RELEASE_TRAIN_IMAGE_NAMES\)/,
+    'cut-release verification must loop over the complete compose release train, not only the updater runtime inventory'
   )
 })
