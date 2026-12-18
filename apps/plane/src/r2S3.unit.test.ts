@@ -17,6 +17,7 @@ function expectS3Error(fn: () => void, code: string, status?: number) {
   try {
     fn()
   } catch (error) {
+    // ignore: the caught error is the value under test; asserted below
     expect(error).toBeInstanceOf(S3Error)
     const s3 = error as S3Error
     expect(s3.code).toBe(code)

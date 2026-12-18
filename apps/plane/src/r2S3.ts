@@ -119,7 +119,7 @@ export function canonicalS3Uri(rawPath: string): string {
       try {
         decoded = decodeURIComponent(segment)
       } catch {
-        // keep the raw segment; the request parser rejects malformed escapes
+        // ignore: keep the raw segment; the request parser rejects malformed escapes
       }
       return rfc3986(decoded)
     })
@@ -980,7 +980,7 @@ function parseQueryContinuation(
     if (typeof record.c === 'string' && record.c.length <= 4096) return { cellCursor: record.c }
     if (typeof record.a === 'string' && record.a.length <= 1024) return { after: record.a }
   } catch {
-    // fall through to the typed rejection
+    // ignore: malformed tokens fall through to the typed InvalidArgument below
   }
   throw new S3Error(400, 'InvalidArgument', 'The continuation token provided is incorrect')
 }
