@@ -1,0 +1,18 @@
+# Wildcard DNS for worker hostnames in the all-in-one stack: every
+# *.${WORKERS_DOMAIN} resolves to 127.0.0.1, where the tenant ingress
+# is published. macOS picks this up through /etc/resolver/<domain>
+# (see scripts/all-in-one-local-dns.mjs); only queries for the zone
+# ever reach this server, everything else is NXDOMAIN — it is not a
+# general resolver and must never be one.
+{$WORKERS_DOMAIN}:5353 {
+  template IN A {$WORKERS_DOMAIN} {
+    answer "{{ .Name }} 0 IN A 127.0.0.1"
+    fallthrough
+  }
+  # AAAA answers nothing (no error): macOS happy-eyeballs never waits
+  # on a v6 record that cannot exist for a loopback-only service.
+  template IN AAAA {$WORKERS_DOMAIN} {
+    rcode NOERROR
+  }
+  errors
+}

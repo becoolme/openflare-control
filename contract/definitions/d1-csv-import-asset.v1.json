@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "d1-csv-import-asset",
+  "version": 1,
+  "owner": "d1",
+  "operations": [
+    {
+      "id": "d1.import-assets.csv",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "source": "admin/services/d1.ts#registerD1Service",
+      "input": [],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/d1CsvImport.test.ts", "apps/plane/src/d1Transfer.e2e.test.ts"],
+      "description": "Streaming raw CSV is validated by createD1CsvSqlStream and the existing handler query validator, not a JSON body. Existing parser and real HTTP tests cover chunking, quoting/UTF-8, input/output size limits, artifact attestations, capability rejection and failed conversion cleanup. No CSV field constraints are duplicated here."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "d1.import-assets.csv",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "io": "query",
+      "fields": ["table", "nullValue"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production d1CsvImportQuery imported by the OpenAPI registry; derived parser replay plus src/d1Transfer.e2e.test.ts CSV requests."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "d1.import-assets.csv",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "fields": ["<root>"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Response payload remains opaque in the registry; src/d1Transfer.e2e.test.ts verifies actual artifact digests, byte counts, rows and columns."
+    }
+  ]
+}
