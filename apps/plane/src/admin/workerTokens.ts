@@ -3,8 +3,10 @@ import type { Context, Hono } from 'hono'
 import { auditHint } from '../audit.js'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
+import type { OfAckTenantFailure, OfStorePublicationDetail } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, workerId } from './context.js'
 import { ackFailureTargetsWorker, workerDeploymentInEnvelope } from '../deploymentState.js'
+import { activationPublicationView } from '../workerActivationAck.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -116,7 +118,8 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     const team = c.req.param('teamId')!
     const rev = parse(z.coerce.number().int().positive().safe().optional(), c.req.query('revision'))
     const publicationColumns =
-      'revision, ack_status as "ackStatus", published_by_id as "publishedById"'
+      'revision, ack_status as "ackStatus", published_by_id as "publishedById", ' +
+      'ack_reason as "ackReason", ack_tenant_failures as "ackTenantFailures"'
     let publication = null
     if (rev !== undefined) {
       const [row] = await rows(
@@ -125,7 +128,20 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
         [cell, id, rev]
       )
       if (!row) throw new OfControlError(404, 'Worker publication not found')
-      publication = { ...row, revision: Number(row.revision) }
+      const view = activationPublicationView(
+        {
+          revision: Number(row.revision),
+          ackStatus: row.ackStatus as OfStorePublicationDetail['ackStatus'],
+          ackReason: (row.ackReason as string | null) ?? null,
+          ackTenantFailures: (row.ackTenantFailures as OfAckTenantFailure[] | null) ?? null,
+        },
+        team,
+        id
+      )
+      publication = {
+        ...row,
+        ...view,
+      }
     }
     const [applied] = await rows(
       deps,

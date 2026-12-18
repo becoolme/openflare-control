@@ -71,6 +71,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       adminToken: TOKEN,
       secrets: createSecretsCipher('do-transfer-test-secrets-key'),
       signing: resolvePlaneSigningKey('do-transfer-signing-secret-0123456789'),
+      activationAckTimeoutMs: 0,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -213,7 +214,7 @@ maybe('durable object transfer lifecycle e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'DO_TRANSFER' })).status
     ).toBe(201)
@@ -264,7 +265,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       permissionRead: true,
       permissionWrite: true,
     }
-    expect((await createVersion(source, `bound-${suffix}`, [sourceBinding], true)).status).toBe(200)
+    expect((await createVersion(source, `bound-${suffix}`, [sourceBinding], true)).status).toBe(202)
     expect(
       (
         await migrate(dest, {
@@ -272,7 +273,7 @@ maybe('durable object transfer lifecycle e2e', () => {
         })
       ).status
     ).toBe(409)
-    expect((await createVersion(source, `unbound-${suffix}`, [], true)).status).toBe(200)
+    expect((await createVersion(source, `unbound-${suffix}`, [], true)).status).toBe(202)
     expect(
       (
         await migrate(dest, {
@@ -360,7 +361,10 @@ maybe('durable object transfer lifecycle e2e', () => {
         transferredClasses: [{ from: 'RaceDO', fromScript: source, to: 'RacedDO' }],
       }),
     ])
-    expect([raceActivation.status, raceTransfer.status].sort()).toEqual([200, 409])
+    expect([
+      [200, 409],
+      [202, 409],
+    ]).toContainEqual([raceActivation.status, raceTransfer.status].sort())
     if (raceTransfer.status === 200) {
       expect((await classes(third)).find((row: any) => row.className === 'RacedDO')).toEqual(
         expect.objectContaining({ uniqueKey: race.body.data.uniqueKey })
@@ -586,7 +590,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       { className: 'SharedDO' }
     )
     expect(shared.status).toBe(201)
-    expect((await createVersion('del-owner', `owner-${suffix}`, [], true)).status).toBe(200)
+    expect((await createVersion('del-owner', `owner-${suffix}`, [], true)).status).toBe(202)
     const consumerBinding = {
       name: 'SHARED_DO',
       type: 'DO',
@@ -600,7 +604,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       [consumerBinding],
       true
     )
-    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(200)
+    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(202)
     expect(
       (
         await call(
@@ -619,7 +623,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       [],
       true
     )
-    expect(consumerUnbound.status, JSON.stringify(consumerUnbound.body)).toBe(200)
+    expect(consumerUnbound.status, JSON.stringify(consumerUnbound.body)).toBe(202)
     expect(
       (
         await call(
@@ -655,7 +659,7 @@ maybe('durable object transfer lifecycle e2e', () => {
         )
       ).status
     ).toBe(201)
-    expect((await createVersion('race-owner', `race-owner-${suffix}`, [], true)).status).toBe(200)
+    expect((await createVersion('race-owner', `race-owner-${suffix}`, [], true)).status).toBe(202)
     const raceBinding = {
       name: 'RACE_DO',
       type: 'DO',
@@ -676,7 +680,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/race-owner`),
     ])
     expect(
-      [raceActivate, raceDelete].filter((result) => result.status === 200),
+      [raceActivate, raceDelete].filter((result) => result.status === 200 || result.status === 202),
       JSON.stringify({ activate: raceActivate, delete: raceDelete })
     ).toHaveLength(1)
   })

@@ -80,6 +80,7 @@ maybe('worker lifecycle e2e', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('worker-lifecycle-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('worker-lifecycle-secrets-key'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -443,7 +444,7 @@ maybe('worker lifecycle e2e', () => {
     const deps = async (path: string) =>
       (await call('GET', path + '/dependencies')).body.data.dependencies
     expect(await deps(target)).toEqual([])
-    expect((await call('POST', caller + '/versions/' + version + '/activate', {})).status).toBe(200)
+    expect((await call('POST', caller + '/versions/' + version + '/activate', {})).status).toBe(202)
     const incoming = await deps(target)
     expect(incoming).toMatchObject([
       {
@@ -475,7 +476,7 @@ maybe('worker lifecycle e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(await deps(target)).toEqual([])
     const wf = await call('POST', caller + '/workflows', {
       name: 'RemoteFlow',
@@ -567,7 +568,7 @@ maybe('worker lifecycle e2e', () => {
       // Exactly one externally visible ordering is legal: either the activation
       // commits first and deletion sees the tail reference, or deletion commits
       // first and activation's in-transaction target revalidation fails.
-      if (activated.status === 200) {
+      if (activated.status === 202) {
         expect(deleted.status).toBe(409)
         expect(
           (await pool.query('select count(*)::int as n from plane_workers where id=$1', [targetId]))

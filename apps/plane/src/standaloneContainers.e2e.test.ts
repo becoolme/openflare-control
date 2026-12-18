@@ -61,7 +61,6 @@ class NoBundles implements BundleStore {
     return null
   }
 }
-
 maybe('standalone containers e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
@@ -143,6 +142,7 @@ maybe('standalone containers e2e', () => {
       adminToken: TOKEN,
       secrets: cipher,
       signing,
+      activationAckTimeoutMs: 0,
       defaultWorkerDomain: workerDomain,
       domainConnect: {
         config: {
@@ -2294,7 +2294,7 @@ maybe('standalone containers e2e', () => {
     expect(cross.status).toBe(409)
     expect(JSON.stringify(cross.body)).toContain('SERVICE_TARGET_CROSS_ENVIRONMENT')
     const same = await activate('v-same')
-    expect(same.status).toBe(200)
+    expect(same.status).toBe(202)
     const caller = (await desired()).payload.tenants
       .find((t: any) => t.tenantId === team)
       .workers.find((w: any) => w.name === 'caller')
