@@ -62,6 +62,14 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
   if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
     throw new OfControlError(400, `${label}: choose expiration or expirationTtl`)
   }
+  // The cell also enforces this floor when the op executes; rejecting here
+  // gives the caller a synchronous 400 instead of a dead queued op.
+  if (
+    entry.expiration !== undefined &&
+    entry.expiration < Math.ceil((Date.now() + 60_000) / 1000)
+  ) {
+    throw new OfControlError(400, `${label}: expiration must be at least 60 seconds in the future`)
+  }
   const { value, ...options } = entry
   return { ...options, valueBase64: Buffer.from(value, 'utf8').toString('base64') }
 }

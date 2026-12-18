@@ -1506,7 +1506,6 @@ export const en = {
   'envVars.pasteInto': 'Paste .env into {target}',
   'envVars.pasteContentsFor': 'Paste .env contents for {target}',
   'envVars.pastePlaceholder': 'KEY=value\nOTHER=some value\n# comments and blank lines are ignored',
-  'envVars.confirmDiscardPaste': 'Discard the pasted entries?',
   'envVars.targetVars': 'vars',
   'envVars.targetSecrets': 'secrets',
   'envVars.validEntriesDetected': '{count} valid entries detected',
@@ -2413,7 +2412,6 @@ export const en = {
   'worker.files.deploying': 'Deploying…',
   'worker.files.converging': 'Converging…',
   'worker.files.saveDeploy': 'Save & deploy',
-  'worker.files.discardConfirm': 'Discard unsaved file changes?',
   'worker.files.noDeployedVersion': 'No deployed version yet.',
   'worker.files.generatedTitle': '{name} · generated from the active version',
   'worker.files.generatedNote':
@@ -3610,6 +3608,49 @@ export const en = {
   'appSource.status.DISABLED': 'DISABLED',
   'cf.token': 'Cloudflare API Token',
   'cf.permissions': 'Zone Read + DNS Edit',
+
+  'common.discard': 'Discard',
+  'common.discardUnsavedTitle': 'Discard unsaved changes?',
+  'buildEnv.reloadDiscard': 'Reloading discards the unsaved build variable changes.',
+  'workerJson.confirmReloadDiscard': 'Reloading discards the unsaved JSON edits.',
+  'envVars.confirmDiscardPasteBody': 'The pasted entries have not been saved.',
+  'envVars.discardPaste': 'Discard entries',
+  'teamMembers.confirmRemoveTitle': 'Remove {name} from {team}?',
+  'teamMembers.confirmRemoveBody': 'The member immediately loses access to this team.',
+  'teamMembers.confirmRotateTitle': 'Replace the login credential for {name}?',
+  'teamMembers.confirmRotateBody':
+    'The current credential stops working immediately; the new one is shown once.',
+  'teamMembers.confirmRevokeTitle': 'Revoke all access for {name}?',
+  'teamMembers.confirmRevokeBody':
+    "The member's credential and existing sessions stop working immediately.",
+  'teamMembers.confirmRemoveAction': 'Remove from team',
+  'teamMembers.confirmRotateAction': 'Replace credential',
+  'teamMembers.confirmRevokeAction': 'Revoke all access',
+  'alerts.deleteTitle': "Delete alert rule '{name}'?",
+  'alerts.deleteBody': 'Its open alerts resolve on the next round. This cannot be undone.',
+  'alerts.deleteAction': 'Delete rule',
+  'bindingResources.discardBody': 'Your unsaved edits to this resource will be lost.',
+  'notifications.rotateSecretTitle': 'Rotate signing secret?',
+  'notifications.deleteTitle': 'Delete notification channel?',
+  'notifications.confirmRotateAction': 'Rotate signing secret',
+  'notifications.confirmDeleteAction': 'Delete channel',
+  'gitPreviews.discardCloseAction': 'Discard and close',
+  'worker.discardDeployAction': 'Discard changes',
+  'worker.files.discardBody': 'Leaving this page discards your unsaved file edits.',
+  'worker.files.discardAction': 'Discard changes',
+  'apps.discardUploadBody':
+    'The packed project has not been uploaded yet. Discarding it cannot be undone.',
+  'apps.discardUploadAction': 'Discard upload',
+  'registryCredentials.deleteTitle': 'Delete registry credential "{name}"?',
+  'registryCredentials.deleteBody':
+    'Containers can no longer pull images with it. This cannot be undone.',
+  'registryCredentials.deleteAction': 'Delete credential',
+  'deployments.activateTitle': 'Activate version {version}?',
+  'deployments.activateReplaces':
+    'Activating version {version} replaces currently-serving version {current}. Production traffic switches to the new version once the cell applies the publication.',
+  'deployments.activateNoCurrent':
+    'No version is currently serving. Activating version {version} makes it the active version once the cell applies the publication.',
+  'deployments.activating': 'Activating…',
 } as const
 
 export type ConsoleMessages = typeof en

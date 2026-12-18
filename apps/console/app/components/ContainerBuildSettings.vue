@@ -5,6 +5,7 @@ import {
   type GitBuildVariable,
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
+import { useI18n } from '~/composables/useI18n'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
@@ -23,6 +24,8 @@ const props = withDefaults(
   { readonly: false }
 )
 const auth = useConsoleAuth()
+const { t } = useI18n()
+const confirmReloadOpen = ref(false)
 const variables = ref<GitBuildVariable[]>([])
 const savedVariables = ref<GitBuildVariable[]>([])
 const revision = ref('')
@@ -68,9 +71,15 @@ async function load() {
 }
 
 function reload() {
-  if (dirty.value && !window.confirm('Reload build variables and discard the unsaved changes?')) {
+  if (dirty.value) {
+    confirmReloadOpen.value = true
     return
   }
+  void load()
+}
+
+function confirmReload() {
+  confirmReloadOpen.value = false
   void load()
 }
 
@@ -207,6 +216,26 @@ function edited() {
         </div>
       </div>
     </form>
+    <UiDialog
+      :open="confirmReloadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="pending"
+      @close="confirmReloadOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('buildEnv.reloadDiscard') }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="pending" @click="confirmReloadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="pending" @click="confirmReload">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </section>
 </template>
 <style scoped>

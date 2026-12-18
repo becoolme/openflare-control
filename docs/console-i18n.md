@@ -61,6 +61,11 @@ job.
 The key-set and placeholder tests fail on a missing or renamed key, which keeps
 the catalogs from drifting.
 
+The same console source guard (`scripts/check-console-i18n.mjs`) rejects
+browser-native `window.confirm`, `window.alert` and `window.prompt` calls (and
+bare global calls) under `apps/console/app`. Use `UiDialog` with `alert` and
+localized consequence copy instead.
+
 ## Translating more pages
 
 Navigation, sign-in, the worker list and detail pages, deployments, logs,

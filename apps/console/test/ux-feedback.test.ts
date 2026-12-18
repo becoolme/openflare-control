@@ -191,7 +191,10 @@ describe('ux feedback: pages', () => {
     expect(s.match(/:disabled="action\.pending\.value"/g)?.length).toBeGreaterThanOrEqual(2)
     // Disabled only: a shared loading prop would spin every row at once.
     expect(s).not.toContain(':loading="action.pending.value" @click="toggle(r)"')
-    expect(s.match(/if \(done !== undefined\) await refreshRules\(\)/g)).toHaveLength(2)
+    expect(s.match(/if \(done !== undefined\) await refreshRules\(\)/g)).toHaveLength(1)
+    const deleteFlow = s.slice(s.indexOf('async function confirmRemoveRule()'))
+    expect(deleteFlow).toContain('if (done === undefined) return')
+    expect(deleteFlow).toContain('await refreshRules()')
   })
 
   it('reports a failed one-time key copy instead of claiming success', () => {

@@ -30,7 +30,7 @@ If a cell does not advertise `jsonBindings`, the console only lets you save JSON
 - **Config:** `[[kv_namespaces]]` with `binding` and `id`.
 - **Create:** `of kv namespace create <title>`, the console resources area, or the API.
 - **Data operations:** `of kv key list|get|put|delete`, `of kv bulk put|delete`.
-- **Limits:** control-plane values up to 1 MiB; `expirationTtl` at least 60 s; bulk 1-1000 items, 8 MiB total, not atomic.
+- **Limits:** control-plane values up to 1 MiB; `expirationTtl` at least 60 s and `expiration` at least 60 s in the future, not combined with each other; bulk 1-1000 items, 8 MiB total, not atomic.
 
 Together that looks like this — create the namespace first, then reference its title as the `id`:
 

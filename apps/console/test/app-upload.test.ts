@@ -32,8 +32,23 @@ import {
   pickerBuildContextInputs,
 } from '~/utils/appUpload'
 
-const mocks = vi.hoisted(() => ({ upload: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  upload: vi.fn(),
+  leaveGuards: [] as Array<() => unknown>,
+}))
 vi.mock('~/composables/useAppUpload', () => ({ uploadAppBuildContext: mocks.upload }))
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-router')>()
+  return {
+    ...actual,
+    onBeforeRouteLeave: (guard: () => unknown) => {
+      mocks.leaveGuards.push(guard)
+    },
+    onBeforeRouteUpdate: (guard: () => unknown) => {
+      mocks.leaveGuards.push(guard)
+    },
+  }
+})
 
 const api = vi.fn()
 const push = vi.fn()
@@ -65,6 +80,7 @@ beforeEach(() => {
   replace.mockReset()
   copy.mockReset()
   mocks.upload.mockReset()
+  mocks.leaveGuards.length = 0
   buildSettings = { enabled: true, maxUploadBytes: 1024 * 1024, uploadTtlMs: 86_400_000 }
   routeQuery = { team: 'team-1' }
   for (const [name, value] of Object.entries({
@@ -766,20 +782,60 @@ describe('new app upload card', () => {
     expect(w.find('[data-upload-page]').exists()).toBe(true)
     expect(w.get('[data-upload-summary]').text()).toContain('files')
     expect(w.find('[data-source-chooser]').exists()).toBe(false)
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
-    })
+    const alertDialog = () => w.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
     await w.get('[data-upload-back]').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain('packed project has not been uploaded yet')
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+    await w.get('[data-upload-back]').trigger('click')
+    await flushPromises()
+    await dialogButton('Discard upload').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-upload-page]').exists()).toBe(false)
+    expect(w.find('[data-source-chooser]').exists()).toBe(true)
+  })
+
+  it('asks in an alert dialog before a route guard discards the packed upload context', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('[data-upload-card] [data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
     await flushPromises()
     expect(w.find('[data-upload-page]').exists()).toBe(true)
-    expect(w.find('[data-source-chooser]').exists()).toBe(false)
-    confirmDialog.mockReturnValue(true)
-    await w.get('[data-upload-back]').trigger('click')
+    const guard = mocks.leaveGuards.at(-1)!
+    const alertDialog = () => w.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
+
+    const declined = guard()
     await flushPromises()
-    expect(w.find('[data-source-chooser]').exists()).toBe(true)
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain('Discarding it cannot be undone.')
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(await declined).toBe(false)
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+
+    const accepted = guard()
+    await flushPromises()
+    await dialogButton('Discard upload').trigger('click')
+    await flushPromises()
+    expect(await accepted).toBe(true)
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(w.find('[data-upload-page]').exists()).toBe(false)
   })
 
   it('does not accept a drop while image builds are disabled', async () => {
