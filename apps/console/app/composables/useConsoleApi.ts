@@ -17,6 +17,7 @@ import {
   requestStepUp,
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
+import { defaultCellId } from '~/utils/cellSelection'
 import {
   deployHookPath,
   type CreatedDeployHookToken,
@@ -779,9 +780,8 @@ export function useCellSelection() {
       const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
       cells.value = data.cells
       error.value = null
-      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
-        cellId.value = data.cells[0]?.cellId ?? null
-      }
+      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value))
+        cellId.value = defaultCellId(data.cells)
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
@@ -790,7 +790,7 @@ export function useCellSelection() {
     }
   }
 
-  const activeCell = computed(() => cellId.value ?? cells.value[0]?.cellId ?? '')
+  const activeCell = computed(() => cellId.value ?? defaultCellId(cells.value) ?? '')
   return { cellId, activeCell, cells, pending, error, refresh }
 }
 
