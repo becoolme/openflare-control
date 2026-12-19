@@ -906,6 +906,27 @@ export function registerCellOpsAckRoutes(
                 'delete from plane_r2_mounts where probe_id=$1 and temporary_until is not null',
                 [done.id]
               )
+            if (done?.kind === 'R2_STATS') {
+              // Periodic bucket scans are health telemetry, not an audit
+              // ledger. Keep the newest failure only, and let a successful
+              // scan clear the failure once the bucket is readable again.
+              if (opStatus === 'DONE') {
+                await tx.query(
+                  `delete from plane_cell_ops
+                    where cell_id=$1 and resource_key=$2 and kind='R2_STATS'
+                      and status in ('FAILED','EXPIRED')`,
+                  [cellId, done.resource_key]
+                )
+              } else {
+                await tx.query(
+                  `delete from plane_cell_ops
+                    where cell_id=$1 and resource_key=$2 and kind='R2_STATS'
+                      and status in ('FAILED','EXPIRED') and id<>$3
+                      and seq < (select seq from plane_cell_ops where id=$3)`,
+                  [cellId, done.resource_key, done.id]
+                )
+              }
+            }
             if (done && opStatus === 'DONE' && done.kind === 'DROP') {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>

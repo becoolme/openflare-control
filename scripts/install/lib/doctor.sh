@@ -1011,6 +1011,72 @@ doctor_skip_without_plane() {
   doctor_report WARN "$check" 'skipped: the plane admin API is unavailable' 'fix the plane-api finding first'
 }
 
+# --------------------------------------------------------------- R2 stats
+
+# Mirrors the runtime's accepted data-op identity. A bucket stored under a
+# pre-rename physical id can never be scanned by the current cell.
+doctor_r2_scope_supported() {
+  local id=$1
+  [[ $id =~ ^of-[A-Za-z0-9_-]{1,125}$ ]] && return 0
+  [[ $id =~ ^ofp-[0-9a-fA-F]{26}$ ]] && return 0
+  [[ $id =~ ^ofp_probe_[0-9a-fA-F]{26}$ ]] && return 0
+  return 1
+}
+
+doctor_check_r2_stats() {
+  local count index name id error failures=0 unsupported=0
+  local buckets_flat
+
+  if ((DOCTOR_PLANE_OK == 0)); then
+    doctor_skip_without_plane r2-stats
+    return 0
+  fi
+  if ! doctor_plane_get "/api/v1/cells/$DOCTOR_CELL_ID/r2/buckets"; then
+    doctor_report FAIL r2-stats "cannot list R2 buckets: $(edge_plane_failure_detail)" \
+      'check the plane container logs'
+    return 0
+  fi
+  buckets_flat="$INSTALLER_TMPDIR/doctor-r2-buckets.flat"
+  cp "$DOCTOR_FLAT" "$buckets_flat"
+  DOCTOR_FLAT=$buckets_flat
+  count=$(json_array_count "$DOCTOR_FLAT" /data/buckets)
+  for ((index = 0; index < count; index++)); do
+    name=$(doctor_json "/data/buckets/$index/bucket_name")
+    id=$(doctor_json "/data/buckets/$index/bucket_id")
+    if ! doctor_r2_scope_supported "$id"; then
+      unsupported=$((unsupported + 1))
+      doctor_report FAIL r2-stats "bucket $name uses legacy physical id $id, which the cell runtime cannot scan" \
+        'migrate or recreate the bucket with a current physical id; object data may need an explicit migration'
+    fi
+  done
+
+  if ! doctor_plane_get "/api/v1/observability/operations?cell=$DOCTOR_CELL_ID&kind=R2_STATS&status=FAILED&limit=100"; then
+    doctor_report FAIL r2-stats "cannot read R2 stats failures: $(edge_plane_failure_detail)" \
+      'check the plane container logs'
+    return 0
+  fi
+  failures=$(json_array_count "$DOCTOR_FLAT" /data/operations)
+  for ((index = 0; index < failures; index++)); do
+    name=$(doctor_json "/data/operations/$index/resource/name")
+    [[ -n $name ]] || name=$(doctor_json "/data/operations/$index/resource/id")
+    [[ -n $name ]] || name='unknown bucket'
+    error=$(doctor_json "/data/operations/$index/error")
+    case $error in
+      R2_PROVIDER_AUTH*)
+        doctor_report FAIL r2-stats "bucket $name: R2 provider credentials were rejected ($error)" \
+          "update the bucket backend credentials with POST /api/v1/cells/$DOCTOR_CELL_ID/r2/buckets/$name/probe, then rerun doctor"
+        ;;
+      *)
+        doctor_report FAIL r2-stats "bucket $name: periodic scan failed ($error)" \
+          'check the cell-controller logs and the bucket backend, then rerun doctor after the next scan'
+        ;;
+    esac
+  done
+  if ((failures == 0 && unsupported == 0)); then
+    doctor_report PASS r2-stats "no unresolved R2 stats failures across $count buckets"
+  fi
+}
+
 # ------------------------------------------------------------ cell -> plane
 
 doctor_check_cell_to_plane() {
@@ -1369,6 +1435,7 @@ installer_doctor_run() {
     doctor_check_tls
     doctor_check_edge_to_cell
     doctor_check_plane_api
+    doctor_check_r2_stats
     doctor_check_cell_to_plane
     doctor_check_runners_to_plane
     doctor_check_backup_destinations

@@ -1709,6 +1709,10 @@ traffic can be told apart from a report that has not landed yet.
 | `GET /api/v1/cells/{cell}/usage?windowMs=&teamId=`                                | metered usage rollup (requests, errors, bytes, cron invocations, subrequest split) aggregated from meter batches over the window, optionally filtered to one team                                                                  |
 | `GET /api/v1/cells/{cell}/do-alarms`                                              | the cell's latest Durable Object alarm snapshot (`404` until the first one arrives)                                                                                                                                                |
 
+A bucket stored under a pre-rename physical id cannot be scanned by the current
+cell runtime. Its stats response reports that migration gap in `error` and the
+plane enqueues no scan operation for it.
+
 The cell metrics read also accepts `?teamId=`, which narrows worker traffic
 and tenant CPU to that team. Pod/cell-scoped wakes, launches and hibernated
 tenant counts are `null` on team-scoped reads because the runtime does not
@@ -1781,6 +1785,11 @@ The stable query surface is under `/api/v1/observability`:
 | `GET /api/v1/observability/operations`       | Cross-resource management operation history for KV, R2, D1 and queues. Filters include `team`, `cell`, `resource`, `kind`, `status`, `apiKey`, `since`/`until` in milliseconds and cursor pagination. Rows include submitter identity, completion latency and error state. Payload values, message bodies and SQL text are never returned; errors are reduced to stable machine codes or redacted failure messages so engine and upstream detail cannot carry those values. Key/object names appear only when the caller also holds the corresponding `kv:read` or `r2:read` scope. Terminal rows age out under the existing operation retention (`PLANE_OPS_RETENTION_DAYS`, default 30 days), and expired pending rows are reclaimed after the existing one-day grace. |
 | `GET /api/v1/observability/settings`         | Read-only instance observability settings: the `PLANE_LOGS_REQUEST_BODY` kill switch (`allow`/`off`) and `logRetentionDays`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET /api/v1/observability/tail`             | Server-sent event live tail with server-side `workers`, `level` and `q` filters. Events are `log` and `dropped`; the per-connection limit is 200 records/second, each team may hold at most 5 connections, and `Last-Event-ID` resumes after the referenced row when it is still retained. The presenting credential is re-authorized on every heartbeat (15 seconds): the stream closes when the session, member credential, member/operator API key or worker token is revoked or expires, member API keys are disabled by policy, or the captured team scope is no longer granted (for member keys, intersected with the key's team subset).                                                                                                                          |
+
+`R2_STATS` background scans are included in the operation list as health
+telemetry. A repeated failure is collapsed to the newest row per bucket, and a
+later successful scan clears it. `ofctl doctor` reports unresolved R2 stats
+failures and legacy bucket ids.
 
 Structured filters use repeated or comma-separated `where` values in the form
 `<key> <op> [value]`, where `op` is `=`, `!=`, `>`, `<`, `contains` or

@@ -369,6 +369,41 @@ maybe('applySchema', () => {
     }
   })
 
+  it('collapses historical R2 stats failures to the newest row per bucket', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `r2stats-${suffix}`
+    const bucket = `of-${'a'.repeat(26)}`
+    const ids = [
+      `r2stats-old-${suffix}`,
+      `r2stats-middle-${suffix}`,
+      `r2stats-new-${suffix}`,
+      `r2stats-done-${suffix}`,
+    ]
+    await pool.query(
+      `insert into plane_cell_ops
+         (id,cell_id,worker_id,resource_key,kind,payload,status,error,created_at)
+       values
+         ($1,$5,'',$6,'R2_STATS','{}','EXPIRED','operation expired before the cell received it',now()-interval '3 hours'),
+         ($2,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '2 hours'),
+         ($3,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '1 hour'),
+         ($4,$5,'',$6,'R2_STATS','{}','DONE',null,now()-interval '4 hours')`,
+      [...ids, cell, bucket]
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query(
+        `select id, status from plane_cell_ops
+          where cell_id=$1 and resource_key=$2 and kind='R2_STATS'`,
+        [cell, bucket]
+      )
+      expect(new Set(rows.map((row) => row.id))).toEqual(new Set([ids[3], ids[2]]))
+      expect(rows.find((row) => row.id === ids[3])?.status).toBe('DONE')
+      expect(rows.find((row) => row.id === ids[2])?.status).toBe('FAILED')
+    } finally {
+      await pool.query('delete from plane_cell_ops where cell_id=$1', [cell])
+    }
+  })
+
   it('revokes legacy deploy hooks whose worker or container target is already gone', async () => {
     const suffix = Math.random().toString(16).slice(2, 10)
     const team = `hook-mig-${suffix}`

@@ -53453,6 +53453,7 @@
                 "R2_GET",
                 "R2_PUT",
                 "R2_DELETE",
+                "R2_STATS",
                 "EXECUTE",
                 "MIGRATIONS_APPLY",
                 "PROMOTE",

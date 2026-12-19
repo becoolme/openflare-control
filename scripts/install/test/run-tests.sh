@@ -8140,6 +8140,8 @@ cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
   DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":42,"ackStatus":"ACKED","issuedAt":"2026-12-05T11:55:00.000Z"}]}}'
   DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b2","kind":"scheduled","status":"done","requestedAt":"2026-12-05T06:00:00.000Z","finishedAt":"2026-12-05T06:01:00.000Z","uploads":[{"destinationId":"d1","name":"r2","status":"done"}]},{"id":"b1","status":"done","requestedAt":"2026-12-04T06:00:00.000Z","finishedAt":"2026-12-04T06:01:00.000Z","uploads":[]}]}}'
   DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[{"id":"d1","name":"r2","type":"s3","endpoint":"https://***@r2.example.com","bucket":"of-backups","accessKey":"AKIAEXAMPLE","enabled":true}]}}'
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[]}}'
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[]}}'
   DOCTOR_TEST_PLANE_PROBE_RC=0
 }
 
@@ -8221,7 +8223,9 @@ doctor_test_run() {
       case $url in
         https://openflare-doctor-probe.example.com/) printf '404 page not found\n' >"$out"; printf 404 ;;
         */api/v1/cells/local/publications*) printf '%s' "$DOCTOR_TEST_PUBLICATIONS" >"$out"; printf 200 ;;
+        */api/v1/cells/local/r2/buckets*) printf '%s' "$DOCTOR_TEST_BUCKETS" >"$out"; printf 200 ;;
         */api/v1/cells) printf '{"data":{"cells":[{"cellId":"local","status":"ACTIVE"}]}}' >"$out"; printf 200 ;;
+        */api/v1/observability/operations*) printf '%s' "$DOCTOR_TEST_R2_STATS" >"$out"; printf 200 ;;
         */api/v1/backups) printf '%s' "$DOCTOR_TEST_BACKUPS" >"$out"; printf 200 ;;
         */api/v1/backup-destinations) printf '%s' "$DOCTOR_TEST_DESTINATIONS" >"$out"; printf 200 ;;
         *) printf 'unexpected url %s\n' "$url" >&2; return 7 ;;
@@ -8428,6 +8432,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  tls +api api.example.com: valid until' || return 1
   doctor_test_expect_line '^PASS  edge-cell ' || return 1
   doctor_test_expect_line '^PASS  plane-api ' || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 0 buckets' || return 1
   doctor_test_expect_line '^PASS  cell-plane +cell local acknowledged revision 42' || return 1
   doctor_test_expect_line '^PASS  runner-plane +backup-runner reaches' || return 1
   doctor_test_expect_line '^PASS  runner-plane +git-runner reaches' || return 1
@@ -8450,6 +8455,30 @@ test_doctor_healthy_install_passes() {
   fi
 }
 
+test_doctor_reports_r2_stats() {
+  test_begin 'doctor surfaces persistent R2 stats failures and legacy bucket identities'
+  local physical='of-aaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+  doctor_test_fixture doctor-r2-stats-healthy
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "R2 stats healthy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 1 buckets' || return 1
+
+  doctor_test_fixture doctor-r2-stats-auth
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[{"id":"op-1","kind":"R2_STATS","status":"FAILED","error":"R2_PROVIDER_AUTH","resource":{"type":"r2","id":"media","name":"media"}}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats auth exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket media: R2 provider credentials were rejected \(R2_PROVIDER_AUTH\)' || return 1
+  doctor_test_expect_line '-> update the bucket backend credentials' || return 1
+
+  doctor_test_fixture doctor-r2-stats-legacy
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[{"bucket_name":"old-media","bucket_id":"vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa","team_id":"team","cluster_id":"local"}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats legacy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket old-media uses legacy physical id vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa' || return 1
+}
 
 test_doctor_rendered_cell_config_drift() {
   test_begin 'doctor detects rendered cell config drift against the live topology'
@@ -11355,6 +11384,7 @@ INSTALLER_TESTS=(
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_r2_stats
   test_doctor_rendered_cell_config_drift
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
