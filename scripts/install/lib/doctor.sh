@@ -335,6 +335,301 @@ doctor_check_containers() {
   fi
 }
 
+
+# ------------------------------------------------------ rendered cell config
+#
+# cell-init renders into the compose-owned cell-config volume. Doctor reads
+# that volume through Docker's reported mountpoint: creating a temporary
+# reader container or executing inside of-host would violate the read-only
+# contract (and the hardened runtime images do not promise a shell).
+# The install is supported on a Linux Docker host, where the mountpoint is
+# directly readable by the same root operator who can run doctor.
+
+doctor_file_mtime_epoch() {
+  local mtime
+  mtime=$(stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null) || return 1
+  [[ $mtime =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$mtime"
+}
+
+# Compose's ${KEY:-default} interpolation uses the default for an empty
+# value too. doctor_env deliberately reports the exact dotenv state, so the
+# topology comparisons resolve that compose default here rather than treating
+# an empty key as an intentional value.
+doctor_compose_env_value() {
+  local key=$1
+  local default=$2
+  local value
+  value=$(doctor_env "$key")
+  if [[ -z $value ]]; then
+    printf '%s' "$default"
+  else
+    printf '%s' "$value"
+  fi
+}
+
+# Extract a simple TOML string value without evaluating the file. The keys
+# handled here are fixed literals controlled by doctor, so the grep pattern
+# cannot be influenced by the untrusted rendered file.
+doctor_toml_string_value() {
+  local file=$1 key=$2 line value
+  line=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "$file" 2>/dev/null | head -n 1)
+  [[ -n $line ]] || return 1
+  value=${line#*=}
+  value=$(printf '%s' "$value" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  [[ ${value:0:1} == '"' ]] || return 1
+  value=${value:1}
+  [[ $value == *'"'* ]] || return 1
+  value=${value%%\"*}
+  printf '%s' "$value"
+}
+
+# Print each quoted entry in a one-line TOML string array. Rendered CIDRs are
+# validated before cell-init writes them (no escaped quotes); a malformed
+# hand edit simply yields no trustworthy entry and the caller reports drift.
+doctor_toml_string_array_values() {
+  local file=$1 key=$2 line body rest value
+  line=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "$file" 2>/dev/null | head -n 1)
+  [[ -n $line && $line == *\[* ]] || return 1
+  body=${line#*\[}
+  body=${body%%\]*}
+  rest=$body
+  while [[ $rest == *'"'*'"'* ]]; do
+    rest=${rest#*\"}
+    value=${rest%%\"*}
+    printf '%s\n' "$value"
+    rest=${rest#*\"}
+  done
+}
+
+doctor_array_contains_exact() {
+  local wanted=$1 item
+  shift
+  for item in "$@"; do
+    [[ $item == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+doctor_join_csv() {
+  local item out=''
+  for item in "$@"; do
+    if [[ -n $out ]]; then
+      out+=",$item"
+    else
+      out=$item
+    fi
+  done
+  printf '%s' "$out"
+}
+
+doctor_ipv4_to_int() {
+  local ip=$1 a b c d
+  [[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  a=${BASH_REMATCH[1]}
+  b=${BASH_REMATCH[2]}
+  c=${BASH_REMATCH[3]}
+  d=${BASH_REMATCH[4]}
+  ((10#$a <= 255 && 10#$b <= 255 && 10#$c <= 255 && 10#$d <= 255)) || return 1
+  printf '%s' $(((10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d))
+}
+
+# CIDR membership for a live proxy address. A persisted OF_TRUSTED_CIDR may
+# legitimately use any accepted prefix; the router itself is checked exact.
+doctor_ipv4_cidr_contains() {
+  local cidr=$1 target=$2
+  local network prefix target_int network_int host_bits
+  network=${cidr%/*}
+  prefix=${cidr#*/}
+  [[ $cidr == */* && $prefix =~ ^[0-9]+$ ]] || return 1
+  ((10#$prefix >= 0 && 10#$prefix <= 32)) || return 1
+  network_int=$(doctor_ipv4_to_int "$network") || return 1
+  target_int=$(doctor_ipv4_to_int "$target") || return 1
+  host_bits=$((32 - 10#$prefix))
+  ((network_int >> host_bits == target_int >> host_bits))
+}
+
+
+doctor_default_network_ipv4() {
+  local container=$1 inspect_out
+  inspect_out=$(installer_controlled_docker inspect \
+    --format '{{with index .NetworkSettings.Networks "openflare-all-in-one_default"}}{{.IPAddress}}{{end}}' \
+    "$container" 2>/dev/null || true)
+  printf '%s' "${inspect_out%%$'\n'*}"
+}
+
+doctor_check_rendered_cell_config() {
+  local hint="re-run cell-init with the container's environment"
+  local volume='openflare-all-in-one_cell-config'
+  local mountpoint rendered router_container router_ip='' traefik_container traefik_ip=''
+  local actual_cell expected_cell actual_listen expected_listen listen_scope
+  local trusted_raw pinned_entry rendered_cidrs_text missing_pinned=''
+  local unexpected_entry unexpected_entries=''
+  local template_dir name template rendered_other rendered_mtime template_mtime delta
+  local missing_mtime='' stale_mtime=''
+  local -a rendered_cidrs=()
+  local -a pinned_cidrs=()
+
+  if ((DOCTOR_DOCKER_OK == 0)); then
+    doctor_report WARN cell-render 'skipped: docker is unavailable' 'fix the containers finding first'
+    return 0
+  fi
+
+  if ! mountpoint=$(installer_controlled_docker volume inspect --format '{{.Mountpoint}}' "$volume" 2>/dev/null); then
+    doctor_report FAIL cell-render "cannot inspect the $volume Docker volume" "$hint"
+    return 0
+  fi
+  mountpoint=${mountpoint%%$'\n'*}
+  rendered="$mountpoint/of-host.toml"
+  if [[ $mountpoint != /* || -L $mountpoint || ! -d $mountpoint || -L $rendered || ! -f $rendered || ! -r $rendered ]]; then
+    doctor_report FAIL cell-render "rendered of-host.toml is not readable in the $volume Docker volume" "$hint"
+    return 0
+  fi
+
+  router_container=$(doctor_container_for cell-router || true)
+  [[ -z $router_container ]] || router_ip=$(doctor_default_network_ipv4 "$router_container")
+  traefik_container=$(doctor_container_for traefik || true)
+  [[ -z $traefik_container ]] || traefik_ip=$(doctor_default_network_ipv4 "$traefik_container")
+
+  while IFS= read -r pinned_entry; do
+    [[ -n $pinned_entry ]] && rendered_cidrs+=("$pinned_entry")
+  done < <(doctor_toml_string_array_values "$rendered" trustedCidrs)
+  rendered_cidrs_text=$(doctor_join_csv "${rendered_cidrs[@]}")
+
+  if ((${#rendered_cidrs[@]} == 0)); then
+    doctor_report FAIL cell-render 'of-host.toml has no parseable [ingress.clientIp] trustedCidrs entries' "$hint"
+  else
+    if [[ ! $router_ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      doctor_report FAIL cell-render "cannot determine the live cell-router IPv4 address from container ${router_container:-missing}" "$hint"
+    else
+      # cell-init appends the router as an exact host CIDR independently of
+      # OF_TRUSTED_CIDR. Require that exact rendered entry rather than mere
+      # network containment: widening it to the compose subnet would trust
+      # every container as a client-IP proxy.
+      if doctor_array_contains_exact "$router_ip/32" "${rendered_cidrs[@]}"; then
+        doctor_report PASS cell-render "trustedCidrs pin the live cell-router IP $router_ip/32"
+      else
+        doctor_report FAIL cell-render "rendered trustedCidrs [$rendered_cidrs_text] do not pin the live cell-router IP $router_ip/32" "$hint"
+      fi
+    fi
+
+    if [[ ! $traefik_ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      doctor_report FAIL cell-render "cannot determine the live Traefik IPv4 address from container ${traefik_container:-missing}" "$hint"
+    else
+      local cidr traefik_trusted=1
+      for cidr in "${rendered_cidrs[@]}"; do
+        if doctor_ipv4_cidr_contains "$cidr" "$traefik_ip"; then
+          traefik_trusted=0
+          break
+        fi
+      done
+      if ((traefik_trusted == 0)); then
+        doctor_report PASS cell-render "trustedCidrs trust the live Traefik IP $traefik_ip"
+      else
+        doctor_report FAIL cell-render "rendered trustedCidrs [$rendered_cidrs_text] do not contain the live Traefik IP $traefik_ip" "$hint"
+      fi
+    fi
+
+    trusted_raw=$(doctor_compose_env_value OF_TRUSTED_CIDR '172.31.42.250/32')
+    IFS=',' read -r -a pinned_cidrs <<<"$trusted_raw"
+    for pinned_entry in "${pinned_cidrs[@]}"; do
+      [[ -n $pinned_entry ]] || continue
+      if ! doctor_array_contains_exact "$pinned_entry" "${rendered_cidrs[@]}"; then
+        if [[ -n $missing_pinned ]]; then
+          missing_pinned+=",$pinned_entry"
+        else
+          missing_pinned=$pinned_entry
+        fi
+      fi
+    done
+    if [[ -n $missing_pinned ]]; then
+      doctor_report FAIL cell-render "rendered trustedCidrs [$rendered_cidrs_text] lack pinned OF_TRUSTED_CIDR entries [$missing_pinned]" "$hint"
+    else
+      doctor_report PASS cell-render "rendered trustedCidrs include pinned OF_TRUSTED_CIDR entries [$trusted_raw]"
+    fi
+
+    # Required entries are not enough: a hand-added live router CIDR must not
+    # hide a stale or over-broad entry that cell-init would not render. The
+    # rendered set is exactly the persisted OF_TRUSTED_CIDR list plus the live
+    # router host CIDR.
+    if [[ $router_ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      for unexpected_entry in "${rendered_cidrs[@]}"; do
+        doctor_array_contains_exact "$unexpected_entry" "${pinned_cidrs[@]}" && continue
+        [[ $unexpected_entry == "$router_ip/32" ]] && continue
+        unexpected_entries+="${unexpected_entries:+,}$unexpected_entry"
+      done
+      if [[ -n $unexpected_entries ]]; then
+        doctor_report FAIL cell-render "rendered trustedCidrs contain entries cell-init would not render: [$unexpected_entries]" "$hint"
+      else
+        doctor_report PASS cell-render 'trustedCidrs contain no entries beyond the pinned proxies'
+      fi
+    fi
+  fi
+
+  expected_cell=$(doctor_compose_env_value OF_CELL_ID local)
+  if actual_cell=$(doctor_toml_string_value "$rendered" cellId); then
+    if [[ $actual_cell == "$expected_cell" ]]; then
+      doctor_report PASS cell-render "cellId $actual_cell matches OF_CELL_ID"
+    else
+      doctor_report FAIL cell-render "rendered cellId $actual_cell does not match OF_CELL_ID $expected_cell" "$hint"
+    fi
+  else
+    doctor_report FAIL cell-render 'of-host.toml has no parseable cellId string' "$hint"
+  fi
+
+  if doctor_containers_overlay_enabled; then
+    expected_listen="$(doctor_compose_env_value OF_CONTAINERS_HOST_ADDR '172.31.42.1'):$(doctor_compose_env_value OF_CONTAINERS_HOST_PORT '18080')"
+    listen_scope='Containers overlay endpoint'
+  else
+    expected_listen='0.0.0.0:8080'
+    listen_scope='base compose endpoint'
+  fi
+  if actual_listen=$(doctor_toml_string_value "$rendered" listenAddr); then
+    if [[ $actual_listen == "$expected_listen" ]]; then
+      doctor_report PASS cell-render "listenAddr $actual_listen matches the $listen_scope"
+    else
+      doctor_report FAIL cell-render "rendered listenAddr $actual_listen does not match the $listen_scope $expected_listen" "$hint"
+    fi
+  else
+    doctor_report FAIL cell-render 'of-host.toml has no parseable listenAddr string' "$hint"
+  fi
+
+  template_dir="$DOCTOR_INSTALL_DIR/deploy/docker/all-in-one/config"
+  for name in of-host of-provider of-sql cell-controller; do
+    template="$template_dir/$name.toml"
+    rendered_other="$mountpoint/$name.toml"
+    if [[ -L $template || ! -f $template || ! -r $template ]]; then
+      missing_mtime+="checkout template $name.toml,"
+      continue
+    fi
+    if [[ -L $rendered_other || ! -f $rendered_other || ! -r $rendered_other ]]; then
+      missing_mtime+="rendered $name.toml,"
+      continue
+    fi
+    if ! rendered_mtime=$(doctor_file_mtime_epoch "$rendered_other"); then
+      missing_mtime+="rendered $name.toml mtime,"
+      continue
+    fi
+    if ! template_mtime=$(doctor_file_mtime_epoch "$template"); then
+      missing_mtime+="checkout template $name.toml mtime,"
+      continue
+    fi
+    if ((rendered_mtime < template_mtime)); then
+      delta=$((template_mtime - rendered_mtime))
+      stale_mtime+="$name.toml (${delta}s older),"
+    fi
+  done
+  missing_mtime=${missing_mtime%,}
+  stale_mtime=${stale_mtime%,}
+  if [[ -n $missing_mtime ]]; then
+    doctor_report FAIL render-mtime "cannot compare rendered config mtimes: $missing_mtime" "$hint"
+  elif [[ -n $stale_mtime ]]; then
+    doctor_report FAIL render-mtime "rendered config is older than checkout templates: $stale_mtime" "$hint"
+  else
+    doctor_report PASS render-mtime 'rendered configs are no older than the checkout templates'
+  fi
+}
+
 # ---------------------------------------------------------- standalone trust
 
 doctor_check_trust_mode() {
@@ -1065,6 +1360,7 @@ installer_doctor_run() {
   if doctor_load_config; then
     doctor_prepare_ca
     doctor_check_containers
+    doctor_check_rendered_cell_config
     doctor_check_trust_mode
     doctor_check_standalone_public_tcp
     doctor_check_host_resources
