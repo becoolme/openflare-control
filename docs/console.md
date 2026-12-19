@@ -533,8 +533,8 @@ tenant Worker with application-controlled authentication.
 
 ## Localization
 
-The console ships in English and Simplified Chinese. Message catalogs live in
-`apps/console/app/locales/`, the language choice is saved in localStorage, and
+The console ships in English, Simplified Chinese and Traditional Chinese
+(Taiwan). Message catalogs live in `apps/console/app/locales/`, the language choice is saved in localStorage, and
 the first visit follows the browser language. See
 [console localization](console-i18n.md) for the architecture, the English-only
 source policy and the steps to add a locale.

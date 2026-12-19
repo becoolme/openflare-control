@@ -6,6 +6,7 @@ import I18nText from '~/components/I18nText.vue'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
+import { zhTW } from '~/locales/zh-TW'
 import {
   CRUMB_LABEL_KEYS,
   NAV_FOOTER,
@@ -34,23 +35,25 @@ const navKey = (key: string) =>
   `nav.${key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`
 
 describe('console locale catalogs', () => {
-  it('keeps en and zh-CN on exactly the same keys', () => {
+  it('keeps en, zh-CN and zh-TW on exactly the same keys', () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
+    expect(Object.keys(zhTW).sort()).toEqual(Object.keys(en).sort())
   })
 
   it('has no empty messages', () => {
-    for (const catalog of [en, zhCN]) {
+    for (const catalog of [en, zhCN, zhTW]) {
       for (const [key, value] of Object.entries(catalog)) {
         expect(value.trim(), key).not.toBe('')
       }
     }
   })
 
-  it('uses the same interpolation placeholders in both locales', () => {
+  it('uses the same interpolation placeholders in every locale', () => {
     const placeholders = (value: string) =>
       [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
+      expect(placeholders(zhTW[key]), key).toEqual(placeholders(en[key]))
     }
   })
 
@@ -123,6 +126,7 @@ describe('console locale catalogs', () => {
       const catalogKey = key as keyof typeof en
       expect(en[catalogKey], key).toBe(label)
       expect(zhCN[catalogKey], key).toBeTruthy()
+      expect(zhTW[catalogKey], key).toBeTruthy()
     }
     expect(crumbLabelKey('alpha-main')).toBeNull()
     expect(translate('zh-CN', crumbLabelKey('durable objects')!)).toBe('Durable Objects')
@@ -134,7 +138,7 @@ describe('console locale catalogs', () => {
 
   it('resolves every navigation label and group heading', () => {
     const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
-    for (const locale of ['en', 'zh-CN'] as const) {
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       for (const item of items) {
         expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
       }
@@ -153,7 +157,18 @@ describe('locale resolution', () => {
     expect(resolveLocale([])).toBe('en')
     expect(resolveLocale(['en-US', 'de'])).toBe('en')
     expect(resolveLocale(['zh-CN'])).toBe('zh-CN')
-    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-CN')
+    expect(resolveLocale(['zh'])).toBe('zh-CN')
+    expect(resolveLocale(['zh-SG'])).toBe('zh-CN')
+    expect(resolveLocale(['zh-Hans-CN'])).toBe('zh-CN')
+  })
+
+  it('maps traditional Chinese browser languages to zh-TW', () => {
+    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-TW'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-HK'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-MO'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-Hant'])).toBe('zh-TW')
+    expect(resolveLocale(['en-US', 'zh-CN', 'zh-TW'])).toBe('zh-CN')
   })
 
   it('prefers a saved choice over the browser language', () => {
@@ -161,6 +176,8 @@ describe('locale resolution', () => {
     expect(detectLocale()).toBe('en')
     localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN')
     expect(detectLocale()).toBe('zh-CN')
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-TW')
+    expect(detectLocale()).toBe('zh-TW')
     localStorage.removeItem(LOCALE_STORAGE_KEY)
   })
 })
@@ -295,12 +312,21 @@ describe('translate and useI18n', () => {
     expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
       'English',
       'Simplified Chinese',
+      'Traditional Chinese',
     ])
     await select.setValue('zh-CN')
     expect(useI18n().locale.value).toBe('zh-CN')
     expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
       'English',
       '\u7b80\u4f53\u4e2d\u6587',
+      '\u7e41\u9ad4\u4e2d\u6587',
+    ])
+    await select.setValue('zh-TW')
+    expect(useI18n().locale.value).toBe('zh-TW')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      '\u7c21\u9ad4\u4e2d\u6587',
+      '\u7e41\u9ad4\u4e2d\u6587',
     ])
   })
 })

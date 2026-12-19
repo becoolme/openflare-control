@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { en, type ConsoleMessageKey } from '../locales/en'
 import { zhCN } from '../locales/zh-CN'
+import { zhTW } from '../locales/zh-TW'
 
 /**
  * Lightweight console localization.
@@ -15,24 +16,34 @@ import { zhCN } from '../locales/zh-CN'
  * messages, API field names and test data stay English (enforced by
  * scripts/check-no-cjk.py for console sources).
  */
-export type Locale = 'en' | 'zh-CN'
+export type Locale = 'en' | 'zh-CN' | 'zh-TW'
 
-export const LOCALES: readonly Locale[] = ['en', 'zh-CN']
+export const LOCALES: readonly Locale[] = ['en', 'zh-CN', 'zh-TW']
 export const LOCALE_STORAGE_KEY = 'openflare-locale'
 
 export type InterpolationParams = Record<string, string | number>
 
-const catalogs: Record<Locale, Record<string, string>> = { en, 'zh-CN': zhCN }
+const catalogs: Record<Locale, Record<string, string>> = { en, 'zh-CN': zhCN, 'zh-TW': zhTW }
 
 function isLocale(value: unknown): value is Locale {
-  return value === 'en' || value === 'zh-CN'
+  return value === 'en' || value === 'zh-CN' || value === 'zh-TW'
 }
 
-/** Pick the closest supported locale for an ordered browser language list. */
+/**
+ * Pick the closest supported locale for an ordered browser language list.
+ * Traditional Chinese tags (zh-TW/HK/MO or any zh-Hant*) map to zh-TW;
+ * every other Chinese tag (zh-CN/SG, zh-Hans*, bare zh) maps to zh-CN.
+ */
 export function resolveLocale(languages: readonly string[] | null | undefined): Locale {
-  return (languages ?? []).some((language) => language.toLowerCase().startsWith('zh'))
-    ? 'zh-CN'
-    : 'en'
+  for (const language of languages ?? []) {
+    const tag = String(language).toLowerCase()
+    if (!tag.startsWith('zh')) continue
+    const parts = tag.split('-')
+    const traditional =
+      tag.includes('hant') || parts.includes('tw') || parts.includes('hk') || parts.includes('mo')
+    return traditional ? 'zh-TW' : 'zh-CN'
+  }
+  return 'en'
 }
 
 function storedLocale(): Locale | null {

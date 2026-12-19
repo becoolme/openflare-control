@@ -171,12 +171,17 @@ describe('pre-paint language bootstrap in nuxt.config', () => {
 
   it('prefers a valid saved locale over the browser language', () => {
     expect(runLangBootstrap({ stored: 'zh-CN', languages: ['en-US'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: 'zh-TW', languages: ['en-US'] })).toBe('zh-TW')
     expect(runLangBootstrap({ stored: 'en', languages: ['zh-CN'] })).toBe('en')
   })
 
   it('falls back to a Chinese browser language, then to English', () => {
-    expect(runLangBootstrap({ stored: null, languages: ['en-US', 'zh-Hant-TW'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: null, languages: ['en-US', 'zh-Hant-TW'] })).toBe('zh-TW')
+    expect(runLangBootstrap({ stored: null, languages: ['zh-HK'] })).toBe('zh-TW')
+    expect(runLangBootstrap({ stored: null, languages: ['zh-TW'] })).toBe('zh-TW')
+    expect(runLangBootstrap({ stored: null, languages: ['en-US', 'zh-Hans-CN'] })).toBe('zh-CN')
     expect(runLangBootstrap({ stored: 'fr', languages: ['zh'] })).toBe('zh-CN')
+    expect(runLangBootstrap({ stored: null, languages: ['zh-SG'] })).toBe('zh-CN')
     expect(runLangBootstrap({ stored: null, languages: ['de-DE'] })).toBe('en')
   })
 

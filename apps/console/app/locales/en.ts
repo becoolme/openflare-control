@@ -1,7 +1,7 @@
 /**
  * English message catalog for the console.
  *
- * Keys are stable identifiers, not English sentences. The Chinese catalog must
+ * Keys are stable identifiers, not English sentences. Each localized catalog must
  * carry exactly the same keys; `test/i18n.test.ts` enforces that. Values may
  * contain `{name}` placeholders that `useI18n().t(key, params)` fills in.
  *
@@ -36,6 +36,7 @@ export const en = {
   'locale.label': 'Language',
   'locale.en': 'English',
   'locale.zh-CN': 'Simplified Chinese',
+  'locale.zh-TW': 'Traditional Chinese',
 
   'common.cancel': 'Cancel',
   'common.close': 'Close',

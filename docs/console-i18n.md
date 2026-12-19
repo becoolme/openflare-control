@@ -1,13 +1,14 @@
 # Console localization
 
-The console ships in English and Simplified Chinese. Localization is deliberately
-lightweight: a small message catalog and a composable, with no runtime i18n
+The console ships in English, Simplified Chinese and Traditional Chinese
+(Taiwan). Localization is deliberately lightweight: a small message catalog and a composable, with no runtime i18n
 framework and no extra dependency in the static SPA bundle.
 
 ## Where copy lives
 
 - `apps/console/app/locales/en.ts` is the source catalog.
 - `apps/console/app/locales/zh-CN.ts` is the Simplified Chinese catalog.
+- `apps/console/app/locales/zh-TW.ts` is the Traditional Chinese (Taiwan) catalog.
 - `apps/console/app/composables/useI18n.ts` resolves the locale, exposes
   `t(key, params)` and persists the choice.
 
@@ -22,9 +23,10 @@ t('workers.deleteTitle', { name: worker.name })
 ```
 
 The first visit uses `localStorage['openflare-locale']` when it holds a
-supported locale, otherwise the browser language (`zh*` selects `zh-CN`,
-everything else selects `en`). Changing the language updates
-`document.documentElement.lang` and saves the choice. The language selector is
+supported locale, otherwise the browser language: traditional Chinese tags
+(`zh-TW`, `zh-HK`, `zh-MO`, any `zh-Hant*`) select `zh-TW`, every other `zh*`
+tag selects `zh-CN`, and everything else selects `en`. Changing the language
+updates `document.documentElement.lang` and saves the choice. The language selector is
 in the top bar and on the sign-in card.
 
 ## What must stay English
