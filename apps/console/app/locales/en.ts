@@ -124,6 +124,8 @@ export const en = {
   'nav.Hosts': 'Hosts',
   'nav.Backups': 'Backups',
   'edge.templates': 'Templates',
+  'edge.pathWarning':
+    'Raw path match only: condition values compare the request path and query as received by of-host, without URL decoding or dot-segment normalization. Encoded or normalized variants such as /%2eenv, /%2egit/config or /admin/../admin are not covered, so these templates are examples, not complete sensitive-file protection. Check the exact paths your upstream serves before enforcing.',
   'edge.sensitive': 'Sensitive files',
   'edge.adminPath': 'Admin paths',
   'edge.login': 'Login attempts',
