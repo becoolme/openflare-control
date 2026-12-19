@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
+import { projectConsolePath } from '~/utils/projectConsolePath'
 import { useI18n } from '~/composables/useI18n'
 /** Real overview: live worker facts (versions, bindings, vars, hostnames)
  *  plus the worker's slice of the cell metrics. No demo charts — where a
@@ -93,6 +94,7 @@ const errRate = computed(() => {
         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
           <div class="kv-line"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('workerEnvironments.project') }}</span><NuxtLink v-if="worker.projectName" :to="projectConsolePath(worker.projectName, worker.teamId, worker.environmentName)" class="mono">{{ worker.projectName }} / {{ worker.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>

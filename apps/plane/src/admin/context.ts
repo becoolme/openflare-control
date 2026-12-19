@@ -738,6 +738,8 @@ export const mapWorker = (r: Row) => {
     runtime: s(r.runtime),
     status: pendingTemplate ? 'PENDING_TEMPLATE' : s(r.status),
     activeVersionId: nullableString(r.active_version_id),
+    projectName: nullableString(r.project_name),
+    environmentName: nullableString(r.environment_name),
     entrypoint: s(r.entrypoint),
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),

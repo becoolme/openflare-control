@@ -7,6 +7,7 @@ import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { randomUuid } from '~/utils/randomUuid'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
+import { projectConsolePath } from '~/utils/projectConsolePath'
 definePageMeta({
   nav: 'Workers',
   crumbs: () => [{ label: 'workers' }],
@@ -660,7 +661,7 @@ onMounted(() => {
             :to="workerPath(w)"
             @contextmenu="openRowMenu($event, w)"
           >
-            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
+            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div><div class="sm"><NuxtLink v-if="w.projectName" :to="projectConsolePath(w.projectName, w.teamId, w.environmentName)">{{ w.projectName }} / {{ w.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div></td>
             <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
             <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">{{ t('workers.resumeTemplate') }}</UiButton><div v-if="resumeError?.workerId === w.workerId" role="alert">{{ resumeError.message }}</div><div v-if="!w.pendingTemplate" class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
             <td><span class="sm">{{ t('workers.entrypoint', { entrypoint: w.entrypoint }) }}</span></td>
