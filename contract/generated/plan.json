@@ -12837,7 +12837,11 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
           "fields": [
             "activeVersionId",
+            "publication.ackReason",
             "publication.ackStatus",
+            "publication.ackTenantFailures[].code",
+            "publication.ackTenantFailures[].detail",
+            "publication.ackTenantFailures[].tenant",
             "publication.publishedById",
             "publication.revision",
             "readiness.hostnameReady",
@@ -12850,7 +12854,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
+          "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The bounded activation rejection evidence is asserted through the revision pointer in apps/plane/src/workerActivationAck.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -20524,13 +20528,19 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
           "fields": [
             "deploymentState.path",
-            "deploymentState.revision"
+            "deploymentState.revision",
+            "publication.ackReason",
+            "publication.ackStatus",
+            "publication.ackTenantFailures[].code",
+            "publication.ackTenantFailures[].detail",
+            "publication.ackTenantFailures[].tenant",
+            "publication.revision"
           ],
           "owner": "workers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/admin/workers.ts returns the exact revisioned deployment-state poll when activation publishes that cell revision; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response."
+          "evidence": "apps/plane/src/admin/workers.ts waits boundedly for the cell publication ACK, returns the current ACK state with 202 when unresolved, and returns 409 OF_ACTIVATION_REJECTED with the targeting failure detail when the cell rejects; apps/plane/src/versionFields.e2e.test.ts asserts the pointer on a reactivation response and apps/plane/src/workerActivationAck.e2e.test.ts covers a fast APPLIED ACK, rollback, rejection and bounded pending pointer."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",

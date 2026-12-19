@@ -653,6 +653,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployments.reason': '详情',
   'deployments.activateVersion': '激活此版本',
   'deployments.activated': '{version} 现已在 {name} 上激活',
+  'deployments.activationPending': '{version} 已为 {name} 发布，cell 尚未确认生效',
 
   'versionPreview.title': '预览版本 {version}',
   'versionPreview.note': '在独立预览 Worker 中运行此已保存版本，不会改变生产流量。',

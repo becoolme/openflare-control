@@ -66,11 +66,18 @@ async function confirmActivate() {
   if (!v || !w || action.pending.value) return
   const done = await action.run(
     () =>
-      consoleApi(
+      consoleApi<{ activated?: boolean }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(v.versionId)}/activate`,
         { method: 'POST' }
       ),
-    { success: t('deployments.activated', { version: v.versionId, name: w.name }) }
+    {
+      // 202: the cell has not confirmed the switch yet, so do not claim it.
+      success: (result) =>
+        t(
+          result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
+          { version: v.versionId, name: w.name }
+        ),
+    }
   )
   if (done === undefined) return
   activateTarget.value = null

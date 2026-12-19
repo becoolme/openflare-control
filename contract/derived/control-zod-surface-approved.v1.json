@@ -22551,7 +22551,35 @@
           "defaulted": false
         },
         {
+          "path": "publication.ackReason",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "publication.ackStatus",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].detail",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].tenant",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -66014,14 +66042,10 @@
       "responseFields": [
         {
           "path": "activated",
-          "type": "literal",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "literalValues": [true]
-          },
-          "values": [true]
+          "defaulted": false
         },
         {
           "path": "deploymentState.path",
@@ -66032,6 +66056,52 @@
         },
         {
           "path": "deploymentState.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "publication.ackReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackStatus",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].detail",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publication.ackTenantFailures[].tenant",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publication.revision",
           "type": "number",
           "optional": false,
           "nullable": false,

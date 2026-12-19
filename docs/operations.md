@@ -634,6 +634,20 @@ deadline-passed ops that can never be dispatched;
 `browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
 removed before deletion) so the action is observable.
 
+### Worker activation acknowledgement
+
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/versions/{versionId}/activate`
+waits for the cell controller's publication ACK before reporting success.
+`PLANE_ACTIVATION_ACK_TIMEOUT_MS` bounds that wait (default `10000`, clamped to
+`0`–`60000`; `0` performs one status read without waiting). A cell rejection or
+a tenant failure targeting the Worker returns 409 `OF_ACTIVATION_REJECTED`.
+A `PARTIAL` ACK sent while pods are still rolling out keeps the request waiting,
+and failures that belong only to other Workers do not fail the activation.
+When the window expires first the response is 202 with `activated: false` and
+the `deploymentState` pointer for the still-pending publication. The pointer
+read (`GET .../deployment-state?revision=`) exposes the publication's
+`ackStatus`, `ackReason` and targeting `ackTenantFailures`.
+
 ### Container build uploads
 
 Image-build upload intake, upload-backed deployment enqueue and runner claims

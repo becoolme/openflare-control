@@ -125,6 +125,7 @@ maybe('containers API e2e', () => {
       adminToken: TOKEN,
       secrets: cipher,
       signing: resolvePlaneSigningKey('containers-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCell(cell)
     await provisionCell(otherCell)
@@ -339,7 +340,7 @@ maybe('containers API e2e', () => {
       `${versionsPath(cell, team, 'sandbox')}/ctr-${suffix}/activate`,
       {}
     )
-    expect(activated.status).toBe(200)
+    expect(activated.status).toBe(202)
 
     const list = await call('GET', `/api/v1/cells/${cell}/containers`)
     expect(list.status).toBe(200)
@@ -532,7 +533,7 @@ maybe('containers API e2e', () => {
         `${versionsPath(cell, team, 'gated')}/gated-${suffix}/activate`,
         {}
       )
-      expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+      expect(activated.status, JSON.stringify(activated.body)).toBe(202)
     } finally {
       await setCapabilities(cell, BASE_CAPS)
     }
@@ -599,7 +600,7 @@ maybe('containers API e2e', () => {
     )
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const activated = await call('POST', `${path}/${version}/activate`, {})
-    expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+    expect(activated.status, JSON.stringify(activated.body)).toBe(202)
 
     const render = await collectRenderInputs(pool, renderCell, cipher)
     expect(render.containerRegistry).toEqual({
