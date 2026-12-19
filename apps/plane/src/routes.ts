@@ -150,6 +150,9 @@ export interface AppDeps {
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
+  /** Bounded wait for the cell controller's publication ACK after version
+      activation (PLANE_ACTIVATION_ACK_TIMEOUT_MS, default 10 seconds). */
+  activationAckTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
@@ -207,6 +210,8 @@ export interface AppDeps {
       timing configuration and the sweep cadence read paths use for
       staleness derivation. */
   notifications?: import('./notifications/outbox.js').NotificationsConfig
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('./logExport/config.js').LogExportTransportConfig
   tlsVerification?: {
     probe: import('./tlsProbe.js').TlsProbeFn
     probeConfig: import('./tlsProbe.js').TlsProbeConfig

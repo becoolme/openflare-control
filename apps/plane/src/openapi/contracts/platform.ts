@@ -23,6 +23,7 @@ import {
   patchRegistryCredentialInput,
 } from '../../admin/registryCredentials.js'
 import { createTeamInput, patchTeamInput } from '../../admin/teams.js'
+import { createLogExportInput, patchLogExportInput } from '../../logExport/config.js'
 import {
   backupSettingsInput,
   volumeBackupHistoryQuery,
@@ -44,6 +45,7 @@ import {
   BackupDestination,
   BackupSettings,
   ListedCertificate,
+  LogExport,
   MtlsCertificate,
   RegistryCredential,
   RetentionReport,
@@ -151,6 +153,45 @@ export const platformContracts: Record<string, OperationContract> = {
       logRetentionDays: z.number().int(),
     }),
   },
+  // ---------------------------------------------------------- log exports
+  'GET /api/v1/teams/:teamId/log-exports': {
+    summary: 'List team worker-log exports',
+    description:
+      'Team-owned batched NDJSON log exports. Destination secrets are never returned; delivery state fields (`consecutiveFailures`, `lastError`, cursor and timestamps) are the primary failure observability surface.',
+    response: z.looseObject({ exports: z.array(LogExport) }),
+  },
+  'POST /api/v1/teams/:teamId/log-exports': {
+    summary: 'Create a team worker-log export',
+    description:
+      'Creates an at-least-once batched NDJSON export to a signed HTTPS webhook or S3-compatible object storage. Omit `workerName` for all current and future Workers in the team. If the webhook secret is omitted, the plane generates one and returns it once as `webhookSigningSecret`.',
+    body: createLogExportInput,
+    status: 201,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'GET /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Read a team worker-log export',
+    response: z.looseObject({ export: LogExport }),
+  },
+  'PATCH /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Update a team worker-log export',
+    description:
+      'Changes cadence, enablement or the complete destination. The delivery cursor is not reset. For a webhook destination, omitting `secret` preserves the existing webhook secret; when changing from S3 to webhook without a secret, a new secret is generated and returned once.',
+    body: patchLogExportInput,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'DELETE /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Delete a team worker-log export',
+    description:
+      'Deletes the durable export row. Future sweeps cannot claim it; an already in-flight delivery can complete, after which no retry loop remains.',
+    response: deleted,
+  },
+
   // ------------------------------------------------------------- backups
   'POST /api/v1/backups': {
     summary: 'Enqueue a system backup',

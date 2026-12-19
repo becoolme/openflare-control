@@ -5,7 +5,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 // Type-stripped Node/tsx workers do not resolve TypeScript sources through
 // `.js` specifiers; rewriteRelativeImportExtensions emits `.js` in dist.
 import { maintainLogFiles } from './maintenanceCore.ts'
-import { PRAGMAS, SCHEMA } from './schema.ts'
+import { migrateLogDb, PRAGMAS } from './schema.ts'
 import {
   MAX_OPEN_LOG_DB_HANDLES,
   writeBatchToConnections,
@@ -50,7 +50,7 @@ function open(day: string): DatabaseSync {
   mkdirSync(dir, { recursive: true })
   const db = new DatabaseSync(join(dir, `${day}.db`))
   for (const pragma of PRAGMAS) db.exec(pragma)
-  db.exec(SCHEMA)
+  migrateLogDb(db)
   dbs.set(day, db)
   return db
 }

@@ -1388,6 +1388,12 @@ create index if not exists plane_cell_ops_pending_redelivery_seq
 create index if not exists plane_cell_ops_pending_group_seq
   on plane_cell_ops (cell_id, coalesce(worker_id, ''), resource_key, seq)
   where status='PENDING';
+-- Queue DROP ACK normalization looks for earlier queue activity on the same
+-- resource (a send/pull/config that may have created storage). Keep that
+-- bounded by the resource key instead of scanning the cell's whole op history.
+create index if not exists plane_cell_ops_queue_state
+  on plane_cell_ops (cell_id, resource_key, seq)
+  where kind in ('QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG');
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
@@ -1662,6 +1668,69 @@ create index if not exists plane_logs_cell_ts on plane_logs (cell_id, ts_ms desc
 create index if not exists plane_logs_worker_ts_id on plane_logs (cell_id, worker_id, ts_ms desc, id desc);
 create index if not exists plane_logs_worker_id on plane_logs (cell_id, worker_id, id);
 create index if not exists plane_logs_created on plane_logs (created_at);
+
+-- Batched worker-log export configuration. The destination JSON is one
+-- cipher-sealed value (`enc:v2:`); it contains either the HTTPS webhook URL
+-- plus signing secret or the S3-compatible endpoint, bucket and credential
+-- pair. The cursor columns name the last acknowledged logstore row for
+-- operator observability; authoritative completion state is the per-day
+-- ingestion-order watermark below because a late-ingested row can belong to
+-- an older UTC day file. Delivery is at-least-once: watermarks move only after a
+-- destination accepts the batch, while the retained logstore itself is the
+-- bounded outage spool.
+create table if not exists plane_log_exports (
+  export_id text primary key check (export_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  worker_id text references plane_workers(id) on delete cascade,
+  name text not null,
+  enabled boolean not null default true,
+  destination_kind text not null check (destination_kind in ('webhook','s3')),
+  destination_sealed text not null,
+  batch_interval_ms integer not null
+    check (batch_interval_ms between 5000 and 3600000),
+  batch_size integer not null check (batch_size between 1 and 500),
+  format text not null default 'ndjson' check (format = 'ndjson'),
+  start_ts_ms bigint not null check (start_ts_ms >= 0),
+  cursor text,
+  cursor_ts_ms bigint check (cursor_ts_ms >= 0),
+  next_attempt_at timestamptz not null default now(),
+  lease_owner text,
+  lease_expires_at timestamptz,
+  consecutive_failures integer not null default 0 check (consecutive_failures >= 0),
+  last_error text,
+  last_error_at timestamptz,
+  last_success_at timestamptz,
+  last_delivery_id text,
+  last_batch_records integer check (last_batch_records >= 0),
+  last_batch_bytes integer check (last_batch_bytes >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((lease_owner is null) = (lease_expires_at is null))
+);
+create index if not exists plane_log_exports_team
+  on plane_log_exports(team_id, created_at, export_id);
+create index if not exists plane_log_exports_due
+  on plane_log_exports(next_attempt_at) where enabled;
+create index if not exists plane_log_exports_lease
+  on plane_log_exports(lease_expires_at) where lease_expires_at is not null;
+
+-- Insertion-order high-watermarks for batched log export. Log rows are
+-- partitioned by event UTC day but appended in ingestion order inside each
+-- file; one watermark per retained day is therefore what makes export
+-- complete even when a row is ingested late into an older day. The random
+-- generation identifies the file incarnation: deleting and recreating a day
+-- file resets its SQLite ingestion sequence, and stale progress from the old
+-- incarnation must never hide rows in the new one. Rows are updated only
+-- after destination acknowledgement, so a crash or uncertain response
+-- replays the batch (at-least-once) instead of dropping it.
+create table if not exists plane_log_export_cursors (
+  export_id text not null references plane_log_exports(export_id) on delete cascade,
+  day text not null check (day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  order_id bigint not null check (order_id >= 0),
+  generation text not null,
+  updated_at timestamptz not null default now(),
+  primary key (export_id, day)
+);
 
 create table if not exists plane_d1_ops (
   id text primary key,

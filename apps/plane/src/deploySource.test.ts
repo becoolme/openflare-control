@@ -64,6 +64,7 @@ maybe('deploy-source endpoint', () => {
       adminToken: TOKEN,
       secrets: createSecretsCipher('test-secrets-cipher-key-0001'),
       signing: resolvePlaneSigningKey('e2e-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -184,7 +185,7 @@ maybe('deploy-source endpoint', () => {
     expect((await call('GET', path)).body.data.worker.activeVersionId).toBe(id)
     expect(
       (await call('POST', path + `/versions/${draft.body.data.version.versionId}/activate`)).status
-    ).toBe(200)
+    ).toBe(202)
     const stale = await call('POST', path + '/deploy-source', edit)
     expect(stale.status).toBe(409)
     expect(stale.body.error.message).toContain('baseVersionId')

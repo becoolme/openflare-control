@@ -63,6 +63,7 @@ maybe('KV/R2 storage purge lifecycle', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('storage-purge-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('storage-purge-secrets-key'),
+      activationAckTimeoutMs: 0,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',

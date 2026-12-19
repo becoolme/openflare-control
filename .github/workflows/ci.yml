@@ -182,6 +182,7 @@ jobs:
       - run: python3 scripts/check-no-cjk.py
       - run: pnpm check:console-i18n
       - run: pnpm check:catch-audit
+      - run: pnpm check:file-size
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck
@@ -416,6 +417,7 @@ jobs:
       # launches. Firefox and WebKit also cover entry-walk vs File fallbacks.
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
       - run: pnpm check:console-contract
+      - run: pnpm check:console-api-paths
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 

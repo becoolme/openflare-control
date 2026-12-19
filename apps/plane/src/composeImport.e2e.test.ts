@@ -261,6 +261,20 @@ services:
       sharedValues: [],
     })
 
+    const list = await call(
+      'GET',
+      `/api/v1/cells/${cell}/containers?kind=standalone&teamId=${team}`
+    )
+    expect(list.status).toBe(200)
+    for (const name of ['api', 'db']) {
+      expect(list.body.data.containers.find((row: any) => row.name === name)?.stack).toEqual({
+        id: db.container.stack.id,
+        source: 'shop',
+        serviceKey: name,
+        primary: false,
+      })
+    }
+
     const graph = await call(
       'GET',
       `/api/v1/teams/${team}/projects/shop/environments/production/graph`

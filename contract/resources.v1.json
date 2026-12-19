@@ -253,6 +253,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
@@ -540,6 +541,21 @@
       "bindings": ["KV"],
       "runtime": ["Kv"],
       "inventory": ["kv"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "GET /api/v1/teams/{teamId}/log-exports",
+        "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "POST /api/v1/teams/{teamId}/log-exports"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
       "runtimeSchemas": []
     },
     {
@@ -1200,6 +1216,7 @@
       "app-git-redeploy": ["containers"],
       "compose-import-typed": ["containers"],
       "container-exec": ["containers"],
+      "container-move": ["containers"],
       "container-migration": ["containers"],
       "container-stop-start": ["containers"],
       "container-pre-deploy-backups": ["containers"],
@@ -1227,6 +1244,7 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
+      "log-exports-typed": ["log-exports"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],

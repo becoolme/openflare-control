@@ -1236,37 +1236,22 @@ async function focusFirstInvalid() {
           </div>
         </div>
       </div>
-      <div class="nc-kv">
-        <template v-for="group in createdSecretGroups" :key="group.service">
-          <div
-            v-if="group.service"
-            class="muted"
-            :data-generated-service="group.service"
-            style="margin-top: 6px"
-          >
-            {{ tr('apps.catalog.stack.generatedFor', { service: group.service }) }}
-            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
-              <span class="muted mono">{{ sec.name }}</span>
-              <span style="display: flex; gap: 8px; align-items: center"
-                ><span class="mono" style="word-break: break-all">{{ sec.value }}</span
-                ><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">{{
-                  tr('common.copy')
-                }}</UiButton></span
-              >
-            </div>
-          </div>
-          <template v-else>
-            <div v-for="sec in group.secrets" :key="sec.name" data-generated-secret>
-              <span class="muted mono">{{ sec.name }}</span>
-              <span style="display: flex; gap: 8px; align-items: center"
-                ><span class="mono" style="word-break: break-all">{{ sec.value }}</span
-                ><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">{{
-                  tr('common.copy')
-                }}</UiButton></span
-              >
-            </div>
-          </template>
-        </template>
+      <div
+        v-for="group in createdSecretGroups"
+        :key="group.service"
+        class="nc-secrets"
+        :data-generated-service="group.service || undefined"
+      >
+        <strong v-if="group.service">{{ tr('apps.catalog.stack.generatedFor', { service: group.service }) }}</strong>
+        <div v-for="sec in group.secrets" :key="sec.name" class="nc-secret" data-generated-secret>
+          <span class="muted mono">{{ sec.name }}</span>
+          <span class="mono">{{ sec.value }}</span>
+          <UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">{{
+            tr('common.copy')
+          }}</UiButton>
+        </div>
+      </div>
+      <div v-if="created.connection || createdHostnames.length" class="nc-kv">
         <template v-if="created.connection">
           <div data-connection="internal">
             <span class="muted">{{ tr('appsNew.internalUrl') }}</span>
@@ -2568,6 +2553,21 @@ async function focusFirstInvalid() {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: right;
+}
+.nc-secrets {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.nc-secret {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+}
+.nc-secret > :first-child {
+  grid-column: 1 / -1;
 }
 .nc-src-grid {
   display: grid;

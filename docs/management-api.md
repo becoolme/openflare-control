@@ -286,7 +286,7 @@ Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cell
 
 `POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. It also returns `deploymentState.path`, the revisioned readiness poll for that publication. The transaction provisions KV/D1/R2/queues and workflow declarations when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
 
-Deploy, deploy-source, activate and template-deployment responses use the same `deploymentState` shape: `{revision, path}`. It is present whenever the mutation activated a version and published that cell revision (activation without a configured signing key has no publication to poll); poll `path` (a `GET` on `.../deployment-state?revision=<revision>`). The response's `publication` reports the control-plane publication state for that revision, while `readiness.hostnameReady` becomes true only after the newest applied cell publication contains the Worker with at least one enabled verified route and reports no failure targeting it; `readiness.routeCount` is the number of enabled verified routes in that applied publication, so a Worker with no ingress route is distinguishable from one still waiting for its route to converge. `readiness` always describes the newest applied publication for the cell, independent of the queried revision. `readiness.versionId` is the Worker version in that publication. Because `hostnameReady` can already be true for an earlier version, a specific rollout is converged only when `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed `versionId`. Without `revision`, `publication` remains null, preserving the endpoint's original shape.
+Deploy, deploy-source, activate and template-deployment responses use the same `deploymentState` shape: `{revision, path}`. It is present whenever the mutation activated a version and published that cell revision (activation without a configured signing key has no publication to poll); poll `path` (a `GET` on `.../deployment-state?revision=<revision>`). `POST .../versions/{versionId}/activate` waits up to a bounded window (`PLANE_ACTIVATION_ACK_TIMEOUT_MS`, default 10 seconds; at most 60 seconds) for the cell controller to acknowledge the publication. It returns 200 with `activated: true` only after the cell reports `APPLIED` without a tenant failure targeting that Worker; a cell rejection or targeting tenant failure returns 409 `OF_ACTIVATION_REJECTED` with the failure code and detail in the error message. When the window expires first, it returns 202 with `activated: false`, the current ACK state in `publication`, and the same `deploymentState` pointer. Rollback uses the same activation route and behavior; the status pointer reports the publication's `ackStatus`, `ackReason` and targeting `ackTenantFailures`. In the deployment-state response, `publication` reports the control-plane publication state for the queried revision, while `readiness.hostnameReady` becomes true only after the newest applied cell publication contains the Worker with at least one enabled verified route and reports no failure targeting it; `readiness.routeCount` is the number of enabled verified routes in that applied publication, so a Worker with no ingress route is distinguishable from one still waiting for its route to converge. `readiness` always describes the newest applied publication for the cell, independent of the queried revision. `readiness.versionId` is the Worker version in that publication. Because `hostnameReady` can already be true for an earlier version, a specific rollout is converged only when `readiness.hostnameReady` is true and `readiness.versionId` matches the deployed `versionId`. Without `revision`, `publication` remains null, preserving the endpoint's original shape.
 
 ### Worker dependencies
 
@@ -536,7 +536,7 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `observability`, `vectorize`, `flagship` and
+`containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship` and
 `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
@@ -591,6 +591,7 @@ list is fixed at creation — keys have no update route):
 | `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings                                                                                     |
 | `projects:read`, `projects:write`           | team projects and project environments                                                                                                   |
 | `notifications:read`, `notifications:write` | metric alerts, alert rules, notification event types and team notification channels                                                      |
+| `log-exports:read`, `log-exports:write`     | team worker-log export configuration and delivery state                                                                                  |
 | `observability:read`                        | observability logs, invocations, fields, operations and tail (no write surface)                                                          |
 
 The other operator-key resources (`kv`, `d1`, `r2`, `queues`, `k2`,
@@ -1004,27 +1005,30 @@ refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}` (`workers:read` for
 reads, `workers:write` for mutations):
 
-| Method | Path                                       | Purpose                                                                  |
-| ------ | ------------------------------------------ | ------------------------------------------------------------------------ |
-| GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker                                    |
-| GET    | `/version-previews/{previewId}`            | One preview                                                              |
-| POST   | `/versions/{versionId}/preview`            | Clone a saved version into a preview Worker (`ttlSeconds`, `accessMode`) |
-| POST   | `/version-previews/{previewId}/link`       | Share URL carrying the preview access token                              |
-| DELETE | `/version-previews/{previewId}`            | Tear down a preview and revoke its token                                 |
+| Method | Path                                       | Purpose                                                                                               |
+| ------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker                                                                 |
+| GET    | `/version-previews/{previewId}`            | One preview                                                                                           |
+| POST   | `/versions/{versionId}/preview`            | Clone a saved version into a preview Worker (`ttlSeconds`, `accessMode`, `confirmProductionExposure`) |
+| POST   | `/version-previews/{previewId}/link`       | Share URL; carries the preview access token for `TOKEN` previews                                      |
+| DELETE | `/version-previews/{previewId}`            | Tear down a preview and revoke access                                                                 |
 
 The preview URL is `https://vp-<version-slug>-<digest>-<worker>.<preview zone>/`,
 with the digest covering the team, the Worker name and the version id.
 Creating a preview never changes production traffic. `ttlSeconds` defaults to
-24 hours (5 minutes to 30 days); `accessMode` defaults to `TOKEN` and can be
-`PUBLIC`. The preview shares the team `previewsMax` quota with pull request
-previews and its Worker counts toward `workersMax`. Preview Workers are hidden
-and refuse general Worker mutations with `403 OF_PREVIEW_MANAGED`.
+24 hours (5 minutes to 30 days); `accessMode` defaults to `TOKEN`. `PUBLIC`
+makes the URL unauthenticated while the preview runs with copied production
+secrets and shared bindings, so the create call requires the explicit
+`confirmProductionExposure: true` acknowledgement and otherwise fails with
+`400 OF_CONFIRMATION_REQUIRED`. The preview shares the team `previewsMax` quota
+with pull request previews and its Worker counts toward `workersMax`. Preview
+Workers are hidden and refuse general Worker mutations with
+`403 OF_PREVIEW_MANAGED`.
 
 Minting a share link is a sensitive-read step-up action
-(`workers.git.preview.link` for Workers, `containers.git.preview.link` for
-standalone apps; Recommended `grace`): for `TOKEN` previews the link carries
-the decrypted preview access token, so a console session must have confirmed
-its second factor within the grace window before the token is revealed. A
+(`workers.version_preview.link`, Recommended `grace`): for `TOKEN` previews
+the link carries the decrypted preview access token, so a console session must
+have confirmed its second factor within the grace window before the token is revealed. A
 `PUBLIC` preview's URL is also returned by the preview reads themselves and
 needs no link minting from the console.
 
@@ -1529,7 +1533,17 @@ submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
 returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING", statusUrl}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
 ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
-the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
+the row so a later DELETE can submit a fresh purge op. A queue DROP is held to
+the stricter result shape: `success:true` must also carry a boolean `dropped`.
+`dropped:true` retires the row. `dropped:false` is accepted as an idempotent
+no-op only when the control plane has no evidence that the queue was used; the
+stored result then carries `reason:"not-found"` so the no-op is explicit. An
+unexpired pending or completed `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK` or
+`QUEUE_HTTP_CONFIG` op, or a queue record in the cell's resource history, is
+such evidence: the ack is recorded as FAILED with an error naming the
+contradiction, and the catalog row stays in place for a retry. A cell-supplied
+non-empty `reason` on `dropped:false` is also accepted, which lets a newer
+runtime report an idempotent replay without a control-plane change. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
 (`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
 references, so a concurrent deploy/delete cannot both succeed and leave a
 version pointing at purged storage.
@@ -1800,6 +1814,32 @@ The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
 it reads the same store and requires the same `observability:read` API-key
 scope. New log batches are no longer written to the legacy PostgreSQL
 `plane_logs` table; the table remains for this release.
+
+### Batched worker-log exports
+
+`GET/POST /api/v1/teams/{teamId}/log-exports` and
+`GET/PATCH/DELETE /api/v1/teams/{teamId}/log-exports/{exportId}` manage
+team-owned batched NDJSON exports of the retained worker logs. An export is
+scoped either to one worker or to the whole team (including later-created
+workers) and delivers at least once to a signed HTTPS webhook or an
+S3-compatible object store.
+
+The create and patch bodies carry destination credential material, but list
+and read responses never return webhook signing secrets or object-store
+secret keys. A generated webhook signing secret is returned once by the write
+that generated it. Operator API keys use `log-exports:read` /
+`log-exports:write`; member API keys use the same scope names. Members need a
+deployer grant for writes, while any team grant can read masked destination
+metadata and delivery state. Create, update and delete are step-up actions
+and audited.
+
+Delivery state on the read response (`consecutiveFailures`, `lastError`,
+`nextAttemptAt`, `lastSuccessAt`, `lastDeliveryId`, `lastBatchRecords` and
+`lastBatchBytes`) is the primary failure-observability surface. Watermarks
+move only after destination acknowledgement; the retained logstore is the
+bounded outage spool and export does not extend retention. Delivery format,
+object keys, signature verification, retry and deletion semantics are covered
+in [log-exports.md](log-exports.md).
 
 ### User-defined metric alert rules
 

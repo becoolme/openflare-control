@@ -3,15 +3,15 @@ import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
 import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
+import { appSource, type AppSource } from '~/utils/appGitSource'
+import { groupApps } from '~/utils/appStacks'
 import {
   NEW_APP_PAGE,
-  appSource,
   containerStatusTone,
   isInternal,
   isStandaloneRow,
   normalizeStandaloneRow,
   standalonePath,
-  type AppSource,
   type ContainerListRow,
   type StandaloneContainerRow,
 } from '~/utils/standaloneContainers'
@@ -68,10 +68,20 @@ const filtered = computed(() => {
     const sourceText = c.git ? [c.git.repository, c.git.branch] : []
     return (
       !q ||
-      [c.name, c.image, ...c.hostnames, ...sourceText].some((v) => v.toLowerCase().includes(q))
+      [c.name, c.image, c.stack?.source, c.stack?.serviceKey, ...c.hostnames, ...sourceText].some(
+        (v) => v?.toLowerCase().includes(q)
+      )
     )
   })
 })
+const groups = computed(() => groupApps(filtered.value))
+const collapsed = ref(new Set<string>())
+watch([activeCell, project, query], () => collapsed.value.clear())
+function toggleStack(key: string) {
+  if (collapsed.value.has(key)) collapsed.value.delete(key)
+  else collapsed.value.add(key)
+}
+
 const running = computed(
   () => apps.value.filter((c) => containerStatusTone(c.status) === 'ok').length
 )
@@ -237,65 +247,90 @@ const splitImage = splitContainerImage
                 <UiButton size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td
               ></tr
             >
-            <tr
-              v-for="c in filtered"
-              :key="`${c.teamId}:${c.name}`"
-              :data-app="c.name"
-              :data-standalone="c.name"
-            >
-              <td>
-                <NuxtLink class="nm" :to="standalonePath(c)">{{ c.name }}</NuxtLink>
-                <div v-if="c.projectName" class="sm"
-                  >{{ c.projectName
-                  }}<template v-if="c.environmentName"> / {{ c.environmentName }}</template></div
-                >
-              </td>
-              <td data-app-source :data-source="appSource(c)">
-                <template v-if="c.git">
-                  <NuxtLink
-                    class="mono sm"
-                    :to="standalonePath(c, '/settings')"
-                    style="display: block; overflow-wrap: anywhere"
-                    >{{ c.git.repository }} · {{ c.git.branch }}</NuxtLink
+            <template v-for="group in groups" :key="group.key">
+              <tr v-if="group.title" class="stack-heading">
+                <td colspan="6">
+                  <button
+                    type="button"
+                    :aria-expanded="!collapsed.has(group.key)"
+                    @click="toggleStack(group.key)"
                   >
-                  <UiBadge
-                    :tone="c.git.status === 'ACTIVE' ? 'ok' : 'neu'"
-                    dot
-                    style="margin-top: 3px"
-                    >{{ c.git.status }}</UiBadge
-                  >
-                </template>
-                <UiBadge v-else tone="neu">{{ sourceLabel(appSource(c)) }}</UiBadge>
-              </td>
-              <td>
-                <template v-if="c.image">
-                  <div class="nm" style="overflow-wrap: anywhere">{{
-                    splitImage(c.image).name
-                  }}</div>
-                  <div v-if="splitImage(c.image).digest" class="sm"
-                    >sha256:{{ splitImage(c.image).digest }}…</div
-                  >
-                </template>
-                <span v-else class="dim">—</span>
-              </td>
-              <td
-                ><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></td
+                    <UiIcon :name="collapsed.has(group.key) ? 'chevr' : 'chev'" :size="14" />
+                    <span class="nm">{{ group.title }}</span>
+                    <span class="sm">{{
+                      t('apps.catalog.stack.badge', { count: group.members.length })
+                    }}</span>
+                    <UiBadge v-if="group.status" :tone="containerStatusTone(group.status)" dot>{{
+                      group.status
+                    }}</UiBadge>
+                  </button>
+                </td>
+              </tr>
+              <tr
+                v-for="c in collapsed.has(group.key) ? [] : group.members"
+                :key="`${c.teamId}:${c.name}`"
+                :data-app="c.name"
+                :data-standalone="c.name"
               >
-              <td>
-                <UiBadge v-if="isInternal(c.hostnames)" tone="neu">{{
-                  t('apps.internal')
-                }}</UiBadge>
-                <div
-                  v-for="host in c.hostnames"
-                  v-else
-                  :key="host"
-                  class="mono sm"
-                  style="overflow-wrap: anywhere"
-                  >{{ host }}</div
+                <td :class="{ 'stack-member': group.title }">
+                  <NuxtLink class="nm" :to="standalonePath(c)">{{
+                    group.title ? c.stack?.serviceKey : c.name
+                  }}</NuxtLink>
+                  <span v-if="group.title && c.name !== c.stack?.serviceKey" class="sm">
+                    · {{ c.name }}</span
+                  >
+                  <div v-if="c.projectName" class="sm"
+                    >{{ c.projectName
+                    }}<template v-if="c.environmentName"> / {{ c.environmentName }}</template></div
+                  >
+                </td>
+                <td data-app-source :data-source="appSource(c)">
+                  <template v-if="c.git">
+                    <NuxtLink
+                      class="mono sm"
+                      :to="standalonePath(c, '/settings')"
+                      style="display: block; overflow-wrap: anywhere"
+                      >{{ c.git.repository }} · {{ c.git.branch }}</NuxtLink
+                    >
+                    <UiBadge
+                      :tone="c.git.status === 'ACTIVE' ? 'ok' : 'neu'"
+                      dot
+                      style="margin-top: 3px"
+                      >{{ c.git.status }}</UiBadge
+                    >
+                  </template>
+                  <UiBadge v-else tone="neu">{{ sourceLabel(appSource(c)) }}</UiBadge>
+                </td>
+                <td>
+                  <template v-if="c.image">
+                    <div class="nm" style="overflow-wrap: anywhere">{{
+                      splitImage(c.image).name
+                    }}</div>
+                    <div v-if="splitImage(c.image).digest" class="sm"
+                      >sha256:{{ splitImage(c.image).digest }}…</div
+                    >
+                  </template>
+                  <span v-else class="dim">—</span>
+                </td>
+                <td
+                  ><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></td
                 >
-              </td>
-              <td class="sm">{{ updatedLabel(c.updatedAt) }}</td>
-            </tr>
+                <td>
+                  <UiBadge v-if="isInternal(c.hostnames)" tone="neu">{{
+                    t('apps.internal')
+                  }}</UiBadge>
+                  <div
+                    v-for="host in c.hostnames"
+                    v-else
+                    :key="host"
+                    class="mono sm"
+                    style="overflow-wrap: anywhere"
+                    >{{ host }}</div
+                  >
+                </td>
+                <td class="sm">{{ updatedLabel(c.updatedAt) }}</td>
+              </tr>
+            </template>
             <tr v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
               ><td colspan="6" class="muted" style="padding: 18px">{{
                 t('apps.noMatches')
@@ -317,3 +352,22 @@ const splitImage = splitContainerImage
     </template>
   </div>
 </template>
+
+<style scoped>
+.stack-heading button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tbl td.stack-member {
+  padding-left: 36px;
+}
+</style>

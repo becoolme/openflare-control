@@ -41,6 +41,33 @@ async function docker(args, options = {}) {
   return result.stdout
 }
 
+/**
+ * Wait until a fixture container reports that its HTTP listeners and DNS
+ * socket are bound.
+ *
+ * `docker run -d` returns as soon as the container starts, so the fixture
+ * process may still be binding port 53 when the probe asks the system
+ * resolver for `public.test`. That race shows up as a spurious
+ * `publicHostname80: false` — the DNS answer never arrives because nothing
+ * was listening yet — which is why readiness is awaited explicitly here
+ * instead of retried later.
+ *
+ * @param {string} name
+ */
+async function waitForFixtures(name) {
+  const deadline = Date.now() + 15_000
+  let lastLogs = ''
+  while (Date.now() < deadline) {
+    lastLogs = await docker(['logs', name], { timeoutMs: 10_000 })
+    if (lastLogs.includes('FIXTURES_READY')) return
+    if (lastLogs.includes('FIXTURES_FAILED')) {
+      throw new Error(`fixture ${name} failed to start: ${lastLogs.trim()}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error(`fixture ${name} did not become ready in time: ${lastLogs.trim()}`)
+}
+
 /** @param {string[]} args */
 async function removeDocker(args) {
   try {
@@ -55,10 +82,16 @@ const http = require('node:http')
 const dgram = require('node:dgram')
 const bindHost = process.env.SERVICE_BIND_HOST || null
 const ports = (process.env.SERVICE_PORTS || '80,443,8080').split(',').map(Number)
+const listening = []
 for (const port of ports) {
-  const listener = http.createServer((req, res) => res.end('ok'))
-  if (bindHost) listener.listen(port, bindHost)
-  else listener.listen(port)
+  listening.push(
+    new Promise((resolve, reject) => {
+      const listener = http.createServer((req, res) => res.end('ok'))
+      listener.once('error', reject)
+      if (bindHost) listener.listen(port, bindHost, resolve)
+      else listener.listen(port, resolve)
+    })
+  )
 }
 const server = dgram.createSocket('udp4')
 function questionName(question) {
@@ -99,6 +132,23 @@ server.on('message', (message, remote) => {
 })
 if (bindHost) server.bind(53, bindHost)
 else server.bind(53)
+// Report readiness only once every fixture is actually accepting traffic.
+// The probe resolves public.test through the system resolver, so a DNS
+// socket that has not finished binding yet turns a healthy fixture into a
+// spurious resolution failure.
+Promise.all([
+  ...listening,
+  new Promise((resolve, reject) => {
+    server.once('listening', resolve)
+    server.once('error', reject)
+  }),
+]).then(
+  () => process.stdout.write('FIXTURES_READY\\n'),
+  (error) => {
+    process.stderr.write('FIXTURES_FAILED=' + (error && error.message) + '\\n')
+    process.exit(1)
+  }
+)
 `
 
 /**
@@ -225,7 +275,13 @@ function dnsQuery(server) {
   }
   let systemPublicAddress = null
   try {
-    systemPublicAddress = (await dns.resolve4('public.test'))[0] ?? null
+    // The system resolver has no timeout of its own. Without a bound here a
+    // slow or still-starting fixture DNS socket stalls the whole probe and
+    // then reports the same false result as a real policy failure.
+    systemPublicAddress = await Promise.race([
+      dns.resolve4('public.test').then((addresses) => addresses[0] ?? null),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ])
   } catch {
     systemPublicAddress = null
   }
@@ -304,6 +360,7 @@ test(
           '-e',
           SERVICE_SCRIPT,
         ])
+        await waitForFixtures(name)
       }
 
       // The production executor sees an ordinary SpawnProcessRunner. This thin
@@ -377,6 +434,7 @@ test(
               '-e',
               SERVICE_SCRIPT,
             ])
+            await waitForFixtures(gatewayService)
           }
           if (
             command === 'docker' &&

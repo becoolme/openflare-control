@@ -26,6 +26,7 @@ import { registerContainerUploads } from './containerUploads.js'
 import { registerContainerBuildEnvironment } from './containerBuildEnvironment.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
+import { registerContainerMove } from './containerMove.js'
 import { registerEdgeSecurity } from './edgeSecurity.js'
 import { registerCloudflareDns } from './cloudflareDns.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
@@ -72,6 +73,7 @@ import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
+import { registerLogExports } from './logExports.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
@@ -268,11 +270,13 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerContainerUploads(app, normalizedDeps)
   registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
+  registerContainerMove(app, normalizedDeps)
   registerEdgeSecurity(app, normalizedDeps)
   registerCloudflareDns(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
+  registerLogExports(app, normalizedDeps)
   registerMetricsRoutes(app, normalizedDeps)
   registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)

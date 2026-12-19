@@ -50,7 +50,6 @@ class MemoryBundles implements BundleStore {
     }
   }
 }
-
 maybe('version-scoped fields', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
@@ -92,6 +91,7 @@ maybe('version-scoped fields', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
+      activationAckTimeoutMs: 0,
       assetStore: (() => {
         const assets = new MemoryAssetStore()
         assets.manifests.set(`${team}:${'a'.repeat(64)}`, new Uint8Array())
@@ -233,7 +233,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     const created = await create(`v-${suffix}`)
     expect(created.status).toBe(201)
@@ -270,7 +270,7 @@ maybe('version-scoped fields', () => {
       `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
       {}
     )
-    expect(activation.status).toBe(200)
+    expect(activation.status).toBe(202)
 
     const published = await call('POST', `${base}/publish`, { cause: 'FIELDS' })
     expect(published.status).toBe(201)
@@ -512,7 +512,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     let rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
@@ -527,7 +527,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
@@ -623,7 +623,7 @@ maybe('version-scoped fields', () => {
     const baseline = { cron: true, assets: true }
     await store.recordCellCapabilities(target, baseline)
     expect((await create('default', {})).status).toBe(201)
-    expect((await activate('default')).status).toBe(200)
+    expect((await activate('default')).status).toBe(202)
     expect((await create('cpu', { cpuMs: 25 })).status).toBe(409)
     expect((await create('zero', { subrequests: 0 })).status).toBe(201)
     await store.recordCellCapabilities(target, { ...baseline, quotas: true })
@@ -644,7 +644,7 @@ maybe('version-scoped fields', () => {
       quotasOutboundConnections: true,
     })
     const activatedOutbound = await activate('outbound')
-    expect(activatedOutbound.status).toBe(200)
+    expect(activatedOutbound.status).toBe(202)
     expect(activatedOutbound.body.data.deploymentState).toEqual({
       revision: activatedOutbound.body.data.revision,
       path: path + '/deployment-state?revision=' + activatedOutbound.body.data.revision,
@@ -674,7 +674,7 @@ maybe('version-scoped fields', () => {
         support: 'not_required',
       })
     )
-    expect((await activate('zero')).status).toBe(200)
+    expect((await activate('zero')).status).toBe(202)
     expect((await peek()).body.data.limits).toContainEqual(
       expect.objectContaining({ key: 'subrequests', value: 0, source: 'no_budget' })
     )
@@ -961,7 +961,7 @@ maybe('version-scoped fields', () => {
     expect(remove.status).toBe(201)
     expect((await detail()).jsonVars).toBeNull()
     const rollback = await call('POST', path + '/versions/' + candidateRowId + '/activate', {})
-    expect(rollback.status).toBe(200)
+    expect(rollback.status).toBe(202)
     expect(rollback.body.data.versionId).toBe(candidate)
     expect((await detail()).jsonVars).toEqual(vars)
     const missing = await call('POST', path + '/versions/' + randomUUID() + '/activate', {})

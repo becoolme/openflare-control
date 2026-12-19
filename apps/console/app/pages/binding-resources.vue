@@ -24,7 +24,6 @@ interface Resource {
   id: string
   name: string
   detail: string
-  path: string
   store?: string
   config?: unknown
 }
@@ -38,19 +37,19 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
   switch (product.value) {
     case 'Vectorize': {
       const { indexes } = await consoleApi<{ indexes: { index_id: string; name: string; dimensions: number; metric: string }[] }>(scoped)
-      return indexes.map(i => ({ id: i.index_id, name: i.name, path: encodeURIComponent(i.index_id), detail: `${i.dimensions} dimensions · ${i.metric}` }))
+      return indexes.map(i => ({ id: i.index_id, name: i.name, detail: `${i.dimensions} dimensions · ${i.metric}` }))
     }
     case 'K2': {
       const { streams } = await consoleApi<{ streams: { stream_id: string; name: string }[] }>(scoped)
-      return streams.map(s => ({ id: s.stream_id, name: s.name, path: encodeURIComponent(s.stream_id), detail: s.stream_id }))
+      return streams.map(s => ({ id: s.stream_id, name: s.name, detail: s.stream_id }))
     }
     case 'Secrets Store': {
       const { secrets } = await consoleApi<{ secrets: { store_id: string; secret_name: string; workers?: string[] }[] }>(base.value)
-      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, path: encodeURIComponent(s.store_id) + '/' + encodeURIComponent(s.secret_name), detail: s.workers?.join(', ') || 'No active references' }))
+      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, detail: s.workers?.join(', ') || 'No active references' }))
     }
     case 'Flagship': {
       const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
-      return apps.map(a => ({ id: a.appId, name: a.appId, path: encodeURIComponent(a.appId), config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
+      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
     }
     case 'mTLS': {
       const { certificates } = await consoleApi<{ certificates: {
@@ -63,7 +62,6 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
       return certificates.map(c => ({
         id: c.certificateId,
         name: c.name,
-        path: encodeURIComponent(c.certificateId),
         detail: `${c.status} · ${c.status === 'expired' ? 'expired' : 'expires'} ${new Date(c.notAfter).toLocaleString()} · revision ${c.revision}`,
       }))
     }
@@ -244,11 +242,38 @@ async function save() {
     }
   }
 }
+function secretResourcePath(cell: string, teamId: string, storeId: string, secretName: string): string {
+  return (
+    '/api/v1/cells/' +
+    encodeURIComponent(cell) +
+    '/teams/' +
+    encodeURIComponent(teamId) +
+    '/secrets-store/' +
+    encodeURIComponent(storeId) +
+    '/' +
+    encodeURIComponent(secretName)
+  )
+}
+
+function removalPath(row: Resource, cell: string): string {
+  const cellBase = '/api/v1/cells/' + encodeURIComponent(cell)
+  const teamBase = cellBase + '/teams/' + encodeURIComponent(activeTeam.value)
+  switch (product.value) {
+    case 'Vectorize': return cellBase + '/vectorize/indexes/' + encodeURIComponent(row.id)
+    case 'K2': return cellBase + '/k2/streams/' + encodeURIComponent(row.id)
+    case 'Secrets Store':
+      return secretResourcePath(cell, activeTeam.value, row.store ?? '', row.name)
+    case 'Flagship': return teamBase + '/flagship/apps/' + encodeURIComponent(row.id)
+    case 'mTLS':
+      return '/api/v1/teams/' + encodeURIComponent(activeTeam.value) + '/mtls-certificates/' + encodeURIComponent(row.id)
+  }
+}
+
 async function remove() {
   if (!removing.value) return
   const row = removing.value
-  const path = base.value + '/' + removing.value.path
   const cell = activeCell.value
+  const path = removalPath(row, cell)
   const result = await action.run(async () => {
     const response = await consoleApi<{ opId?: string }>(path, {
       method: 'DELETE', headers: product.value === 'Secrets Store' ? { 'If-Match': '"' + secretEtag.value + '"' } : undefined,
@@ -259,7 +284,9 @@ async function remove() {
   })
   if (result !== undefined) { notice.value = result; close(true); await refresh(); return }
   if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value === row) {
-    const outcome = await refreshSecretEtag(path)
+    const outcome = await refreshSecretEtag(
+      secretResourcePath(cell, activeTeam.value, row.store ?? '', row.name)
+    )
     if (removing.value !== row) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
@@ -301,7 +328,7 @@ async function remove() {
               <label class="dlg-field">Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
             </div>
           </template>
-          <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
+          <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :cell="activeCell" :store="store" :secret="name" :team="activeTeam" @loaded="loadedReferences" />
           <label v-if="product === 'Secrets Store'">Value
             <input
               id="binding-secret-value"
@@ -342,7 +369,7 @@ async function remove() {
     <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
-            <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
+            <SecretReferences v-if="product === 'Secrets Store'" :cell="activeCell" :store="removing.store ?? ''" :secret="removing.name" :team="activeTeam" @loaded="loadedReferences" />
             <p v-else class="muted" style="font-size: 13px">This resource is removed. This cannot be undone.</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
