@@ -1,0 +1,9 @@
+{
+  "name": "openflare-docs-deploy",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "wrangler": "4.172.1"
+  }
+}

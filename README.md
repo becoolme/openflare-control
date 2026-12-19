@@ -50,7 +50,18 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `deploy/k8s`       | Kustomize base, components and an example overlay for one cell                                                           |
 | `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
 | `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
-| `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
+| `docs`             | Internal architecture, Kubernetes, API, operations, conformance and migration notes                                      |
+| `docs-site`        | Public documentation source for <https://docs.openflare.app>                                                             |
+
+## Documentation
+
+The public documentation at <https://docs.openflare.app> is generated from
+`docs-site/` in this repository; that directory is the documentation source of
+truth. The legacy `becoolme/openflare-docs` repository is retired and must not
+receive content edits. The `Docs site` workflow builds the exact artifact that
+it deploys to `docs.openflare.app` from `main`; the required external GitHub
+environment and Cloudflare credential setup is documented in
+[CONTRIBUTING.md](CONTRIBUTING.md#documentation-site).
 
 ## Try it: the whole platform on one Docker host
 
