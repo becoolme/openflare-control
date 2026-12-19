@@ -60,7 +60,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
       {{ error.message }}
       <UiButton size="sm" @click="refresh()">{{ t('common.retry') }}</UiButton>
     </p>
-    <p v-else-if="pending" class="pnl-empty">{{ t('common.loading') }}</p>
+    <p v-else-if="pending && !data" class="pnl-empty">{{ t('common.loading') }}</p>
     <p v-else-if="!data?.length" class="pnl-empty">{{ t('apps.noMatches') }}</p>
     <table v-else class="tbl">
       <thead>
