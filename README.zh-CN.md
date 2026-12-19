@@ -2,6 +2,11 @@
 
 [English](README.md) | 简体中文
 
+[![Docs](https://img.shields.io/badge/docs-docs.openflare.app-f38020)](https://docs.openflare.app)
+
+**文档：[docs.openflare.app](https://docs.openflare.app)** — 安装指南、部署、运维和
+管理 API。文档源码位于本仓库的 [`docs-site/`](docs-site/)。
+
 可自托管的 [OpenFlare](https://github.com/becoolme/openflare) 控制平面，基于开源
 `workerd` 运行时，可部署在 Kubernetes 或 Docker Compose 上。
 
@@ -97,6 +102,7 @@ worker response: hello from openflare: one click works
 | `scripts`          | 渲染/不变量检查、镜像构建、workerd 拉取、清理与同步检查                                 |
 | `integrations`     | 轻量 agent 插件清单（远程 MCP 端点和元数据）                                            |
 | `docs`             | 架构、Kubernetes、API、运维、conformance 与迁移说明                                     |
+| `docs-site`        | 文档站点源码（Astro/Starlight）                                                         |
 
 ## 控制台语言
 

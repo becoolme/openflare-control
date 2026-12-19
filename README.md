@@ -4,6 +4,11 @@
 
 [![CI](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml/badge.svg)](https://github.com/becoolme/openflare-control/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/becoolme/openflare-control/badge)](https://securityscorecards.dev/viewer/?uri=github.com/becoolme/openflare-control)
+[![Docs](https://img.shields.io/badge/docs-docs.openflare.app-f38020)](https://docs.openflare.app)
+
+**Documentation: [docs.openflare.app](https://docs.openflare.app)** — installation
+guides, deployment, operations and the management API. The documentation source is
+[`docs-site/`](docs-site/) in this repository.
 
 A self-hostable control plane for [OpenFlare](https://github.com/becoolme/openflare)
 (the open-source `workerd` runtime), deployable on Kubernetes or Docker Compose.
@@ -51,6 +56,7 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
 | `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
+| `docs-site`        | Documentation site source (Astro/Starlight)                                                                              |
 
 ## Try it: the whole platform on one Docker host
 
