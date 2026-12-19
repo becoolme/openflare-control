@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-edge-tokens",
+  "version": 1,
+  "owner": "edge-tokens",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/edge/tokens",
+      "method": "GET",
+      "path": "/api/v1/edge/tokens",
+      "fields": ["tokens[].createdAt", "tokens[].tokenHash"],
+      "owner": "edge-tokens",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}
