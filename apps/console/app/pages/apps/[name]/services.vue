@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { primaryFirst } from '~/utils/appStacks'
 import { paramText } from '~/utils/routeParam'
 import {
   containerStatusTone,
   isStandaloneRow,
   normalizeStandaloneRow,
-  primaryFirst,
   standalonePath,
   type ContainerListRow,
 } from '~/utils/standaloneContainers'

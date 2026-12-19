@@ -3,16 +3,15 @@ import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
 import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
+import { appSource, type AppSource } from '~/utils/appGitSource'
+import { groupApps } from '~/utils/appStacks'
 import {
   NEW_APP_PAGE,
-  appSource,
   containerStatusTone,
-  groupApps,
   isInternal,
   isStandaloneRow,
   normalizeStandaloneRow,
   standalonePath,
-  type AppSource,
   type ContainerListRow,
   type StandaloneContainerRow,
 } from '~/utils/standaloneContainers'

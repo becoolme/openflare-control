@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { appSource } from '~/utils/appGitSource'
 import {
   APPS_PAGE,
-  appSource,
   canonicalStandaloneHostname,
   containerStatusTone,
   isInternal,

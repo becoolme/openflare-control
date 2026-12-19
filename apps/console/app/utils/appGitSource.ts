@@ -130,3 +130,11 @@ export function appGitBindingPayload(
     ...(Object.keys(overrides).length ? { overrides } : {}),
   }
 }
+
+/** Where an app's continuous source comes from. A connected repository owns
+ *  future image production even before the first git build activates. */
+export type AppSource = 'image' | 'git'
+
+export function appSource(row: { image?: string | null; git?: unknown }): AppSource {
+  return row.git ? 'git' : 'image'
+}
