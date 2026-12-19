@@ -43321,7 +43321,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_preview",
         "summary": "Create a preview of a saved Worker version",
-        "description": "The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).",
+        "description": "The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days). `accessMode: PUBLIC` makes the URL unauthenticated while the preview runs with copied production secrets and shared bindings, so it is refused unless the request also sends `confirmProductionExposure: true`.",
         "tags": [
           "cells",
           "teams",
@@ -43379,6 +43379,9 @@
                       "TOKEN",
                       "PUBLIC"
                     ]
+                  },
+                  "confirmProductionExposure": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -72883,7 +72886,7 @@
           "updatedAt",
           "closedAt"
         ],
-        "description": "A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL."
+        "description": "A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own URL. TOKEN mode gates the URL; PUBLIC mode makes it unauthenticated while the preview runs with copied production secrets and shared bindings."
       },
       "VolumeBackup": {
         "type": "object",

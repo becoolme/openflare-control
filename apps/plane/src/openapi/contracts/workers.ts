@@ -345,7 +345,8 @@ export const workersContracts: Record<string, OperationContract> = {
     summary: 'Create a preview of a saved Worker version',
     description:
       'The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. ' +
-      'The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).',
+      'The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days). ' +
+      '`accessMode: PUBLIC` makes the URL unauthenticated while the preview runs with copied production secrets and shared bindings, so it is refused unless the request also sends `confirmProductionExposure: true`.',
     body: versionPreviewCreateInput,
     status: 201,
     response: z.looseObject({ preview: VersionPreview }),
