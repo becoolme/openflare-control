@@ -148,7 +148,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       R2_PROXY_PROBE: (op) => probeReply(op),
       R2_PROXY_DETACH: () => ({ status: 'DONE', result: { emptyUploads: true } }),
       QUEUE_SEND: () => ({ status: 'DONE', result: { published: 1 } }),
-      DROP: () => ({ status: 'DONE', result: { success: true } }),
+      // of-sql always states whether the DROP removed storage; the plane rejects
+      // a queue DROP ack without that field.
+      DROP: () => ({ status: 'DONE', result: { success: true, dropped: true } }),
     })
   }, 60_000)
 
