@@ -3777,4 +3777,58 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'deployments.activateNoCurrent':
     '目前沒有正在提供服務的版本。啟用版本 {version} 後，單元套用發佈即成為活躍版本。',
   'deployments.activating': '啟用中…',
+  'edge.pathWarning':
+    '僅比對原始路徑：條件值會與 of-host 收到的原始請求路徑和查詢字串比較，不做 URL 解碼或點段正規化。不涵蓋 /%2eenv、/%2egit/config 或 /admin/../admin 等經編碼或正規化後的變體，因此這些範本只是示例，無法完整保護敏感檔案。強制執行前請核對上游實際提供的路徑。',
+  'workers.emptyCellOtherOne': '其他單元上有 {count} 個 Worker。',
+  'workers.emptyCellOtherMany': '其他單元上有 {count} 個 Worker。',
+  'deployments.activationPending': '{version} 已為 {name} 發佈，單元尚未確認生效',
+  'volumeRestore.open': '還原',
+  'volumeRestore.title': '還原 {container} / {volume}',
+  'volumeRestore.prepareStarted': '已開始準備還原',
+  'volumeRestore.applyStarted': '已開始套用還原',
+  'volumeRestore.backup': '備份',
+  'volumeRestore.otherBackup':
+    '另一個備份（{backup}）正在還原此磁碟區。請先完成該還原或等待其結束，再準備其他備份；此對話框目前顯示的是該還原。',
+  'volumeRestore.stageId': '暫存 ID',
+  'volumeRestore.files': '檔案數',
+  'volumeRestore.bytes': '位元組數',
+  'volumeRestore.preRestoreVolume': '還原前磁碟區',
+  'volumeRestore.readyCopy':
+    '備份已通過驗證並解壓縮到暫存磁碟區，未變更使用中的磁碟區。請停止容器，然後輸入完整的暫存 ID 以取代使用中的磁碟區。單元會將目前內容保留在還原前磁碟區中，並在交換失敗時回滾。',
+  'volumeRestore.confirmStage': '輸入完整的暫存 ID 以確認',
+  'volumeRestore.apply': '套用還原',
+  'volumeRestore.preparing': '正在單元上準備暫存副本…',
+  'volumeRestore.applying': '正在單元上套用暫存副本…',
+  'volumeRestore.done': '還原已套用。完成時，使用中的磁碟區包含已驗證的備份內容。',
+  'volumeRestore.prepareAnother': '準備另一次還原',
+  'volumeRestore.endedWithoutResult': '還原已結束，但沒有結果。',
+  'volumeRestore.prepareIntro':
+    '單元會下載、驗證、解密此備份，並解壓縮到新的暫存磁碟區。在你明確套用還原之前，不會變更使用中的磁碟區。',
+  'volumeRestore.recipientKey': 'age 接收方公鑰',
+  'volumeRestore.recipientHint':
+    '請使用為備份設定的其中一個 age 接收方；對應的私密金鑰必須已透過其他管道提供給目標單元。操作內容不含物件儲存憑證或下載 URL；單元會透過經過驗證的內部通道取得這些資訊。',
+  'volumeRestore.prepare': '準備還原',
+  'appMove.title': '專案環境',
+  'appMove.description':
+    '在現有專案和環境之間移動此應用程式。應用程式會保留其部署、磁碟區、網域、變數和機密；單元套用移動後，其私有網路成員關係會改變。必須先解除繫結到此應用程式的 Worker，且無法拆分多服務堆疊。',
+  'appMove.project': '專案',
+  'appMove.environment': '環境',
+  'appMove.reset': '重設',
+  'appMove.move': '移動應用程式',
+  'appMove.confirmTitle': '要移動 {name} 嗎？',
+  'appMove.confirmBody':
+    '應用程式將加入 {project}/{environment}。無需停止應用程式；單元會在下一次發佈時重新註冊其環境網路。此操作不會建立專案或環境。',
+  'appMove.confirm': '移動應用程式',
+  'appMove.moved': '應用程式已移動到 {project}/{environment}',
+  'workerEnvironments.createNewProject': '建立新專案',
+  'workerEnvironments.newProjectName': '新專案名稱',
+  'workerEnvironments.createNewEnvironment': '建立新環境',
+  'workerEnvironments.newEnvironmentName': '新環境名稱',
+  'workerEnvironments.moveHint': '選擇現有的專案和環境。控制平面不會為此移動建立任何內容。',
+  'workerEnvironments.createTargetHint': '輸入的專案或環境尚不存在。建立前會先要求你確認。',
+  'workerEnvironments.saveCreate': '檢查建立項目並移動',
+  'workerEnvironments.createConfirmTitle': '要建立缺少的專案或環境嗎？',
+  'workerEnvironments.createConfirmBody':
+    '將此 Worker 移動到 {project}/{environment} 時，會先建立缺少的目標。請確認輸入的名稱無誤後再繼續。',
+  'workerEnvironments.createConfirm': '建立並移動',
 }
