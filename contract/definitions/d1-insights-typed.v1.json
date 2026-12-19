@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "d1-insights-typed",
+  "version": 1,
+  "owner": "d1-insights",
+  "inputCoverage": [
+    {
+      "operation": "d1.insights.read",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "fields": ["limit", "sort", "source", "window"],
+      "owner": "d1-insights",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/services/d1.ts"
+      },
+      "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint",
+      "io": "query"
+    },
+    {
+      "operation": "d1.insights.settings",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "fields": ["enabled"],
+      "owner": "d1-insights",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/services/d1.ts"
+      },
+      "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "d1.insights.read",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "fields": [
+        "approximate",
+        "droppedStatements",
+        "enabled",
+        "lastIngestedAt",
+        "partial",
+        "queries[].avgDurationMs",
+        "queries[].avgRowsRead",
+        "queries[].avgRowsWritten",
+        "queries[].count",
+        "queries[].errors",
+        "queries[].lastSeenMs",
+        "queries[].maxDurationMs",
+        "queries[].p99Approximate",
+        "queries[].p99Ms",
+        "queries[].queryHash",
+        "queries[].rowsRead",
+        "queries[].rowsWritten",
+        "queries[].shape",
+        "queries[].source",
+        "queries[].totalDurationMs",
+        "sort",
+        "window"
+      ],
+      "owner": "d1-insights",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/services/d1.ts"
+      },
+      "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint"
+    },
+    {
+      "operation": "d1.insights.settings",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "fields": ["enabled", "note", "propagation", "revision"],
+      "owner": "d1-insights",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "apps/plane/src/admin/services/d1.ts"
+      },
+      "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint"
+    }
+  ]
+}
