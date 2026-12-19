@@ -687,6 +687,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/queueDrop.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because ACK-time queue DROP normalization reads op and resource-history rows inside the ack transaction; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/queuePublish.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

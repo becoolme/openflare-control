@@ -692,7 +692,37 @@ await verifyWorkerCompatibility({
   team,
   name: 'compat-' + suffix,
 })
-await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyQueueRoundtrip({
+  api,
+  waitFor,
+  ingress,
+  cell: CELL,
+  team,
+  name: 'q-' + suffix,
+  // Prove the DROP against of-sql's own local queue store, not the op result:
+  // queues live under /data/queues/<shard>/<id> in the of-sql container.
+  queueStorageExists: (queueId) => {
+    const found = execFileSync(
+      'docker',
+      [
+        'compose',
+        ...composeArgs,
+        'exec',
+        '-T',
+        'of-sql',
+        'find',
+        '/data/queues',
+        '-type',
+        'd',
+        '-name',
+        queueId,
+        '-print',
+      ],
+      { encoding: 'utf8' }
+    )
+    return found.trim().length > 0
+  },
+})
 await verifyBrowserRun({ api, waitFor, ingress, cell: CELL, team, name: 'br-' + suffix })
 await verifyHyperdrive({
   api,
@@ -784,5 +814,5 @@ await verifyVectorize({
 })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + cron manual run exactness + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + queue DROP store check + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + cron manual run exactness + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
 )
