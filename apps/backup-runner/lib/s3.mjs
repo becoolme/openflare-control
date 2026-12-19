@@ -93,7 +93,7 @@ async function sendScrubbed(url, init, timeoutMs, { fetchImpl, requestImpl }) {
   } catch (error) {
     if (init?.signal?.aborted && error === init.signal.reason) throw error
     const message = error instanceof Error ? error.message : String(error)
-    throw new Error(scrubUrlCredentials(message))
+    throw new Error(scrubUrlCredentials(message), { cause: error })
   }
 }
 

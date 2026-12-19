@@ -1123,7 +1123,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             if (closed || revalidating) return
             revalidating = true
             void (async () => {
-              let stillValid = false
+              let stillValid: boolean
               try {
                 stillValid = await tailAuthorizationStillValid(deps, snapshot)
               } catch {

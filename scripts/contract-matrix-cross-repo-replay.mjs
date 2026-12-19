@@ -237,7 +237,7 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
       const expectedIssues =
         expectedControlRejections.get(`${producer}/${consumer}/${schema}`) ?? null
       const expectedOk = expectedIssues === null
-      let parsedOutput = null
+      let parsedOutput
       try {
         parsedOutput = JSON.parse(capturedStdout(probe))
       } catch {

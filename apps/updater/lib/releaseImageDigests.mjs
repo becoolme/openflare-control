@@ -278,7 +278,8 @@ export async function fetchReleaseImageDigests(
     )
   } catch (error) {
     throw new Error(
-      `unable to download release image digest evidence for ${tag}: ${error instanceof Error ? error.message : String(error)}`
+      `unable to download release image digest evidence for ${tag}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     )
   }
   if (!response?.ok) {

@@ -88,7 +88,7 @@ function validateChainOrder(chain: readonly X509Certificate[]): void {
   for (let index = 0; index + 1 < chain.length; index += 1) {
     const certificate = chain[index]!
     const issuer = chain[index + 1]!
-    let signed = false
+    let signed: boolean
     try {
       signed = certificate.checkIssued(issuer) && certificate.verify(issuer.publicKey)
     } catch {
@@ -131,7 +131,7 @@ export function validateMtlsCertificateMaterial(
   } catch {
     throw invalid('private-key-invalid', 'privateKeyPem is not a parseable PEM private key')
   }
-  let matches = false
+  let matches: boolean
   try {
     matches = leaf.checkPrivateKey(key)
   } catch {

@@ -100,7 +100,7 @@ describe('observability member API key team scope', () => {
       headers: keyTeams === undefined ? {} : { 'x-member-key-teams': keyTeams },
     })
     const text = await res.text()
-    let body: any = null
+    let body: any
     try {
       body = JSON.parse(text)
     } catch {

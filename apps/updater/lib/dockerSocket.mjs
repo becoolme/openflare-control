@@ -38,7 +38,8 @@ export async function detectDockerSocketGid(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     throw new Error(
-      `cannot determine the Docker socket group: ${socketPath} is not accessible (${reason}); mount the host Docker socket into the updater or set ${DOCKER_SOCKET_GID_ENV} in the env file`
+      `cannot determine the Docker socket group: ${socketPath} is not accessible (${reason}); mount the host Docker socket into the updater or set ${DOCKER_SOCKET_GID_ENV} in the env file`,
+      { cause: error }
     )
   }
   if (typeof info?.isSocket !== 'function' || !info.isSocket()) {

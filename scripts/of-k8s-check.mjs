@@ -60,7 +60,8 @@ export function renderOverlay(dir, exec = execFileSync) {
     } catch (e2) {
       if (e2?.code === 'ENOENT') {
         throw new Error(
-          'tool-missing: needs `kubectl` (for `kubectl kustomize`) or the `kustomize` binary on PATH'
+          'tool-missing: needs `kubectl` (for `kubectl kustomize`) or the `kustomize` binary on PATH',
+          { cause: e2 }
         )
       }
       throw renderError(e2)

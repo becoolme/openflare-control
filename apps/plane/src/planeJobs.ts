@@ -212,7 +212,7 @@ export function createPlaneJobRunner(deps: PlaneJobRunnerDeps = {}): PlaneJobRun
   }
 
   const releaseLeader = async (client: PoolClient, jobName: string): Promise<void> => {
-    let destroy = false
+    let destroy: boolean
     try {
       const res = await client.query<{ unlocked: boolean }>(
         'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
