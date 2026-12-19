@@ -83,18 +83,37 @@ maybe('R2 stats observation e2e', () => {
 
   it('filters unsupported and permanently failed buckets before the scan limit', async () => {
     const now = Date.now()
-    const report = await observeR2StatsOnce(pool, {
-      staleMs: 60_000,
-      now,
-      processStartedAtMs: now - 3 * 60 * 60_000,
-    })
-    expect(report).toMatchObject({ scanned: 3, enqueued: 3, unsupported: 0, suppressed: 0 })
-    const { rows } = await pool.query(
-      `select resource_key, count(*)::int as n from plane_cell_ops
-        where cell_id=$1 and kind='R2_STATS' and status='PENDING'
-        group by resource_key order by resource_key`,
-      [cell]
-    )
+    // The observer is fleet-wide and the plane suite shares one database, so
+    // buckets from other test files are candidates too. Assert only on this
+    // cell, and roll back so no scans are queued for anyone else's cell.
+    const client = await pool.connect()
+    let report: Awaited<ReturnType<typeof observeR2StatsOnce>>
+    let rows: { resource_key: string; n: number }[]
+    try {
+      await client.query('begin')
+      report = await observeR2StatsOnce(client, {
+        staleMs: 60_000,
+        now,
+        processStartedAtMs: now - 3 * 60 * 60_000,
+        limit: 1000,
+      })
+      rows = (
+        await client.query(
+          `select resource_key, count(*)::int as n from plane_cell_ops
+            where cell_id=$1 and kind='R2_STATS' and status='PENDING'
+            group by resource_key order by resource_key`,
+          [cell]
+        )
+      ).rows
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+    // Unsupported and permanently failed buckets are dropped in SQL, so none
+    // of them ever occupies a slot of the scan limit.
+    expect(report).toMatchObject({ unsupported: 0, suppressed: 0 })
+    expect(report.enqueued).toBe(report.scanned)
+    expect(report.scanned).toBeGreaterThanOrEqual(3)
     expect(rows.map((row) => row.resource_key).sort()).toEqual([valid, transient, mounted].sort())
     expect(rows.every((row) => row.n === 1)).toBe(true)
   })
