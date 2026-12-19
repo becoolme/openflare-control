@@ -29,7 +29,8 @@ const stubs = {
   UiSegment: { template: '<button v-bind="$attrs"><slot /></button>' },
   UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
   UiIcon: { template: '<i />' },
-  UiSkeleton: { template: '<span />' },
+  UiSkeleton: { template: '<span data-skeleton />' },
+  UiSkeletonRows: { template: '<tr data-skeleton-rows><td /></tr>' },
   NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
 }
 
@@ -638,15 +639,16 @@ describe('observability logs URL state', () => {
   })
 
   it('keeps loaded rows and stats when the rows refresh fails', async () => {
+    route.query = { since: '1699999000000', until: '1700002000000' }
     let phase = 0
     const originalBucket = {
-      startMs: 1_700_000_000_000,
+      startMs: 1_699_999_980_000,
       total: 2,
       groups: { info: 2 },
       levels: { info: 2 },
     }
     const replacementBucket = {
-      startMs: 1_700_000_300_000,
+      startMs: 1_700_000_280_000,
       total: 9,
       groups: { error: 9 },
       levels: { error: 9 },
@@ -666,7 +668,7 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).toContain('original row')
     const originalHistogram = wrapper
       .findAll('[data-hist-bucket]')
-      .map((bucket) => bucket.attributes('title'))
+      .map((bucket) => bucket.attributes('data-hist-bucket'))
     expect(originalHistogram).toHaveLength(1)
 
     phase = 1
@@ -675,7 +677,7 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).toContain('original row')
     expect(wrapper.text()).toContain('showing the last loaded results')
     expect(
-      wrapper.findAll('[data-hist-bucket]').map((bucket) => bucket.attributes('title'))
+      wrapper.findAll('[data-hist-bucket]').map((bucket) => bucket.attributes('data-hist-bucket'))
     ).toEqual(originalHistogram)
   })
 
@@ -969,5 +971,73 @@ describe('observability logs URL state', () => {
     await flush()
     expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(false)
     expect(document.activeElement).toBe(opener.element)
+  })
+})
+
+describe('observability logs loading states', () => {
+  const never = () => new Promise(() => {})
+  beforeEach(() => {
+    route.query = {}
+    api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('shows placeholders instead of empty states until the first response', async () => {
+    api.mockImplementation(never)
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="volume-skeleton"]').exists()).toBe(true)
+    expect(wrapper.find('aside [data-skeleton]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No events in the selected window')
+    expect(wrapper.text()).not.toContain('No structured fields seen')
+    expect(wrapper.text()).not.toContain('No log events match')
+  })
+
+  it('shows placeholder rows in the invocations view', async () => {
+    route.query = { view: 'invocations' }
+    api.mockImplementation(never)
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No invocations match')
+  })
+
+  it('reports failed volume and fields requests instead of claiming they are empty', async () => {
+    api.mockImplementation(() => Promise.reject(new Error('down')))
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Log volume is unavailable.')
+    expect(wrapper.text()).toContain("Couldn't load structured fields.")
+    expect(wrapper.text()).not.toContain('No events in the selected window')
+    expect(wrapper.text()).not.toContain('No structured fields seen')
+  })
+
+  it('stops the drawer placeholder when an invocation has no logs', async () => {
+    route.query = { invocation: 'inv-1' }
+    let resolveInvocation!: (value: unknown) => void
+    api.mockImplementation((path: string) =>
+      path.includes('/invocations/inv-1')
+        ? new Promise((resolve) => (resolveInvocation = resolve))
+        : never()
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[role="dialog"] [data-skeleton]').exists()).toBe(true)
+    resolveInvocation({ logs: [] })
+    await flush()
+    expect(wrapper.find('[role="dialog"] [data-skeleton]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No logs were recorded for this invocation.')
+  })
+
+  it('asks for buckets that suit the window', async () => {
+    api.mockImplementation(never)
+    mountExplorer()
+    await flush()
+    expect(calls('/logs/stats')[0]).toContain('interval=60000')
+    route.query = { since: '1700000000000', until: '1700604800000' }
+    await flush()
+    expect(calls('/logs/stats').at(-1)).toContain('interval=7200000')
   })
 })

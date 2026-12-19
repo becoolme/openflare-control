@@ -61,7 +61,7 @@ definePageMeta({
 
 const route = useRoute()
 const router = useRouter()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { t, t: tr } = useI18n()
 
 /* ---------- source ----------
@@ -85,8 +85,15 @@ const source = computed<SourceId | null>(() =>
   SOURCE_DEFS.some((s) => s.id === route.query.source) ? (route.query.source as SourceId) : null
 )
 const sourceLink = (id: SourceId) => ({ path: NEW_APP_PAGE, query: { ...route.query, source: id } })
-const { has } = useCellCapabilities()
-const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const { has, resolving: capsResolving } = useCellCapabilities()
+const {
+  activeTeam,
+  teams,
+  pending: teamsPending,
+  error: teamsError,
+  resolving: teamResolving,
+  refresh: refreshTeams,
+} = useTeamSelection()
 const action = useAction()
 
 function localizedValidationError(error: ContainerValidationError): string {
@@ -232,6 +239,12 @@ const customSubmittedDraft = ref<CreateDraft | null>(null)
 const submitted = ref(false)
 const serverError = ref<string | null>(null)
 const unsupported = ref(false)
+/** The shell is still resolving the cell or team: not yet a reason to ask for one. */
+const scopeResolving = computed(
+  () =>
+    (!activeCell.value && Boolean(cellResolving?.value)) ||
+    (!team.value && Boolean(teamResolving?.value))
+)
 const errors = computed(() => createErrorDetails(draft).map(localizedValidationError))
 
 /* ---------- project / environment ---------- */
@@ -407,6 +420,8 @@ const {
 watch(
   [templateData, templatesPending, templatesError, appCatalogData, appCatalogPending],
   ([official, officialPending, officialError, catalog, catalogPending]) => {
+    // Without a cell and team nothing was fetched: "no templates" is not known yet.
+    if (!activeCell.value || !team.value) return
     if (officialPending || officialError || catalogPending || mode.value !== 'template') return
     if (official === null && catalog && catalog.templates.length > 0) mode.value = 'catalog'
     else if (official === null && (catalog?.templates?.length ?? 0) === 0) mode.value = 'custom'
@@ -932,7 +947,7 @@ async function focusFirstInvalid() {
     </div>
 
     <UiBanner
-      v-if="!has('standaloneContainers') || unsupported"
+      v-if="(!has('standaloneContainers') && !capsResolving) || unsupported"
       tone="warn"
       icon="warn"
       role="status"
@@ -954,7 +969,8 @@ async function focusFirstInvalid() {
           <template #dockerignore><span class="mono">.dockerignore</span></template>
         </I18nText>
       </p>
-      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+      <p v-if="scopeResolving" class="csf-hint" role="status">{{ tr('common.loading') }}</p>
+      <UiBanner v-else-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         {{ tr('appsNew.selectCellTeamUpload') }}
       </UiBanner>
       <UiBanner
@@ -986,7 +1002,7 @@ async function focusFirstInvalid() {
         @busy-change="uploadBusy = $event"
         @packed-context-change="uploadPackedContext = $event"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>{{
+      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
@@ -1018,7 +1034,8 @@ async function focusFirstInvalid() {
         <UiBadge tone="ok" dot>{{ tr('appsNew.recommended') }}</UiBadge>
         <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.buildsAvailable') }}</UiBadge>
       </div>
-      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+      <p v-if="scopeResolving" class="csf-hint" role="status">{{ tr('common.loading') }}</p>
+      <UiBanner v-else-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         {{ tr('appsNew.selectCellTeamImport') }}
       </UiBanner>
       <UiBanner
@@ -1045,7 +1062,7 @@ async function focusFirstInvalid() {
         :team-id="team"
         @busy-change="gitImportBusy = $event"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" data-git-build-checking>{{
+      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-git-build-checking>{{
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
@@ -1150,7 +1167,7 @@ async function focusFirstInvalid() {
         <p v-if="buildSettingsErrorMessage" class="csf-hint">
           {{ tr('appsNew.uploadsClosedUntilKnown') }}
         </p>
-        <p v-else-if="!buildsKnown" class="csf-hint" data-upload-checking>{{
+        <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
           tr('appsNew.checkingBuildAvailability')
         }}</p>
         <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
@@ -1191,7 +1208,8 @@ async function focusFirstInvalid() {
       style="display: flex; flex-direction: column; gap: 14px"
       data-compose-source
     >
-      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+      <p v-if="scopeResolving" class="csf-hint" role="status">{{ tr('common.loading') }}</p>
+      <UiBanner v-else-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         {{ tr('appsNew.selectCellTeamCompose') }}
       </UiBanner>
       <ComposeImportReview
@@ -1326,6 +1344,11 @@ async function focusFirstInvalid() {
           tr('appsNew.modeCustom')
         }}</UiSegment>
       </UiSegmented>
+      <UiSkeleton
+        v-else-if="templatesPending || appCatalogPending"
+        width="260px"
+        height="32px"
+      />
       <section class="card csf-sec">
         <div class="ch-h"
           ><span class="t">{{ tr('appsNew.basics') }}</span></div
@@ -1358,10 +1381,16 @@ async function focusFirstInvalid() {
             ><span class="csf-l">{{ tr('common.team') }}</span>
             <UiSelect v-model="team" :aria-label="tr('common.team')">
               <option v-if="!teams.length && team" :value="team">{{ team }}</option>
+              <option v-else-if="teamsPending && !teams.length" value="" disabled>{{
+                tr('common.loading')
+              }}</option>
               <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
                 t.name || t.teamId
               }}</option>
             </UiSelect>
+            <span v-if="teamsError && !teams.length" class="csf-error" role="alert">{{
+              teamsError
+            }}</span>
           </label>
         </div>
         <div class="csf-row">
@@ -1503,7 +1532,10 @@ async function focusFirstInvalid() {
               }}</span>
             </button>
           </div>
-          <p v-else-if="!templatesPending && !templatesErrorMessage" class="csf-hint">{{
+          <p
+            v-else-if="!templatesPending && !templatesErrorMessage && activeCell && team"
+            class="csf-hint"
+            >{{
             tr('appsNew.noOfficialTemplates')
           }}</p>
         </section>
@@ -1640,7 +1672,7 @@ async function focusFirstInvalid() {
         <section class="card csf-sec" data-app-catalog>
           <div class="ch-h">
             <span class="t">{{ tr('appsNew.modeCatalog') }}</span>
-            <span class="muted" style="font-size: 12px">
+            <span v-if="appCatalogData" class="muted" style="font-size: 12px">
               <I18nText
                 keypath="appsNew.catalogRevision"
                 :params="{

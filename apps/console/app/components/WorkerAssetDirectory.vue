@@ -317,6 +317,11 @@ defineExpose({ prepare })
           >
         </label>
       </template>
+      <UiSkeleton
+        v-if="assetBinding && !manifest && !manifestError && !entries.length"
+        class="asset-wide"
+        :lines="3"
+      />
       <template v-if="entries.length || manifest">
         <details v-if="manifest && !entries.length" class="asset-wide"
           ><summary>{{ t('workerAssets.filesCount', { count: manifest.files.length }) }}</summary

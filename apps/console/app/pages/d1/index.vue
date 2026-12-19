@@ -8,7 +8,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => {
@@ -21,7 +21,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
       ? consoleApi<{ databases: D1DatabaseInfo[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
         )
-      : Promise.resolve({ databases: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const databases = computed(() => data.value?.databases ?? [])
@@ -80,6 +80,10 @@ watch(activeCell, () => {
 })
 watch([activeCell, databases], () => void loadStats(), { immediate: true })
 
+const listLoading = computed(() => (pending.value && !data.value) || Boolean(cellResolving?.value))
+const totalsLoading = computed(
+  () => listLoading.value || (statsLoading.value && Object.keys(statsById.value).length === 0)
+)
 const statsExpectedCount = computed(() => Math.min(databases.value.length, STATS_LIMIT))
 const statsReportedCount = computed(() => {
   let count = 0
@@ -248,10 +252,10 @@ async function submitDelete() {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('d1.metric.databases')"><template #value>{{ databases.length }}</template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiNum :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiNum :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiNum :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.databases')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ databases.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0">
@@ -286,7 +290,7 @@ async function submitDelete() {
           />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{
+        <span v-if="!listLoading" class="muted" style="font-size: 12.5px">{{
           t('d1.filteredCount', { filtered: filtered.length, total: databases.length })
         }}</span>
       </div>
@@ -303,7 +307,7 @@ async function submitDelete() {
             ><th></th></tr
         ></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('d1.loading')" />
+          <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('d1.loading')" />
           <tr v-else-if="error"
             ><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
           >
@@ -314,21 +318,22 @@ async function submitDelete() {
           <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
             <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
             <td><span class="wk">{{ db.team_id }}</span></td>
-            <td class="num dim" style="text-align: right"><template v-if="statsFailed(db.database_id)">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsFor(db.database_id)?.sizeBytes" kind="bytes" /></td>
-            <td class="num dim" style="text-align: right">{{ statsFailed(db.database_id) ? t('common.unavailable') : (statsFor(db.database_id)?.tableCount ?? '—') }}</td>
+            <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="48px" height="14px" /><template v-else-if="statsFailed(db.database_id)">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsFor(db.database_id)?.sizeBytes" kind="bytes" /></td>
+            <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="24px" height="14px" /><template v-else>{{ statsFailed(db.database_id) ? t('common.unavailable') : (statsFor(db.database_id)?.tableCount ?? '—') }}</template></td>
             <td>
               <UiBadge v-if="statsFailed(db.database_id)" tone="err" dot>{{ t('common.unavailable') }}</UiBadge>
               <UiBadge v-else-if="statsFor(db.database_id)" :tone="(statsFor(db.database_id)?.pendingMigrations ?? 0) > 0 ? 'warn' : 'neu'" dot>{{ t('d1.pending', { count: statsFor(db.database_id)?.pendingMigrations ?? 0 }) }}</UiBadge>
+              <UiSkeleton v-else-if="statsLoading" width="64px" />
               <span v-else class="muted">—</span>
             </td>
             <td class="num muted">{{ db.cluster_id }}</td>
-            <td class="num dim">{{ statsFailed(db.database_id) ? t('common.unavailable') : statsFor(db.database_id)?.ops == null ? '—' : t('d1.opsCount', { count: statsFor(db.database_id)!.ops! }) }}</td>
+            <td class="num dim"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="48px" height="14px" /><template v-else>{{ statsFailed(db.database_id) ? t('common.unavailable') : statsFor(db.database_id)?.ops == null ? '—' : t('d1.opsCount', { count: statsFor(db.database_id)!.ops! }) }}</template></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: db.name })" @click.stop="openRowMenu($event, db)" /></td>
           </UiLinkRow>
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span>{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
+        <span v-if="!listLoading">{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
         <span v-if="statsTruncated">{{ t('d1.statsTruncated', { count: STATS_LIMIT }) }}</span>
         <span v-if="failedStatsCount" role="alert" style="color: var(--err)" data-d1-stats-error>
           {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>

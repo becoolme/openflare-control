@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { ConsoleApiError, type ServiceCatalog, type WorkerInfo } from '~/composables/useConsoleApi'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{ cell: string; workflow: ServiceCatalog['workflows'][number] | null }>()
@@ -58,6 +59,7 @@ const workflowDirty = computed(
     failure.value !== initialWorkflowDraft.failure
 )
 useDirtyGuard(workflowDirty)
+const { t } = useI18n()
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
@@ -200,7 +202,9 @@ async function save() {
           >Worker
           <input v-if="editingExisting" aria-label="Worker" :value="owner" readonly />
           <UiSelect v-else aria-label="Worker" v-model="owner" required
-            ><option disabled value="">Select a worker</option
+            ><option disabled value="">{{
+              loading && !workers.length ? t('common.loading') : 'Select a worker'
+            }}</option
             ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
               >{{ w.teamId }} / {{ w.name }}</option
             ></UiSelect

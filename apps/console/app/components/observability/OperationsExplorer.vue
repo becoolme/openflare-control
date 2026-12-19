@@ -180,7 +180,16 @@ async function clearFilters() {
   await applyFilters()
 }
 
-watch(params, () => void load(), { immediate: true })
+watch(
+  params,
+  () => {
+    // Rows of the previous filter must not pass for the new one's result.
+    operations.value = []
+    nextCursor.value = null
+    void load()
+  },
+  { immediate: true }
+)
 
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
@@ -250,7 +259,7 @@ const resourceText = (row: OperationRow) =>
 <template>
   <div style="display: flex; flex-direction: column; gap: 14px">
     <div style="display: flex; justify-content: flex-end">
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
+      <UiButton variant="secondary" size="sm" :loading="pending" @click="load"
         ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
       >
     </div>
@@ -342,7 +351,7 @@ const resourceText = (row: OperationRow) =>
         "
       >
         <span>{{ errorBannerText }}</span>
-        <UiButton variant="secondary" size="sm" :disabled="pending" @click="retryLoad">{{
+        <UiButton variant="secondary" size="sm" :loading="pending" @click="retryLoad">{{
           t('common.retry')
         }}</UiButton>
       </div>
@@ -360,7 +369,7 @@ const resourceText = (row: OperationRow) =>
       >
         <span>{{ errorBannerText }}</span>
         <span class="dim">{{ error }}</span>
-        <UiButton variant="secondary" size="sm" :disabled="pending" @click="retryLoad">{{
+        <UiButton variant="secondary" size="sm" :loading="pending" @click="retryLoad">{{
           t('common.retry')
         }}</UiButton>
       </div>
@@ -429,11 +438,12 @@ const resourceText = (row: OperationRow) =>
                 >{{ row.error || '—' }}</td
               >
             </tr>
-            <tr v-if="pending && !operations.length">
-              <td colspan="8" class="muted" style="padding: 18px">
-                <span role="status">{{ t('ops.loading') }}</span>
-              </td>
-            </tr>
+            <UiSkeletonRows
+              v-if="pending && !operations.length"
+              :cols="8"
+              :rows="5"
+              :label="t('ops.loading')"
+            />
             <tr v-else-if="!pending && !operations.length">
               <td colspan="8" class="muted" style="padding: 18px">
                 <div
@@ -460,7 +470,7 @@ const resourceText = (row: OperationRow) =>
           v-if="nextCursor"
           variant="secondary"
           size="sm"
-          :disabled="pending"
+          :loading="pending"
           @click="loadMore"
           >{{ t('ops.loadOlder') }}</UiButton
         >

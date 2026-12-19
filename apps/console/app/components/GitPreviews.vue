@@ -510,8 +510,9 @@ const label = (status: string) => {
     <p v-if="unbound" class="pnl-empty" data-previews-unbound>
       {{ t('gitPreviews.unbound') }}
     </p>
+    <UiSkeleton v-else-if="pending && !settings" :lines="4" data-previews-loading />
     <template v-else>
-      <form class="pnl-form" @submit.prevent="save"
+      <form v-if="settings" class="pnl-form" @submit.prevent="save"
         ><fieldset
           :disabled="pending || !settings"
           class="pv-fields"

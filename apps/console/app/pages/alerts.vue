@@ -474,6 +474,7 @@ const matchText = (rule: AlertRule) =>
         <label class="control-field">Scope
           <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule" @change="scopeIsDefault = false">
             <option value="">Platform-wide (admin only)</option>
+            <option v-if="teamsPending && !teams.length" value="__loading" disabled>{{ t('common.loading') }}</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
             <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
             <option

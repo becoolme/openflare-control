@@ -480,7 +480,7 @@ async function submit() {
             variant="secondary"
             size="sm"
             type="button"
-            :disabled="installationsLoading"
+            :loading="installationsLoading"
             data-git-more-installations
             @click="loadInstallations(nextInstallationsPage)"
           >
@@ -488,12 +488,8 @@ async function submit() {
           </UiButton>
         </div>
       </div>
-      <p
-        v-if="installationsLoading && !installations.length"
-        class="csf-hint"
-        data-git-installations-loading
-      >
-        Loading GitHub installations…
+      <p v-if="installationsLoading && !installations.length" data-git-installations-loading>
+        <UiSkeleton :lines="2" label="Loading GitHub installations…" />
       </p>
       <UiBanner
         v-else-if="installationsError"

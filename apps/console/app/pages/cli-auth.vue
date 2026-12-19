@@ -109,7 +109,7 @@ function deny() {
       <template v-else>Denied. You can close this tab.</template>
     </section>
     <section v-else-if="loading" class="card" style="padding: 16px 18px">
-      Loading the pending login request…
+      <UiSkeleton :lines="3" label="Loading the pending login request…" />
     </section>
     <section v-else-if="loadError" class="card" style="padding: 16px 18px; border-color: var(--err)">
       <p style="margin: 0; font-size: 14px">{{ loadError }}</p>

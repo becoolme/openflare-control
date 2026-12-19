@@ -329,7 +329,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
           <span v-if="!f.readOnly && f.text !== originalText(f.name)" class="wf-dirty">●</span>
           <span class="wf-size">{{ fmtSize(f) }}</span>
         </button>
-        <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">{{ t('worker.files.noFiles') }}</div>
+        <div v-if="files.length === 0 && !bundleLoading && !bundleError" class="muted" style="font-size: 12.5px; padding: 8px">{{ t('worker.files.noFiles') }}</div>
         <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
       </section>
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
@@ -357,7 +357,9 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             >{{ saveButtonLabel }}</UiButton>
           </span>
         </div>
+        <div v-if="bundleLoading && !files.length" style="padding: 14px"><UiSkeleton :lines="8" /></div>
         <UiCodeEditor
+          v-else
           :key="selectedName"
           v-model="draft"
           :readonly="selected?.readOnly ?? false"

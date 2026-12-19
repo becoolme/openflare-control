@@ -17,7 +17,7 @@ definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: strin
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, refresh } = useWorkerDetail(name)
-const { activeCell, cells } = useCellSelection()
+const { activeCell, cells, resolving: cellResolving } = useCellSelection()
 const { has } = useCellCapabilities()
 const action = useAction()
 
@@ -259,7 +259,7 @@ async function submitDelete() {
 </script>
 
 <template><div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="pending && !detail" :label="t('worker.loading')" />
+    <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('worker.loading')" />
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.notFound') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>

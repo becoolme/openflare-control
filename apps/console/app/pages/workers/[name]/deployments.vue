@@ -227,7 +227,7 @@ useVisiblePolling(
               {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
-            <span v-else-if="publicationsPending" class="muted">{{ t('deployments.loading') }}</span>
+            <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />
             <span v-else class="muted">—</span>
           </td>
           <td>

@@ -1913,6 +1913,15 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'logsExplorer.whereClause': 'Where 子句',
   'logsExplorer.volumeHistogram': '日誌量直方圖',
   'logsExplorer.noEventsWindow': '所選時間視窗內沒有事件',
+  'logsExplorer.volume.title': '日誌量',
+  'logsExplorer.volume.events': '筆日誌',
+  'logsExplorer.volume.errors': '錯誤',
+  'logsExplorer.volume.other': '其他層級',
+  'logsExplorer.volume.perBar': '每柱 {interval}',
+  'logsExplorer.volume.summary': '共 {total} 筆日誌，其中 {errors} 筆錯誤。可用方向鍵逐柱檢視。',
+  'logsExplorer.volume.unavailable': '日誌量暫時無法使用。',
+  'logsExplorer.fieldsFailed': '無法載入結構化欄位。',
+  'logsExplorer.noInvocationLogs': '此次呼叫沒有日誌記錄。',
   'logsExplorer.refreshFailedLogs':
     '無法重新整理日誌 — 目前顯示的是上次載入的結果，可能與目前篩選條件不符。點選「重試」再試一次。',
   'logsExplorer.refreshFailedInvocations':
@@ -3777,6 +3786,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'deployments.activateNoCurrent':
     '目前沒有正在提供服務的版本。啟用版本 {version} 後，單元套用發佈即成為活躍版本。',
   'deployments.activating': '啟用中…',
+  'projects.noEnvironments': '此專案還沒有環境。',
+  'projects.teamsFailed': '無法載入團隊：{error}',
   'edge.pathWarning':
     '僅比對原始路徑：條件值會與 of-host 收到的原始請求路徑和查詢字串比較，不做 URL 解碼或點段正規化。不涵蓋 /%2eenv、/%2egit/config 或 /admin/../admin 等經編碼或正規化後的變體，因此這些範本只是示例，無法完整保護敏感檔案。強制執行前請核對上游實際提供的路徑。',
   'workers.emptyCellOtherOne': '其他單元上有 {count} 個 Worker。',

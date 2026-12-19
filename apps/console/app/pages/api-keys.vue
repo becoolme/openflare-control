@@ -29,7 +29,7 @@ const RESOURCES = [
   'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'log-exports', 'observability', 'vectorize', 'flagship', 'system',
 ] as const
 
-const { activeTeam, teams, refresh: loadTeams } = useTeamSelection()
+const { activeTeam, teams, resolving: teamResolving, refresh: loadTeams } = useTeamSelection()
 const cfTeam = ref(activeTeam.value)
 onMounted(async () => {
   if (!teams.value.length) await loadTeams()
@@ -190,7 +190,10 @@ async function copyToken() {
       </UiButton>
     </div>
 
-    <section v-if="teams.length" class="card pnl">
+    <section v-if="teamResolving && !teams.length" class="card pnl">
+      <UiSkeleton :lines="3" />
+    </section>
+    <section v-else-if="teams.length" class="card pnl">
       <header class="pnl-h">
         <h2 class="pnl-t">Cloudflare DNS</h2>
         <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" aria-label="Team">

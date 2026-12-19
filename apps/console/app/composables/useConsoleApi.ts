@@ -760,6 +760,7 @@ export function useCellSelection() {
   const pending = useState('openflare-cells-pending', () => false)
   const error = useState<string | null>('openflare-cells-error', () => null)
   const activeRequests = useState('openflare-cells-active-requests', () => 0)
+  const loaded = useState('openflare-cells-loaded', () => false)
 
   async function refresh() {
     activeRequests.value += 1
@@ -769,6 +770,7 @@ export function useCellSelection() {
       const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
       cells.value = data.cells
       error.value = null
+      loaded.value = true
       if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value))
         cellId.value = defaultCellId(data.cells)
     } catch (e) {
@@ -780,18 +782,10 @@ export function useCellSelection() {
   }
 
   const activeCell = computed(() => cellId.value ?? defaultCellId(cells.value) ?? '')
-  return { cellId, activeCell, cells, pending, error, refresh }
-}
-
-/** Capabilities the active cell reported; `has(key)` is true only for an
- *  explicit `true`. Opt-in features (containers) are shown only then: a
- *  cell that has not reported capabilities does not count as enabled. */
-export function useCellCapabilities() {
-  const { activeCell, cells, pending, error, refresh } = useCellSelection()
-  const caps = computed(
-    () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
-  )
-  return { caps, pending, error, refresh, has: (key: string) => caps.value?.[key] === true }
+  /** No cell is known yet and the list that picks the default is still on its
+   *  way: pages show a placeholder instead of "select a cell" or an empty list. */
+  const resolving = computed(() => !activeCell.value && !loaded.value && !error.value)
+  return { cellId, activeCell, cells, pending, error, loaded, resolving, refresh }
 }
 
 /** The op was accepted but polling it failed until the wait deadline, so
@@ -1773,7 +1767,9 @@ export function useTeamSelection() {
   }
 
   const activeTeam = computed(() => teamId.value ?? teams.value[0]?.teamId ?? '')
-  return { teamId, activeTeam, teams, pending, error, loaded, refresh }
+  /** No team is known yet and the list is still on its way (see useCellSelection). */
+  const resolving = computed(() => !activeTeam.value && !loaded.value && !error.value)
+  return { teamId, activeTeam, teams, pending, error, loaded, resolving, refresh }
 }
 
 /** Worker detail aggregate — one call returns everything the tabs need. */

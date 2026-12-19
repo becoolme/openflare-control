@@ -22,6 +22,7 @@ const {
   activeTeam,
   teams,
   error: teamsError,
+  resolving: teamResolving,
   refresh: refreshTeams,
 } = useTeamSelection()
 const team = ref(activeTeam.value)
@@ -36,7 +37,7 @@ onMounted(() => void loadTeams())
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `registry-credentials:${team.value}`,
   async () => {
-    if (!team.value) return [] as RegistryCredential[]
+    if (!team.value) return null
     return (
       (await consoleApi<{ credentials: RegistryCredential[] }>(registryCredentialsPath(team.value)))
         .credentials ?? []
@@ -248,6 +249,7 @@ function usedLabels(c: RegistryCredential): string[] {
         >
         <UiSelect v-model="team" aria-label="Team" style="min-width: 160px">
           <option v-if="!teams.length && team" :value="team">{{ team }}</option>
+          <option v-else-if="!teams.length && teamResolving" value="" disabled>Loading…</option>
           <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
             t.name || t.teamId
           }}</option>
@@ -381,7 +383,7 @@ function usedLabels(c: RegistryCredential): string[] {
             ><th></th></tr
         ></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="6" label="Loading credentials…" />
+          <UiSkeletonRows v-if="(pending && !data) || (!team && teamResolving)" :cols="6" label="Loading credentials…" />
           <tr v-else-if="error"
             ><td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr
           >

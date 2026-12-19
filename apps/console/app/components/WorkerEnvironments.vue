@@ -27,7 +27,7 @@ const url = computed(
     encodeURIComponent(props.worker) +
     '/environment'
 )
-const { data, error, refresh } = useAsyncData(
+const { data, pending, error, refresh } = useAsyncData(
   () => url.value,
   () =>
     consoleApi<{ project: string | null; environment: string | null; members: Member[] }>(url.value)
@@ -367,7 +367,7 @@ const diff = computed(() => {
         </div>
       </div>
     </UiDialog>
-    <UiSkeleton v-if="!data && !error" :lines="3" :label="t('workerEnvironments.loading')" />
+    <UiSkeleton v-if="pending && !data" :lines="3" :label="t('workerEnvironments.loading')" />
     <template v-else-if="data?.project">
       <p class="pnl-note">{{ data.project }} / {{ data.environment }}</p>
       <table class="tbl"

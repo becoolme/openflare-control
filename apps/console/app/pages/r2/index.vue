@@ -11,7 +11,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => {
@@ -25,7 +25,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
       ? consoleApi<{ buckets: R2BucketInfo[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/r2/buckets`
         )
-      : Promise.resolve({ buckets: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.buckets ?? [])
@@ -304,12 +304,12 @@ function syncPublicAccess(updated: R2BucketInfo) {
           <input v-model="query" type="search" :placeholder="t('r2.filterPlaceholder')" :aria-label="t('r2.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="4" />
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />

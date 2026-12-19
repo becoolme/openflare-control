@@ -191,12 +191,11 @@ function edited() {
     <p v-else-if="effectiveReadonly" class="pnl-note" role="note">
       Build variables are read-only for your role.
     </p>
-    <p v-if="pending && !revision" class="muted" style="font-size: 12.5px; margin: 0">
-      Loading build variables…
-    </p>
+    <UiSkeleton v-if="pending && !revision" :lines="3" label="Loading build variables…" />
     <form class="cbs-form" @submit.prevent="save">
       <fieldset class="cbs-fields" :disabled="pending || effectiveReadonly || !revision"
         ><GitBuildVariables
+          v-if="revision || variables.length"
           v-model="variables"
           :readonly="effectiveReadonly"
           @update:model-value="edited"

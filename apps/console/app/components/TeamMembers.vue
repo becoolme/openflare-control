@@ -240,6 +240,7 @@ watch([team, selected], () => {
       <p v-else-if="loaded" class="muted tm-empty"
         >No members yet — create the first login above.</p
       >
+      <UiSkeleton v-else-if="!error" :lines="3" />
     </div>
     <UiDialog
       :open="!!pendingChange && !!pendingChangeCopy"

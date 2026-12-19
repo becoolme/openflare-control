@@ -71,6 +71,10 @@ const readNotFound = ref(false)
 let readSeq = 0
 
 const migration = computed(() => detail.value?.migration ?? null)
+/** Following an id whose first answer is still out: not "nothing followed". */
+const firstRead = computed(
+  () => Boolean(selectedMigrationId.value) && readPending.value && !migration.value
+)
 const steps = computed(() => orderedMigrationSteps(detail.value?.steps ?? []))
 const activeMigration = computed(
   () => migration.value !== null && !isTerminalContainerMigration(migration.value.state)
@@ -831,6 +835,10 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       </div>
     </section>
 
+    <section v-else-if="firstRead" class="card" style="padding: 16px" data-migration-loading>
+      <UiSkeleton :lines="4" />
+    </section>
+
     <section v-else class="card" style="padding: 16px" data-migration-empty>
       <div class="sec-t" style="font-size: 14px">No migration is being followed</div>
       <p class="muted" style="font-size: 12.5px; margin: 6px 0 12px; max-width: 720px">
@@ -861,7 +869,12 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       >
     </section>
 
-    <section v-if="canPlanMigration" class="card" style="padding: 16px" data-migration-plan>
+    <section
+      v-if="canPlanMigration && !firstRead"
+      class="card"
+      style="padding: 16px"
+      data-migration-plan
+    >
       <div class="sec-t" style="font-size: 14px">Plan a migration</div>
       <p class="muted" style="font-size: 12.5px; margin: 6px 0 12px; max-width: 760px">
         Planning validates the frozen deployment, target capabilities, service-binding conflicts,

@@ -124,6 +124,9 @@ async function confirmMove() {
       <span class="muted" style="font-size: 12.5px"
         >{{ projectName ?? '—' }} / {{ environmentName ?? '—' }}</span
       >
+      <span v-if="projectsPending" class="muted" role="status" style="font-size: 12.5px">{{
+        t('common.loading')
+      }}</span>
     </div>
     <p class="muted" style="font-size: 13px; margin: 0 0 12px">{{ t('appMove.description') }}</p>
     <p
