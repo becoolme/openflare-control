@@ -2,7 +2,7 @@
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
-const props = defineProps<{ path: string; team: string }>()
+const props = defineProps<{ cell: string; store: string; secret: string; team: string }>()
 const { t } = useI18n()
 const emit = defineEmits<{ loaded: [etag: string, referenced: boolean] }>()
 interface WorkerReference {
@@ -13,9 +13,13 @@ interface WorkerReference {
   selected: boolean
   versionCount: number
 }
+const secretPath = computed(
+  () =>
+    `/api/v1/cells/${encodeURIComponent(props.cell)}/teams/${encodeURIComponent(props.team)}/secrets-store/${encodeURIComponent(props.store)}/${encodeURIComponent(props.secret)}`
+)
 const { data, error, status, refresh } = useAsyncData(
-  () => 'secret-references:' + props.path,
-  () => consoleApi<{ etag: string; workers: WorkerReference[] }>(props.path + '/references'),
+  () => 'secret-references:' + secretPath.value,
+  () => consoleApi<{ etag: string; workers: WorkerReference[] }>(secretPath.value + '/references'),
   { server: false, getCachedData: () => undefined }
 )
 watchEffect(() => {

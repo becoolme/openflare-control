@@ -383,7 +383,7 @@ interface OpOutcome {
   opId: string
 }
 async function queueOperation(
-  endpoint: string,
+  endpoint: 'consumer/http' | 'messages/pull' | 'messages/ack',
   body: Record<string, unknown>,
   waitMs = 12000
 ): Promise<OpOutcome> {
