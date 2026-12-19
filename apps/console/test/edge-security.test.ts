@@ -107,6 +107,15 @@ it('labels path templates with the raw-path matching warning in the chooser and 
     .find((b) => b.text() === 'Sensitive files')!
     .trigger('click')
   expect(w.find('form [role="note"]').text()).toBe(warning)
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Cancel')!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Admin paths')!
+    .trigger('click')
+  expect(w.find('form [role="note"]').text()).toBe(warning)
   w.unmount()
 })
 
