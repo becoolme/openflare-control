@@ -37,6 +37,7 @@ command -v python3 >/dev/null || die "python3 is required for JSON assembly and 
 
 validate_plane_url() {
   python3 - "$1" <<'PY'
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -54,6 +55,10 @@ if raw.startswith("https://"):
 if not raw.startswith("http://"):
     raise SystemExit(1)
 if parsed.username is not None or parsed.password is not None:
+    raise SystemExit(1)
+# Older Python releases ignore text between "[::1]" and the port, so check that
+# nothing else follows the host before comparing it.
+if not re.fullmatch(r"(\[[^\[\]]*\]|[^\[\]:]*)(:[0-9]*)?", parsed.netloc):
     raise SystemExit(1)
 raise SystemExit(0 if parsed.hostname in {"127.0.0.1", "::1", "localhost"} else 1)
 PY
