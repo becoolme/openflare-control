@@ -83,10 +83,7 @@ export function boundDiagnosticLines(
     if (bytes + lineBytes > byteBudget) {
       const remaining = byteBudget - bytes
       const partial = truncateUtf8(line, remaining)
-      if (partial) {
-        output.push(partial)
-        bytes += byteLength(partial)
-      }
+      if (partial) output.push(partial)
       truncated = true
       break
     }

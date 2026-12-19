@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, open, readFile, rename, rm, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
@@ -20,6 +20,7 @@ import {
   selectUpdateServices,
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
+import { assertExternalConfigLayout, pathWithin } from './configLayout.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import {
   DEFAULT_DOCKER_SOCKET_PATH,
@@ -142,13 +143,6 @@ const profileList = (value) =>
     .split(',')
     .map((profile) => profile.trim())
     .filter(Boolean)
-
-function pathWithin(child, parent) {
-  const childPath = resolve(child)
-  const parentPath = resolve(parent)
-  const prefix = parentPath.endsWith(sep) ? parentPath : `${parentPath}${sep}`
-  return childPath === parentPath || childPath.startsWith(prefix)
-}
 
 function helperConfigMountDirs(configRoot, envFile) {
   const candidates = [...new Set([resolve(configRoot), resolve(dirname(envFile))])].sort(
@@ -289,57 +283,6 @@ async function assertStandaloneTrustRequirements({ envText, execTextImpl, timeou
     throw new Error(
       'shared trust mode requires gVisor runsc registered with dockerd, but the live Docker runtime list does not include it'
     )
-  }
-}
-
-async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
-  if (!isAbsolute(envFile)) {
-    throw new Error(`OPENFLARE_ENV_FILE must be an absolute path, got ${envFile}`)
-  }
-  if (!isAbsolute(configRoot)) {
-    throw new Error(`OPENFLARE_CONFIG_ROOT must be an absolute path, got ${configRoot}`)
-  }
-  if (resolve(configRoot) === '/') {
-    throw new Error('OPENFLARE_CONFIG_ROOT must not be the filesystem root')
-  }
-  if (pathWithin(envFile, repoDir)) {
-    throw new Error(
-      `authoritative env file ${envFile} is inside the release checkout ${repoDir}; migrate it outside the checkout (normally /var/lib/openflare/.env) before updating`
-    )
-  }
-  if (pathWithin(configRoot, repoDir)) {
-    throw new Error(
-      `OPENFLARE_CONFIG_ROOT ${configRoot} is inside the release checkout ${repoDir}; move generated configuration outside the checkout before updating`
-    )
-  }
-
-  let envInfo
-  try {
-    envInfo = await lstat(envFile)
-  } catch (error) {
-    throw new Error(
-      `authoritative env file is not accessible at ${envFile}; mount the config root at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`,
-      { cause: error }
-    )
-  }
-  if (envInfo.isSymbolicLink()) {
-    throw new Error(`refusing symlink authoritative env file: ${envFile}`)
-  }
-  if (!envInfo.isFile()) {
-    throw new Error(`authoritative env path is not a regular file: ${envFile}`)
-  }
-
-  let rootInfo
-  try {
-    rootInfo = await lstat(configRoot)
-  } catch (error) {
-    throw new Error(
-      `OPENFLARE_CONFIG_ROOT is not accessible at ${configRoot}; mount it at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`,
-      { cause: error }
-    )
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    throw new Error(`OPENFLARE_CONFIG_ROOT must be a real directory, got ${configRoot}`)
   }
 }
 
