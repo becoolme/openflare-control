@@ -1533,7 +1533,17 @@ submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
 returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING", statusUrl}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
 ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
-the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
+the row so a later DELETE can submit a fresh purge op. A queue DROP is held to
+the stricter result shape: `success:true` must also carry a boolean `dropped`.
+`dropped:true` retires the row. `dropped:false` is accepted as an idempotent
+no-op only when the control plane has no evidence that the queue was used; the
+stored result then carries `reason:"not-found"` so the no-op is explicit. An
+unexpired pending or completed `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK` or
+`QUEUE_HTTP_CONFIG` op, or a queue record in the cell's resource history, is
+such evidence: the ack is recorded as FAILED with an error naming the
+contradiction, and the catalog row stays in place for a retry. A cell-supplied
+non-empty `reason` on `dropped:false` is also accepted, which lets a newer
+runtime report an idempotent replay without a control-plane change. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
 (`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
 references, so a concurrent deploy/delete cannot both succeed and leave a
 version pointing at purged storage.
