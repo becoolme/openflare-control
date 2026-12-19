@@ -21,6 +21,7 @@ const consoleApiMock = vi.fn()
 const useWorkerDetailMock = vi.fn()
 const useCellSelectionMock = vi.fn()
 const useActionMock = vi.fn()
+const successMock = vi.fn()
 vi.stubGlobal('consoleApi', consoleApiMock)
 vi.stubGlobal('useWorkerDetail', useWorkerDetailMock)
 vi.stubGlobal('useCellSelection', useCellSelectionMock)
@@ -101,6 +102,7 @@ describe('worker deployments publications', () => {
     detailPending.value = false
     activeCell.value = 'cell-1'
     consoleApiMock.mockReset()
+    successMock.mockReset()
     refreshDetail.mockReset()
     useWorkerDetailMock.mockReturnValue({
       detail,
@@ -111,11 +113,18 @@ describe('worker deployments publications', () => {
     useActionMock.mockReturnValue({
       pending: actionPending,
       error: ref(null),
-      run: async (fn: () => Promise<unknown>) => fn(),
+      run: async (
+        fn: () => Promise<unknown>,
+        opts: { success?: string | ((result: unknown) => string) } = {}
+      ) => {
+        const result = await fn()
+        successMock(typeof opts.success === 'function' ? opts.success(result) : opts.success)
+        return result
+      },
     })
     consoleApiMock.mockImplementation((path: string) => {
       if (path.includes('/publications')) return Promise.resolve({ publications: [publication] })
-      if (path.includes('/activate')) return Promise.resolve({})
+      if (path.includes('/activate')) return Promise.resolve({ activated: false })
       return Promise.reject(new Error(`unexpected ${path}`))
     })
   })
@@ -216,6 +225,10 @@ describe('worker deployments publications', () => {
     await dialogButton('Activate').trigger('click')
     await flush()
     expect(activateCalls()).toBe(1)
+    // The cell has not confirmed the switch, so the toast must not claim it.
+    expect(successMock).toHaveBeenCalledWith(
+      'version-1 was published for worker-a; the cell has not confirmed it yet'
+    )
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)

@@ -313,7 +313,7 @@ export const workersContracts: Record<string, OperationContract> = {
     description:
       'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. ' +
       'The request waits up to a bounded window for the cell controller to acknowledge the publication. ' +
-      '200 means the cell reported `APPLIED` with no tenant failure targeting this Worker. ' +
+      '200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. ' +
       '202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. ' +
       '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message.',
     alsoStatus: [202],
@@ -323,7 +323,7 @@ export const workersContracts: Record<string, OperationContract> = {
       activated: z
         .boolean()
         .describe(
-          'True only when the cell acknowledged the publication as APPLIED without a failure targeting this Worker.'
+          'True only when the cell confirmed that every pod loaded the publication without a failure targeting this Worker.'
         ),
       revision,
       publication: z

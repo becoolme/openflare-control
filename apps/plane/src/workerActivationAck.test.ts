@@ -89,11 +89,64 @@ describe('activation publication ACK classification', () => {
     expect(
       classifyActivationPublication(publication({ ackStatus: 'ACKED' }), 'team', 'team:w').state
     ).toBe('pending')
-    for (const ackStatus of ['REJECTED', 'PARTIAL', 'EXPIRED', 'SUPERSEDED'] as const) {
+    for (const ackStatus of ['REJECTED', 'EXPIRED', 'SUPERSEDED'] as const) {
       expect(
         classifyActivationPublication(publication({ ackStatus }), 'team', 'team:w').state
       ).toBe('rejected')
     }
+  })
+
+  it('keeps a rollout PARTIAL pending even when it carries older failures', () => {
+    for (const ackTenantFailures of [
+      null,
+      [{ tenant: 'team', workerIds: ['team:w'], code: 'bundle-unavailable' }],
+    ]) {
+      expect(
+        classifyActivationPublication(
+          publication({
+            ackStatus: 'PARTIAL',
+            ackReason: 'pods-not-applied:pod-0,pod-1',
+            ackTenantFailures,
+          }),
+          'team',
+          'team:w'
+        )
+      ).toMatchObject({ state: 'pending', reasonCode: 'pods-not-applied' })
+    }
+    expect(
+      classifyActivationPublication(publication({ ackStatus: 'PARTIAL' }), 'team', 'team:w').state
+    ).toBe('pending')
+  })
+
+  it('confirms the activation when only other Workers failed on a fully loaded cell', () => {
+    const classify = (ackTenantFailures: OfStorePublicationDetail['ackTenantFailures']) =>
+      classifyActivationPublication(
+        publication({ ackStatus: 'PARTIAL', ackReason: 'tenant-failed', ackTenantFailures }),
+        'team',
+        'team:w'
+      ).state
+    expect(
+      classify([
+        { tenant: 'other', code: 'bundle-unavailable' },
+        { tenant: 'team', workerIds: ['team:other'], code: 'bundle-unavailable' },
+      ])
+    ).toBe('applied')
+    // Nothing reported, or a report at the wire caps, cannot prove success.
+    expect(classify(null)).toBe('pending')
+    expect(
+      classify(
+        Array.from({ length: 128 }, (_, i) => ({ tenant: `other-${i}`, code: 'config-load' }))
+      )
+    ).toBe('pending')
+    expect(
+      classify([
+        {
+          tenant: 'team',
+          workerIds: Array.from({ length: 64 }, (_, i) => `team:other-${i}`),
+          code: 'config-load',
+        },
+      ])
+    ).toBe('pending')
   })
 
   it('ignores failures for other tenants or workers and whitelists ack reasons', () => {

@@ -45,10 +45,35 @@ export interface ActivationAckClassification {
   failures: WorkerAckFailure[]
 }
 
+/** The cell caps an ACK at 128 tenant failures and 64 worker ids per failure.
+ * A report at either cap may have dropped the entry for this Worker, so its
+ * silence proves nothing. */
+const MAX_REPORTED_FAILURES = 128
+const MAX_REPORTED_WORKER_IDS = 64
+
+function failureReportMayBeTruncated(failures: readonly unknown[], teamId: string): boolean {
+  if (failures.length >= MAX_REPORTED_FAILURES) return true
+  return failures.some((failure) => {
+    const entry = failure as { tenant?: unknown; workerIds?: unknown } | null
+    return (
+      entry?.tenant === teamId &&
+      Array.isArray(entry.workerIds) &&
+      entry.workerIds.length >= MAX_REPORTED_WORKER_IDS
+    )
+  })
+}
+
 /** Classify one stored publication for a specific Team/Worker activation.
- * Only `APPLIED` without a failure targeting the Worker is a confirmed
- * activation; any non-terminal status stays pending for the caller's bounded
- * wait. */
+ *
+ * `PARTIAL` is not terminal: the cell sends it while pods are still rolling
+ * out and follows up with `APPLIED`. Only its `tenant-failed` form proves that
+ * every pod loaded the revision. There, a failure targeting the Worker is a
+ * rejection, and failures that all belong to other Workers leave this
+ * activation confirmed: one broken tenant must not fail every activation on
+ * the cell. Any other `PARTIAL` stays pending for the caller's bounded wait,
+ * and its failure set is ignored because it can describe an older generation.
+ * A `PARTIAL` without a reason comes from a cell that predates typed reasons;
+ * its targeting failures count, matching `recordDesiredAck`. */
 export function classifyActivationPublication(
   publication: Pick<OfStorePublicationDetail, 'ackStatus' | 'ackReason' | 'ackTenantFailures'>,
   teamId: string,
@@ -56,6 +81,16 @@ export function classifyActivationPublication(
 ): ActivationAckClassification {
   const failures = ackFailuresTargetingWorker(publication.ackTenantFailures, teamId, workerId)
   const reasonCode = ofAckReasonForApi(publication.ackReason)?.code ?? null
+  if (publication.ackStatus === 'PARTIAL') {
+    const reported = publication.ackTenantFailures ?? []
+    const allPodsLoaded = reasonCode === 'tenant-failed'
+    const attributable = allPodsLoaded || publication.ackReason === null
+    let state: ActivationAckState = 'pending'
+    if (attributable && failures.length > 0) state = 'rejected'
+    else if (allPodsLoaded && reported.length > 0 && !failureReportMayBeTruncated(reported, teamId))
+      state = 'applied'
+    return { state, ackStatus: publication.ackStatus, reasonCode, failures }
+  }
   if (failures.length > 0) {
     return { state: 'rejected', ackStatus: publication.ackStatus, reasonCode, failures }
   }

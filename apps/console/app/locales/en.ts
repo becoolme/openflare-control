@@ -672,6 +672,8 @@ export const en = {
   'deployments.reason': 'Reason',
   'deployments.activateVersion': 'Activate this version',
   'deployments.activated': '{version} is now active on {name}',
+  'deployments.activationPending':
+    '{version} was published for {name}; the cell has not confirmed it yet',
 
   'versionPreview.title': 'Preview version {version}',
   'versionPreview.note':

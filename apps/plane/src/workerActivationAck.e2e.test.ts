@@ -257,6 +257,32 @@ maybe('worker activation acknowledgement e2e', () => {
     })
   })
 
+  it('waits through a rollout PARTIAL and ignores failures of other tenants', async () => {
+    const versionId = `rolling-${suffix}`
+    await createVersion(versionId, 'rolling')
+    const before = await currentMaxRevision()
+    const pending = call('POST', `${workerPath}/versions/${versionId}/activate`, {})
+    const publication = await latestActivationPublication(versionId, before)
+    const rolling = await ack(publication, {
+      status: 'PARTIAL',
+      reason: 'pods-not-applied:pod-0',
+      tenantFailures: [{ tenant: team, code: 'bundle-unavailable' }],
+    })
+    expect(rolling.status, JSON.stringify(rolling.body)).toBe(200)
+    const settled = await ack(publication, {
+      status: 'PARTIAL',
+      reason: 'tenant-failed',
+      tenantFailures: [{ tenant: `other-${suffix}`, code: 'bundle-unavailable' }],
+    })
+    expect(settled.status, JSON.stringify(settled.body)).toBe(200)
+    const activated = await pending
+    expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+    expect(activated.body.data).toMatchObject({
+      activated: true,
+      publication: { ackStatus: 'PARTIAL', ackTenantFailures: [] },
+    })
+  })
+
   it('returns a bounded pending pointer and exposes later rejection evidence', async () => {
     const versionId = `slow-${suffix}`
     await createVersion(versionId, 'slow')
