@@ -10,6 +10,7 @@ import { latestReportIntervalMs, sampleFreshness } from '../metrics/freshness.js
 import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
+import { isR2DataScope } from '../r2Scope.js'
 
 /**
  * Meter rollups are per-minute buckets, so the bucket interval is the
@@ -444,7 +445,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         cell,
       ])
       const caps = (cellRow?.capabilities ?? {}) as Record<string, unknown>
-      if (caps.r2 === true) {
+      if (caps.r2 === true && !isR2DataScope(String(bucket.team_id), String(bucket.bucket_id))) {
+        opError =
+          'bucket identity is not supported by this cell runtime; migrate or recreate the bucket'
+      } else if (caps.r2 === true) {
         // Coalesce concurrent refreshes: wait on an in-flight op instead of
         // enqueueing one scan per console request. The pending-select and the
         // insert must be one critical section — separate awaits let every
@@ -465,13 +469,15 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             if (pendingOp) return pendingOp.id
             const created = randomUUID()
             await client.query(
-              `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds')`,
+              `insert into plane_cell_ops
+                 (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id)
+               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds', $5)`,
               [
                 created,
                 cell,
                 bucket.bucket_id,
                 { tenantId: bucket.team_id, bucketId: bucket.bucket_id },
+                bucket.team_id,
               ]
             )
             return created

@@ -945,6 +945,12 @@
       "reason": "requires a real isolated Postgres database because the deploy-hook routes read and mutate plane deployment rows; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/r2Observation.e2e.test.ts",
+      "owner": "r2",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise the observer's SQL filters for runtime scope and permanent scan failures; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/r2S3.e2e.test.ts",
       "owner": "r2",
       "environment": "scratch-postgres",
