@@ -9,6 +9,7 @@ import {
 } from '../../admin/config.js'
 import { workerEnvironmentInput } from '../../admin/environments.js'
 import { logQuery } from '../../admin/logs.js'
+import { activateVersionInput } from '../../admin/workerTrafficSplit.js'
 import { cellOpsInput } from '../../admin/ops.js'
 import {
   createEnvironmentInput,
@@ -309,13 +310,30 @@ export const workersContracts: Record<string, OperationContract> = {
     response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
   },
   [`POST ${W}/versions/:versionId/activate`]: {
-    summary: 'Activate (roll back to) an existing version',
+    summary: 'Activate (roll back to) an existing version, optionally as a weighted traffic split',
     description:
-      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.',
+      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. ' +
+      'An empty body activates the version at 100% of traffic — also the rollback operation, since it always clears any weighted split in the same transaction. ' +
+      'A `versions` body creates a gradual deployment: every entry needs a `versionId` and an integer `percentage`, the percentages must total exactly 100, ' +
+      'and the path version must be a member. In this iteration every member must share one runtime configuration (bindings, vars, crons, quotas); ' +
+      'publication requires cells reporting the `versionTrafficSplits` capability.',
+    body: activateVersionInput,
+    bodyOptional: true,
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
       activated: z.literal(true),
+      trafficSplit: z
+        .array(
+          z.object({
+            versionId: z.string(),
+            percentage: z.number().int().min(1).max(100),
+          })
+        )
+        .nullable()
+        .describe(
+          'The weighted versions now sharing traffic, or null in the single-version model.'
+        ),
       revision,
       deploymentState: DeploymentStatePointer.optional().describe(
         'Present when activation published that cell revision.'

@@ -446,6 +446,72 @@ maybe('retention e2e', () => {
     ])
   })
 
+  it('keeps traffic-split member versions beyond the active pointer', async () => {
+    const teamId = `split-ret-${suffix}`
+    const cluster = `split-ret-cell-${suffix}`
+    const worker = `${teamId}:w`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cluster])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [teamId, 'S'])
+    await pool.query(
+      `insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,'w')`,
+      [worker, teamId, cluster]
+    )
+    const digestOf = (label: string) =>
+      createHash('sha256').update(`${suffix}:split:${label}`).digest('hex')
+    // The canary is the oldest version of the worker: without the
+    // traffic-split protection it would rank beyond keep-N and be pruned.
+    const versions: [string, string, string][] = [
+      [`vsp-primary-${suffix}`, 'ACTIVE', '1 hour'],
+      [`vsp-old-a-${suffix}`, 'SUPERSEDED', '2 hours'],
+      [`vsp-old-b-${suffix}`, 'SUPERSEDED', '3 hours'],
+      [`vsp-canary-${suffix}`, 'ACTIVE', '5 hours'],
+    ]
+    for (const [versionId, status, age] of versions) {
+      await pool.query(
+        `insert into plane_versions (version_id,worker_id,bundle_sha256,bindings_fingerprint,status,row,created_at)
+         values ($1,$2,$3,$4,$5,'{}'::jsonb,now()-($6::text)::interval)`,
+        [versionId, worker, digestOf(versionId), `fp-split-${versionId}`, status, age]
+      )
+    }
+    // versionKeep 1 keeps only the newest non-active row per worker; the
+    // split members must survive regardless of age or rank because the
+    // weighted set on the worker row still routes traffic to them.
+    await pool.query(
+      `update plane_workers set active_version_id=$2,
+         traffic_split=jsonb_build_array(
+           jsonb_build_object('versionId', $2::text, 'percentage', 95),
+           jsonb_build_object('versionId', $3::text, 'percentage', 5))
+        where id=$1`,
+      [worker, `vsp-primary-${suffix}`, `vsp-canary-${suffix}`]
+    )
+
+    await pruneRetention(
+      pool,
+      createPlaneStore(pool),
+      { ...retentionFromEnv({}), versionKeep: 1, bundleRetentionDays: 0 },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { bundleStore }
+    )
+
+    const remaining = (
+      await pool.query('select version_id from plane_versions where worker_id=$1 order by 1', [
+        worker,
+      ])
+    ).rows.map((row) => row.version_id)
+    expect(remaining).toContain(`vsp-primary-${suffix}`)
+    expect(remaining).toContain(`vsp-canary-${suffix}`)
+    expect(remaining).toContain(`vsp-old-a-${suffix}`)
+    expect(remaining).not.toContain(`vsp-old-b-${suffix}`)
+
+    await pool.query('delete from plane_workers where id=$1', [worker])
+    await pool.query('delete from plane_versions where worker_id=$1', [worker])
+    await pool.query('delete from plane_teams where team_id=$1', [teamId])
+    await pool.query('delete from plane_cells where cell_id=$1', [cluster])
+  })
+
   it('keeps the newest Git deployments per target and drops old webhook receipts', async () => {
     const teamId = `git-${suffix}`
     const otherTeamId = `git-other-${suffix}`

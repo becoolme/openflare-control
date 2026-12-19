@@ -1264,6 +1264,7 @@
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
       "worker-version-previews": ["workers", "teams"],
+      "worker-traffic-splits": ["workers"],
       "cli-auth-typed": ["cli-auth"],
       "container-env-typed": ["containers"],
       "worker-git-deploy-typed": ["git-deploy"],

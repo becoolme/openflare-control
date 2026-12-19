@@ -673,7 +673,23 @@ export const Worker = named(
     name: z.string(),
     runtime: z.string(),
     status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
-    activeVersionId: z.string().nullable(),
+    activeVersionId: z
+      .string()
+      .nullable()
+      .describe(
+        'The primary serving version: the highest-percentage traffic-split member, or the single active version.'
+      ),
+    trafficSplit: z
+      .array(
+        z.looseObject({
+          versionId: z.string(),
+          percentage: z.number().int().min(1).max(100),
+        })
+      )
+      .nullable()
+      .describe(
+        'Gradual deployment: the weighted versions sharing traffic, percentages totalling 100. Null in the single-active-version model.'
+      ),
     entrypoint: z.string(),
     compatibilityDate: z.string(),
     statusReason: z.string().nullable(),

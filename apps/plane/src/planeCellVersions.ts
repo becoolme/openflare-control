@@ -15,25 +15,39 @@ async function queryRows(client: PoolClient, sql: string, params: unknown[] = []
   return res.rows as Row[]
 }
 
+async function assertSingleActivationRow(
+  result: { rowCount?: number | null },
+  subject: 'worker' | 'version'
+): Promise<void> {
+  if ((result.rowCount ?? 0) === 0) {
+    throw new OfControlError(
+      404,
+      subject === 'worker' ? 'Worker not found' : 'Version not found',
+      subject === 'worker' ? 'OF_WORKER_NOT_FOUND' : 'OF_VERSION_NOT_FOUND'
+    )
+  }
+  if ((result.rowCount ?? 0) !== 1) {
+    throw new OfControlError(
+      500,
+      `${subject} activation did not update exactly one row`,
+      'OF_ACTIVATION_ROW_COUNT_INVALID'
+    )
+  }
+}
+
 export async function planeCellActivateVersion(
   client: PoolClient,
   workerId: string,
   versionId: string
 ): Promise<void> {
+  // Single-version activation is also the rollback operation out of a
+  // mid-rollout split: the weighted set is always cleared here, so one
+  // call restores 100% stable regardless of the previous split state.
   const worker = await client.query(
-    'update plane_workers set active_version_id=$2 where id=$1 returning id',
+    'update plane_workers set active_version_id=$2, traffic_split=null where id=$1 returning id',
     [workerId, versionId]
   )
-  if ((worker.rowCount ?? 0) === 0) {
-    throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
-  }
-  if ((worker.rowCount ?? 0) !== 1) {
-    throw new OfControlError(
-      500,
-      'worker activation did not update exactly one row',
-      'OF_ACTIVATION_ROW_COUNT_INVALID'
-    )
-  }
+  await assertSingleActivationRow(worker, 'worker')
   await client.query(
     `update plane_versions set status='SUPERSEDED'
       where worker_id=$1 and version_id<>$2 and status='ACTIVE'`,
@@ -43,15 +57,42 @@ export async function planeCellActivateVersion(
     `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
     [workerId, versionId]
   )
-  if ((version.rowCount ?? 0) === 0) {
+  await assertSingleActivationRow(version, 'version')
+}
+
+/** Gradual deployment: point the worker at a weighted set of versions.
+ * `entries` is pre-validated by the caller (2+ entries, unique versionIds,
+ * integer percentages totalling 100). The primary member — highest
+ * percentage, input order breaking ties — becomes `active_version_id`,
+ * the pointer every worker-level consumer (bindings, crons, quotas, DO
+ * classes) follows; members are configuration-identical by admission
+ * rule, so the choice only decides which version a split-unaware reader
+ * would consider "the" active one. */
+export async function planeCellActivateVersionSet(
+  client: PoolClient,
+  workerId: string,
+  entries: readonly { versionId: string; percentage: number }[]
+): Promise<void> {
+  let primary = entries[0]!
+  for (const entry of entries) if (entry.percentage > primary.percentage) primary = entry
+  const memberIds = entries.map((entry) => entry.versionId)
+  const worker = await client.query(
+    'update plane_workers set active_version_id=$2, traffic_split=$3 where id=$1 returning id',
+    [workerId, primary.versionId, JSON.stringify(entries)]
+  )
+  await assertSingleActivationRow(worker, 'worker')
+  await client.query(
+    `update plane_versions set status='SUPERSEDED'
+      where worker_id=$1 and not (version_id = any($2::text[])) and status='ACTIVE'`,
+    [workerId, memberIds]
+  )
+  const versions = await client.query(
+    `update plane_versions set status='ACTIVE'
+      where worker_id=$1 and version_id = any($2::text[]) returning version_id`,
+    [workerId, memberIds]
+  )
+  if ((versions.rowCount ?? 0) !== memberIds.length) {
     throw new OfControlError(404, 'Version not found', 'OF_VERSION_NOT_FOUND')
-  }
-  if ((version.rowCount ?? 0) !== 1) {
-    throw new OfControlError(
-      500,
-      'version activation did not update exactly one row',
-      'OF_ACTIVATION_ROW_COUNT_INVALID'
-    )
   }
 }
 
