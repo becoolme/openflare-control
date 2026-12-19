@@ -122,7 +122,7 @@ export class PlaneClient {
       )
     }
 
-    let payload = null
+    let payload
     try {
       payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
     } catch (cause) {
@@ -279,7 +279,7 @@ export class PlaneClient {
     }
 
     if (!response.ok) {
-      let payload = null
+      let payload
       try {
         armIdle()
         payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')

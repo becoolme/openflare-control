@@ -322,7 +322,8 @@ async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
     envInfo = await lstat(envFile)
   } catch (error) {
     throw new Error(
-      `authoritative env file is not accessible at ${envFile}; mount the config root at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`
+      `authoritative env file is not accessible at ${envFile}; mount the config root at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`,
+      { cause: error }
     )
   }
   if (envInfo.isSymbolicLink()) {
@@ -337,7 +338,8 @@ async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
     rootInfo = await lstat(configRoot)
   } catch (error) {
     throw new Error(
-      `OPENFLARE_CONFIG_ROOT is not accessible at ${configRoot}; mount it at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`
+      `OPENFLARE_CONFIG_ROOT is not accessible at ${configRoot}; mount it at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`,
+      { cause: error }
     )
   }
   if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
@@ -464,7 +466,8 @@ async function runReconcileHook({
       return false
     }
     throw new Error(
-      `${label}: required reconcile hook ${reconcile.script} is not present in the checked-out release`
+      `${label}: required reconcile hook ${reconcile.script} is not present in the checked-out release`,
+      { cause: error }
     )
   }
   if (scriptInfo.isSymbolicLink() || !scriptInfo.isFile()) {
@@ -536,10 +539,12 @@ async function readComposeModelWith(compose, composeEnv) {
     })
   } catch (error) {
     if (error instanceof Error && error.code === 'EXEC_TIMEOUT') {
-      throw new Error('unable to resolve the compose model: docker compose config timed out')
+      throw new Error('unable to resolve the compose model: docker compose config timed out', {
+        cause: error,
+      })
     }
     const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
-    throw new Error(`unable to resolve the compose model${exit}`)
+    throw new Error(`unable to resolve the compose model${exit}`, { cause: error })
   }
   try {
     return JSON.parse(rendered.stdout)
@@ -1340,16 +1345,16 @@ export async function performUpdate(job, store, config) {
   let previousVersion = null
   let checkoutDone = false
   let updateServices = []
-  let targetRequirements = null
+  let targetRequirements
   let configRoot = explicitConfigRoot ?? dirname(envFile)
-  let digestRecordPath = null
+  let digestRecordPath
   let rollbackState = null
-  let pullOnlyImages = []
-  let releaseDigestEvidence = null
+  let pullOnlyImages
+  let releaseDigestEvidence
   let expectedOfctlSha256 = null
-  let backupAgeRecipients = []
-  let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
-  let dockerSocketGid = null
+  let backupAgeRecipients
+  let pgDumpTimeoutMs
+  let dockerSocketGid
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -1399,7 +1404,7 @@ export async function performUpdate(job, store, config) {
    *  Images already carrying usable digest evidence are left untouched. */
   const ensurePullOnlyDigestEvidenceImages = async (images) => {
     for (const image of [...new Set(images)]) {
-      let inspectError = null
+      let inspectError
       try {
         await inspectImageDigestEvidence([image], execTextImpl, {
           timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
@@ -1420,7 +1425,8 @@ export async function performUpdate(job, store, config) {
         const inspectMessage =
           inspectError instanceof Error ? inspectError.message : String(inspectError)
         throw new Error(
-          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`
+          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`,
+          { cause: error }
         )
       }
     }
@@ -2612,11 +2618,11 @@ export async function performRollback(job, store, config) {
   }
 
   let step = 'preflight'
-  let compose = null
+  let compose
   let composeEnv = process.env
-  let configRoot = explicitConfigRoot ?? dirname(envFile)
-  let targetServices = []
-  let updateServices = []
+  let configRoot
+  let targetServices
+  let updateServices
   let backupFile = null
 
   try {

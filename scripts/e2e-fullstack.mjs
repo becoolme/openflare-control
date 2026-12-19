@@ -371,7 +371,7 @@ async function main() {
     'worker creation must assign a verified hostname before ingress'
   )
 
-  let manifestDigest = ''
+  let manifestDigest
   if (!STUB) {
     const assetBody = Buffer.from('asset-ok')
     const objectDigest = createHash('sha256').update(assetBody).digest('hex')

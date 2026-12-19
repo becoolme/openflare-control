@@ -47,7 +47,7 @@ describe('wire byte corpus — control deserializer/serializer', () => {
           ? Buffer.from(entry.bytes, 'hex')
           : Buffer.from(entry.bytes, 'utf8')
       let parsed: unknown
-      let parseOk = false
+      let parseOk: boolean
       try {
         // Production readJson uses Buffer.toString('utf8') before JSON.parse;
         // that lossy UTF-8 behavior is deliberately part of this probe.
@@ -61,7 +61,7 @@ describe('wire byte corpus — control deserializer/serializer', () => {
       const expected = entry.controlCanonicalSerializer
       if (!parseOk || expected.result === 'not-applicable') return
       let actual: string | undefined
-      let canonicalOk = false
+      let canonicalOk: boolean
       try {
         actual = canonicalControlPlaneSnapshotV2(parsed)
         canonicalOk = true

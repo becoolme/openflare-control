@@ -1169,7 +1169,7 @@ export class BuildCacheSlotManager {
       if (stored === null || stored.cacheScope !== metadata.cacheScope) continue
       if (stored.state === 'quarantined') continue
       /** @type {BuildCacheOwner | null} */
-      let storedOwner = null
+      let storedOwner
       try {
         storedOwner = validateBuildCacheOwner(stored.owner)
       } catch {

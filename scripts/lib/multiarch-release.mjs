@@ -315,7 +315,7 @@ export function inspectRawManifest(
   } catch (error) {
     if (allowMissing && isMissingManifestError(error)) return null
     const detail = String(error?.stderr ?? '').trim() || (error?.message ?? String(error))
-    throw new Error(`unable to inspect ${reference}: ${detail}`)
+    throw new Error(`unable to inspect ${reference}: ${detail}`, { cause: error })
   }
   try {
     return JSON.parse(raw)

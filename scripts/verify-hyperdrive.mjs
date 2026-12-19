@@ -217,7 +217,8 @@ export async function verifyHyperdrive({ api, waitFor, ingress, composeArgs, cel
     throw new Error(
       'hyperdrive-pg fixture unreadable — the full matrix requires the dev overlay ' +
         '(COMPOSE_FILE=docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml): ' +
-        error.message
+        error.message,
+      { cause: error }
     )
   }
   assert.ok(

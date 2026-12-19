@@ -221,7 +221,7 @@ function converge(hostnames: string[], dynamicDir: string): { written: number; r
     if (!entry.startsWith('custom-tls-') || !entry.endsWith('.yml')) continue
     const path = join(dynamicDir, entry)
     if (desired.has(entry)) continue
-    let owned = false
+    let owned: boolean
     try {
       owned = readFileSync(path, 'utf8').startsWith(MARKER)
     } catch {
@@ -233,7 +233,7 @@ function converge(hostnames: string[], dynamicDir: string): { written: number; r
   }
   for (const [entry, content] of desired) {
     const path = join(dynamicDir, entry)
-    let current: string | null = null
+    let current: string | null
     try {
       current = readFileSync(path, 'utf8')
     } catch (error) {

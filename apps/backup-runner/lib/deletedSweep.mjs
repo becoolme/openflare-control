@@ -32,7 +32,7 @@ export async function sweepDeletedBackups({
     if (level !== 'error' && logger.warn) logger.warn(line)
     else logger.error(line)
   }
-  let deleted = []
+  let deleted
   try {
     deleted = (await api('GET', '/api/internal/backup/jobs/deleted'))?.deleted ?? []
   } catch (error) {
