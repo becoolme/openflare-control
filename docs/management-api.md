@@ -1005,27 +1005,30 @@ refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
 Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}` (`workers:read` for
 reads, `workers:write` for mutations):
 
-| Method | Path                                       | Purpose                                                                  |
-| ------ | ------------------------------------------ | ------------------------------------------------------------------------ |
-| GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker                                    |
-| GET    | `/version-previews/{previewId}`            | One preview                                                              |
-| POST   | `/versions/{versionId}/preview`            | Clone a saved version into a preview Worker (`ttlSeconds`, `accessMode`) |
-| POST   | `/version-previews/{previewId}/link`       | Share URL carrying the preview access token                              |
-| DELETE | `/version-previews/{previewId}`            | Tear down a preview and revoke its token                                 |
+| Method | Path                                       | Purpose                                                                                               |
+| ------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker                                                                 |
+| GET    | `/version-previews/{previewId}`            | One preview                                                                                           |
+| POST   | `/versions/{versionId}/preview`            | Clone a saved version into a preview Worker (`ttlSeconds`, `accessMode`, `confirmProductionExposure`) |
+| POST   | `/version-previews/{previewId}/link`       | Share URL; carries the preview access token for `TOKEN` previews                                      |
+| DELETE | `/version-previews/{previewId}`            | Tear down a preview and revoke access                                                                 |
 
 The preview URL is `https://vp-<version-slug>-<digest>-<worker>.<preview zone>/`,
 with the digest covering the team, the Worker name and the version id.
 Creating a preview never changes production traffic. `ttlSeconds` defaults to
-24 hours (5 minutes to 30 days); `accessMode` defaults to `TOKEN` and can be
-`PUBLIC`. The preview shares the team `previewsMax` quota with pull request
-previews and its Worker counts toward `workersMax`. Preview Workers are hidden
-and refuse general Worker mutations with `403 OF_PREVIEW_MANAGED`.
+24 hours (5 minutes to 30 days); `accessMode` defaults to `TOKEN`. `PUBLIC`
+makes the URL unauthenticated while the preview runs with copied production
+secrets and shared bindings, so the create call requires the explicit
+`confirmProductionExposure: true` acknowledgement and otherwise fails with
+`400 OF_CONFIRMATION_REQUIRED`. The preview shares the team `previewsMax` quota
+with pull request previews and its Worker counts toward `workersMax`. Preview
+Workers are hidden and refuse general Worker mutations with
+`403 OF_PREVIEW_MANAGED`.
 
 Minting a share link is a sensitive-read step-up action
-(`workers.git.preview.link` for Workers, `containers.git.preview.link` for
-standalone apps; Recommended `grace`): for `TOKEN` previews the link carries
-the decrypted preview access token, so a console session must have confirmed
-its second factor within the grace window before the token is revealed. A
+(`workers.version_preview.link`, Recommended `grace`): for `TOKEN` previews
+the link carries the decrypted preview access token, so a console session must
+have confirmed its second factor within the grace window before the token is revealed. A
 `PUBLIC` preview's URL is also returned by the preview reads themselves and
 needs no link minting from the console.
 

@@ -65555,6 +65555,13 @@
           "values": ["TOKEN", "PUBLIC"]
         },
         {
+          "path": "confirmProductionExposure",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "ttlSeconds",
           "type": "number",
           "optional": true,

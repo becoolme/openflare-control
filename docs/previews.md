@@ -162,9 +162,13 @@ hostnames and the active version pointer are never changed.
 - **Access and lifetime.** Previews are token-gated by default
   (`accessMode: TOKEN`): `?openflare_preview_token=` is exchanged for an
   `HttpOnly` cookie by the cell router, exactly like pull request previews.
-  `accessMode: PUBLIC` disables the gate. `ttlSeconds` defaults to 24 hours
-  and is bounded to 5 minutes through 30 days. `POST …/link` reveals a share
-  URL and is the `workers.version_preview.link` step-up action.
+  `accessMode: PUBLIC` disables the gate, making the URL unauthenticated while
+  the preview runs with copied production secrets and shared bindings. Because
+  that is a deliberate exposure, the create call refuses PUBLIC unless it also
+  carries `confirmProductionExposure: true` (`400 OF_CONFIRMATION_REQUIRED`
+  otherwise). `ttlSeconds` defaults to 24 hours and is bounded to 5 minutes
+  through 30 days. `POST …/link` reveals a share URL and is the
+  `workers.version_preview.link` step-up action.
 - **One live preview per version.** Repeating the create call for the same
   Worker and version returns the existing live preview. A preview past its
   TTL expires on the sweeper; deleting it, deleting the source Worker/version
@@ -191,11 +195,12 @@ access):
 | GET    | `/version-previews?state=live\|all&limit=` | Saved-version previews of this Worker, newest first |
 | GET    | `/version-previews/{previewId}`            | One saved-version preview                           |
 | POST   | `/versions/{versionId}/preview`            | Create (or return) a preview of a saved version     |
-| POST   | `/version-previews/{previewId}/link`       | Share URL carrying the preview access token         |
-| DELETE | `/version-previews/{previewId}`            | Tear down now and revoke the token                  |
+| POST   | `/version-previews/{previewId}/link`       | Share URL; token-carrying for `TOKEN` previews      |
+| DELETE | `/version-previews/{previewId}`            | Tear down now and revoke preview access             |
 
 The console exposes the same entry point as **Preview** on each row of
-**Worker → Deployments**.
+**Worker → Deployments**. It sends the default token-gated create body and has
+no PUBLIC toggle.
 
 ## Container app previews (design)
 
