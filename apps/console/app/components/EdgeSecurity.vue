@@ -96,6 +96,12 @@ const events = computed(
 const selectedPort = computed(
   () => props.domains?.find((d) => d.hostname === selectedHost.value)?.portName
 )
+const editsRawPath = computed(
+  () =>
+    edit.value?.groups.some((group) =>
+      group.some((m) => m.field === 'path' || m.field === 'query')
+    ) ?? false
+)
 const rules = computed(
   () =>
     data.value?.rules.filter(
@@ -377,16 +383,22 @@ function cancelRemove() {
       <p v-if="failed" role="alert">{{ tr('failed') }}</p>
       <p v-else-if="loading" role="status">{{ tr('loading') }}</p>
       <template v-else-if="data">
-        <div v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')" class="row">
-          <span class="muted">{{ tr('templates') }}</span>
-          <UiButton
-            v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
-            :key="key"
-            size="sm"
-            :disabled="action.pending.value"
-            @click="template(key)"
-            >{{ tr(key) }}</UiButton
-          >
+        <div
+          v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')"
+          class="path-templates"
+        >
+          <div class="row">
+            <span class="muted">{{ tr('templates') }}</span>
+            <UiButton
+              v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
+              :key="key"
+              size="sm"
+              :disabled="action.pending.value"
+              @click="template(key)"
+              >{{ tr(key) }}</UiButton
+            >
+          </div>
+          <p class="muted path-warning" role="note">{{ tr('pathWarning') }}</p>
         </div>
         <form v-if="edit" @submit.prevent="publish(edit)">
           <div class="row">
@@ -505,6 +517,9 @@ function cancelRemove() {
               >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
           >
+          <p v-if="editsRawPath" class="muted path-warning" role="note">
+            {{ tr('pathWarning') }}
+          </p>
           <div class="row">
             <template v-if="edit.action === 'limit'">
               <label
@@ -679,6 +694,13 @@ function cancelRemove() {
 }
 .grow {
   flex: 1;
+}
+.path-templates {
+  display: grid;
+  gap: 8px;
+}
+.path-warning {
+  margin: 0;
 }
 [aria-pressed='true'] {
   font-weight: 650;

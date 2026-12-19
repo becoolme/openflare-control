@@ -121,6 +121,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'nav.Hosts': '主机',
   'nav.Backups': '备份',
   'edge.templates': '模板',
+  'edge.pathWarning':
+    '仅匹配原始路径：条件值按 of-host 收到的原始请求路径和查询字符串比较，不做 URL 解码或点段规范化。不会覆盖 /%2eenv、/%2egit/config 或 /admin/../admin 等编码或规范化后的变体，因此这些模板只是示例，不能提供完整的敏感文件保护。发布前请核对上游实际提供的路径。',
   'edge.sensitive': '敏感文件',
   'edge.adminPath': '管理路径',
   'edge.login': '登录请求',

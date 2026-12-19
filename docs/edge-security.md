@@ -32,9 +32,20 @@ Rule conditions and list networks are not copied into audit details.
    mode, send test traffic, and refresh **Events** after a collection cycle.
 4. Clear **Simulate** and publish to enforce. Disable the rule to roll back.
 
-The built-in templates are editable examples. The sensitive-file template
-covers /.env, /.git and /.git/ descendants. Review the paths your upstream
-actually serves before enforcing any template.
+The built-in templates are editable examples, not complete sensitive-file
+protection. Their path conditions match the raw request path and query as
+received by of-host: no percent-decoding, dot-segment resolution or case
+folding is applied. The Sensitive files template covers only the literal raw
+paths `/.env`, `/.git` and `/.git/` descendants; the Admin paths template
+covers only literal `/admin` and `/admin/` descendants. Encoded or normalized
+variants such as `/%2eenv`, `/%2egit/config`, `/admin/../admin` or duplicate
+slashes are not covered. If an upstream decodes or normalizes paths before
+routing, it can serve the same resource without matching these raw rules.
+Review the exact paths your upstream serves and its decoding behavior before
+enforcing any template, and do not rely on them as complete protection. When
+the runtime matcher gains canonical normalization, update the templates, tests
+and these documents together so both repositories state one matching
+contract.
 
 ## Matching and limits
 
@@ -44,10 +55,18 @@ actually serves before enforcing any template.
   the former owner's resource rule. Remove obsolete rules before reusing IDs.
 - A group requires every condition. Any matching group qualifies. No groups
   matches all requests in scope. Match paths and queries as received by
-  of-host, without URL decoding or upstream rewrites. Header names are
-  case-insensitive. String comparisons are case-sensitive. Use uppercase
-  two-letter country codes and decimal ASNs. Use Unknown or missing to
-  match unavailable data explicitly. Negative comparisons exclude unknowns.
+  of-host, without URL decoding, dot-segment normalization, duplicate-slash
+  collapsing or case folding, and without upstream rewrites. For example,
+  exact `/admin` does not match `/%61dmin`, `/admin/../admin` or `/admin//`,
+  and exact `/.env` does not match `/%2eenv` or `/.git/../.env`. An upstream
+  that percent-decodes or resolves dot segments before routing can serve the
+  same resource from an encoded or normalized request that the raw rule does
+  not block. Write rules against the raw spellings your clients send and
+  upstream receives, and use upstream-side controls for decoded paths when
+  available. Header names are case-insensitive. String comparisons are
+  case-sensitive. Use uppercase two-letter country codes and decimal ASNs.
+  Use Unknown or missing to match unavailable data explicitly. Negative
+  comparisons exclude unknowns.
 - Client identity uses the configured trusted proxy policy. The existing
   merged GeoIP database fills missing country and ASN data. Verify the
   proxy configuration and database on each node. A missing client identity

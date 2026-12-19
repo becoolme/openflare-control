@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, watch, computed } from 'vue'
 import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
+import { en } from '~/locales/en'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -75,6 +78,48 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     },
   })
   w.unmount()
+})
+
+it('labels path templates with the raw-path matching warning in the chooser and editor', async () => {
+  for (const [k, v] of Object.entries({ ref, watch, computed })) vi.stubGlobal(k, v)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  vi.stubGlobal('useAction', () => ({
+    pending: ref(false),
+    error: ref(null),
+    run: (fn: () => unknown) => fn(),
+  }))
+  const api = vi.fn().mockResolvedValue(securityView())
+  vi.stubGlobal('consoleApi', api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  const warning = en['edge.pathWarning']
+  expect(warning).toContain('without URL decoding')
+  expect(warning).toContain('not complete sensitive-file protection')
+  expect(w.find('[role="note"]').text()).toBe(warning)
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  expect(w.find('form [role="note"]').text()).toBe(warning)
+  w.unmount()
+})
+
+it('documents the raw-path matching limitation in the edge-security guide', () => {
+  const docs = readFileSync(join(process.cwd(), '../../docs/edge-security.md'), 'utf8')
+  const text = docs.replace(/\s+/g, ' ')
+  expect(text).toMatch(/without URL decoding/i)
+  expect(text).toMatch(/dot-segment/i)
+  expect(text).toContain('/%2eenv')
+  expect(text).toContain('/%2egit/config')
+  expect(text).toContain('/admin/../admin')
+  expect(text).toMatch(/not complete sensitive-file protection/i)
+  expect(text).toMatch(/upstream decodes or normalizes/i)
 })
 
 it('discards stale team responses, filters app ports by host and clears data on permission loss', async () => {
