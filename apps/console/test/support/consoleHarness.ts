@@ -258,5 +258,8 @@ export async function settle() {
 
 /** What a user (or a screen reader) sees as "this is loading". */
 export function showsLoading(root: VueWrapper) {
-  return root.find('[aria-busy="true"]').exists() || /\bLoading\b.*…|加载中/.test(root.text())
+  return (
+    root.find('[aria-busy="true"]').exists() ||
+    /\bLoading\b.*…|\u52a0\u8f7d\u4e2d/.test(root.text())
+  )
 }
