@@ -108,7 +108,8 @@ function readJson(text, source) {
     return JSON.parse(text)
   } catch (error) {
     throw new Error(
-      `${source} is not valid JSON: ${error instanceof Error ? error.message : error}`
+      `${source} is not valid JSON: ${error instanceof Error ? error.message : error}`,
+      { cause: error }
     )
   }
 }
@@ -368,7 +369,8 @@ export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template = u
     })
   } catch (error) {
     throw new Error(
-      `unable to download upgrade fixture for ${tag}: ${error instanceof Error ? error.message : error}`
+      `unable to download upgrade fixture for ${tag}: ${error instanceof Error ? error.message : error}`,
+      { cause: error }
     )
   }
   if (!response?.ok) {

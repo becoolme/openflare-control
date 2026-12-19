@@ -665,7 +665,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // Dummy privileged updater behind a second console. Nothing may reach it
     // before the installation.update.start step-up is satisfied.
     let updater: ReturnType<typeof createServer> | undefined
-    let updaterHits: string[] = []
+    let updaterHits: string[]
     let updaterConsolePort = 0
     try {
       const owner = await signIn(consolePort)

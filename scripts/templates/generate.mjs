@@ -21,7 +21,7 @@ try {
 const artifacts = renderArtifacts(templates)
 const drift = []
 for (const [path, content] of Object.entries(artifacts)) {
-  let current = null
+  let current
   try {
     current = readFileSync(path, 'utf8')
   } catch {

@@ -516,9 +516,9 @@ export class GitRunnerService {
     /** @type {{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> } | null} */
     let workspace = null
     /** @type {import('./providers/index.mjs').GitProvider | null} */
-    let provider = null
+    let provider
     /** @type {import('./providers/index.mjs').GitCloneCredential | null} */
-    let credential = null
+    let credential
     // Every secret this job registers on the shared redactor. Installation
     // tokens are minted per job, so they are removed in `finally`; the
     // long-lived redactor must hold only the runner's static secrets.

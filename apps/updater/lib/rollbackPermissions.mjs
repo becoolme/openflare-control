@@ -93,7 +93,8 @@ function openRequired(path, kind, label) {
     opened = openEntry(path, kind)
   } catch (error) {
     throw new Error(
-      `${label} is not accessible at ${path}: ${error instanceof Error ? error.message : String(error)}`
+      `${label} is not accessible at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     )
   }
   if (!opened) {

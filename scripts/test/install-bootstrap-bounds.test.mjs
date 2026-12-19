@@ -240,7 +240,7 @@ function downloaderOnlyPath(tool) {
   const missingRequired = []
   let hasHashTool = false
   for (const tool of tools) {
-    let resolved = ''
+    let resolved
     try {
       resolved = execFileSync('/bin/sh', ['-c', `command -v ${tool}`], {
         encoding: 'utf8',

@@ -59,7 +59,9 @@ export function loadDefinitions(root = process.cwd()) {
       .filter((file) => file.endsWith('.json'))
       .sort()
   } catch (error) {
-    throw new Error(`contract definitions directory is unreadable: ${dir}: ${error.message}`)
+    throw new Error(`contract definitions directory is unreadable: ${dir}: ${error.message}`, {
+      cause: error,
+    })
   }
   if (files.length === 0) throw new Error(`no contract definitions found in ${dir}`)
   const definitions = files.map((file) => {

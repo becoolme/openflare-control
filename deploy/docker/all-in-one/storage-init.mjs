@@ -373,7 +373,7 @@ function normalizeCheckout() {
     walkTree(dotGit, { directory: gitPlan(0o010), file: gitPlan(0) })
   }
 
-  let tracked = ''
+  let tracked
   try {
     tracked = execFileSync(
       'git',
@@ -384,7 +384,8 @@ function normalizeCheckout() {
     // An installation checkout is always a git tree; fail the init rather
     // than silently leaving the updater unable to switch releases.
     throw new Error(
-      `unable to enumerate tracked checkout files: ${error instanceof Error ? error.message : String(error)}`
+      `unable to enumerate tracked checkout files: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     )
   }
   const seenDirs = new Set()
