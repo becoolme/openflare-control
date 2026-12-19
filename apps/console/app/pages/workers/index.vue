@@ -30,6 +30,16 @@ const {
 const activeCellDraining = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
 )
+/** Work visible on the other cells when the active cell is empty, so the
+ *  empty state does not imply the whole install has no workers. */
+const otherCellsWorkerCount = computed(() => {
+  if (!activeCell.value) return 0
+  return cells.value.reduce(
+    (total, cell) =>
+      cell.cellId === activeCell.value ? total : total + Math.max(0, cell.workerCount ?? 0),
+    0
+  )
+})
 const action = useAction()
 const teamAction = useAction()
 const { copy } = useCopy()
@@ -634,7 +644,13 @@ onMounted(() => {
                 <span>{{ t('workers.noTeamBody') }}</span>
                 <UiButton variant="primary" size="sm" data-test="create-first-team-empty" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
               </div>
-              <template v-else>{{ workers.length === 0 ? t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) : t('workers.emptyFilter') }}</template>
+              <template v-else-if="workers.length === 0">
+                {{ t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) }}
+                <span v-if="otherCellsWorkerCount > 0" data-test="other-cells-hint">
+                  {{ t(otherCellsWorkerCount === 1 ? 'workers.emptyCellOtherOne' : 'workers.emptyCellOtherMany', { count: otherCellsWorkerCount }) }}
+                </span>
+              </template>
+              <template v-else>{{ t('workers.emptyFilter') }}</template>
             </td>
           </tr>
           <UiLinkRow

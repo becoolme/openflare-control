@@ -515,6 +515,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.table.p99': 'p99 延迟',
   'workers.loading': '正在加载 Worker…',
   'workers.emptyCell': '团队 {team} 在 {cell} 上还没有 Worker — 可在上方创建。',
+  'workers.emptyCellOtherOne': '其他单元上有 {count} 个 Worker。',
+  'workers.emptyCellOtherMany': '其他单元上有 {count} 个 Worker。',
   'workers.emptyFilter': '没有符合当前筛选条件的 Worker。',
   'workers.resumeTemplate': '继续模板部署',
   'workers.entrypoint': '入口 {entrypoint}',

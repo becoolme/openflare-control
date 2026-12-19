@@ -81,7 +81,7 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 16px">
+  <div class="app-metrics">
     <div style="display: flex; justify-content: flex-end; flex-wrap: wrap" class="pnl-acts">
       <UiSelect v-model="instance" aria-label="Instance">
         <option value="">All</option>
@@ -120,3 +120,31 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
     </template>
   </div>
 </template>
+
+<style scoped>
+.app-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  container-type: inline-size;
+}
+.mc-grid-wrap {
+  grid-template-columns: 1fr;
+}
+@container (min-width: 1176px) {
+  .mc-grid-wrap {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.app-metrics :deep(.pnl-h) {
+  flex-wrap: nowrap;
+}
+.app-metrics :deep(.pnl-t) {
+  white-space: nowrap;
+}
+.app-metrics :deep(.mc-legend) {
+  min-width: 0;
+  justify-content: flex-end;
+  text-align: right;
+}
+</style>
