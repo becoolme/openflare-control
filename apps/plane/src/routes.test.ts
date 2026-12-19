@@ -83,6 +83,7 @@ maybe('reference plane routes', () => {
       bundleStore: bundles,
       secrets: TEST_SECRETS_CIPHER,
       signing,
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cluster)
   })

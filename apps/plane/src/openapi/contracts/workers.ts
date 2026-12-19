@@ -311,12 +311,36 @@ export const workersContracts: Record<string, OperationContract> = {
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
     description:
-      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.',
+      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. ' +
+      'The request waits up to a bounded window for the cell controller to acknowledge the publication. ' +
+      '200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. ' +
+      '202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. ' +
+      '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message.',
+    alsoStatus: [202],
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
-      activated: z.literal(true),
+      activated: z
+        .boolean()
+        .describe(
+          'True only when the cell confirmed that every pod loaded the publication without a failure targeting this Worker.'
+        ),
       revision,
+      publication: z
+        .looseObject({
+          revision: z.number().int(),
+          ackStatus: z.string(),
+          ackReason: z.string().nullable(),
+          ackTenantFailures: z.array(
+            z.looseObject({
+              tenant: z.string(),
+              code: z.string(),
+              detail: z.string().nullable(),
+            })
+          ),
+        })
+        .optional()
+        .describe('Current ACK state of the activation publication when a revision was published.'),
       deploymentState: DeploymentStatePointer.optional().describe(
         'Present when activation published that cell revision.'
       ),
@@ -732,6 +756,16 @@ export const workersContracts: Record<string, OperationContract> = {
           revision: z.number().int(),
           ackStatus: z.string(),
           publishedById: z.string().nullable(),
+          ackReason: z.string().nullable().optional(),
+          ackTenantFailures: z
+            .array(
+              z.looseObject({
+                tenant: z.string(),
+                code: z.string(),
+                detail: z.string().nullable(),
+              })
+            )
+            .optional(),
         })
         .nullable(),
       readiness: z.looseObject({

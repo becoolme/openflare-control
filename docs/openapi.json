@@ -35705,6 +35705,37 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "ackReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "ackTenantFailures": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "tenant": {
+                                        "type": "string"
+                                      },
+                                      "code": {
+                                        "type": "string"
+                                      },
+                                      "detail": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "tenant",
+                                      "code",
+                                      "detail"
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -43204,7 +43235,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_activate",
         "summary": "Activate (roll back to) an existing version",
-        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.",
+        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. The request waits up to a bounded window for the cell controller to acknowledge the publication. 200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. 202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. 409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message.",
         "tags": [
           "cells",
           "teams",
@@ -43262,8 +43293,7 @@
                           "type": "string"
                         },
                         "activated": {
-                          "type": "boolean",
-                          "const": true
+                          "type": "boolean"
                         },
                         "revision": {
                           "anyOf": [
@@ -43275,6 +43305,156 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "publication": {
+                          "type": "object",
+                          "properties": {
+                            "revision": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "ackStatus": {
+                              "type": "string"
+                            },
+                            "ackReason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "ackTenantFailures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "tenant": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "detail": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "tenant",
+                                  "code",
+                                  "detail"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "revision",
+                            "ackStatus",
+                            "ackReason",
+                            "ackTenantFailures"
+                          ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "versionId",
+                        "activated",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "publication": {
+                          "type": "object",
+                          "properties": {
+                            "revision": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "ackStatus": {
+                              "type": "string"
+                            },
+                            "ackReason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "ackTenantFailures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "tenant": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "detail": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "tenant",
+                                  "code",
+                                  "detail"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "revision",
+                            "ackStatus",
+                            "ackReason",
+                            "ackTenantFailures"
                           ]
                         },
                         "deploymentState": {
