@@ -130,10 +130,12 @@ maybe('management API stats edges', () => {
     expect((await call('GET', '/api/v1/teams/nope')).status).toBe(404)
     expect((await call('PATCH', '/api/v1/teams/nope', { plan: 'Pro' })).status).toBe(404)
     expect((await call('DELETE', '/api/v1/teams/nope')).status).toBe(404)
-    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'Edge Team' })).status).toBe(
-      201
-    )
-    expect((await call('GET', `/api/v1/teams/${team}`)).status).toBe(200)
+    const duplicateTeam = await call('POST', '/api/v1/teams', { teamId: team, name: 'Edge Team' })
+    expect(duplicateTeam.status).toBe(409)
+    expect(duplicateTeam.body.error.code).toBe('OF_TEAM_EXISTS')
+    const existingTeam = await call('GET', `/api/v1/teams/${team}`)
+    expect(existingTeam.status).toBe(200)
+    expect(existingTeam.body.data.team.name).toBe('E2E')
     expect((await call('GET', '/api/v1/teams')).status).toBe(200)
     expect((await call('PATCH', `/api/v1/teams/${team}`, { name: 'Renamed' })).status).toBe(200)
     expect((await call('DELETE', `/api/v1/teams/${team}`)).status).toBe(409)

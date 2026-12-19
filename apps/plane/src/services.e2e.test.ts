@@ -1205,12 +1205,11 @@ maybe('service resource API e2e', () => {
     expect(first.body.data.channel).toBe('cell')
 
     // Teams + quotas
-    const teamCreated = await call('POST', '/api/v1/teams', {
-      teamId: team,
+    const teamUpdated = await call('PATCH', `/api/v1/teams/${team}`, {
       name: 'Services Team',
       plan: 'Pro',
     })
-    expect(teamCreated.status).toBe(201)
+    expect(teamUpdated.status).toBe(200)
     const quota = await call('PATCH', `/api/v1/teams/${team}`, {
       quotas: { requestsMonth: 1000, workersMax: 5 },
     })

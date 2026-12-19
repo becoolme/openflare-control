@@ -54851,7 +54851,8 @@
       },
       "post": {
         "operationId": "post_teams",
-        "summary": "Create or update a team",
+        "summary": "Create a team",
+        "description": "Creates a team and its default quota row. A duplicate `teamId` is rejected with 409 `OF_TEAM_EXISTS`; use `PATCH /api/v1/teams/{teamId}` to update an existing team.",
         "tags": [
           "teams"
         ],
