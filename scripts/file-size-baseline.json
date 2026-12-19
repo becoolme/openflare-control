@@ -133,11 +133,11 @@
     },
     {
       "file": "apps/updater/lib/update.mjs",
-      "lines": 2910
+      "lines": 2703
     },
     {
       "file": "apps/updater/test/update.test.mjs",
-      "lines": 3574
+      "lines": 2860
     },
     {
       "file": "packages/control/src/computeDesired.ts",
