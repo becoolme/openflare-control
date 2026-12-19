@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "container-upload-build-enqueue",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema containerDeploymentInput in apps/plane/src/admin/standaloneContainers.ts is shared by the route and OpenAPI registry. The approved derived parser matrix exercises both union branches; containerUploads.e2e.test.ts verifies image/source exclusivity, Dockerfile path, target and build-arg validation, and the disabled-plane/cell-capability refusal order."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "build.buildArgs.*",
+        "build.buildId",
+        "build.dockerfilePath",
+        "build.expiresAt",
+        "build.sourceBytes",
+        "build.sourceCommit",
+        "build.sourceKind",
+        "build.sourceRef",
+        "build.status",
+        "build.strategy",
+        "build.strategyVersion",
+        "build.target",
+        "container.activeDeploymentId",
+        "deployment.active",
+        "deployment.buildId",
+        "deployment.source",
+        "deployment.sourceRef",
+        "deployment.status",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts enqueues two upload-backed builds and asserts the 202 response, BUILDING deployment, QUEUED/SUPERSEDED build rows, immutable active deployment id, audit metadata and upload retention grace. Negative authorization is pinned by apps/plane/src/authz.e2e.test.ts."
+    }
+  ],
+  "rootUnionFixtures": [
+    {
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "part": "body",
+      "deriveBranchFields": true,
+      "cases": [
+        {
+          "label": "image-deploy",
+          "value": {
+            "image": "nginx:alpine"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "upload-build",
+          "value": {
+            "source": {
+              "upload": "upl_aaaaaaaaaaaaaaaaaaaaaaaa",
+              "dockerfile": "docker/Dockerfile.web",
+              "target": "production",
+              "buildArgs": {
+                "NODE_ENV": "production"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "missing-image-and-source",
+          "value": {},
+          "outcome": "reject"
+        },
+        {
+          "label": "image-and-source",
+          "value": {
+            "image": "nginx:alpine",
+            "source": {
+              "upload": "upl_aaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "outcome": "reject"
+        }
+      ]
+    }
+  ]
+}

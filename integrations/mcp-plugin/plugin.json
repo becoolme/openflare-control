@@ -1,0 +1,33 @@
+{
+  "$schema": "./plugin.schema.json",
+  "schemaVersion": 1,
+  "name": "openflare",
+  "displayName": "OpenFlare",
+  "version": "1.0.0",
+  "description": "Thin agent plugin for an OpenFlare control plane. It declares the remote MCP endpoint and metadata only; authentication uses the plane's OAuth flow.",
+  "homepage": "https://github.com/becoolme/openflare-control",
+  "repository": "https://github.com/becoolme/openflare-control",
+  "license": "MIT",
+  "mcpServers": {
+    "openflare": {
+      "type": "streamable-http",
+      "url": "${OPENFLARE_MCP_URL}",
+      "auth": "oauth",
+      "scopes": ["mcp"]
+    }
+  },
+  "configuration": {
+    "OPENFLARE_MCP_URL": {
+      "title": "Plane MCP endpoint",
+      "description": "The externally visible MCP endpoint of your control plane, for example https://plane.example.com/mcp.",
+      "required": true,
+      "secret": false,
+      "format": "uri"
+    }
+  },
+  "guides": {
+    "resourceUriPrefix": "openflare://guides/",
+    "promptPrefix": "openflare-"
+  },
+  "injectionGuidance": true
+}
