@@ -33,6 +33,7 @@ export interface Crumb {
  */
 export const CRUMB_LABEL_KEYS: Record<string, string> = {
   security: 'crumbs.security',
+  Services: 'apps.catalog.stack.servicesTitle',
   alarms: 'crumbs.alarms',
   alerts: 'crumbs.alerts',
   analytics: 'crumbs.analytics',

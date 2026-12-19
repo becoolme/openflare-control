@@ -4,6 +4,7 @@
  * Pure — no Nuxt auto-imports — so the wizard, Settings tab and unit tests
  * share one implementation.
  */
+import type { AppStack } from './appStacks'
 import type { ContainerInstanceType } from './containers'
 import type {
   ContainerBuildSummary,
@@ -73,6 +74,7 @@ export interface AppGitSourceSummary {
 }
 
 export interface StandaloneContainerRow {
+  stack?: AppStack | null
   kind: 'standalone'
   name: string
   teamId: string
@@ -96,6 +98,7 @@ export function isStandaloneRow(row: ContainerListRow): row is StandaloneContain
 
 /** Detail of one standalone container as `GET …/containers/:name` serves it. */
 export interface StandaloneContainer {
+  stack?: AppStack | null
   containerId: string
   name: string
   teamId: string
@@ -1031,14 +1034,6 @@ export const NEW_APP_PAGE = '/apps/new'
 /** Console page of one app (a standalone container); `sub` is a tab path such as `/logs`. */
 export function standalonePath(c: { name: string; teamId: string }, sub = ''): string {
   return `${APPS_PAGE}/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
-}
-
-/** Where an app's continuous source comes from. A connected repository owns
- *  future image production even before the first git build activates. */
-export type AppSource = 'image' | 'git'
-
-export function appSource(row: { image?: string | null; git?: unknown }): AppSource {
-  return row.git ? 'git' : 'image'
 }
 
 /** Canonical commit page for the only provider the app source API accepts. */
