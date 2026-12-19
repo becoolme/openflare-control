@@ -151,6 +151,7 @@ export interface CreateVersionPreviewInput {
   versionIdentifier: string
   ttlSeconds: number
   accessMode: 'TOKEN' | 'PUBLIC'
+  confirmProductionExposure?: boolean
   previewDomain: string | undefined
   reservedWorkerLabels?: readonly string[]
   actorId: string
@@ -166,6 +167,13 @@ export async function createVersionPreview(
   deps: AdminDeps,
   input: CreateVersionPreviewInput
 ): Promise<CreateVersionPreviewResult> {
+  if (input.accessMode === 'PUBLIC' && input.confirmProductionExposure !== true) {
+    throw new OfControlError(
+      400,
+      'accessMode: PUBLIC creates an unauthenticated preview that runs with copied production secrets and shared bindings; acknowledge this by sending confirmProductionExposure: true',
+      'OF_CONFIRMATION_REQUIRED'
+    )
+  }
   if (!input.previewDomain) {
     throw new OfControlError(
       409,

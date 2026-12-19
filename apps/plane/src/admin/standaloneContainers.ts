@@ -225,6 +225,7 @@ import {
   projectAudit,
   projectLockKey,
 } from './projects.js'
+import { serviceConsumersOf } from './containerServiceConsumers.js'
 import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
 import {
   mapGitDeployment,
@@ -642,7 +643,7 @@ async function assertTcpPortsSupported(db: Db, cell: string, spec: ContainerSpec
     )
 }
 
-async function loadContainer(
+export async function loadContainer(
   db: Db,
   team: string,
   cell: string,
@@ -1343,7 +1344,13 @@ async function loadContainerExec(db: Db, containerId: string, execId: string): P
   return row
 }
 
-async function viewOf(db: Db, team: string, cell: string, name: string, tlsIntervalMs?: number) {
+export async function viewOf(
+  db: Db,
+  team: string,
+  cell: string,
+  name: string,
+  tlsIntervalMs?: number
+) {
   const row = await loadContainer(db, team, cell, name)
   const id = s(row.container_id)
   // Sequential: `db` may be a single PoolClient.
@@ -2250,12 +2257,12 @@ function catalogManagedHostname(
   return defaultHostnameFor(deps, label)
 }
 
-type StandaloneContainerMutationDeps = Pick<
+export type StandaloneContainerMutationDeps = Pick<
   AdminDeps,
   'pool' | 'signing' | 'metrics' | 'advisoryLockTimeoutMs'
 >
 
-interface ContainerMutationOptions {
+export interface ContainerMutationOptions {
   allocateRevisionFirst?: boolean
   lockKeys?: readonly string[]
   /** Explicit target for callers whose request params do not carry the
@@ -2271,7 +2278,7 @@ interface ContainerMutationOptions {
  * Run a mutation of one existing container: per-container xact lock, row
  * lock, capability check, publication targeted at the container.
  */
-async function mutateStandaloneContainer<T>(
+export async function mutateStandaloneContainer<T>(
   deps: StandaloneContainerMutationDeps,
   c: Context,
   cause: string,
@@ -2337,21 +2344,11 @@ async function deleteStandaloneContainer(
     'CONTAINER_DELETE',
     async (client, row, revision) => {
       const id = s(row.container_id)
-      const [ref] = await rows(
-        client,
-        `select w.name from plane_workers w
-           join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-          where w.team_id=$1 and w.cluster_id=$2 and w.status<>'DELETED'
-            and jsonb_typeof(v.row->'bindings')='array'
-            and exists (select 1 from jsonb_array_elements(v.row->'bindings') b
-                         where b->>'type'='SERVICE' and b->>'resourceId'=$3)
-          limit 1`,
-        [team, row.cluster_id, workerId(team, name)]
-      )
-      if (ref)
+      const consumers = await serviceConsumersOf(client, team, s(row.cluster_id), name)
+      if (consumers.length)
         throw new OfControlError(
           409,
-          `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
+          `Container is bound by worker '${consumers[0]}'; remove the service binding first`,
           'OF_CONTAINER_REFERENCED'
         )
       // Clear the sealed build environment with the runtime secrets: a

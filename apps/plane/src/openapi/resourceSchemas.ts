@@ -562,7 +562,7 @@ export const VersionPreview = named(
     updatedAt: timestamp,
     closedAt: timestamp,
   }),
-  'A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL.'
+  'A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own URL. TOKEN mode gates the URL; PUBLIC mode makes it unauthenticated while the preview runs with copied production secrets and shared bindings.'
 )
 
 export const OperationRecord = named(

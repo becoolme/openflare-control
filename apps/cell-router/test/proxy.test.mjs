@@ -728,7 +728,7 @@ test('unwired cell and dead upstream return generic errors and log the topology'
   )
   const unwired = await rawGet(router.port, '/', 'unwired.example.com')
   assert.equal(unwired.status, 503)
-  assert.equal(unwired.text, 'cell-router: upstream unavailable\n')
+  assert.equal(unwired.text, 'cell-router: no endpoint registered for this host\n')
   assert.doesNotMatch(unwired.text, /\bedge\b/)
   assert.ok(errors.includes('[cell-router] cell "edge" has no edge endpoint'))
   const dead = await rawGet(router.port, '/', 'dead.example.com')

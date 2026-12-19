@@ -12,6 +12,8 @@ import {
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppSourceSettings from '~/components/AppSourceSettings.vue'
+import DetailPage from '~/pages/apps/[name].vue'
+import ServicesPage from '~/pages/apps/[name]/services.vue'
 import AppsPage from '~/pages/apps/index.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
@@ -169,10 +171,10 @@ function mountSettings() {
   })
 }
 
-function pageWith(row: Record<string, unknown>) {
+function pageWith(...rows: Record<string, unknown>[]) {
   for (const [name, value] of Object.entries({
     useLazyAsyncData: () => ({
-      data: ref({ apps: [row], supported: true }),
+      data: ref({ apps: rows, supported: true }),
       pending: ref(false),
       error: ref(null),
     }),
@@ -421,6 +423,92 @@ describe('apps list source column', () => {
     expect(source.text()).toContain('ACTIVE')
     expect(source.get('a').attributes('data-to')).toBe(
       JSON.stringify(`/apps/api/settings?team=${TEAM}`)
+    )
+  })
+})
+
+describe('app stack navigation', () => {
+  const service = (name: string, key: string, teamId = TEAM, id = 'stack-1') => ({
+    kind: 'standalone',
+    name,
+    teamId,
+    status: 'ACTIVE',
+    image: 'acme/image',
+    hostnames: [],
+    stack: { id, source: 'plausible', serviceKey: key, primary: key === 'web' },
+  })
+  const web = service('api', 'web')
+  const db = service('api-db', 'db')
+  const other = service('other', 'web', 'team-2')
+  const separate = service('another', 'web', TEAM, 'stack-2')
+
+  it('groups by team and stack, keeps standalone apps visible and expands search matches', async () => {
+    const w = pageWith(db, { ...web, name: 'solo', stack: null }, web, other, separate)
+    await flushPromises()
+    const headings = w.findAll('.stack-heading button')
+    expect(headings).toHaveLength(3)
+    expect(headings[0]!.text()).toContain('api')
+    expect(w.findAll('[data-app]').map((row) => row.attributes('data-app'))).toEqual([
+      'api',
+      'api-db',
+      'solo',
+      'other',
+      'another',
+    ])
+    await headings[0]!.trigger('click')
+    expect(headings[0]!.attributes('aria-expanded')).toBe('false')
+    expect(w.find('[data-app="api-db"]').exists()).toBe(false)
+    expect(w.get('[data-app="solo"]').isVisible()).toBe(true)
+    expect(w.get('[data-app="other"]').isVisible()).toBe(true)
+    await w.get('input').setValue('api-db')
+    expect(w.get('[data-app="api-db"]').isVisible()).toBe(true)
+    expect(w.findAll('[data-app]')).toHaveLength(1)
+  })
+
+  it('only shows the Services tab for stack members', async () => {
+    const detail = ref<{ container: Record<string, unknown> }>({ container: web })
+    vi.stubGlobal('useStandaloneContainer', () => ({ detail, refresh: vi.fn() }))
+    vi.stubGlobal('useCopy', () => ({ copy: vi.fn() }))
+    const w = mount(DetailPage, {
+      global: {
+        components: { UiBadge: Badge, UiIcon: Icon, UiTab: NuxtLink },
+        stubs: {
+          UiTabs: { template: '<nav><slot /></nav>' },
+          UiSkeletonPage: true,
+          UiButton: true,
+          NuxtPage: true,
+          UiIconButton: true,
+        },
+      },
+    })
+    const links = () => w.findAll('nav a').map((a) => a.attributes('data-to'))
+    const services = JSON.stringify(`/apps/api/services?team=${TEAM}`)
+    expect(links()).toContain(services)
+    detail.value = { container: { ...web, stack: null } }
+    await flushPromises()
+    expect(links()).not.toContain(services)
+    w.unmount()
+  })
+
+  it('links only members of the current team and stack, with the current app marked', async () => {
+    vi.stubGlobal('useStandaloneContainer', () => ({ detail: ref({ container: web }) }))
+    api.mockResolvedValue({ containers: [db, other, separate, web] })
+    vi.stubGlobal('useLazyAsyncData', (_key: unknown, load: () => Promise<unknown>) => {
+      const data = ref<unknown>(null)
+      void load().then((rows) => {
+        data.value = rows
+      })
+      return { data, pending: ref(false), error: ref(null) }
+    })
+    const w = mountComponent(ServicesPage)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cells/${CELL}/containers?kind=standalone&teamId=${TEAM}`
+    )
+    expect(w.findAll('[data-service]')).toHaveLength(2)
+    expect(w.get('[aria-current="page"]').text()).toBe('api')
+    expect(w.get('[data-service="db"] a').attributes('data-to')).toBe(
+      JSON.stringify(`/apps/api-db?team=${TEAM}`)
     )
   })
 })

@@ -33,6 +33,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_ACTIVATION_REJECTED",
+      "meaning": "The cell controller rejected the publication for a version activation or reported a tenant apply failure targeting the Worker.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_ACTIVATION_ROW_COUNT_INVALID",
       "meaning": "",
       "stability": "undecided",

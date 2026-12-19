@@ -72,7 +72,6 @@ maybe('management API edges', () => {
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
   const base = `/api/v1/cells/${cell}`
-
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -86,6 +85,7 @@ maybe('management API edges', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       hyperdriveDnsLookup,
+      activationAckTimeoutMs: 0,
     }
     app = createApp({
       ...deps,

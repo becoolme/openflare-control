@@ -52,7 +52,6 @@ maybe('service resource API e2e', () => {
   const worker = 'w'
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
-
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -66,6 +65,7 @@ maybe('service resource API e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
       hyperdriveDnsLookup,
       signing: resolvePlaneSigningKey('services-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -387,7 +387,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     const doClass = await call(
       'POST',
       `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
@@ -434,7 +434,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(
       (
         await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
@@ -670,7 +670,7 @@ maybe('service resource API e2e', () => {
         `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/RaceDO`
       ),
     ])
-    const versionWon = raceActivate.status === 200 && raceDelete.status === 409
+    const versionWon = raceActivate.status === 202 && raceDelete.status === 409
     const deleteWon = raceActivate.status === 409 && raceDelete.status === 200
     expect(
       versionWon || deleteWon,
@@ -686,7 +686,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     expect(
       (
@@ -796,7 +796,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'FLAGSHIP' })).status
     ).toBe(201)
@@ -904,7 +904,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'SECRETS' })).status).toBe(
       201
     )

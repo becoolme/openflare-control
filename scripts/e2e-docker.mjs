@@ -127,7 +127,11 @@ async function main() {
     `/api/v1/cells/${cell}/teams/${team}/workers/hello/versions/v-${suffix}/activate`,
     {}
   )
-  assert.equal(r.status, 200, JSON.stringify(r.body))
+  // No cell controller is running to ACK the publication, so the bounded wait
+  // expires and the plane reports the activation as still pending.
+  assert.equal(r.status, 202, JSON.stringify(r.body))
+  assert.equal(r.body.data.activated, false)
+  assert.equal(r.body.data.publication.ackStatus, 'PENDING')
   r = await request('POST', `/api/v1/cells/${cell}/publish`, { cause: 'DOCKER_E2E' })
   assert.equal(r.status, 201, JSON.stringify(r.body))
   const revision = r.body.data.revision

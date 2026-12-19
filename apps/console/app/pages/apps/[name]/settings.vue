@@ -150,6 +150,16 @@ async function submitDelete() {
     <UiBanner v-else-if="volumeLoading && volumeCount === null" tone="info" icon="info" role="status">
       Loading volume count…
     </UiBanner>
+    <AppProjectMove
+      :key="`${apiPath}:move`"
+      :api-path="apiPath"
+      :team-id="container.teamId"
+      :name="container.name"
+      :project-name="container.projectName ?? null"
+      :environment-name="container.environmentName ?? null"
+      @moved="refresh"
+    />
+
     <form ref="specForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
       <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" :show-errors="submitted" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">

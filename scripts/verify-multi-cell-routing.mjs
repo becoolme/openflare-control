@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
  * No second cell stack is required for the interesting half of the
  * contract, because the honest failure taxonomy IS the contract:
  *
- *   worker in a registered cell with no endpoint -> 503 "no edge endpoint"
+ *   worker in a registered cell with no endpoint -> 503 "no endpoint registered"
  *   endpoint registered but dead                 -> 502 bad upstream, or
  *                                                   503 + Retry-After once an
  *                                                   upgrade hold expires
@@ -29,7 +29,7 @@ import assert from 'node:assert/strict'
 /**
  * A dead upstream as cell-router reports it: 502 when it does not hold
  * (EDGE_UPSTREAM_HOLD_MS=0), otherwise the expired hold's 503 + Retry-After.
- * Both stay distinct from the unwired 503 ("no edge endpoint").
+ * Both stay distinct from the unwired 503 ("no endpoint registered").
  * @param {{ status: number, body?: string, headers?: Record<string, unknown> }} res
  */
 export function isDeadUpstream(res) {
@@ -73,7 +73,15 @@ export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, 
     async () => {
       const res = await throughCellRouter(host)
       last = `${res.status} ${res.body?.slice(0, 120)}`
-      return res.status === 503 && res.body.includes('no edge endpoint')
+      // "no edge endpoint" must stay distinguishable from the dead-upstream
+      // 503 below: an unwired cell was never given an endpoint, a dead one
+      // has an endpoint that does not answer. Collapsing both into one body
+      // makes the operator unable to tell them apart.
+      return (
+        res.status === 503 &&
+        res.body.includes('no endpoint registered') &&
+        !res.body.includes('upstream unavailable')
+      )
     },
     'unwired cell resolved through cell-router',
     60000

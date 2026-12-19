@@ -693,6 +693,16 @@ decrypts the persistent preview access token. Only the token SHA-256 is
 stored in plain form and published to the edge route index; the token itself
 is sealed with the secrets cipher and never appears in a preview DTO.
 
+Creation clones the saved version together with the base Worker's current
+secrets and its shared resource bindings. `accessMode: PUBLIC` disables the
+edge token gate, so the resulting URL is unauthenticated while running that
+secret-bearing copy. The create route therefore refuses PUBLIC unless the same
+request carries `confirmProductionExposure: true`; otherwise it fails with
+`400 OF_CONFIRMATION_REQUIRED`. This explicit acknowledgement is the
+abuse-resistance boundary for automation because operator API keys do not
+participate in interactive step-up; the console create path keeps the default
+TOKEN mode and does not send the acknowledgement.
+
 Preview Workers (`vp-...-<digest>-<worker>`) are excluded from Worker lists,
 refuse `PATCH`/`DELETE` through the Worker routes with `403 OF_PREVIEW_MANAGED`,
 and the reserved hostname shape cannot be claimed by user hostnames under the

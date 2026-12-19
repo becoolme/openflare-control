@@ -345,7 +345,7 @@ maybe('saved Worker version previews', () => {
     ).rejects.toMatchObject({ status: 400, errorCode: 'OF_VERSION_PREVIEW_TTL_INVALID' })
   })
 
-  it('supports PUBLIC previews, validates TTL bounds and rejects missing versions', async () => {
+  it('requires acknowledgement for PUBLIC previews, validates TTL bounds and rejects missing versions', async () => {
     const fixture = await createFixture()
     const badTtl = await api('POST', `${fixture.base}/versions/${fixture.v2Id}/preview`, {
       ttlSeconds: 10,
@@ -359,8 +359,26 @@ maybe('saved Worker version previews', () => {
     expect(missing.status).toBe(404)
     expect(missing.body.error.code).toBe('OF_VERSION_NOT_FOUND')
 
+    for (const body of [
+      { accessMode: 'PUBLIC' },
+      { accessMode: 'PUBLIC', confirmProductionExposure: false },
+    ]) {
+      const refused = await api('POST', `${fixture.base}/versions/${fixture.v2Id}/preview`, body)
+      expect(refused.status).toBe(400)
+      expect(refused.body.error.code).toBe('OF_CONFIRMATION_REQUIRED')
+      expect(refused.body.error.message).toContain('copied production secrets and shared bindings')
+    }
+    expect(
+      (
+        await pool.query('select 1 from plane_version_previews where base_worker_id=$1', [
+          fixture.workerId,
+        ])
+      ).rows
+    ).toHaveLength(0)
+
     const created = await api('POST', `${fixture.base}/versions/${fixture.v2Id}/preview`, {
       accessMode: 'PUBLIC',
+      confirmProductionExposure: true,
       ttlSeconds: 3600,
     })
     expect(created.status).toBe(201)
