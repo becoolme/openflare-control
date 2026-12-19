@@ -67,8 +67,19 @@ describe('Worker settings panels', () => {
     expect((panel.get('input').element as HTMLInputElement).value).toBe('RenamedCart')
   })
 
-  it('submits the selected Worker environment to its management endpoint', async () => {
-    api.mockResolvedValue({})
+  it('submits an existing Worker project environment selected from the lists', async () => {
+    api.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === '/api/v1/teams/team/projects'
+          ? {
+              projects: [
+                { name: 'shop', environments: [{ name: 'staging' }, { name: 'production' }] },
+                { name: 'storefront', environments: [{ name: 'production' }] },
+              ],
+            }
+          : {}
+      )
+    )
     vi.stubGlobal('useAsyncData', () => ({
       data: ref({ project: null, environment: null, members: [] }),
       error: ref(null),
@@ -84,16 +95,69 @@ describe('Worker settings panels', () => {
     )
     await flushPromises()
     await panel.get('header button').trigger('click')
+    await flushPromises()
+    const [project, environment] = panel.findAll('form select')
+    expect(project).toBeDefined()
+    expect(environment).toBeDefined()
+    expect(panel.findAll('form input')).toHaveLength(0)
+    await project!.setValue('storefront')
+    await flushPromises()
+    await panel.findAll('form select')[1]!.setValue('production')
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(base + '/workers/shop/environment', {
+      method: 'PUT',
+      body: { project: 'storefront', environment: 'production' },
+    })
+    expect(panel.find('form').exists()).toBe(false)
+  })
+
+  it('requires explicit confirmation before creating a project or environment', async () => {
+    api.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === '/api/v1/teams/team/projects'
+          ? { projects: [{ name: 'shop', environments: [{ name: 'production' }] }] }
+          : {}
+      )
+    )
+    vi.stubGlobal('useAsyncData', () => ({
+      data: ref({ project: null, environment: null, members: [] }),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    vi.stubGlobal('useCellSelection', () => ({ cellId: ref('local') }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    const panel = mount(
+      defineComponent({
+        setup: () => () => h(Suspense, null, { default: () => h(WorkerEnvironments, props) }),
+      }),
+      { global: { ...global, stubs: { teleport: true, NuxtLink: true } } }
+    )
+    await flushPromises()
+    await panel.get('header button').trigger('click')
+    await flushPromises()
+    await panel.findAll('form select')[0]!.setValue('__create_new__')
+    await flushPromises()
     const [project, environment] = panel.findAll('form input')
     await project!.setValue('storefront')
     await environment!.setValue('staging')
     await panel.get('form').trigger('submit')
     await flushPromises()
+    expect(
+      api.mock.calls.some(
+        ([path, call]) =>
+          path === base + '/workers/shop/environment' &&
+          (call as { method?: string } | undefined)?.method === 'PUT'
+      )
+    ).toBe(false)
+    expect(panel.text()).toContain('Create the missing project or environment?')
+    const confirm = panel.findAll('button').find((b) => b.text() === 'Create and move')!
+    await confirm.trigger('click')
+    await flushPromises()
     expect(api).toHaveBeenCalledWith(base + '/workers/shop/environment', {
       method: 'PUT',
       body: { project: 'storefront', environment: 'staging' },
     })
-    expect(panel.find('form').exists()).toBe(false)
   })
 
   it('unlinks a worker only after confirmation', async () => {

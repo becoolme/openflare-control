@@ -85,6 +85,7 @@ maybe('cell report e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('cell-report-signing-secret-0123456789abcdef'),
       metrics: metricsStore,
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -237,7 +238,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // An inactive version must not inflate the queue consumer count.
     expect(
       (
@@ -278,7 +279,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // A pending migration is real control-plane state (not in the report).
     expect(
       (

@@ -292,7 +292,7 @@ for the refresh branch and pull request, and revokes it when the job ends.
 
 | image                                     | pinned digest                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
-| `debian:bookworm-slim`                    | `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` |
+| `debian:bookworm-slim`                    | `sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c` |
 | `golang:1.19-bookworm`                    | `sha256:da9da58d86d106a5dda2ce249b00cf3b31cdd626ea41597e476de7b4eebad8c4` |
 | `golang:1.20-bookworm`                    | `sha256:9fa9101141c01e9440216d32eb2b380b3c3079bea07aeab3546020cc91b3662c` |
 | `golang:1.21-bookworm`                    | `sha256:c6a5b9308b3f3095e8fde83c8bf4d68bd101fce606c1a0a1394522542509dda9` |
@@ -304,14 +304,14 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:16-bookworm-slim`                   | `sha256:89061680359f5d9103d24f0066e2c96a8018c24d5c4fe8eb8d59d16dd4ab64ba` |
 | `node:18-bookworm-slim`                   | `sha256:f9ab18e354e6855ae56ef2b290dd225c1e51a564f87584b9bd21dd651838830e` |
 | `node:20-bookworm-slim`                   | `sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0` |
-| `node:22-bookworm-slim`                   | `sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070` |
-| `node:24-bookworm-slim`                   | `sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8` |
-| `node:26-bookworm-slim`                   | `sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e` |
+| `node:22-bookworm-slim`                   | `sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e` |
+| `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
+| `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
-| `python:3.11-slim`                        | `sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` |
-| `python:3.12-slim`                        | `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` |
-| `python:3.13-slim`                        | `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7` |
-| `python:3.14-slim`                        | `sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e` |
+| `python:3.11-slim`                        | `sha256:92367a2e4d19c31689d6260cb90e903ae39a5fa8ffceae7d825a4dbbf505d7cc` |
+| `python:3.12-slim`                        | `sha256:83a3d520b9b3bb2e3e81f8fec33f263e4f51c64f08673e16aba0830a2d4a5a4b` |
+| `python:3.13-slim`                        | `sha256:cf20bb3fefbf62d66eeab943c46dedc1f9258a34420d874a52e6316667b50d2d` |
+| `python:3.14-slim`                        | `sha256:ad4308641c214dd1e98c87ff6cc8e1454c4510d75a2ca9ad6669ae86e5dd558a` |
 | `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
 
 ## Updating a third-party image pin

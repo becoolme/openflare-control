@@ -7758,6 +7758,36 @@
                                   "null"
                                 ]
                               },
+                              "stack": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "type": "string"
+                                      },
+                                      "serviceKey": {
+                                        "type": "string"
+                                      },
+                                      "primary": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "source",
+                                      "serviceKey",
+                                      "primary"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "containerId": {
                                 "type": "string"
                               },
@@ -27823,6 +27853,128 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_move",
+        "summary": "Move a standalone container to an existing project environment",
+        "description": "Changes project/environment membership without deleting or recreating the container. The target must already exist (404 `OF_ENVIRONMENT_NOT_FOUND`); moving never creates a project or environment. The container does not have to be stopped: the same active deployment is republished with the new environment as its network identity, so internal environment-scoped service discovery is registered in the target network when the cell converges. A name already used by a Worker or container in the target environment answers 409 `OF_ENVIRONMENT_NAME_TAKEN`. A container actively consumed through a service binding cannot change environment because that binding is environment-scoped; remove the binding first (409 `OF_CONTAINER_REFERENCED`). A member of a multi-service stack cannot be moved individually; a single-service stack row follows its container. Moving within the same environment is accepted as a no-op membership rewrite.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "project": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "environment": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "project",
+                  "environment"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_postgres_tls_ca",
@@ -35705,6 +35857,37 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "ackReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "ackTenantFailures": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "tenant": {
+                                        "type": "string"
+                                      },
+                                      "code": {
+                                        "type": "string"
+                                      },
+                                      "detail": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "tenant",
+                                      "code",
+                                      "detail"
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -43204,7 +43387,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_activate",
         "summary": "Activate (roll back to) an existing version",
-        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.",
+        "description": "The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. The request waits up to a bounded window for the cell controller to acknowledge the publication. 200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. 202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. 409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message.",
         "tags": [
           "cells",
           "teams",
@@ -43262,8 +43445,7 @@
                           "type": "string"
                         },
                         "activated": {
-                          "type": "boolean",
-                          "const": true
+                          "type": "boolean"
                         },
                         "revision": {
                           "anyOf": [
@@ -43275,6 +43457,156 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "publication": {
+                          "type": "object",
+                          "properties": {
+                            "revision": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "ackStatus": {
+                              "type": "string"
+                            },
+                            "ackReason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "ackTenantFailures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "tenant": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "detail": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "tenant",
+                                  "code",
+                                  "detail"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "revision",
+                            "ackStatus",
+                            "ackReason",
+                            "ackTenantFailures"
+                          ]
+                        },
+                        "deploymentState": {
+                          "$ref": "#/components/schemas/DeploymentStatePointer"
+                        }
+                      },
+                      "required": [
+                        "workerId",
+                        "versionId",
+                        "activated",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "workerId": {
+                          "type": "string"
+                        },
+                        "versionId": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "publication": {
+                          "type": "object",
+                          "properties": {
+                            "revision": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "ackStatus": {
+                              "type": "string"
+                            },
+                            "ackReason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "ackTenantFailures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "tenant": {
+                                    "type": "string"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "detail": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "tenant",
+                                  "code",
+                                  "detail"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "revision",
+                            "ackStatus",
+                            "ackReason",
+                            "ackTenantFailures"
                           ]
                         },
                         "deploymentState": {
@@ -43321,7 +43653,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_versions_by_versionId_preview",
         "summary": "Create a preview of a saved Worker version",
-        "description": "The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).",
+        "description": "The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days). `accessMode: PUBLIC` makes the URL unauthenticated while the preview runs with copied production secrets and shared bindings, so it is refused unless the request also sends `confirmProductionExposure: true`.",
         "tags": [
           "cells",
           "teams",
@@ -43379,6 +43711,9 @@
                       "TOKEN",
                       "PUBLIC"
                     ]
+                  },
+                  "confirmProductionExposure": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -72884,7 +73219,7 @@
           "updatedAt",
           "closedAt"
         ],
-        "description": "A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL."
+        "description": "A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own URL. TOKEN mode gates the URL; PUBLIC mode makes it unauthenticated while the preview runs with copied production secrets and shared bindings."
       },
       "VolumeBackup": {
         "type": "object",
@@ -73389,6 +73724,18 @@
               "null"
             ]
           },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "entrypoint": {
             "type": "string"
           },
@@ -73419,6 +73766,8 @@
           "runtime",
           "status",
           "activeVersionId",
+          "projectName",
+          "environmentName",
           "entrypoint",
           "compatibilityDate",
           "statusReason",

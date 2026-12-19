@@ -417,6 +417,7 @@ jobs:
       # launches. Firefox and WebKit also cover entry-walk vs File fallbacks.
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
       - run: pnpm check:console-contract
+      - run: pnpm check:console-api-paths
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 

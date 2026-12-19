@@ -7,14 +7,11 @@ import {
   composeProfilesForEnv,
   composeProfilesForOverlays,
   OVERLAY_ENV_FLAGS,
-  convergenceState,
   ensureDaemonPathAlias,
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
   inspectDaemonMounts,
-  noRestartServicesFromComposeModel,
   observeRunningVersions,
-  oneShotServicesFromComposeModel,
   OPENFLARE_PULL_SERVICES,
   parseComposePs,
   profilesForExistingServices,
@@ -30,6 +27,10 @@ import {
   resolveDockerSocketGid,
 } from './dockerSocket.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
+import { executeRolloutStages } from './rollout.mjs'
+import { UpdateFailed } from './updateErrors.mjs'
+import { sleep } from './timers.mjs'
+import { collectFailureDiagnostics } from './failureDiagnostics.mjs'
 import {
   assertPullableImageReference,
   inspectImageDigestEvidence,
@@ -109,10 +110,6 @@ function pgDumpTimeoutMsFromEnv(envText) {
 // links; applies to both `compose pull` and direct `docker pull` of
 // non-service evidence images (same operation class).
 const COMPOSE_PULL_TIMEOUT_MS = 600_000
-// A single staged `compose up -d`: container create/start is fast because
-// images are pre-pulled; health convergence is bounded separately by
-// verifyTimeoutMs inside the convergence loop.
-const COMPOSE_UP_TIMEOUT_MS = 300_000
 // git fetch/checkout/rev-parse/status/show against origin or the local
 // checkout; dominated by the network for fetch.
 const GIT_OPERATION_TIMEOUT_MS = 120_000
@@ -135,7 +132,6 @@ const OFCTL_REFRESH_TIMEOUT_MS = 300_000
 const ROLLBACK_PERMISSIONS_TIMEOUT_MS = 60_000
 const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const lines = (text) =>
   text
     .split('\n')
@@ -546,239 +542,6 @@ async function readComposeModelWith(compose, composeEnv) {
   } catch {
     throw new Error('docker compose config --format json did not return valid JSON')
   }
-}
-
-/** Plan the fixed control -> edge -> runtime -> console stages. Every service in a
- *  stage's up set is convergence-gated — not just a hardcoded allowlist:
- *  edge/ingress and infrastructure services (traefik, postgres, redis,
- *  git-runner, plane-loopback, ...) are recreated by the same `compose up`
- *  and a crash-looping one must fail the rollout exactly like a core
- *  service. Services absent from the up set (disabled optional profiles)
- *  are naturally absent from the gate. Long-running services converge by
- *  running (+ healthy when a healthcheck exists); one-shot init services by
- *  clean exit.
- *
- *  The control stage names postgres alongside plane even though postgres is
- *  a third-party image outside the release train: the plane applies its
- *  schema at boot, so postgres must be started (fresh/disaster-recovery
- *  installs) and gated before the plane — naming it explicitly is what lets
- *  every stage run with `--no-deps` (see executeRolloutStages) without
- *  losing that ordering. Postgres stays in the runtime set as well, so a
- *  postgres that dies between the control and runtime stages still fails
- *  the runtime gate. */
-const EDGE_ROUTER_SERVICE = 'cell-router'
-
-export function rolloutStagePlan(services, composeModel) {
-  const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
-  const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
-  const runtimeServices = services.filter(
-    (service) => service !== 'plane' && service !== 'console' && service !== EDGE_ROUTER_SERVICE
-  )
-  const controlServices = services.includes('plane')
-    ? ['postgres', 'plane'].filter((service) => services.includes(service))
-    : []
-  const stages = [
-    { name: 'control', upServices: controlServices },
-    // The edge router is replaced on its own, BEFORE the runtime chain. Its
-    // short restart is covered by Traefik's tenant-upgrade-hold retry while
-    // the old of-host keeps serving; the new router then holds tenant
-    // requests (EDGE_UPSTREAM_HOLD_MS) while the runtime stage recreates
-    // of-host. Recreating both in one `compose up` would stop the router
-    // exactly while it holds requests for the of-host being replaced.
-    {
-      name: 'edge',
-      upServices: services.includes(EDGE_ROUTER_SERVICE) ? [EDGE_ROUTER_SERVICE] : [],
-    },
-    { name: 'runtime', upServices: runtimeServices },
-    { name: 'console', upServices: services.includes('console') ? ['console'] : [] },
-  ]
-  return stages
-    .filter((stage) => stage.upServices.length > 0)
-    .map((stage) => ({
-      ...stage,
-      oneShotServices: oneShotServices.filter((service) => stage.upServices.includes(service)),
-      noRestartServices: noRestartServices.filter((service) => stage.upServices.includes(service)),
-      waitServices: [...stage.upServices],
-    }))
-}
-
-async function waitForServiceConvergence({
-  compose,
-  composeEnv,
-  services,
-  oneShotServices,
-  noRestartServices = [],
-  label,
-  step,
-  verifyTimeoutMs,
-  pollIntervalMs,
-}) {
-  const deadline = Date.now() + verifyTimeoutMs
-  for (;;) {
-    const ps = await compose(['ps', '--all', '--format', 'json'], {
-      env: composeEnv,
-      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-    })
-    const state = convergenceState(parseComposePs(ps.stdout), services, {
-      oneShotServices,
-      noRestartServices,
-    })
-    if (state.done) return state
-    // An exited/dead long-running service — or a one-shot init service that
-    // exited non-zero — does not recover by waiting. Fail fast so rollback
-    // starts seconds earlier.
-    if (state.failed.length) {
-      throw new UpdateFailed(
-        step,
-        `${label}: services failed convergence: ${state.failed.join(', ')}`
-      )
-    }
-    if (Date.now() > deadline) {
-      throw new UpdateFailed(
-        step,
-        `${label}: timed out waiting for service convergence: ${JSON.stringify(state)}`
-      )
-    }
-    await sleep(pollIntervalMs)
-  }
-}
-
-function stageMessage(rollback, stage, phase) {
-  if (rollback) {
-    const messages = {
-      control: {
-        start: 'rollback control: restoring plane',
-        success: 'rollback control: plane verified healthy on the rollback version',
-      },
-      edge: {
-        start: 'rollback edge: restoring cell-router',
-        success: 'rollback edge: cell-router verified healthy on the rollback version',
-      },
-      runtime: {
-        start: 'rollback runtime: restoring the worker runtime chain',
-        success: 'rollback runtime: runtime chain verified healthy; tenant traffic restored',
-      },
-      console: {
-        start: 'rollback console: restoring console',
-        success: 'rollback console: console verified healthy on the rollback version',
-      },
-    }
-    return messages[stage][phase]
-  }
-  const messages = {
-    control: {
-      start: 'control: updating plane (tenant traffic is not affected by this stage)',
-      success: 'control: plane is healthy on the target version',
-    },
-    edge: {
-      start: 'edge: updating cell-router (requests are retried at the gateway while it restarts)',
-      success: 'edge: cell-router is healthy on the target version',
-    },
-    runtime: {
-      start:
-        'runtime: updating the worker runtime chain — tenant requests are held at cell-router until it is back (bounded by EDGE_UPSTREAM_HOLD_MS)',
-      success: 'runtime: runtime chain healthy; tenant traffic restored',
-    },
-    console: {
-      start: 'console: updating console',
-      success: 'console: console is healthy on the target version',
-    },
-  }
-  return messages[stage][phase]
-}
-
-/** Execute the fixed control -> edge -> runtime -> console rollout and health gates.
- *  Upgrade and rollback deliberately share this helper so rollback is verified
- *  with the same convergence semantics instead of merely requested. */
-async function executeRolloutStages({
-  compose,
-  composeEnv,
-  services,
-  composeModel,
-  verifyTimeoutMs,
-  pollIntervalMs,
-  log,
-  rollback = false,
-  onStage = null,
-}) {
-  const stages = rolloutStagePlan(services, composeModel)
-  const verifiedServices = []
-  const oneShotServices = [...new Set(stages.flatMap((stage) => stage.oneShotServices))]
-  const noRestartServices = [...new Set(stages.flatMap((stage) => stage.noRestartServices))]
-  for (const stage of stages) {
-    await onStage?.(stage)
-    const label = rollback ? `rollback ${stage.name}` : stage.name
-    await log(stageMessage(rollback, stage.name, 'start'))
-    // Edge and runtime services depend on a healthy plane (cell-init renders
-    // through it; cell-router, backup-runner, git-runner and build-runner
-    // wait on it), but plane belongs to the control stage, not this one. Re-check
-    // it through the updater's own polling gate before touching the runtime
-    // chain: a plane that is transiently restarting (pending, never a
-    // failure verdict) is waited out for the full verify window instead of
-    // aborting the stage. This replaces the dependency check `--no-deps`
-    // removes below, without compose's one-shot snapshot of dependency
-    // health (issue #805: a transiently unhealthy plane aborted the whole
-    // runtime `up`, leaving a half-recreated chain and a rollback).
-    if ((stage.name === 'edge' || stage.name === 'runtime') && services.includes('plane')) {
-      await waitForServiceConvergence({
-        compose,
-        composeEnv,
-        services: ['plane'],
-        oneShotServices: [],
-        noRestartServices: [],
-        label,
-        step: rollback ? 'rollback' : stage.name,
-        verifyTimeoutMs,
-        pollIntervalMs,
-      })
-    }
-    // --no-deps on every staged up, matching the edge-mode and scale-to-zero
-    // restarts: the stage's up set is explicit and complete, so compose must
-    // never expand it through depends_on to containers outside the stage.
-    // Expansion is what pulled console (via traefik) and the plane health
-    // gate into the runtime stage in issue #805. Dependencies *within* the
-    // named set still order the starts — one-shot init services complete
-    // before their dependents run — and health is enforced by the polling
-    // convergence gate below, not by compose's dependency snapshot.
-    await compose(['up', '-d', '--no-deps', ...stage.upServices], {
-      env: composeEnv,
-      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-    })
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: stage.waitServices,
-      oneShotServices: stage.oneShotServices,
-      noRestartServices: stage.noRestartServices,
-      label,
-      step: rollback ? 'rollback' : stage.name,
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
-    await log(stageMessage(rollback, stage.name, 'success'))
-    verifiedServices.push(...stage.waitServices)
-  }
-  // Final all-services gate: a service verified in an early stage (plane,
-  // postgres) that dies while a later stage recreates its neighbours must
-  // still fail the rollout. With --no-deps nothing re-checks out-of-stage
-  // dependencies during the later `up` calls, so this poll is the only
-  // remaining verdict over the whole train — and it tolerates the same
-  // transient restarting states as every stage gate.
-  const allVerifiedServices = [...new Set(verifiedServices)]
-  if (allVerifiedServices.length) {
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: allVerifiedServices,
-      oneShotServices,
-      noRestartServices,
-      label: rollback ? 'rollback final' : 'final',
-      step: rollback ? 'rollback' : 'verify',
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
-  }
-  return { verifiedServices: allVerifiedServices, oneShotServices }
 }
 
 // Retired/target-only container cleanup is best-effort at the call sites (a
@@ -1246,6 +1009,7 @@ async function restoreRelease({
   const rollbackRollout = await executeRolloutStages({
     compose,
     composeEnv,
+    dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
     services: rollbackServices,
     composeModel: rollbackComposeModel,
     verifyTimeoutMs,
@@ -1270,13 +1034,9 @@ async function restoreRelease({
   }
 }
 
-export class UpdateFailed extends Error {
-  constructor(step, message, cause = undefined) {
-    super(message)
-    this.step = step
-    this.cause = cause
-  }
-}
+export { UpdateFailed } from './updateErrors.mjs'
+
+export { rolloutStagePlan } from './rollout.mjs'
 
 /** Typed preflight refusal for desired-vs-observed version divergence. The
  *  code is part of the durable job error text so the UI and operator can key
@@ -2136,6 +1896,7 @@ export async function performUpdate(job, store, config) {
     const rollout = await executeRolloutStages({
       compose,
       composeEnv,
+      dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
       services: updateServices,
       composeModel: targetComposeModel,
       verifyTimeoutMs,
@@ -2300,6 +2061,38 @@ export async function performUpdate(job, store, config) {
         logError instanceof Error ? logError.message : logError
       )
     })
+
+    // Diagnostics come after the failure verdict and before rollback starts:
+    // rollback may recreate or remove the very containers whose logs explain
+    // the failure, and the diagnostic line budget keeps these entries newer
+    // than anything the JobStore 500-line trim can evict. Collection is
+    // best-effort and must never mask the original failure.
+    try {
+      const diagnosticLines = await collectFailureDiagnostics({
+        error: failure,
+        compose,
+        composeEnv,
+        execTextImpl,
+        redact: redactSecrets,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+      for (const line of diagnosticLines) {
+        try {
+          await store.appendLog(job, line)
+        } catch (logError) {
+          console.error(
+            '[openflare-updater] update diagnostics log persistence failed (non-fatal):',
+            logError instanceof Error ? logError.message : logError
+          )
+          break
+        }
+      }
+    } catch (diagnosticError) {
+      console.error(
+        '[openflare-updater] update diagnostics collection failed (non-fatal):',
+        diagnosticError instanceof Error ? diagnosticError.message : diagnosticError
+      )
+    }
 
     // Best-effort automatic rollback. The old images are immutable local tags
     // (never pruned by this workflow) and the old compose/templates are

@@ -1388,6 +1388,12 @@ create index if not exists plane_cell_ops_pending_redelivery_seq
 create index if not exists plane_cell_ops_pending_group_seq
   on plane_cell_ops (cell_id, coalesce(worker_id, ''), resource_key, seq)
   where status='PENDING';
+-- Queue DROP ACK normalization looks for earlier queue activity on the same
+-- resource (a send/pull/config that may have created storage). Keep that
+-- bounded by the resource key instead of scanning the cell's whole op history.
+create index if not exists plane_cell_ops_queue_state
+  on plane_cell_ops (cell_id, resource_key, seq)
+  where kind in ('QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG');
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no

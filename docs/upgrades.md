@@ -410,6 +410,17 @@ control boundary because their `of-host.toml` is node-local.
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.
 
+### Failure diagnostics
+
+When a stage fails, the updater appends the failing command's captured stderr
+and the last 50 log lines of every exited or restarting service in that stage
+to the job log before automatic rollback starts. The output passes through the
+existing env-file secret redaction, is capped at 120 lines and 64 KiB, and puts
+failed or restarting containers before cleanly completed one-shots. That keeps
+the diagnostics, the rollback section and the failure verdict together inside
+the 500-line job journal instead of letting compose's progress output or a
+noisy init task evict the useful evidence.
+
 ### Release digest admission
 
 The exact release tag is only the update coordinate. Before mutation the

@@ -33,6 +33,9 @@ export interface FakeCell {
   on: (kind: string, handler: OpHandler) => void
   /** resolves with the first op matching the predicate (already seen or future) */
   waitFor: (pred: (op: CellOp) => boolean, timeout?: number) => Promise<CellOp>
+  /** authenticated internal-channel request as this cell, for cell-driven
+   *  side effects that are not op acks (for example restore download URLs) */
+  request: (method: string, path: string, body?: unknown) => Promise<Response>
   stop: () => Promise<void>
 }
 
@@ -111,6 +114,13 @@ export async function startFakeCell(
         if (Date.now() > deadline) throw new Error('fake cell never saw a matching op')
         await new Promise((r) => setTimeout(r, 100))
       }
+    },
+    request(method, path, body) {
+      return fetch(`${base}/${path.replace(/^\/+/, '')}`, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
     },
     async stop() {
       running = false

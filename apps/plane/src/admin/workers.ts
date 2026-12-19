@@ -74,6 +74,11 @@ import {
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 import { MAX_SOURCE_MAP_BYTES, MAX_VERSION_BODY_BYTES } from '../sourceMaps.js'
+import {
+  activationPublicationView,
+  describeActivationFailure,
+  waitForActivationAck,
+} from '../workerActivationAck.js'
 
 /** `parse()` reduces a schema failure to its field path, which would hide the
  * guidance for a string submitted to `jsonVars` (the schema message names the
@@ -458,17 +463,40 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       const version = await resolveVersionByIdentifier(deps, id, versionId)
       if (!version) throw versionNotFoundError()
       const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
-      return c.json({
-        data: {
-          workerId: id,
-          versionId: version.versionId,
-          activated: true,
-          revision,
-          ...(revision === null
-            ? {}
-            : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
-        },
+      if (revision === null) {
+        return c.json({
+          data: {
+            workerId: id,
+            versionId: version.versionId,
+            activated: true,
+            revision,
+          },
+        })
+      }
+      const outcome = await waitForActivationAck(deps.store, cell, revision, team, id, {
+        timeoutMs: deps.activationAckTimeoutMs,
+        signal: c.req.raw.signal,
       })
+      if (outcome.classification.state === 'rejected') {
+        throw new OfControlError(
+          409,
+          describeActivationFailure(version.versionId, revision, outcome.classification),
+          'OF_ACTIVATION_REJECTED'
+        )
+      }
+      return c.json(
+        {
+          data: {
+            workerId: id,
+            versionId: version.versionId,
+            activated: outcome.classification.state === 'applied',
+            revision,
+            publication: activationPublicationView(outcome.publication, team, id),
+            deploymentState: workerDeploymentStatePointer(cell, team, name, revision),
+          },
+        },
+        outcome.classification.state === 'pending' ? 202 : 200
+      )
     }
   )
 
