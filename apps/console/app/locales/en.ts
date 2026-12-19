@@ -2836,6 +2836,33 @@ export const en = {
   'backups.tab.system': 'System',
   'backups.tab.apps': 'Apps',
   'backups.tab.destinations': 'Destinations',
+  'volumeRestore.open': 'Restore',
+  'volumeRestore.title': 'Restore {container} / {volume}',
+  'volumeRestore.prepareStarted': 'restore prepare started',
+  'volumeRestore.applyStarted': 'restore apply started',
+  'volumeRestore.backup': 'Backup',
+  'volumeRestore.otherBackup':
+    'Another backup ({backup}) already has an active restore for this volume. Finish it or wait for it to end before preparing a different backup; this dialog is attached to that restore.',
+  'volumeRestore.stageId': 'Stage id',
+  'volumeRestore.files': 'Files',
+  'volumeRestore.bytes': 'Bytes',
+  'volumeRestore.preRestoreVolume': 'Pre-restore volume',
+  'volumeRestore.readyCopy':
+    'The backup has been verified and extracted into staging without touching the live volume. Stop the container, then type the exact stage id to replace the live volume. The cell keeps the current contents in a pre-restore volume and rolls back if the swap fails.',
+  'volumeRestore.confirmStage': 'Type the exact stage id to confirm',
+  'volumeRestore.apply': 'Apply restore',
+  'volumeRestore.preparing': 'Preparing the staged copy on the cell…',
+  'volumeRestore.applying': 'Applying the staged copy on the cell…',
+  'volumeRestore.done':
+    'Restore applied. At completion, the live volume contained the verified backup contents.',
+  'volumeRestore.prepareAnother': 'Prepare another restore',
+  'volumeRestore.endedWithoutResult': 'The restore ended without a result.',
+  'volumeRestore.prepareIntro':
+    'The cell downloads, verifies, decrypts and extracts this backup into a new staging volume. The live volume is not touched until you explicitly apply the restore.',
+  'volumeRestore.recipientKey': 'Age recipient public key',
+  'volumeRestore.recipientHint':
+    'Use one of the age recipients configured for backups; the matching private key must already be available to the target cell out of band. The operation payload carries no object-storage credentials or download URLs; the cell fetches those through its authenticated internal channel.',
+  'volumeRestore.prepare': 'Prepare restore',
   'apps.catalog.stack.badge': '{count} services',
   'apps.catalog.stack.servicesTitle': 'Services',
   'apps.catalog.stack.primary': 'primary',
