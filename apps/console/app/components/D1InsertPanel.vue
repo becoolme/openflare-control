@@ -569,7 +569,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         </div>
       </div>
       <div class="d1i-acts">
-        <UiButton variant="primary" size="sm" type="submit" :disabled="busy">Insert</UiButton>
+        <UiButton variant="primary" size="sm" type="submit" :loading="busy">Insert</UiButton>
         <UiButton variant="secondary" size="sm" :disabled="busy" @click="submitSingle"
           >Insert &amp; add another</UiButton
         >
@@ -649,7 +649,8 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         <UiButton
           variant="primary"
           size="sm"
-          :disabled="busy || activeCount === 0"
+          :loading="busy"
+          :disabled="activeCount === 0"
           @click="submitGrid"
           >Insert {{ activeCount }} row{{ activeCount === 1 ? '' : 's' }}</UiButton
         >

@@ -4,8 +4,8 @@ import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
-const { activeTeam } = useTeamSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
+const { activeTeam, resolving: teamResolving } = useTeamSelection()
 const action = useAction()
 const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship', 'mTLS'] as const
 const product = ref<typeof products[number]>('Vectorize')
@@ -31,8 +31,11 @@ const listKey = computed(() => [base.value, activeTeam.value].join(':'))
 const scopeReady = computed(() =>
   Boolean(activeTeam.value && (product.value === 'mTLS' || activeCell.value))
 )
-const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Promise<Resource[]> => {
-  if (!scopeReady.value) return []
+const scopeResolving = computed(
+  () => Boolean(teamResolving?.value) || (product.value !== 'mTLS' && Boolean(cellResolving?.value))
+)
+const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Promise<Resource[] | null> => {
+  if (!scopeReady.value) return null
   const scoped = base.value + '?teamId=' + encodeURIComponent(activeTeam.value)
   switch (product.value) {
     case 'Vectorize': {
@@ -309,7 +312,7 @@ async function remove() {
     <section class="card" style="padding: 14px 16px">
       <header><h2>{{ product }}</h2><UiButton :disabled="!scopeReady" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
-      <UiSkeleton v-else-if="pending && !data" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
+      <UiSkeleton v-else-if="scopeResolving || (pending && !data)" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
         <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2' || product === 'mTLS'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit' }}</UiButton>

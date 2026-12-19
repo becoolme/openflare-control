@@ -1913,6 +1913,15 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logsExplorer.whereClause': 'Where 子句',
   'logsExplorer.volumeHistogram': '日志量直方图',
   'logsExplorer.noEventsWindow': '所选时间窗口内没有事件',
+  'logsExplorer.volume.title': '日志量',
+  'logsExplorer.volume.events': '条日志',
+  'logsExplorer.volume.errors': '错误',
+  'logsExplorer.volume.other': '其他级别',
+  'logsExplorer.volume.perBar': '每柱 {interval}',
+  'logsExplorer.volume.summary': '共 {total} 条日志，其中 {errors} 条错误。可用方向键逐柱查看。',
+  'logsExplorer.volume.unavailable': '日志量暂不可用。',
+  'logsExplorer.fieldsFailed': '无法加载结构化字段。',
+  'logsExplorer.noInvocationLogs': '此次调用没有日志记录。',
   'logsExplorer.refreshFailedLogs':
     '无法刷新日志——当前显示的是上次加载的结果，可能与当前筛选条件不符。点击“重试”再试一次。',
   'logsExplorer.refreshFailedInvocations':
@@ -3823,4 +3832,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployments.activateNoCurrent':
     '当前没有正在提供服务的版本。激活版本 {version} 后，单元应用发布即成为活跃版本。',
   'deployments.activating': '激活中…',
+  'projects.noEnvironments': '此项目还没有环境。',
+  'projects.teamsFailed': '无法加载团队：{error}',
 }

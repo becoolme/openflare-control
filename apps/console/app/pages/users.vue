@@ -239,7 +239,7 @@ function inviteRoleLabel(invite: InviteInfo) {
       </div>
     </div>
 
-    <UiSkeletonRows v-if="loading" :rows="6" :cols="7" />
+    <UiSkeleton v-if="loading" :lines="6" />
 
     <template v-else>
       <section class="users-section" data-test="users-table">
@@ -389,6 +389,9 @@ function inviteRoleLabel(invite: InviteInfo) {
             >{{ t('users.invites.team')
             }}<UiSelect v-model="inviteForm.teamId">
               <option value="">{{ t('users.invites.noTeam') }}</option>
+              <option v-if="loading && !teams.length" value="__loading" disabled>{{
+                t('common.loading')
+              }}</option>
               <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{
                 team.name
               }}</option>

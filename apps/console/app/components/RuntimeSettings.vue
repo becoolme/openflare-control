@@ -104,6 +104,7 @@ async function save() {
       </select>
       <span v-if="dirty" class="muted" role="status">Save or discard changes first</span>
     </div>
+    <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
     <div v-if="action.error.value" role="alert"
       >{{ action.error.value }}
       <UiButton variant="secondary" size="sm" @click="load">{{

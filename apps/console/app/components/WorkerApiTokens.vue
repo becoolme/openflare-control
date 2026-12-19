@@ -176,7 +176,7 @@ async function revoke(id: string) {
         </tr></tbody
       ></table
     >
-    <p v-else-if="!loaded && !error" role="status" class="pnl-empty">Loading API tokens…</p>
+    <UiSkeleton v-else-if="!loaded && !error" :lines="3" label="Loading API tokens…" />
     <p v-else-if="loaded && !error" class="pnl-empty">No API tokens yet.</p>
   </details>
 </template>

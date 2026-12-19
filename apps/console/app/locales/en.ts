@@ -1982,6 +1982,16 @@ export const en = {
   'logsExplorer.whereClause': 'Where clause',
   'logsExplorer.volumeHistogram': 'Log volume histogram',
   'logsExplorer.noEventsWindow': 'No events in the selected window',
+  'logsExplorer.volume.title': 'Log volume',
+  'logsExplorer.volume.events': 'events',
+  'logsExplorer.volume.errors': 'Errors',
+  'logsExplorer.volume.other': 'Other levels',
+  'logsExplorer.volume.perBar': '{interval} per bar',
+  'logsExplorer.volume.summary':
+    '{total} log events, {errors} errors. Use the arrow keys to read each bar.',
+  'logsExplorer.volume.unavailable': 'Log volume is unavailable.',
+  'logsExplorer.fieldsFailed': "Couldn't load structured fields.",
+  'logsExplorer.noInvocationLogs': 'No logs were recorded for this invocation.',
   'logsExplorer.refreshFailedLogs':
     "Couldn't refresh logs — showing the last loaded results, which may not match the current filters. Press Retry to try again.",
   'logsExplorer.refreshFailedInvocations':
@@ -4004,6 +4014,8 @@ export const en = {
   'deployments.activateNoCurrent':
     'No version is currently serving. Activating version {version} makes it the active version once the cell applies the publication.',
   'deployments.activating': 'Activating…',
+  'projects.noEnvironments': 'No environments in this project yet.',
+  'projects.teamsFailed': 'Could not load teams: {error}',
 } as const
 
 export type ConsoleMessages = typeof en

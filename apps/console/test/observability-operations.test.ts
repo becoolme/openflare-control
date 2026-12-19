@@ -2,6 +2,8 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import OperationsExplorer from '~/components/observability/OperationsExplorer.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
@@ -28,7 +30,8 @@ vi.stubGlobal('useRouter', () => ({
 vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
 
 const stubs = {
-  UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
+  UiButton,
+  UiSkeletonRows,
   UiBadge: { template: '<span><slot /></span>' },
   UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
   UiIcon: { template: '<i />' },

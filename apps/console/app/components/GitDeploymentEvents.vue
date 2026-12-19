@@ -94,15 +94,17 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
     <div class="gde-body">
       <div class="pnl-h"
         ><div class="pnl-acts"
-          ><UiButton size="sm" :disabled="busy" @click="load"
+          ><UiButton size="sm" :loading="busy" @click="load"
             ><UiIcon name="redo" :size="12" />{{ t('gitDeployments.refreshEvents') }}</UiButton
           ></div
         ></div
       >
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="busy && !events.length" role="status">{{
-        t('gitDeployments.loadingEvents')
-      }}</p>
+      <UiSkeleton
+        v-else-if="busy && !events.length"
+        :lines="3"
+        :label="t('gitDeployments.loadingEvents')"
+      />
       <p v-else-if="!busy && !events.length" class="pnl-empty">{{
         t('gitDeployments.noEvents')
       }}</p>

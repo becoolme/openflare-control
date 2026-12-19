@@ -1,19 +1,21 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { DNS_LABEL, projectsApiPath, type ProjectInfo } from '~/utils/standaloneContainers'
 /** Projects group a team's Workers and standalone containers into
  *  environments; each environment is its own private network. */
+const { t } = useI18n()
 definePageMeta({
   nav: 'Projects',
   crumbs: () => [{ label: 'projects' }],
 })
-const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const { activeTeam, teams, error: teamsError, resolving: teamResolving, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams().catch(() => undefined) })
 
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `projects:${activeTeam.value}`,
-  () => (activeTeam.value ? consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(activeTeam.value)) : Promise.resolve({ projects: [] })),
+  () => (activeTeam.value ? consoleApi<{ projects: ProjectInfo[] }>(projectsApiPath(activeTeam.value)) : Promise.resolve(null)),
   { watch: [activeTeam] }
 )
 const projects = computed(() => data.value?.projects ?? [])
@@ -62,7 +64,8 @@ async function submitCreate() {
       <table class="tbl">
         <thead><tr><th>Project</th><th>Environments</th><th>Created</th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="3" class="muted" style="padding: 14px 16px">Loading…</td></tr>
+          <UiSkeletonRows v-if="(pending && !data) || (!activeTeam && teamResolving)" :cols="3" />
+          <tr v-else-if="!activeTeam && teamsError"><td colspan="3" role="alert" style="padding: 14px 16px; color: var(--err)">{{ t('projects.teamsFailed', { error: teamsError }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refreshTeams().catch(() => undefined)">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="error"><td colspan="3" role="alert" style="padding: 14px 16px; color: var(--err)">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr>
           <tr v-else-if="!projects.length"><td colspan="3" class="muted" style="padding: 14px 16px">No projects yet. Creating a standalone container creates one automatically.</td></tr>
           <tr v-for="p in projects" :key="p.name" :data-project="p.name">

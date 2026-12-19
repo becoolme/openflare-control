@@ -1011,7 +1011,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .locator('[data-hist-bucket] > div')
       .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
     expect(widths.length).toBeGreaterThan(0)
-    expect(Math.max(...widths)).toBeLessThanOrEqual(8)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(24)
     if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
   }, 60_000)

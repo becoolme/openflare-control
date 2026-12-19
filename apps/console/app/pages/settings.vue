@@ -54,6 +54,8 @@ const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)
 const loading = ref(true)
+/** First read only: later refreshes keep the last known status on screen. */
+const statusLoading = computed(() => loading.value && !status.value)
 const checking = ref(false)
 const starting = ref(false)
 const loadError = ref<string | null>(null)
@@ -1043,21 +1045,38 @@ onBeforeUnmount(() => {
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('settings.metric.currentRelease')">
         <template #value
-          ><span class="mono">{{ currentVersion }}</span></template
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            >{{ currentVersion }}</span
+          ></template
         >
-        <UiMetricFoot>{{ status?.currentVersionSource ?? t('common.unavailable') }}</UiMetricFoot>
+        <UiMetricFoot>{{
+          statusLoading
+            ? t('common.loading')
+            : (status?.currentVersionSource ?? t('common.unavailable'))
+        }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.latestStable')">
         <template #value
-          ><span class="mono">{{ latestVersion ?? '—' }}</span></template
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            >{{ latestVersion ?? '—' }}</span
+          ></template
         >
         <UiMetricFoot>{{
-          status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : t('settings.notChecked')
+          statusLoading
+            ? t('common.loading')
+            : status?.checkedAt
+              ? new Date(status.checkedAt).toLocaleString()
+              : t('settings.notChecked')
         }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.updateState')">
         <template #value>
-          <span style="display: inline-flex; align-items: center; gap: 7px">
+          <UiSkeleton v-if="statusLoading" width="72px" height="22px" />
+          <span v-else style="display: inline-flex; align-items: center; gap: 7px">
             <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
             <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
           </span>
@@ -1066,9 +1085,16 @@ onBeforeUnmount(() => {
       </UiMetricCard>
       <UiMetricCard :label="t('settings.metric.registry')">
         <template #value
-          ><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            style="font-size: 13px"
+            >{{ status?.registry ?? '—' }}</span
+          ></template
         >
-        <UiMetricFoot>{{ status?.mode ?? t('settings.updaterUnavailable') }}</UiMetricFoot>
+        <UiMetricFoot>{{
+          statusLoading ? t('common.loading') : (status?.mode ?? t('settings.updaterUnavailable'))
+        }}</UiMetricFoot>
       </UiMetricCard>
     </div>
 
@@ -1079,7 +1105,8 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- One state at a time: what is happening now, and the one action it needs. -->
-      <div v-if="jobActive && platformJob" class="pu-state update-job" data-pu-state="running">
+      <UiSkeleton v-if="statusLoading" :lines="3" />
+      <div v-else-if="jobActive && platformJob" class="pu-state update-job" data-pu-state="running">
         <div class="pu-head">
           <div class="pu-title">
             <UiIcon name="spin" :size="13" class="job-spin" />
@@ -1137,7 +1164,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-if="!jobActive && updateAvailable && latestVersion"
+        v-if="!statusLoading && !jobActive && updateAvailable && latestVersion"
         class="pu-head"
         data-pu-state="available"
       >
@@ -1152,7 +1179,7 @@ onBeforeUnmount(() => {
           <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion }) }}
         </UiButton>
       </div>
-      <div v-else-if="!jobActive && !showFinishedJob" class="pu-head" data-pu-state="current">
+      <div v-else-if="!statusLoading && !jobActive && !showFinishedJob" class="pu-head" data-pu-state="current">
         <div class="pu-title">
           <UiBadge :tone="supported ? 'ok' : 'warn'" dot>{{
             supported ? 'up to date' : 'manual update'
@@ -1202,7 +1229,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Settings that shape discovery, kept quiet below the state. -->
-      <div class="pu-foot">
+      <div v-if="!statusLoading" class="pu-foot">
         <div class="pu-channel">
           <span>{{ t('settings.updateChannel') }}</span>
           <UiBadge
@@ -1241,7 +1268,11 @@ onBeforeUnmount(() => {
         <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeProxyHint') }}</span>
       </div>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+      <UiSkeleton v-if="statusLoading" :lines="3" />
+      <div
+        v-else
+        style="display: flex; align-items: center; justify-content: space-between; gap: 14px"
+      >
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div
             style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px"
@@ -1331,7 +1362,11 @@ onBeforeUnmount(() => {
         <span class="muted" style="font-size: 12.5px">{{ t('settings.scaleToZeroHint') }}</span>
       </div>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+      <UiSkeleton v-if="statusLoading" :lines="3" />
+      <div
+        v-else
+        style="display: flex; align-items: center; justify-content: space-between; gap: 14px"
+      >
         <div style="display: flex; flex-direction: column; gap: 4px">
           <div
             style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px"

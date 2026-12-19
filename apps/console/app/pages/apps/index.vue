@@ -25,14 +25,14 @@ definePageMeta({
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { activeCell } = useCellSelection()
-const { has } = useCellCapabilities()
+const { activeCell, resolving: cellResolving } = useCellSelection()
+const { has, resolving: capsResolving } = useCellCapabilities()
 const available = computed(() => has('standaloneContainers'))
 
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `apps:${activeCell.value}`,
   async () => {
-    if (!activeCell.value) return { apps: [] as StandaloneContainerRow[], supported: true }
+    if (!activeCell.value) return null
     try {
       const res = await consoleApi<{ containers: ContainerListRow[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/containers?kind=standalone`
@@ -51,6 +51,13 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeCell] }
 )
 
+/** Cell, its capabilities or the list itself are still on their way. */
+const loading = computed(
+  () =>
+    Boolean(cellResolving?.value) ||
+    Boolean(capsResolving?.value) ||
+    (pending.value && !data.value)
+)
 const apps = computed(() => data.value?.apps ?? [])
 const supported = computed(() => data.value?.supported !== false)
 
@@ -127,7 +134,7 @@ const splitImage = splitContainerImage
     </div>
 
     <section
-      v-if="!available"
+      v-if="!available && !loading"
       class="card"
       style="padding: 16px 18px"
       role="status"
@@ -142,13 +149,13 @@ const splitImage = splitContainerImage
       </p>
     </section>
 
-    <section v-else-if="!supported" class="card" style="padding: 16px 18px" role="status">
+    <section v-else-if="!supported && !loading" class="card" style="padding: 16px 18px" role="status">
       <div style="font-weight: 600">{{ t('apps.unsupportedTitle') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('apps.unsupportedBody') }}</p>
     </section>
 
     <section
-      v-else-if="!pending && !error && apps.length === 0"
+      v-else-if="!loading && !pending && !error && apps.length === 0"
       class="card"
       style="padding: 32px 24px; text-align: center"
       data-apps-empty
@@ -165,17 +172,21 @@ const splitImage = splitContainerImage
     <template v-else>
       <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
         <UiMetricCard :label="t('apps.title')"
-          ><template #value>{{ apps.length }}</template
+          ><template #value><UiSkeleton v-if="loading" width="40px" height="22px" /><template v-else>{{ apps.length }}</template></template
           ><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard
         >
         <UiMetricCard :label="t('apps.running')"
-          ><template #value>{{ apps.length ? running : '—' }}</template
+          ><template #value><UiSkeleton v-if="loading" width="40px" height="22px" /><template v-else>{{ apps.length ? running : '—' }}</template></template
           ><UiMetricFoot>{{
-            apps.length ? t('apps.ofTotal', { total: apps.length }) : t('apps.noneDeployed')
+            loading
+              ? t('common.loading')
+              : apps.length
+                ? t('apps.ofTotal', { total: apps.length })
+                : t('apps.noneDeployed')
           }}</UiMetricFoot></UiMetricCard
         >
         <UiMetricCard :label="t('apps.public')"
-          ><template #value>{{ apps.length ? withDomains : '—' }}</template
+          ><template #value><UiSkeleton v-if="loading" width="40px" height="22px" /><template v-else>{{ apps.length ? withDomains : '—' }}</template></template
           ><UiMetricFoot>{{ t('apps.withDomain') }}</UiMetricFoot></UiMetricCard
         >
       </div>
@@ -224,7 +235,7 @@ const splitImage = splitContainerImage
             />
           </div>
           <div style="flex: 1"></div>
-          <span class="muted" style="font-size: 12.5px">{{
+          <span v-if="!loading" class="muted" style="font-size: 12.5px">{{
             t('apps.filteredCount', { filtered: filtered.length, total: apps.length })
           }}</span>
         </div>
@@ -240,7 +251,7 @@ const splitImage = splitContainerImage
             ></thead
           >
           <tbody>
-            <UiSkeletonRows v-if="pending && !data" :cols="6" :label="t('apps.loading')" />
+            <UiSkeletonRows v-if="loading" :cols="6" :label="t('apps.loading')" />
             <tr v-else-if="error"
               ><td colspan="6" role="alert" style="padding: 18px; color: var(--err)"
                 >{{ error.message }}
@@ -339,6 +350,7 @@ const splitImage = splitContainerImage
           </tbody>
         </table>
         <div
+          v-if="!loading"
           style="padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px"
           class="muted"
         >

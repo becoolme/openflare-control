@@ -131,7 +131,10 @@ watch(
     >
     <form class="gbs-form" @submit.prevent="request(true)">
       <fieldset class="gbs-fields" :disabled="pending || !revision"
-        ><GitBuildVariables v-model="variables" @update:model-value="saved = false"
+        ><UiSkeleton v-if="!revision && !variables.length && !error" :lines="3" /><GitBuildVariables
+          v-else-if="revision || variables.length"
+          v-model="variables"
+          @update:model-value="saved = false"
       /></fieldset>
       <div class="gbs-foot">
         <span v-if="conflict" role="alert" data-test="git-build-conflict">{{ conflict }}</span><span

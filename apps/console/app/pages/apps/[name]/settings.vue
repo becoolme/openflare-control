@@ -147,9 +147,7 @@ async function submitDelete() {
       known.
       <UiButton size="sm" @click="loadVolumeCount">Retry</UiButton>
     </UiBanner>
-    <UiBanner v-else-if="volumeLoading && volumeCount === null" tone="info" icon="info" role="status">
-      Loading volume count…
-    </UiBanner>
+    <UiSkeleton v-else-if="volumeLoading && volumeCount === null" label="Loading volume count…" />
     <AppProjectMove
       :key="`${apiPath}:move`"
       :api-path="apiPath"

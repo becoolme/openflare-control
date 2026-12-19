@@ -381,7 +381,7 @@ function cancelRemove() {
         >
       </div>
       <p v-if="failed" role="alert">{{ tr('failed') }}</p>
-      <p v-else-if="loading" role="status">{{ tr('loading') }}</p>
+      <UiSkeleton v-else-if="loading" :lines="4" :label="tr('loading')" />
       <template v-else-if="data">
         <div
           v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')"

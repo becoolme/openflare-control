@@ -49,7 +49,7 @@ const bucket = computed(() => String((route.params as { bucket?: string }).bucke
 const prefixPath = computed(() =>
   r2PrefixFromRoute((route.params as { path?: string[] | string }).path, route.query.prefix)
 )
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 /* One action runner per operation kind: a pending upload must not swallow
  * a delete confirm, and a double-click only re-enters its own kind. */
 const deleteAction = useAction()
@@ -1433,12 +1433,14 @@ const publicObjectLinks = computed(() => {
           </thead>
           <tbody>
             <UiSkeletonRows
-              v-if="listState === 'pending' && !objects.length && !folders.length"
+              v-if="
+                cellResolving || (listState === 'pending' && !objects.length && !folders.length)
+              "
               :cols="6"
               :rows="3"
               :label="t('r2Objects.listingObjects')"
             />
-            <tr v-if="listState === 'error'"
+            <tr v-else-if="listState === 'error'"
               ><td colspan="6" role="alert" style="padding: 16px; color: var(--err)">{{
                 listNote
               }}</td></tr

@@ -12,26 +12,29 @@ definePageMeta({
 })
 
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const action = useAction()
 const route = useRoute()
 
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `browser-run:${activeCell.value}`,
   () => (activeCell.value ? apiGetBrowserRun(activeCell.value) : Promise.resolve(null)),
   { watch: [activeCell] }
 )
 const overview = computed(() => data.value)
+const loading = computed(() => Boolean(cellResolving?.value) || (pending.value && !data.value))
 const browserWorkers = computed(() => overview.value?.workers ?? [])
 
 /* The attach picker needs every worker, while the overview intentionally
  * lists only workers already carrying a browser binding. */
 const allWorkers = ref<WorkerInfo[]>([])
 const workersError = ref<string | null>(null)
+const workersPending = ref(false)
 async function loadAllWorkers(cell: string) {
   allWorkers.value = []
   workersError.value = null
+  workersPending.value = Boolean(cell)
   if (!cell) return
   try {
     const found = await consoleApi<{ workers: WorkerInfo[] }>(
@@ -48,6 +51,8 @@ async function loadAllWorkers(cell: string) {
     if (cell !== activeCell.value) return
     allWorkers.value = []
     workersError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (cell === activeCell.value) workersPending.value = false
   }
 }
 watch(activeCell, (cell) => void loadAllWorkers(cell), { immediate: true })
@@ -141,10 +146,14 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
  * refreshes overview + runs when the component reports mutations. */
 const browserRuns = ref<BrowserRunListItem[]>([])
 const runsError = ref<string | null>(null)
+const runsPending = ref(false)
+let runsSeq = 0
 async function refreshRuns() {
   if (!activeCell.value || !activeTeam.value) return
   const cell = activeCell.value
   const team = activeTeam.value
+  const seq = ++runsSeq
+  runsPending.value = true
   try {
     const runs = (await apiListBrowserRuns(cell, team)).runs
     if (cell !== activeCell.value || team !== activeTeam.value) return
@@ -154,9 +163,20 @@ async function refreshRuns() {
     if (cell !== activeCell.value || team !== activeTeam.value) return
     // Keep previously loaded runs; only record that this refresh failed.
     runsError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === runsSeq) runsPending.value = false
   }
 }
-watch([activeCell, activeTeam], () => void refreshRuns(), { immediate: true })
+watch(
+  [activeCell, activeTeam],
+  () => {
+    // Runs belong to one cell and team: drop the previous scope's rows.
+    browserRuns.value = []
+    runsError.value = null
+    void refreshRuns()
+  },
+  { immediate: true }
+)
 const quickSupported = computed(() => overview.value?.support.quickActions.status === 'supported')
 const runnerReady = computed(() =>
   browserWorkers.value.some(
@@ -251,25 +271,39 @@ const restSnippet = `# OpenFlare control-plane binding record
 
     <div class="br-metrics">
       <UiMetricCard :label="t('browserRun.metric.capability')">
-        <template #value>{{
-          overview?.capability
-            ? t('browserRun.capability.ready')
-            : overview?.capabilitiesKnown
-              ? t('browserRun.capability.off')
-              : t('browserRun.capability.unknown')
-        }}</template>
+        <template #value
+          ><UiSkeleton v-if="loading" width="56px" height="22px" /><template v-else>{{
+            overview?.capability
+              ? t('browserRun.capability.ready')
+              : overview?.capabilitiesKnown
+                ? t('browserRun.capability.off')
+                : t('browserRun.capability.unknown')
+          }}</template></template
+        >
         <UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('browserRun.metric.workers')">
-        <template #value>{{ overview?.totals.workers ?? 0 }}</template>
+        <template #value
+          ><UiSkeleton v-if="loading" width="56px" height="22px" /><template v-else>{{
+            overview?.totals.workers ?? 0
+          }}</template></template
+        >
         <UiMetricFoot>{{ t('browserRun.metric.workersFoot') }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('browserRun.metric.bindings')">
-        <template #value>{{ overview?.totals.bindings ?? 0 }}</template>
+        <template #value
+          ><UiSkeleton v-if="loading" width="56px" height="22px" /><template v-else>{{
+            overview?.totals.bindings ?? 0
+          }}</template></template
+        >
         <UiMetricFoot>{{ t('browserRun.metric.bindingsFoot') }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard :label="t('browserRun.metric.engine')">
-        <template #value>{{ overview?.engine ?? '—' }}</template>
+        <template #value
+          ><UiSkeleton v-if="loading" width="56px" height="22px" /><template v-else>{{
+            overview?.engine ?? '—'
+          }}</template></template
+        >
         <UiMetricFoot>{{ t('browserRun.metric.engineFoot') }}</UiMetricFoot>
       </UiMetricCard>
     </div>
@@ -279,7 +313,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       :team="activeTeam"
       :supported="quickSupported"
       :runner-ready="runnerReady"
-      :loading="pending && !overview"
+      :loading="loading"
       @refresh-overview="refresh"
       @refresh-runs="refreshRuns"
     />
@@ -300,7 +334,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             t('browserRun.runs.subtitle')
           }}</div>
         </div>
-        <UiButton variant="secondary" size="sm" @click="refreshRuns"
+        <UiButton variant="secondary" size="sm" :loading="runsPending" @click="refreshRuns"
           ><UiIcon name="zap" :size="12" />{{ t('common.refresh') }}</UiButton
         >
       </div>
@@ -315,7 +349,8 @@ const restSnippet = `# OpenFlare control-plane binding record
           ></thead
         >
         <tbody>
-          <tr v-if="runsError"
+          <UiSkeletonRows v-if="runsPending && !browserRuns.length" :cols="5" :rows="3" />
+          <tr v-else-if="runsError"
             ><td colspan="5" role="alert" style="padding: 16px; color: var(--err)"
               >{{ t('browserRun.runs.loadFailed', { error: runsError }) }}
               <UiButton size="sm" @click="refreshRuns">{{ t('common.retry') }}</UiButton></td
@@ -394,7 +429,9 @@ const restSnippet = `# OpenFlare control-plane binding record
             :aria-describedby="fieldErrors.worker ? 'browser-worker-error' : undefined"
             @change="fieldErrors.worker = ''"
           >
-            <option value="" disabled>{{ t('browserRun.attach.selectWorker') }}</option>
+            <option value="" disabled>{{
+              workersPending ? t('common.loading') : t('browserRun.attach.selectWorker')
+            }}</option>
             <option
               v-for="worker in selectableWorkers"
               :key="worker.workerId"
@@ -487,7 +524,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{
+        <span v-if="overview" class="muted" style="font-size: 12.5px">{{
           t('browserRun.filterCount', {
             shown: filteredWorkers.length,
             total: browserWorkers.length,
@@ -505,11 +542,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           ></thead
         >
         <tbody>
-          <tr v-if="pending && !overview"
-            ><td colspan="5" class="muted" style="padding: 18px">{{
-              t('browserRun.loading')
-            }}</td></tr
-          >
+          <UiSkeletonRows v-if="loading" :cols="5" :label="t('browserRun.loading')" />
           <tr v-else-if="error"
             ><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
           >
@@ -576,7 +609,8 @@ const restSnippet = `# OpenFlare control-plane binding record
             ></thead
           >
           <tbody>
-            <tr v-for="[label, row] in supportRows" :key="label">
+            <UiSkeletonRows v-if="loading" :rows="4" :cols="3" />
+            <tr v-for="[label, row] in loading ? [] : supportRows" :key="label">
               <td style="font-weight: 600">{{ label }}</td>
               <td
                 ><UiBadge :tone="statusTone(row.status)">{{ statusLabel(row.status) }}</UiBadge></td

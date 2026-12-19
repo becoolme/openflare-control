@@ -21,17 +21,21 @@ const tokenDirty = computed(
 useDirtyGuard(tokenDirty)
 const confirmId = ref('')
 const failed = ref(false)
+const loading = ref(false)
 const action = useAction()
 let generation = 0
 async function load() {
   const seq = ++generation
   failed.value = false
-  if (!allowed.value || !props.team) return
+  loading.value = allowed.value && Boolean(props.team)
+  if (!loading.value) return
   try {
     const data = await consoleApi<{ tokens: { id: string; name: string }[] }>(endpoint.value)
     if (seq === generation) items.value = data.tokens
   } catch {
     if (seq === generation) failed.value = true
+  } finally {
+    if (seq === generation) loading.value = false
   }
 }
 watch(
@@ -77,6 +81,7 @@ async function remove(id: string) {
       >{{ t('cf.failed') }}
       <button type="button" class="lnk" @click="load">{{ t('cf.retry') }}</button></div
     >
+    <UiSkeleton v-else-if="loading && !items.length" :lines="manage ? 2 : 1" />
     <template v-else>
       <button v-if="!manage" type="button" class="lnk" :aria-expanded="open" @click="toggle">{{
         items.length ? t('cf.manage') : t('cf.prompt')

@@ -13,7 +13,8 @@ const enabled = computed(() => caps.has('analyticsEngine'))
 const capabilitiesPending = computed(() => caps.pending?.value === true)
 const capabilitiesError = computed(() => caps.error?.value ?? null)
 const capabilitiesLoading = computed(
-  () => capabilitiesPending.value && caps.caps?.value == null
+  () =>
+    caps.resolving?.value === true || (capabilitiesPending.value && caps.caps?.value == null)
 )
 function retryCapabilities() {
   void caps.refresh?.()
@@ -65,8 +66,8 @@ interface DeclaredDataset {
 // declared dataset may still be empty; free-form names stay allowed.
 const { data: declaredData, pending: declaredPending, error: declaredError, refresh: refreshDeclared } = useLazyAsyncData(
   () => `ae-datasets:${activeCell.value}:${activeTeam.value}`,
-  async (): Promise<DeclaredDataset[]> => {
-    if (!activeCell.value || !activeTeam.value || !enabled.value) return []
+  async (): Promise<DeclaredDataset[] | null> => {
+    if (!activeCell.value || !activeTeam.value || !enabled.value) return null
     const cell = encodeURIComponent(activeCell.value)
     const team = encodeURIComponent(activeTeam.value)
     const res = await consoleApi<{ datasets: DeclaredDataset[] }>(
@@ -195,7 +196,7 @@ async function run() {
       <strong>Could not load cell capabilities.</strong>
       <p class="muted">Analytics Engine availability is unknown: {{ capabilitiesError }} <UiButton size="sm" style="margin-left:10px" :disabled="capabilitiesPending" @click="retryCapabilities">Retry</UiButton></p>
     </section>
-    <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>Checking Analytics Engine availability…</strong></section>
+    <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>Checking Analytics Engine availability…</strong><UiSkeleton :lines="2" style="margin-top:12px" /></section>
     <section v-else-if="!enabled" class="card" style="padding:18px"><strong>Analytics Engine is not enabled on the active cell.</strong><p class="muted">The page requires the cell capability <span class="mono">analyticsEngine=true</span>.</p></section>
     <template v-else>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
@@ -206,6 +207,7 @@ async function run() {
           <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
         </div>
         <div v-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">Could not load declared datasets: {{ declaredError.message }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">Retry</UiButton></div>
+        <UiSkeleton v-if="declaredPending && !declared.length && !declaredError" :lines="1" />
         <div v-if="!declared.length && !declaredPending && !declaredError && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
         <textarea v-model="sql" class="mono" rows="8" aria-label="SQL query" style="width:100%;resize:vertical" spellcheck="false" />
         <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><UiButton v-if="running" variant="secondary" data-testid="ae-cancel" style="margin-left:8px" @click="cancelRun">Cancel query</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>

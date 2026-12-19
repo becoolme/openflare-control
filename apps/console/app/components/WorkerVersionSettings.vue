@@ -58,6 +58,7 @@ interface CompatibilityPolicy {
 }
 const {
   data: policy,
+  pending: policyPending,
   error: policyError,
   refresh: reloadPolicy,
 } = useAsyncData('worker-compatibility-policy', () =>
@@ -541,6 +542,7 @@ function addBinding() {
               >Could not load flags.
               <UiButton size="sm" type="button" @click="reloadPolicy()">Retry</UiButton></div
             >
+            <UiSkeleton v-if="policyPending && !policy" :lines="3" />
             <template v-if="policy">
               <input
                 v-model="filterFlags"

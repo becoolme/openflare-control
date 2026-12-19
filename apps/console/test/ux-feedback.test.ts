@@ -271,7 +271,13 @@ describe('ux feedback: pages', () => {
     expect(s).toContain('workersError')
     expect(s).toContain('runsError')
     expect(s).toContain('async function loadAllWorkers')
-    expect(s).not.toContain('browserRuns.value = []')
+    // Only a cell/team switch may clear the runs, never a failed refresh.
+    const refreshRuns = s.slice(
+      s.indexOf('async function refreshRuns'),
+      s.indexOf('[activeCell, activeTeam],')
+    )
+    expect(refreshRuns).toContain('runsError.value = e instanceof Error')
+    expect(refreshRuns).not.toContain('browserRuns.value = []')
   })
 
   it('disables Deny while an approval is in flight', () => {

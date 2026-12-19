@@ -950,7 +950,7 @@ describe('destructive confirmations', () => {
     vi.stubGlobal('apiSetBrowserBinding', setBinding)
     vi.stubGlobal('apiListBrowserRuns', async () => ({ runs: [] }))
     const support = { status: 'unavailable', note: 'n/a' }
-    vi.stubGlobal('useAsyncData', async () => ({
+    vi.stubGlobal('useLazyAsyncData', () => ({
       data: ref({
         capability: true,
         capabilitiesKnown: true,

@@ -64,10 +64,12 @@ function setStopTimeout(raw: string) {
 // Registry credentials of the owning team. A failed load (older plane, no
 // read grant) falls back to typing the ref.
 const credentials = ref<RegistryCredential[] | null>(null)
+const credentialsPending = ref(false)
 watch(
   () => props.teamId,
   async (team) => {
     credentials.value = null
+    credentialsPending.value = !!team
     if (!team) return
     try {
       const res = await consoleApi<{ credentials: RegistryCredential[] }>(
@@ -75,7 +77,9 @@ watch(
       )
       if (props.teamId === team) credentials.value = res.credentials ?? []
     } catch {
-      credentials.value = null
+      if (props.teamId === team) credentials.value = null
+    } finally {
+      if (props.teamId === team) credentialsPending.value = false
     }
   },
   { immediate: true }
@@ -129,6 +133,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           </option>
           <option v-if="unknownRef" :value="unknownRef">{{ unknownRef }} (not found)</option>
         </UiSelect>
+        <UiSkeleton v-else-if="credentialsPending" height="32px" />
         <input
           v-else
           v-model="spec.imageCredentialRef"

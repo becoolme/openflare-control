@@ -104,6 +104,9 @@ async function load(background = false) {
 function isCurrent(cell: string, queueId: string) {
   return activeCell.value === cell && queue.value?.queue_id === queueId
 }
+/** Before the first snapshot there is nothing to report: neither zeros nor
+ *  "not reported". */
+const statsLoading = computed(() => !stats.value && !loadError.value)
 async function loadStats(seq = loadSeq) {
   const target = queue.value
   if (!target) return
@@ -696,17 +699,17 @@ watch(
       <div class="q-metrics">
         <UiMetricCard :label="t('queueDetail.metric.backlog')"
           ><template #value
-            ><span v-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.backlog" /></template
           ><UiMetricFoot
             ><template v-if="stats?.backlogBytes != null"
               ><UiNum :value="stats.backlogBytes" kind="bytes" /></template
-            ><template v-else>{{ t('queueDetail.metric.sizeNotReported') }}</template></UiMetricFoot
+            ><template v-else-if="stats">{{ t('queueDetail.metric.sizeNotReported') }}</template><template v-else>{{ statsLoading ? t('common.loading') : t('common.unavailable') }}</template></UiMetricFoot
           ></UiMetricCard
         >
         <UiMetricCard :label="t('queueDetail.metric.inFlight')"
           ><template #value
-            ><span v-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.inFlight" /></template
           ><UiMetricFoot v-if="stats?.visible != null || stats?.delayed != null"
             ><UiNum :value="stats?.visible" /> {{ t('queueDetail.metric.visible') }} ·
@@ -715,7 +718,7 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.oldestMessage')"
           ><template #value
-            ><span v-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
               stats.backlog === 0 ? t('queueDetail.metric.queueEmpty') : t('queueDetail.notReported')
             }}</span
             ><UiNum v-else :value="stats?.oldestMessageAgeMs" kind="duration" /></template
@@ -723,7 +726,7 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.deadLetter')"
           ><template #value
-            ><span v-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.deadLetterDepth" /></template
           ><UiMetricFoot
             ><NuxtLink v-if="deadLetterTarget" :to="queuePath(deadLetterTarget)" class="q-link"
@@ -733,9 +736,9 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.acknowledged')"
           ><template #value
-            ><span v-if="stats?.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
-            ><UiNum v-else :value="stats.delivered" /></template
-          ><UiMetricFoot>{{ sampledLabel }}</UiMetricFoot></UiMetricCard
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiNum v-else :value="stats?.delivered" /></template
+          ><UiMetricFoot>{{ statsLoading ? t('common.loading') : sampledLabel }}</UiMetricFoot></UiMetricCard
         >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{
@@ -793,9 +796,11 @@ watch(
         <div class="q-cols">
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.producers') }} <span class="muted">· {{ producerWorkers.length }}</span></h3
+              >{{ t('queueDetail.producers') }} <span v-if="stats" class="muted">· {{ producerWorkers.length }}</span></h3
             >
-            <p v-if="!producerWorkers.length" class="muted q-empty"
+            <UiSkeleton v-if="statsLoading" :lines="2" />
+            <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
+            <p v-else-if="!producerWorkers.length" class="muted q-empty"
               >{{ t('queueDetail.noProducers') }}</p
             >
             <ul v-else class="q-list">
@@ -811,9 +816,11 @@ watch(
           </div>
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.workerConsumers') }} <span class="muted">· {{ consumerWorkers.length }}</span></h3
+              >{{ t('queueDetail.workerConsumers') }} <span v-if="stats" class="muted">· {{ consumerWorkers.length }}</span></h3
             >
-            <p v-if="!consumerWorkers.length" class="muted q-empty"
+            <UiSkeleton v-if="statsLoading" :lines="2" />
+            <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
+            <p v-else-if="!consumerWorkers.length" class="muted q-empty"
               >{{ t('queueDetail.noConsumers') }}
               {{ queue.http_pull ? t('queueDetail.httpPullDelivers') : '' }}</p
             >

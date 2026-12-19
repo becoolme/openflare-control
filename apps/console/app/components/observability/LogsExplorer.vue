@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
+import LogVolumeChart from './LogVolumeChart.vue'
 
 interface LogRow {
   id: string
@@ -135,12 +137,16 @@ const invocations = ref<InvocationRow[]>([])
 const nextCursor = ref<string | null>(null)
 const invocationCursor = ref<string | null>(null)
 const stats = ref<StatsBucket[]>([])
+/** Time axis of the loaded `stats`; null until the first response arrives. */
+const statsWindow = ref<LogVolumeWindow | null>(null)
 const fieldKeys = ref<string[]>([])
+const fieldsState = ref<'pending' | 'ready' | 'error'>('pending')
 const pending = ref(false)
 const loadingMore = ref(false)
 const loadMoreError = ref('')
 const error = ref('')
 const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
+const drawerPending = ref(false)
 const drawerError = ref('')
 const bodyCopied = ref(false)
 const bodyCopyError = ref('')
@@ -163,6 +169,11 @@ const errorBannerText = computed(() => {
   return t(isEvents ? 'logsExplorer.loadFailedLogs' : 'logsExplorer.loadFailedInvocations')
 })
 
+const boundMs = (raw: string | null) => {
+  if (!raw) return null
+  const ms = /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw)
+  return Number.isFinite(ms) ? ms : null
+}
 async function load() {
   const seq = ++requestSeq
   const snapshotParams = params.value
@@ -192,7 +203,10 @@ async function load() {
           }))
     const sp = new URLSearchParams(snapshotParams)
     sp.set('groupBy', 'level')
-    sp.set('interval', '300000')
+    const sinceMs = boundMs(sp.get('since')) ?? Date.now() - 3_600_000
+    const untilMs = boundMs(sp.get('until')) ?? Date.now()
+    const intervalMs = logVolumeInterval(sinceMs, untilMs)
+    sp.set('interval', String(intervalMs))
     const statsFetch = consoleApi<{ buckets: StatsBucket[] }>(
       `/api/v1/observability/logs/stats?${sp}`
     )
@@ -206,6 +220,7 @@ async function load() {
       invocationCursor.value = page.cursor
     }
     stats.value = st.buckets
+    statsWindow.value = { sinceMs, untilMs, intervalMs }
     error.value = ''
   } catch (e) {
     // Keep any already-loaded rows visible; the banner marks them stale.
@@ -257,8 +272,14 @@ async function loadFields() {
   if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
   p.set('hours', '24')
-  const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)
-  fieldKeys.value = data.fields
+  fieldsState.value = 'pending'
+  try {
+    const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)
+    fieldKeys.value = data.fields
+    fieldsState.value = 'ready'
+  } catch {
+    fieldsState.value = 'error'
+  }
 }
 async function applyFilters() {
   const query = { ...route.query }
@@ -291,6 +312,7 @@ async function loadInvocation(invocationId: string) {
   const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
+  drawerPending.value = true
   try {
     const p = new URLSearchParams()
     if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
@@ -303,6 +325,8 @@ async function loadInvocation(invocationId: string) {
   } catch (e) {
     if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
       drawerError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === drawerSeq) drawerPending.value = false
   }
 }
 /** Open the drawer and mirror the selection in the URL, so a copied link
@@ -404,7 +428,7 @@ const onKeydown = (event: KeyboardEvent) => {
 }
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  void loadFields().catch(() => {})
+  void loadFields()
 })
 onBeforeUnmount(() => {
   ++requestSeq
@@ -654,7 +678,6 @@ function requestTarget(url: string | null) {
     return url
   }
 }
-const maxBucket = computed(() => Math.max(1, ...stats.value.map((b) => b.total)))
 const fmt = (ms: number) => new Date(ms).toLocaleString()
 const hint = computed(() => t('logsExplorer.ipHint'))
 const metaOf = (row: LogRow | InvocationRow) =>
@@ -708,7 +731,7 @@ const timelineMetaOf = (row: LogRow) => {
       </UiSegmented>
       <div style="display: flex; align-items: center; gap: 8px">
         <slot name="actions" />
-        <UiButton variant="secondary" size="sm" :disabled="pending" @click="load"
+        <UiButton variant="secondary" size="sm" :loading="pending" @click="load"
           ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         >
       </div>
@@ -793,45 +816,7 @@ const timelineMetaOf = (row: LogRow) => {
       {{ t('logsExplorer.defaultWindowHint') }}
     </p>
 
-    <div class="card" style="padding: 10px 12px">
-      <div
-        style="display: flex; align-items: end; gap: 3px; height: 64px"
-        :aria-label="t('logsExplorer.volumeHistogram')"
-      >
-        <!-- Each bucket keeps its share of the time axis, but the bar inside
-             is capped so a short window does not draw slabs. -->
-        <div
-          v-for="b in stats"
-          :key="b.startMs"
-          :title="`${fmt(b.startMs)} · ${b.total}`"
-          style="
-            flex: 1;
-            min-width: 3px;
-            height: 100%;
-            display: flex;
-            align-items: end;
-            justify-content: center;
-          "
-          data-hist-bucket
-        >
-          <div
-            style="
-              width: 100%;
-              max-width: 8px;
-              background: var(--accent);
-              border-radius: 2px 2px 0 0;
-            "
-            :style="{
-              height: `${Math.max(2, (b.total / maxBucket) * 62)}px`,
-              opacity: b.levels.error ? 0.95 : 0.55,
-            }"
-          />
-        </div>
-        <div v-if="!stats.length" class="muted" style="font-size: 12px">{{
-          t('logsExplorer.noEventsWindow')
-        }}</div>
-      </div>
-    </div>
+    <LogVolumeChart :buckets="stats" :window="statsWindow" :pending="pending" />
 
     <div class="logs-layout">
       <section class="card" style="padding: 0; min-width: 0">
@@ -847,15 +832,12 @@ const timelineMetaOf = (row: LogRow) => {
           <span class="sec-t">{{
             view === 'events' ? t('logsExplorer.events') : t('logsExplorer.invocations')
           }}</span>
-          <span class="mono dim" style="font-size: 12px">{{
-            view === 'events' ? logs.length : invocations.length
-          }}</span>
-          <UiSkeleton
-            v-if="pending && !hasLoadedRows"
-            width="80px"
-            height="14px"
-            style="margin-left: auto"
-          />
+          <span
+            v-if="hasLoadedRows || (!pending && !error)"
+            class="mono dim"
+            style="font-size: 12px"
+            >{{ view === 'events' ? logs.length : invocations.length }}</span
+          >
           <span
             v-if="pending && hasLoadedRows"
             class="muted"
@@ -879,12 +861,12 @@ const timelineMetaOf = (row: LogRow) => {
           "
         >
           <span>{{ errorBannerText }}</span>
-          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">{{
+          <UiButton variant="secondary" size="sm" :loading="pending" @click="load">{{
             t('common.retry')
           }}</UiButton>
         </div>
         <div
-          v-if="error && !hasLoadedRows"
+          v-if="error && !hasLoadedRows && !pending"
           role="alert"
           style="
             padding: 14px;
@@ -897,12 +879,12 @@ const timelineMetaOf = (row: LogRow) => {
         >
           <span>{{ errorBannerText }}</span>
           <span class="dim">{{ error }}</span>
-          <UiButton variant="secondary" size="sm" :disabled="pending" @click="load">{{
+          <UiButton variant="secondary" size="sm" :loading="pending" @click="load">{{
             t('common.retry')
           }}</UiButton>
         </div>
         <div
-          v-if="(!error || hasLoadedRows) && view === 'events'"
+          v-if="(!error || hasLoadedRows || pending) && view === 'events'"
           style="overflow: auto; max-height: 680px"
           :aria-busy="pending || undefined"
         >
@@ -957,7 +939,8 @@ const timelineMetaOf = (row: LogRow) => {
                 >
                 <td class="mono">{{ row.status ?? row.outcome ?? '—' }}</td>
               </tr>
-              <tr v-if="!pending && !logs.length"
+              <UiSkeletonRows v-if="pending && !logs.length" :cols="6" :rows="8" />
+              <tr v-else-if="!logs.length"
                 ><td colspan="6" class="muted" style="padding: 18px">
                   <div
                     style="
@@ -979,7 +962,7 @@ const timelineMetaOf = (row: LogRow) => {
           >
         </div>
         <div
-          v-else-if="!error || hasLoadedRows"
+          v-else-if="!error || hasLoadedRows || pending"
           style="overflow: auto; max-height: 680px"
           :aria-busy="pending || undefined"
         >
@@ -1027,7 +1010,8 @@ const timelineMetaOf = (row: LogRow) => {
                 <td class="mono">{{ row.cpuMs ?? '—' }} / {{ row.wallMs ?? '—' }} ms</td
                 ><td class="mono">{{ row.logCount }}</td>
               </tr>
-              <tr v-if="!pending && !invocations.length"
+              <UiSkeletonRows v-if="pending && !invocations.length" :cols="7" :rows="8" />
+              <tr v-else-if="!invocations.length"
                 ><td colspan="7" class="muted" style="padding: 18px">
                   <div
                     style="
@@ -1084,7 +1068,16 @@ const timelineMetaOf = (row: LogRow) => {
             @click="form.where = `fields.${key} = `"
             >fields.{{ key }}</button
           >
-          <span v-if="!fieldKeys.length" class="muted" style="font-size: 12px">{{
+          <UiSkeleton v-if="fieldsState === 'pending'" :lines="3" style="width: 100%" />
+          <template v-else-if="fieldsState === 'error'">
+            <span role="alert" class="muted" style="font-size: 12px">{{
+              t('logsExplorer.fieldsFailed')
+            }}</span>
+            <UiButton variant="secondary" size="sm" @click="loadFields">{{
+              t('common.retry')
+            }}</UiButton>
+          </template>
+          <span v-else-if="!fieldKeys.length" class="muted" style="font-size: 12px">{{
             t('logsExplorer.noStructuredFields')
           }}</span>
         </div>
@@ -1278,7 +1271,10 @@ const timelineMetaOf = (row: LogRow) => {
             </div>
           </div>
         </section>
-        <UiSkeleton v-else width="100%" height="120px" />
+        <UiSkeleton v-else-if="drawerPending" :lines="6" />
+        <p v-else class="muted" style="margin: 0; font-size: 12.5px">{{
+          t('logsExplorer.noInvocationLogs')
+        }}</p>
         <p class="muted inv-hint">{{ t('logsExplorer.privacyHint') }}</p>
       </aside>
     </div>

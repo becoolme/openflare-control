@@ -132,7 +132,7 @@ onMounted(() => load())
         </label>
         <div class="pnl-form-acts span-all">
           <UiButton size="sm" type="button" @click="reset">{{ t('common.clear') }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">{{ t('common.apply') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :loading="pending">{{ t('common.apply') }}</UiButton>
         </div>
       </form>
     </section>
@@ -186,7 +186,7 @@ onMounted(() => load())
     </section>
 
     <div v-if="nextCursor" style="display: flex; justify-content: center">
-      <UiButton size="sm" :disabled="pending" data-more @click="load(true)">{{ t('common.loadMore') }}</UiButton>
+      <UiButton size="sm" :loading="pending" data-more @click="load(true)">{{ t('common.loadMore') }}</UiButton>
     </div>
   </div>
 </template>

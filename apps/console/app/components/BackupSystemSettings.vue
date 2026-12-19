@@ -145,12 +145,18 @@ async function save() {
         </p>
       </div>
     </header>
-    <p v-if="pending && !data" class="pnl-note" role="status">Loading backup settings…</p>
+    <UiSkeleton v-if="pending && !data" :lines="4" label="Loading backup settings…" />
     <p v-else-if="error" class="pnl-note" role="alert" style="color: var(--err)"
       >Backup settings could not be loaded: {{ error.message }}
       <UiButton size="sm" @click="refresh()">Retry</UiButton></p
     >
-    <form ref="settingsForm" class="pnl-form pnl-grid" novalidate @submit.prevent="save">
+    <form
+      v-if="data"
+      ref="settingsForm"
+      class="pnl-form pnl-grid"
+      novalidate
+      @submit.prevent="save"
+    >
       <label class="control-field"
         >Back up every (hours, 0 = off)
         <input
