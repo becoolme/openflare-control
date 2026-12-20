@@ -1567,6 +1567,7 @@ export async function performUpdate(job, store, config) {
       execTextImpl,
       composeEnv,
       pullTimeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+      log,
     })
     if (consolePasswordCheck.status === 'unavailable') {
       throw new UpdateFailed(

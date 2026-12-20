@@ -196,3 +196,24 @@ test('a failed probe force-removes its ephemeral container without exposing the 
     'no docker argv contains the password'
   )
 })
+
+test('the probed password is trimmed the way the file-secret boot path reads it', async () => {
+  const calls = []
+  await preflightConsolePasswordAgainstTarget({
+    envText: 'CONSOLE_AUTH_PASSWORD="  correct horse battery staple  "\n',
+    composeModel,
+    releaseDigestEvidence: evidence,
+    composeEnv: {},
+    execTextImpl: async (cmd, args, options) => {
+      calls.push({ cmd, args, options })
+      if (args[0] === 'run') return { stdout: '{"status":"ok"}\n', stderr: '' }
+      return { stdout: '', stderr: '' }
+    },
+  })
+  const run = calls.find((call) => call.args[0] === 'run')
+  assert.equal(
+    run.options.input,
+    'correct horse battery staple',
+    'the probe validates the trimmed value the plane boot check actually applies'
+  )
+})

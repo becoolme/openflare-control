@@ -256,8 +256,8 @@ the installation, runs the validator in a network-isolated read-only container,
 and passes the password only on stdin. A rejection names
 `CONSOLE_AUTH_PASSWORD` and explains how to replace it, but never prints the
 current value. This happens before the backup, checkout, env mutation and every
-service recreate; only the target image pull itself has occurred. Installations
-using first-run setup without a console password skip the probe. Older updaters
+service recreate; the only Docker-visible change is the pulled target plane
+image itself. Installations without a console password skip the probe. Older updaters
 cannot perform this check retroactively: use the release notes for the target
 version and repair a weak password before upgrading, then let subsequent
 upgrades be protected by the newer updater.

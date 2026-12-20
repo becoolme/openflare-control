@@ -110,15 +110,25 @@ export async function preflightConsolePasswordAgainstTarget({
   composeEnv,
   pullTimeoutMs,
   timeoutMs = CONSOLE_PASSWORD_PROBE_TIMEOUT_MS,
+  log = null,
 }) {
-  const password = readEnvValue(envText, 'CONSOLE_AUTH_PASSWORD')
-  if (!password) return { status: 'skipped' }
+  const envPassword = readEnvValue(envText, 'CONSOLE_AUTH_PASSWORD')
+  if (!envPassword) return { status: 'skipped' }
+  // The all-in-one plane reads this secret through CONSOLE_AUTH_PASSWORD_FILE
+  // and envSecret trims file content, so boot validation applies to the
+  // trimmed value. A quoted dotenv assignment can carry leading/trailing
+  // whitespace into the secret; validating the untrimmed form would check a
+  // different password than the one the plane actually boots with.
+  const password = envPassword.trim()
   const adminToken = readEnvValue(envText, 'PLANE_ADMIN_TOKEN')
   if (adminToken && password === adminToken) {
     return { status: 'problem', problem: 'must be distinct from PLANE_ADMIN_TOKEN' }
   }
 
   const image = targetPlaneValidationReference(composeModel, releaseDigestEvidence)
+  await log?.(
+    'preflight: validating CONSOLE_AUTH_PASSWORD with the target plane boot validator (pulling only the signed target plane digest; the value is never logged)'
+  )
   await execTextImpl('docker', ['pull', image], {
     env: composeEnv,
     timeoutMs: pullTimeoutMs,
