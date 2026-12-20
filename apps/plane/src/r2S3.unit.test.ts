@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { presignUrl, signRequest } from './s3Client.js'
 import type { AppDeps } from './routes.js'
+import { parseDeleteObjectsXml } from './r2S3DeleteXml.js'
 import {
   canonicalS3Query,
   canonicalS3Uri,
@@ -343,5 +344,255 @@ describe('S3 authentication before request-body buffering', () => {
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('<Code>SignatureDoesNotMatch</Code>')
     expect(queries.some((query) => query.includes('update plane_r2_s3_tokens'))).toBe(false)
+  })
+})
+
+describe('DeleteObjects XML parsing', () => {
+  it('extracts keys and quiet mode from the Delete body', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>false</Quiet><Object><Key>one.txt</Key></Object><Object><Key>two&amp;three.txt</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['one.txt', 'two&three.txt'], quiet: false })
+    expect(
+      parseDeleteObjectsXml(
+        `<Delete><Object><Key>one.txt</Key></Object><Quiet> true </Quiet></Delete>`
+      )
+    ).toEqual({ keys: ['one.txt'], quiet: true })
+  })
+
+  it('does not treat a key named with escaped Quiet markup as quiet mode', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<Delete><Object><Key>&lt;Quiet&gt;true&lt;/Quiet&gt;</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['<Quiet>true</Quiet>'], quiet: false })
+  })
+
+  it('does not read Quiet markup embedded in a Key value as quiet mode', () => {
+    expect(
+      parseDeleteObjectsXml(`<Delete><Object><Key><Quiet>true</Quiet></Key></Object></Delete>`)
+    ).toEqual({ keys: ['<Quiet>true</Quiet>'], quiet: false })
+  })
+
+  it('rejects Key elements outside the Delete body', () => {
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Key>outside.txt</Key><Delete><Object><Key>inside.txt</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Delete><Object><Key>inside.txt</Key></Object></Delete><Key>outside.txt</Key>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Delete><Object><Key>inside.txt</Key></Object></Delete><Delete><Object><Key>other.txt</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('rejects DOCTYPE and ENTITY declarations', () => {
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<!DOCTYPE Delete [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><Delete><Object><Key>&xxe;</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml('<!ENTITY xxe "boom"><Delete><Object><Key>a</Key></Object></Delete>'),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('rejects missing, unclosed or commented-out Delete elements', () => {
+    expectS3Error(() => parseDeleteObjectsXml('<Object><Key>a</Key></Object>'), 'MalformedXML', 400)
+    expectS3Error(
+      () => parseDeleteObjectsXml('<Delete><Object><Key>a</Key></Object>'),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () => parseDeleteObjectsXml('<!-- <Delete><Object><Key>a</Key></Object></Delete> -->'),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('rejects unclosed comments and Key elements instead of skipping them', () => {
+    for (const xml of [
+      '<Delete><Object><Key>a</Key></Object></Delete><!-- tail',
+      '<Delete><Object><Key>a</Key><Key>b</Object></Delete>',
+    ]) {
+      expectS3Error(() => parseDeleteObjectsXml(xml), 'MalformedXML', 400)
+    }
+  })
+
+  it('handles maximum-size bodies of unclosed markup in linear time', () => {
+    const size = 1024 * 1024
+    const started = performance.now()
+    for (const token of ['<!--', '<Delete>', '<Delete ', '<?xml ', '<?xml a', '<Key>', '<Quiet>']) {
+      const filler = token.repeat(Math.floor(size / token.length))
+      expectS3Error(() => parseDeleteObjectsXml(filler), 'MalformedXML', 400)
+      expectS3Error(() => parseDeleteObjectsXml(`<Delete>${filler}</Delete>`), 'MalformedXML', 400)
+    }
+    // The quadratic scan needed tens of seconds for a single one of these.
+    expect(performance.now() - started).toBeLessThan(5_000)
+  })
+
+  it('ignores comments when locating the Delete root and parsing keys', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<!-- <Delete><Object><Key>fake</Key></Object></Delete> -->` +
+          `<Delete><!-- <Quiet>true</Quiet> --><Object><!-- note --><Key>real</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['real'], quiet: false })
+  })
+})
+
+describe('S3 ListObjectsV2 cell paging bounds', () => {
+  const TOKEN = {
+    id: 'token-id',
+    team_id: 'team-a',
+    label: 'test token',
+    access_key_id: ACCESS,
+    bucket_id: null,
+    bucket_name: null,
+    secret_enc: 'sealed-secret',
+  }
+  const BUCKET = {
+    bucket_name: 'bucket',
+    bucket_id: 'bucket-id',
+    team_id: 'team-a',
+    cluster_id: 'cell-a',
+    created_at: NOW,
+  }
+
+  function listTestApp(listResult: (index: number) => unknown): {
+    app: Hono
+    opCount: () => number
+  } {
+    let ops = 0
+    const query = async (text: string) => {
+      if (text.includes('from plane_r2_s3_tokens')) return { rows: [TOKEN], rowCount: 1 }
+      if (text.includes('from plane_r2_buckets')) return { rows: [BUCKET], rowCount: 1 }
+      if (text.includes("kind='STORAGE_PURGE'")) return { rows: [], rowCount: 0 }
+      if (text.includes('from plane_r2_mounts')) return { rows: [], rowCount: 0 }
+      if (text.includes('select status,result,error')) {
+        return {
+          rows: [{ status: 'DONE', result: listResult(ops - 1), error: null, expired: false }],
+          rowCount: 1,
+        }
+      }
+      return { rows: [], rowCount: 0 }
+    }
+    const app = new Hono()
+    registerR2S3(app, {
+      pool: {
+        query,
+        connect: async () => ({
+          query: async (text: string) => {
+            if (text.includes('insert into plane_cell_ops')) {
+              ops++
+              return { rows: [], rowCount: 1 }
+            }
+            return { rows: [], rowCount: text.includes('pg_advisory_xact_lock') ? 1 : 0 }
+          },
+          release: () => undefined,
+        }),
+      },
+      secrets: { decrypt: () => SECRET },
+    } as unknown as AppDeps)
+    return { app, opCount: () => ops }
+  }
+
+  async function list(app: Hono, path = '/s3/bucket?list-type=2'): Promise<Response> {
+    const signed = signRequest({
+      method: 'GET',
+      url: `http://s3.test${path}`,
+      region: 'auto',
+      accessKey: ACCESS,
+      secretKey: SECRET,
+      now: new Date(),
+    })
+    return app.request(signed.url, {
+      method: 'GET',
+      headers: { ...signed.headers, host: 's3.test' },
+    })
+  }
+
+  it('stops after a small budget of consecutive empty continuation pages', async () => {
+    const { app, opCount } = listTestApp(() => ({
+      objects: [],
+      prefixes: [],
+      truncated: true,
+      cursor: 'next',
+    }))
+    const response = await list(app)
+    expect(response.status).toBe(500)
+    const text = await response.text()
+    expect(text).toContain('<Code>InternalError</Code>')
+    expect(text).toContain('Too many empty pages')
+    expect(opCount()).toBe(5)
+  })
+
+  it('resets the empty-page counter after a page with entries', async () => {
+    const { app, opCount } = listTestApp((index) =>
+      index === 4
+        ? { objects: [{ key: 'a.txt' }], prefixes: [], truncated: true, cursor: 'after-a' }
+        : { objects: [], prefixes: [], truncated: true, cursor: `cursor-${index}` }
+    )
+    const response = await list(app)
+    expect(response.status).toBe(500)
+    expect(await response.text()).toContain('Too many empty pages')
+    expect(opCount()).toBe(10)
+  })
+
+  it('returns a truncated page with a continuation cursor when the time budget runs out', async () => {
+    const realNow = Date.now.bind(Date)
+    let offset = 0
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    try {
+      const { app, opCount } = listTestApp((index) => {
+        if (index === 0) {
+          offset = 31_000
+          return {
+            objects: [{ key: 'a.txt' }],
+            prefixes: [],
+            truncated: true,
+            cursor: 'next-cursor',
+          }
+        }
+        return { objects: [{ key: 'b.txt' }], prefixes: [], truncated: false, cursor: null }
+      })
+      const response = await list(app)
+      expect(response.status).toBe(200)
+      const text = await response.text()
+      expect(text).toContain('<Key>a.txt</Key>')
+      expect(text).not.toContain('<Key>b.txt</Key>')
+      expect(text).toContain('<IsTruncated>true</IsTruncated>')
+      const token = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(text)?.[1]
+      expect(token).toBeTruthy()
+      expect(JSON.parse(Buffer.from(token!, 'base64url').toString('utf8'))).toEqual({
+        c: 'next-cursor',
+      })
+      expect(opCount()).toBe(1)
+    } finally {
+      nowSpy.mockRestore()
+    }
   })
 })

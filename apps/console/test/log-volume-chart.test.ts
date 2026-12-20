@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import LogVolumeChart from '~/components/observability/LogVolumeChart.vue'
@@ -38,6 +40,11 @@ describe('log volume buckets', () => {
       1, 1, 2, 4, 10, 20, 60, 100, 200,
     ])
   })
+
+  it('falls back to one for a non-finite axis peak', () => {
+    expect(logVolumeAxisMax(Number.NaN)).toBe(1)
+    expect(logVolumeAxisMax(Number.POSITIVE_INFINITY)).toBe(1)
+  })
 })
 
 describe('log volume chart', () => {
@@ -54,6 +61,20 @@ describe('log volume chart', () => {
     expect(live.text()).toContain('error 1')
     await plot.trigger('keydown', { key: 'ArrowRight' })
     expect(live.text()).toContain(': 0')
+  })
+
+  it('clamps the tooltip inside the plot and lets it wrap on narrow screens', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'app/components/observability/LogVolumeChart.vue'),
+      'utf8'
+    )
+    expect(source).toMatch(
+      /@media \(max-width: 520px\) \{[\s\S]*?\.lv-tip,\s*\.lv-tip\.flip \{[\s\S]*?min-width: 0;[\s\S]*?max-width: 100%;[\s\S]*?white-space: normal;/
+    )
+    expect(source).toMatch(/\.lv-tip\.flip \{\s*left: auto;\s*right: 0;/)
+    expect(source).toContain("'--lv-tip-x': `${activeCenter}%`")
+    expect(source).toContain('left: var(--lv-tip-x);')
+    expect(source).not.toContain(':style="{ left: `${activeCenter}%` }"')
   })
 
   it('separates loading, unavailable, empty and refreshing', async () => {

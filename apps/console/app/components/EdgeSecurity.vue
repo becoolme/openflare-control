@@ -351,7 +351,7 @@ function cancelRemove() {
         >
         <span class="grow" />
         <select
-          v-if="current?.hosts.length && !edit"
+          v-if="current?.hosts.length && !edit && !list"
           v-model="selectedHost"
           :aria-label="tr('host')"
           :disabled="action.pending.value"

@@ -1095,10 +1095,10 @@ const retentionSweeper = startRetentionSweeper({
           {
             metrics,
             bundleStore,
+            logstore,
             // Periodic build-image GC (§12.2): tag deletion runs only
-            // against the configured first-party registry, with the same
-            // per-team push credentials claims use and the manifest
-            // resolver's private-host allowlist for that host only.
+            // against the configured first-party registry, using the same
+            // per-team credentials and manifest resolver private-host allowlist.
             ...(imageBuilds.buildRegistry
               ? {
                   buildImages: {

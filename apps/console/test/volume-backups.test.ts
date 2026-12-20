@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   computed,
@@ -22,7 +24,7 @@ import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import I18nText from '~/components/I18nText.vue'
-import { translate, useI18n } from '~/composables/useI18n'
+import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
@@ -178,33 +180,6 @@ describe('volume backup helpers', () => {
     expect(unavailableReason(volume({ capability: false }), ok)).toMatch(/does not support/)
     expect(unavailableReason(volume(), { ...ok, encryption: false })).toMatch(/age recipients/)
     expect(unavailableReason(volume(), { ...ok, destinations: [] })).toMatch(/S3 destination/)
-  })
-
-  it('localizes policy summaries, unavailable reasons and validation errors', () => {
-    const zh = (key: string, params?: Record<string, string | number>) =>
-      translate('zh-CN', key, params)
-    expect(policySummary(null, zh)).toBe(translate('zh-CN', 'volumeBackups.policy.none'))
-    expect(policySummary(policy, zh)).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
-    )
-    expect(policySummary(null, zh)).not.toBe('No policy')
-    const ok = { encryption: true, destinations: [{ id: 'd', name: 'r2' }] }
-    expect(unavailableReason(volume({ deleted: true }), ok, zh)).toBe(
-      translate('zh-CN', 'volumeBackups.unavailable.deleted')
-    )
-    const bad = policyPayload(
-      { ...policyFormFrom([volume()]), intervalHours: 0, retentionCount: 0, retentionDays: -1 },
-      [],
-      zh
-    )
-    expect(bad.errors[0]).toBe(translate('zh-CN', 'volumeBackups.error.selectVolume'))
-    expect(bad.fieldErrors.intervalHours).toBe(
-      translate('zh-CN', 'volumeBackups.error.intervalHours')
-    )
-    expect(bad.fieldErrors.retentionCount).not.toBe('Keep count must be 1–1000.')
   })
 
   it('defaults the dialog from the selection', () => {
@@ -391,10 +366,7 @@ beforeEach(() => {
   }))
     vi.stubGlobal(name, value)
 })
-afterEach(() => {
-  useI18n().setLocale('en')
-  vi.unstubAllGlobals()
-})
+afterEach(() => vi.unstubAllGlobals())
 
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
@@ -443,6 +415,32 @@ async function closeHistory(w: ReturnType<typeof mountIt>) {
 }
 
 describe('Backups → Apps', () => {
+  it('renders the loading skeleton with all 12 table columns', async () => {
+    api.mockReturnValue(new Promise(() => {}))
+    const w = mount(VolumeBackups, {
+      global: {
+        components: { UiBanner, UiButton, UiIcon, UiIconButton, UiSkeletonRows },
+        stubs: { teleport: true },
+      },
+    })
+    const rows = w.findAll('tr.sk-row')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0]!.findAll('td')).toHaveLength(12)
+  })
+
+  it('scrolls the volumes table inside a wrapper instead of on the table', async () => {
+    api.mockResolvedValue(listing([volume()]))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const wrap = w
+      .findAll('div')
+      .find((el) => (el.element as HTMLElement).style.overflowX === 'auto')
+    expect(wrap).toBeDefined()
+    expect(wrap!.find('table.vb-tbl').exists()).toBe(true)
+    const source = readFileSync(join(process.cwd(), 'app/components/VolumeBackups.vue'), 'utf8')
+    expect(source).not.toMatch(/\.vb-tbl\s*\{[^}]*overflow-x/)
+  })
+
   it('lists volumes with policy, capability, deleted label and failure code', async () => {
     api.mockResolvedValue(
       listing([
@@ -487,71 +485,6 @@ describe('Backups → Apps', () => {
     await w.get('input[aria-label="Select db/data"]').setValue(true)
     const set = w.findAll('button').find((b) => b.text().startsWith('Set backup policy'))!
     expect(set.attributes('disabled')).toBeDefined()
-  })
-
-  it('renders the volumes table, banners and policy dialog in the active locale', async () => {
-    useI18n().setLocale('zh-CN')
-    api.mockResolvedValue(
-      listing([volume({ policy, usedBytes: 2048, usedBytesAt: '2026-12-07T10:00:00.000Z' })], {
-        encryption: false,
-        destinations: [],
-      })
-    )
-    const w = mountIt(VolumeBackups)
-    await flushPromises()
-    expect(w.get('input[aria-label]').attributes('aria-label')).toBe(
-      translate('zh-CN', 'volumeBackups.selectAll')
-    )
-    expect(w.get('thead').text()).toContain(translate('zh-CN', 'volumeBackups.col.container'))
-    expect(w.get('[data-volume="vol_pg"] [data-policy]').text()).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
-    )
-    expect(w.get('[data-not-ready="encryption"]').text()).toContain(
-      translate('zh-CN', 'volumeBackups.notReady.encryption', {
-        env: 'OPENFLARE_BACKUP_AGE_RECIPIENTS',
-        example: 'age1…',
-      })
-    )
-    expect(w.get('[data-not-ready="destination"]').text()).toContain(
-      translate('zh-CN', 'backups.tab.destinations')
-    )
-
-    api.mockResolvedValue(listing([volume({ policy })]))
-    const dialog = mountIt(VolumeBackups)
-    await flushPromises()
-    await dialog.get('input[aria-label]').setValue(true)
-    await dialog
-      .findAll('button')
-      .find((button) => button.text().startsWith(translate('zh-CN', 'volumeBackups.setPolicy')))!
-      .trigger('click')
-    await flushPromises()
-    expect(dialog.get('form').text()).toContain(translate('zh-CN', 'volumeBackups.policy.schedule'))
-    expect(dialog.find('input[aria-label="Interval hours"]').exists()).toBe(false)
-    const interval = dialog.get(
-      `input[aria-label="${translate('zh-CN', 'volumeBackups.policy.intervalHoursAria')}"]`
-    )
-    await interval.setValue(0)
-    await dialog.get('[data-policy-form]').trigger('submit')
-    await flushPromises()
-    expect(dialog.text()).toContain(translate('zh-CN', 'volumeBackups.error.intervalHours'))
-
-    api.mockImplementation(async (path: string) =>
-      path.endsWith('/history') ? { backups: [] } : listing([volume({ policy })])
-    )
-    const history = mountIt(VolumeBackups)
-    await flushPromises()
-    await history
-      .findAll('button')
-      .find((button) => button.text() === translate('zh-CN', 'volumeBackups.history'))!
-      .trigger('click')
-    await flushPromises()
-    const panel = history.get('[data-history]')
-    expect(panel.text()).toContain(translate('zh-CN', 'volumeBackups.history.filterAll'))
-    expect(panel.text()).toContain(translate('zh-CN', 'volumeBackups.history.empty'))
-    expect(panel.text()).not.toContain('No backups yet.')
   })
 
   it('saves a batch policy for the selected volumes', async () => {

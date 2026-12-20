@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -21,7 +23,8 @@ vi.stubGlobal('useRouter', () => ({
   push,
   resolve: (value: { fullPath?: string }) => ({ fullPath: value.fullPath ?? '' }),
 }))
-vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+const activeTeam = ref('team-1')
+vi.stubGlobal('useTeamSelection', () => ({ activeTeam }))
 
 const stubs = {
   UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
@@ -82,6 +85,7 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
 describe('observability logs URL state', () => {
   beforeEach(() => {
     route.query = {}
+    activeTeam.value = 'team-1'
     api.mockReset()
     push.mockReset().mockResolvedValue(undefined)
     api.mockImplementation((path: string) => {
@@ -568,6 +572,104 @@ describe('observability logs URL state', () => {
     expect(target.query).toMatchObject({ q: 'end', since: '1700000000000', until: '1700003599999' })
   })
 
+  it('reloads structured field suggestions when the active team changes', async () => {
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        const team = new URLSearchParams(path.split('?')[1]).get('team')
+        return Promise.resolve({ fields: team === 'team-2' ? ['cacheStatus'] : ['oldField'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldField')
+
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(calls('/fields')).toHaveLength(2)
+    expect(calls('/fields').at(-1)).toContain('team=team-2')
+    expect(wrapper.text()).toContain('fields.cacheStatus')
+    expect(wrapper.text()).not.toContain('fields.oldField')
+  })
+
+  it('reloads structured field suggestions when the locked worker changes', async () => {
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        const workers = new URLSearchParams(path.split('?')[1]).get('workers')
+        return Promise.resolve({ fields: [workers === 'team-1:two' ? 'newWorker' : 'oldWorker'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer({ lockedWorkerId: 'team-1:one' })
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldWorker')
+
+    await wrapper.setProps({ lockedWorkerId: 'team-1:two' })
+    await flush()
+    expect(calls('/fields')).toHaveLength(2)
+    expect(calls('/fields').at(-1)).toContain('workers=team-1%3Atwo')
+    expect(wrapper.text()).toContain('fields.newWorker')
+    expect(wrapper.text()).not.toContain('fields.oldWorker')
+  })
+
+  it('drops previous team suggestions when the fields reload fails', async () => {
+    let fieldsCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        fieldsCalls++
+        if (fieldsCalls === 1) return Promise.resolve({ fields: ['oldField'] })
+        return Promise.reject(new Error('fields down'))
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldField')
+
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(wrapper.text()).not.toContain('fields.oldField')
+    expect(wrapper.text()).toContain("Couldn't load structured fields.")
+  })
+
+  it('ignores a late structured fields response for a previous team', async () => {
+    let resolveFirst!: (value: unknown) => void
+    let fieldsCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        fieldsCalls++
+        if (fieldsCalls === 1)
+          return new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        return Promise.resolve({ fields: ['newField'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(wrapper.text()).toContain('fields.newField')
+
+    resolveFirst({ fields: ['staleField'] })
+    await flush()
+    expect(wrapper.text()).toContain('fields.newField')
+    expect(wrapper.text()).not.toContain('fields.staleField')
+  })
+
   it('ignores a slower response for an earlier filter', async () => {
     let resolveFirst!: (value: unknown) => void
     let logCalls = 0
@@ -1014,6 +1116,7 @@ describe('observability logs loading states', () => {
   const never = () => new Promise(() => {})
   beforeEach(() => {
     route.query = {}
+    activeTeam.value = 'team-1'
     api.mockReset()
     push.mockReset().mockResolvedValue(undefined)
   })
@@ -1075,5 +1178,29 @@ describe('observability logs loading states', () => {
     route.query = { since: '1700000000000', until: '1700604800000' }
     await flush()
     expect(calls('/logs/stats').at(-1)).toContain('interval=7200000')
+  })
+})
+
+describe('observability logs narrow filter grid', () => {
+  it('spans the where clause across two columns only at 420px and wider', async () => {
+    route.query = {}
+    api.mockReset()
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      return Promise.resolve({ logs: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    const where = wrapper.get('input.logs-where')
+    expect(where.attributes('style')).toBeUndefined()
+    const source = readFileSync(
+      join(process.cwd(), 'app/components/observability/LogsExplorer.vue'),
+      'utf8'
+    )
+    expect(source).not.toMatch(/style="grid-column: span 2"/)
+    expect(source).toMatch(
+      /@media \(min-width: 420px\) \{\s*\.logs-where \{\s*grid-column: span 2;/
+    )
   })
 })

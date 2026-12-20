@@ -380,6 +380,9 @@ export function createApp(deps: AppDeps): Hono {
         metrics: deps.metrics.ingestWriterStatus(),
         logs: deps.logstore?.ingestWriterStatus() ?? null,
       },
+      ingestReaders: {
+        logs: deps.logstore?.readerStatus() ?? null,
+      },
     })
   )
 
@@ -390,10 +393,15 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.prometheus) {
     app.route(
       '/',
-      createPrometheusApp(deps.metrics, deps.prometheus, () => [
-        { writer: 'metrics', ...deps.metrics.ingestWriterStatus() },
-        ...(deps.logstore ? [{ writer: 'logs', ...deps.logstore.ingestWriterStatus() }] : []),
-      ])
+      createPrometheusApp(
+        deps.metrics,
+        deps.prometheus,
+        () => [
+          { writer: 'metrics', ...deps.metrics.ingestWriterStatus() },
+          ...(deps.logstore ? [{ writer: 'logs', ...deps.logstore.ingestWriterStatus() }] : []),
+        ],
+        () => (deps.logstore ? [{ reader: 'logs', ...deps.logstore.readerStatus() }] : [])
+      )
     )
   }
 

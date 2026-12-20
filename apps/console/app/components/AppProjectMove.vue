@@ -17,17 +17,26 @@ const action = useAction()
 const projects = ref<ProjectInfo[]>([])
 const projectsPending = ref(false)
 const projectsError = ref<string | null>(null)
+let projectsSeq = 0
 async function loadProjects() {
-  if (!props.teamId) return
+  const seq = ++projectsSeq
+  if (!props.teamId) {
+    projects.value = []
+    projectsPending.value = false
+    projectsError.value = null
+    return
+  }
   projectsPending.value = true
   projectsError.value = null
   try {
     const result = await consoleApi<{ projects?: ProjectInfo[] }>(projectsApiPath(props.teamId))
+    if (seq !== projectsSeq) return
     projects.value = result.projects ?? []
   } catch (error) {
-    projectsError.value = error instanceof Error ? error.message : String(error)
+    if (seq === projectsSeq)
+      projectsError.value = error instanceof Error ? error.message : String(error)
   } finally {
-    projectsPending.value = false
+    if (seq === projectsSeq) projectsPending.value = false
   }
 }
 watch(
@@ -92,13 +101,23 @@ const canMove = computed(
     !projectsPending.value
 )
 const confirmOpen = ref(false)
+function clearActionError() {
+  action.error.value = null
+  action.errorDetail.value = null
+}
+function closeConfirm() {
+  confirmOpen.value = false
+  clearActionError()
+}
 function reset() {
   project.value = props.projectName ?? ''
   environment.value = props.environmentName ?? ''
-  confirmOpen.value = false
+  closeConfirm()
 }
 function requestMove() {
-  if (canMove.value) confirmOpen.value = true
+  if (!canMove.value) return
+  clearActionError()
+  confirmOpen.value = true
 }
 async function confirmMove() {
   const target = { project: project.value, environment: environment.value }
@@ -111,7 +130,7 @@ async function confirmMove() {
     { success: t('appMove.moved', target) }
   )
   if (done !== undefined) {
-    confirmOpen.value = false
+    closeConfirm()
     emit('moved')
   }
 }
@@ -184,7 +203,7 @@ async function confirmMove() {
       width="460px"
       alert
       :static="action.pending.value"
-      @close="confirmOpen = false"
+      @close="closeConfirm"
     >
       <template #title>{{ t('appMove.confirmTitle', { name }) }}</template>
       <div class="dlg-body">
@@ -198,12 +217,9 @@ async function confirmMove() {
           >{{ action.error.value }}</p
         >
         <div class="dlg-acts">
-          <UiButton
-            variant="secondary"
-            :disabled="action.pending.value"
-            @click="confirmOpen = false"
-            >{{ t('common.cancel') }}</UiButton
-          >
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeConfirm">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="confirmMove">
             {{ action.pending.value ? t('common.saving') : t('appMove.confirm') }}
           </UiButton>

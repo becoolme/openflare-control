@@ -156,6 +156,7 @@ let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
  * invocation) must never overwrite the rows for the current selection. */
 let requestSeq = 0
 let drawerSeq = 0
+let fieldsSeq = 0
 const drawerPanel = ref<HTMLElement | null>(null)
 let drawerReturnFocus: HTMLElement | null = null
 
@@ -268,17 +269,20 @@ async function loadMore() {
   }
 }
 async function loadFields() {
+  const seq = ++fieldsSeq
   const p = new URLSearchParams()
   if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
   p.set('hours', '24')
+  fieldKeys.value = []
   fieldsState.value = 'pending'
   try {
     const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)
+    if (seq !== fieldsSeq) return
     fieldKeys.value = data.fields
     fieldsState.value = 'ready'
   } catch {
-    fieldsState.value = 'error'
+    if (seq === fieldsSeq) fieldsState.value = 'error'
   }
 }
 async function applyFilters() {
@@ -430,9 +434,11 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void loadFields()
 })
+watch([activeTeam, () => props.lockedWorkerId], () => void loadFields())
 onBeforeUnmount(() => {
   ++requestSeq
   ++drawerSeq
+  ++fieldsSeq
   restoreDrawerFocus()
   window.removeEventListener('keydown', onKeydown)
   if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
@@ -801,9 +807,9 @@ const timelineMetaOf = (row: LogRow) => {
       <input v-model="form.until" type="datetime-local" :aria-label="t('ops.until')" />
       <input
         v-model="form.where"
+        class="logs-where"
         placeholder="where: fields.cacheStatus = HIT"
         :aria-label="t('logsExplorer.whereClause')"
-        style="grid-column: span 2"
       />
       <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
     </form>
@@ -1317,6 +1323,14 @@ const timelineMetaOf = (row: LogRow) => {
 .logs-layout > * {
   min-width: 0;
 }
+.logs-where {
+  min-width: 0;
+}
+@media (min-width: 420px) {
+  .logs-where {
+    grid-column: span 2;
+  }
+}
 @media (max-width: 900px) {
   .logs-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1360,7 +1374,8 @@ const timelineMetaOf = (row: LogRow) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 380px;
+  max-width: 100%;
+  min-width: 0;
 }
 .inv-meta {
   display: grid;
@@ -1461,6 +1476,12 @@ const timelineMetaOf = (row: LogRow) => {
   gap: 10px;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .rb-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 .rb-name {
   color: var(--t2);

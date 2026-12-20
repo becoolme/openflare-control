@@ -7,6 +7,11 @@ import { secretContexts } from './secretContexts.js'
 import { FailureBudget, insertAuditEvent, requestIdOf, requestIp } from './audit.js'
 import { r2CellPayload } from './admin/services/r2.js'
 import { rfc3986 } from './s3Client.js'
+import { parseDeleteObjectsXml } from './r2S3DeleteXml.js'
+import { S3Error } from './r2S3Error.js'
+import { xmlEscape } from './r2S3Xml.js'
+
+export { S3Error }
 
 /**
  * S3-compatible data endpoint for R2 buckets (path style).
@@ -27,6 +32,9 @@ const MAX_XML_BYTES = 1024 * 1024
 const MAX_SKEW_MS = 15 * 60_000
 const MAX_PRESIGN_EXPIRES_SEC = 7 * 24 * 60 * 60
 const OP_WAIT_MS = 25_000
+const MAX_LIST_PAGES = 1000
+const MAX_LIST_EMPTY_PAGES = 5
+const LIST_BUDGET_MS = 30_000
 const RESERVED_TOP_LEVEL = new Set([
   'api',
   'healthz',
@@ -40,18 +48,6 @@ const RESERVED_TOP_LEVEL = new Set([
 ])
 
 const authFailureBudget = new FailureBudget(1000, 60_000, 'r2-s3-auth-failure')
-
-export class S3Error extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly headers: Record<string, string> = {}
-  ) {
-    super(message)
-    this.name = 'S3Error'
-  }
-}
 
 export interface R2S3Token {
   id: string
@@ -585,7 +581,8 @@ async function callR2Op(
   token: R2S3Token,
   bucket: R2S3Bucket,
   kind: 'R2_GET' | 'R2_HEAD' | 'R2_PUT' | 'R2_DELETE' | 'R2_LIST',
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  deadlineAt?: number
 ): Promise<unknown> {
   const cellPayload = r2CellPayload(kind, payload)
   const opId = randomUUID()
@@ -640,7 +637,10 @@ async function callR2Op(
     await loadBucket(deps, token, bucket.bucket_name)
     throw new S3Error(503, 'ServiceUnavailable', 'The bucket backend is not ready; retry shortly.')
   }
-  const deadline = Date.now() + OP_WAIT_MS
+  const deadline =
+    deadlineAt === undefined
+      ? Date.now() + OP_WAIT_MS
+      : Math.min(Date.now() + OP_WAIT_MS, deadlineAt)
   const signal = c.req.raw.signal
   let delayMs = 25
   for (;;) {
@@ -680,32 +680,6 @@ async function callR2Op(
     await sleepUnlessAborted(delayMs, signal)
     delayMs = Math.min(delayMs * 2, 250)
   }
-}
-
-function xmlEscape(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
-}
-
-function xmlCodePoint(value: number): string {
-  return Number.isInteger(value) && value >= 0 && value <= 0x10ffff
-    ? String.fromCodePoint(value)
-    : '\uFFFD'
-}
-
-function xmlUnescape(value: string): string {
-  return value
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => xmlCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec: string) => xmlCodePoint(Number(dec)))
-    .replaceAll('&amp;', '&')
 }
 
 function safeHeaderValue(value: unknown): string | null {
@@ -1089,11 +1063,22 @@ async function listObjectsV2(
   const prefixes: string[] = []
   let lastEntryKey: string | null = null
   let pages = 0
+  let emptyPages = 0
+  const listDeadline = Date.now() + LIST_BUDGET_MS
 
   while (objects.length + prefixes.length < maxKeys) {
-    if (pages++ > 1000) {
+    if (pages >= MAX_LIST_PAGES) {
       throw new S3Error(500, 'InternalError', 'Too many pages while listing objects.')
     }
+    if (Date.now() >= listDeadline) {
+      if (cellCursor !== undefined) {
+        isTruncated = true
+        nextToken = encodeContinuation({ c: cellCursor })
+        break
+      }
+      throw new S3Error(503, 'SlowDown', 'Timed out listing objects; retry.')
+    }
+    pages++
     const remaining = maxKeys - objects.length - prefixes.length
     const payload: Record<string, unknown> = {
       limit: Math.min(1000, Math.max(remaining, 1)),
@@ -1101,7 +1086,7 @@ async function listObjectsV2(
     if (prefix) payload.prefix = prefix
     if (delimiter) payload.delimiter = delimiter
     if (cellCursor !== undefined) payload.cursor = cellCursor
-    const result = await callR2Op(c, deps, token, bucket, 'R2_LIST', payload)
+    const result = await callR2Op(c, deps, token, bucket, 'R2_LIST', payload, listDeadline)
     const page =
       result && typeof result === 'object' && !Array.isArray(result)
         ? (result as Record<string, unknown>)
@@ -1165,9 +1150,15 @@ async function listObjectsV2(
     }
     cellCursor = page.cursor
     if (entries.length === 0) {
-      // The cell made progress but returned no entries; continue only while
-      // it still has a cursor, preventing an infinite empty-page loop.
-      if (!page.cursor) break
+      // The cell made progress but returned no entries. Allow only a few
+      // consecutive empty pages so a stuck cursor cannot enqueue hundreds of
+      // sequential cell ops in one request.
+      emptyPages++
+      if (emptyPages >= MAX_LIST_EMPTY_PAGES) {
+        throw new S3Error(500, 'InternalError', 'Too many empty pages while listing objects.')
+      }
+    } else {
+      emptyPages = 0
     }
   }
 
@@ -1381,30 +1372,8 @@ async function deleteObjects(
   body: Buffer,
   requestId: string
 ): Promise<Response> {
-  const xml = body.toString('utf8')
-  if (!/<Delete[\s>]/.test(xml)) {
-    throw new S3Error(
-      400,
-      'MalformedXML',
-      'The XML you provided was not well-formed or did not validate against our published schema.'
-    )
-  }
-  const keys: string[] = []
-  for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
-    const key = xmlUnescape(match[1] ?? '')
-    if (!key || Buffer.byteLength(key, 'utf8') > 1024) {
-      throw new S3Error(400, 'InvalidArgument', 'One or more object keys are invalid')
-    }
-    keys.push(key)
-  }
-  if (keys.length === 0) {
-    throw new S3Error(400, 'MalformedXML', 'The Delete request did not include any Key elements.')
-  }
-  if (keys.length > 1000) {
-    throw new S3Error(400, 'MalformedXML', 'A Delete request may contain at most 1000 keys.')
-  }
+  const { keys, quiet } = parseDeleteObjectsXml(body.toString('utf8'))
   await callR2Op(c, deps, token, bucket, 'R2_DELETE', { keys })
-  const quiet = /<Quiet>\s*true\s*<\/Quiet>/i.test(xml)
   const deleted = quiet
     ? ''
     : keys.map((key) => `<Deleted><Key>${xmlEscape(key)}</Key></Deleted>`).join('')

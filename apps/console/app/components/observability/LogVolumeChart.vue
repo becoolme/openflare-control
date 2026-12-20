@@ -189,7 +189,7 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
           v-if="activeSlot"
           class="lv-tip"
           :class="{ flip: activeCenter > 50 }"
-          :style="{ left: `${activeCenter}%` }"
+          :style="{ '--lv-tip-x': `${activeCenter}%` }"
           aria-hidden="true"
         >
           <div
@@ -375,6 +375,7 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
 .lv-tip {
   position: absolute;
   top: 0;
+  left: var(--lv-tip-x);
   z-index: 2;
   min-width: 140px;
   margin-left: 14px;
@@ -412,6 +413,24 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
   }
   .lv-x span:nth-child(even) {
     display: none;
+  }
+}
+@media (max-width: 520px) {
+  .lv-tip,
+  .lv-tip.flip {
+    min-width: 0;
+    max-width: 100%;
+    margin-left: 0;
+    transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .lv-tip {
+    left: 0;
+  }
+  .lv-tip.flip {
+    left: auto;
+    right: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

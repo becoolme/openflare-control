@@ -141,6 +141,10 @@ const send = (res, status, body) => {
 }
 const ok = (res, data, status = 200) => send(res, status, { data })
 const fail = (res, status, code, message) => send(res, status, { error: { code, message } })
+const UPDATE_CHECK_FAILED_MESSAGE = 'update check failed; details are in the updater logs'
+const logUpdateCheckFailure = (operation, error) => {
+  console.error(`[openflare-updater] ${operation} failed:`, error)
+}
 
 async function readJsonBody(req, limit = 16 * 1024) {
   const chunks = []
@@ -429,8 +433,9 @@ const server = createServer(async (req, res) => {
       try {
         ok(res, await checkPayload())
       } catch (error) {
+        logUpdateCheckFailure('update check', error)
         const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-        fail(res, 502, code, error instanceof Error ? error.message : String(error))
+        fail(res, 502, code, UPDATE_CHECK_FAILED_MESSAGE)
       }
       return
     }
@@ -847,8 +852,9 @@ const server = createServer(async (req, res) => {
             allowUnsignedReleaseAssets: sigstore.allowUnsignedReleaseAssets,
           })
         } catch (error) {
+          logUpdateCheckFailure('pre-update release check', error)
           const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-          fail(res, 502, code, error instanceof Error ? error.message : String(error))
+          fail(res, 502, code, UPDATE_CHECK_FAILED_MESSAGE)
           return
         }
         // last-check.json is an offer cache, not update state. A failed local
@@ -903,7 +909,7 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     console.error('[openflare-updater]', error)
     if (!res.headersSent) {
-      fail(res, 500, 'INTERNAL', error instanceof Error ? error.message : 'internal error')
+      fail(res, 500, 'INTERNAL', 'internal error')
     } else {
       res.end()
     }

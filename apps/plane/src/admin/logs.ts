@@ -246,6 +246,7 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
       {
         metrics: deps.metrics,
         bundleStore: deps.bundleStore,
+        logstore: deps.logstore,
         ...(deps.imageBuilds?.buildRegistry
           ? {
               buildImages: {

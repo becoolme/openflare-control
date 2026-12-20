@@ -503,144 +503,148 @@ async function applyRestore() {
         }}</UiButton
       >
     </div>
-    <table class="tbl vb-tbl">
-      <thead>
-        <tr>
-          <th style="width: 32px">
-            <input
-              type="checkbox"
-              :aria-label="t('volumeBackups.selectAll')"
-              :checked="allSelected"
-              :disabled="selectableIds.length === 0"
-              @change="toggleAll(($event.target as HTMLInputElement).checked)"
-            />
-          </th>
-          <th>{{ t('volumeBackups.col.team') }}</th>
-          <th>{{ t('volumeBackups.col.container') }}</th>
-          <th>{{ t('volumeBackups.col.volume') }}</th>
-          <th>{{ t('volumeBackups.col.mountPath') }}</th>
-          <th :title="t('volumeBackups.capacityTitle')">{{ t('volumeBackups.col.capacity') }}</th>
-          <th :title="t('volumeBackups.usedTitle')">{{ t('volumeBackups.col.used') }}</th>
-          <th>{{ t('volumeBackups.col.cell') }}</th>
-          <th>{{ t('volumeBackups.col.capability') }}</th>
-          <th>{{ t('volumeBackups.col.policy') }}</th>
-          <th>{{ t('volumeBackups.col.lastBackup') }}</th>
-          <th style="text-align: right"></th>
-        </tr>
-      </thead>
-      <tbody>
-        <UiSkeletonRows v-if="pending && !data" :cols="11" />
-        <tr v-else-if="error">
-          <td colspan="12" style="padding: 18px; color: var(--err)"
-            ><span role="alert">{{ error.message }}</span
-            ><UiButton
-              variant="secondary"
-              size="sm"
-              style="margin-left: 10px"
-              :disabled="pending"
-              @click="refresh()"
-              >{{ t('common.retry') }}</UiButton
-            ></td
-          >
-        </tr>
-        <tr v-else-if="volumes.length === 0">
-          <td colspan="12" class="muted" style="padding: 18px">
-            {{ t('volumeBackups.empty') }}
-          </td>
-        </tr>
-        <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
-          <td>
-            <input
-              type="checkbox"
-              :aria-label="
-                t('volumeBackups.selectVolume', { name: `${v.containerName}/${v.name}` })
-              "
-              :checked="selected.includes(v.volumeId)"
-              :disabled="!selectable(v)"
-              @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
-            />
-          </td>
-          <td class="sm mono">{{ v.teamId }}</td>
-          <td
-            ><span class="nm">{{ v.containerName }}</span></td
-          >
-          <td class="mono">
-            {{ v.name }}
-            <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
-              ><i></i>{{ t('volumeBackups.volumeDeleted') }}</span
+    <div style="overflow-x: auto">
+      <table class="tbl vb-tbl">
+        <thead>
+          <tr>
+            <th style="width: 32px">
+              <input
+                type="checkbox"
+                :aria-label="t('volumeBackups.selectAll')"
+                :checked="allSelected"
+                :disabled="selectableIds.length === 0"
+                @change="toggleAll(($event.target as HTMLInputElement).checked)"
+              />
+            </th>
+            <th>{{ t('volumeBackups.col.team') }}</th>
+            <th>{{ t('volumeBackups.col.container') }}</th>
+            <th>{{ t('volumeBackups.col.volume') }}</th>
+            <th>{{ t('volumeBackups.col.mountPath') }}</th>
+            <th :title="t('volumeBackups.capacityTitle')">{{ t('volumeBackups.col.capacity') }}</th>
+            <th :title="t('volumeBackups.usedTitle')">{{ t('volumeBackups.col.used') }}</th>
+            <th>{{ t('volumeBackups.col.cell') }}</th>
+            <th>{{ t('volumeBackups.col.capability') }}</th>
+            <th>{{ t('volumeBackups.col.policy') }}</th>
+            <th>{{ t('volumeBackups.col.lastBackup') }}</th>
+            <th style="text-align: right"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="12" />
+          <tr v-else-if="error">
+            <td colspan="12" style="padding: 18px; color: var(--err)"
+              ><span role="alert">{{ error.message }}</span
+              ><UiButton
+                variant="secondary"
+                size="sm"
+                style="margin-left: 10px"
+                :disabled="pending"
+                @click="refresh()"
+                >{{ t('common.retry') }}</UiButton
+              ></td
             >
-          </td>
-          <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-          <td
-            class="num"
-            :title="v.sizeGb ? t('volumeBackups.allocated', { size: v.sizeGb }) : undefined"
-            >{{ v.sizeGb ? t('volumeBackups.capacityValue', { size: v.sizeGb }) : '—' }}</td
-          >
-          <td
-            class="num"
-            data-used
-            :title="
-              v.usedBytesAt
-                ? t('volumeBackups.reported', { time: fmtDate(v.usedBytesAt) })
-                : t('volumeBackups.notReported')
-            "
-          >
-            {{ fmtUsed(v) }}
-          </td>
-          <td class="sm mono">{{ v.cellId }}</td>
-          <td class="sm">
-            <span v-if="v.capability" style="color: var(--ok)">{{
-              t('volumeBackups.supported')
-            }}</span>
-            <span v-else class="muted" :title="t('volumeBackups.unsupportedTitle')">{{
-              t('volumeBackups.unsupported')
-            }}</span>
-          </td>
-          <td class="sm" data-policy>{{ policySummary(v.policy, t) }}</td>
-          <td class="sm" data-last>
-            <template v-if="v.lastBackup">
-              <span
-                class="st"
-                :class="backupStatusTone(v.lastBackup.status)"
-                style="font-size: 12px"
-                ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+          </tr>
+          <tr v-else-if="volumes.length === 0">
+            <td colspan="12" class="muted" style="padding: 18px">
+              {{ t('volumeBackups.empty') }}
+            </td>
+          </tr>
+          <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
+            <td>
+              <input
+                type="checkbox"
+                :aria-label="
+                  t('volumeBackups.selectVolume', { name: `${v.containerName}/${v.name}` })
+                "
+                :checked="selected.includes(v.volumeId)"
+                :disabled="!selectable(v)"
+                @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
+              />
+            </td>
+            <td class="sm mono">{{ v.teamId }}</td>
+            <td
+              ><span class="nm">{{ v.containerName }}</span></td
+            >
+            <td class="mono">
+              {{ v.name }}
+              <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
+                ><i></i>{{ t('volumeBackups.volumeDeleted') }}</span
               >
-              <div class="muted">{{
-                fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
-              }}</div>
-              <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
-                {{ t('volumeBackups.archive') }}
-                <UiNum :value="v.lastBackup.bytes" kind="bytes" />
-              </div>
-              <div
-                v-if="backupFailure(v.lastBackup)"
-                class="vb-err"
-                :title="v.lastBackup.error ?? ''"
-              >
-                <span v-if="v.lastBackup.errorCode" class="mono">{{ v.lastBackup.errorCode }}</span>
-                {{ backupFailure(v.lastBackup)!.message }}
-              </div>
-            </template>
-            <span v-else class="muted">{{ t('volumeBackups.never') }}</span>
-          </td>
-          <td style="text-align: right; white-space: nowrap">
-            <UiButton
-              size="sm"
-              :disabled="!!unavailableReason(v, readiness, t) || v.active || action.pending.value"
+            </td>
+            <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
+            <td
+              class="num"
+              :title="v.sizeGb ? t('volumeBackups.allocated', { size: v.sizeGb }) : undefined"
+              >{{ v.sizeGb ? t('volumeBackups.capacityValue', { size: v.sizeGb }) : '—' }}</td
+            >
+            <td
+              class="num"
+              data-used
               :title="
-                unavailableReason(v, readiness, t) ??
-                (v.active ? t('volumeBackups.runningTitle') : t('volumeBackups.runNowTitle'))
+                v.usedBytesAt
+                  ? t('volumeBackups.reported', { time: fmtDate(v.usedBytesAt) })
+                  : t('volumeBackups.notReported')
               "
-              @click="runNow(v)"
-              >{{ v.active ? t('volumeBackups.running') : t('volumeBackups.runNow') }}</UiButton
             >
-            <UiButton size="sm" variant="secondary" @click="openHistory(v)">{{
-              t('volumeBackups.history')
-            }}</UiButton>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              {{ fmtUsed(v) }}
+            </td>
+            <td class="sm mono">{{ v.cellId }}</td>
+            <td class="sm">
+              <span v-if="v.capability" style="color: var(--ok)">{{
+                t('volumeBackups.supported')
+              }}</span>
+              <span v-else class="muted" :title="t('volumeBackups.unsupportedTitle')">{{
+                t('volumeBackups.unsupported')
+              }}</span>
+            </td>
+            <td class="sm" data-policy>{{ policySummary(v.policy, t) }}</td>
+            <td class="sm" data-last>
+              <template v-if="v.lastBackup">
+                <span
+                  class="st"
+                  :class="backupStatusTone(v.lastBackup.status)"
+                  style="font-size: 12px"
+                  ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+                >
+                <div class="muted">{{
+                  fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
+                }}</div>
+                <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
+                  {{ t('volumeBackups.archive') }}
+                  <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+                </div>
+                <div
+                  v-if="backupFailure(v.lastBackup)"
+                  class="vb-err"
+                  :title="v.lastBackup.error ?? ''"
+                >
+                  <span v-if="v.lastBackup.errorCode" class="mono">{{
+                    v.lastBackup.errorCode
+                  }}</span>
+                  {{ backupFailure(v.lastBackup)!.message }}
+                </div>
+              </template>
+              <span v-else class="muted">{{ t('volumeBackups.never') }}</span>
+            </td>
+            <td style="text-align: right; white-space: nowrap">
+              <UiButton
+                size="sm"
+                :disabled="!!unavailableReason(v, readiness, t) || v.active || action.pending.value"
+                :title="
+                  unavailableReason(v, readiness, t) ??
+                  (v.active ? t('volumeBackups.runningTitle') : t('volumeBackups.runNowTitle'))
+                "
+                @click="runNow(v)"
+                >{{ v.active ? t('volumeBackups.running') : t('volumeBackups.runNow') }}</UiButton
+              >
+              <UiButton size="sm" variant="secondary" @click="openHistory(v)">{{
+                t('volumeBackups.history')
+              }}</UiButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <UiDialog
@@ -1248,9 +1252,6 @@ async function applyRestore() {
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--b1);
-}
-.vb-tbl {
-  overflow-x: auto;
 }
 .vb-deleted {
   margin-left: 6px;

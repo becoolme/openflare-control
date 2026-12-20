@@ -8,7 +8,7 @@
  * imported from the archived TypeScript sources and still use production's
  * two-stage JSON.parse + Zod validation path.
  */
-import { execFileSync, execSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -25,6 +25,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
+import { extractGitArchive } from './lib/git-archive.mjs'
 import { expectedControlRejections, sameIssues } from './lib/wire-replay-legacy-rejections.mjs'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -98,13 +99,9 @@ function capturedStdout(result) {
 function requireOk(result) {
   if (!result.ok) failures.push(`${result.label} failed: ${result.stderrTail || result.stdoutTail}`)
 }
-function extract(repo, revision, destination) {
+async function extract(repo, revision, destination) {
   rmSync(destination, { recursive: true, force: true })
-  mkdirSync(destination, { recursive: true })
-  execSync(`git archive ${revision} | tar -x -C ${JSON.stringify(destination)}`, {
-    cwd: repo,
-    stdio: 'pipe',
-  })
+  await extractGitArchive(repo, revision, destination)
 }
 function fixtureDir(runtimeDir) {
   for (const name of ['of-wire', 'vrt-wire']) {
@@ -133,11 +130,11 @@ symlinkSync(
 )
 
 for (const [name, revision] of Object.entries(CONTROL_REVISIONS)) {
-  extract(root, revision, path.join(scratch, 'control', name))
+  await extract(root, revision, path.join(scratch, 'control', name))
 }
 for (const [name, revision] of Object.entries(RUNTIME_REVISIONS)) {
   const destination = path.join(scratch, 'runtime', name)
-  extract(runtimeHarness, revision, destination)
+  await extract(runtimeHarness, revision, destination)
   mkdirSync(path.join(destination, 'snapshot-protocol/tests'), { recursive: true })
   writeFileSync(
     path.join(destination, 'snapshot-protocol/tests/external_replay.rs'),

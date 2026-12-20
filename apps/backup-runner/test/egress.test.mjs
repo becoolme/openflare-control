@@ -8,6 +8,7 @@ import {
   blockedEgressHost,
   createPinnedLookup,
   loopbackOrMetadataHostname,
+  normalizeHostname,
   privateNetworkOrPublicIp,
 } from '../lib/egress.mjs'
 import { createPinnedRequest } from '../lib/pinnedRequest.mjs'
@@ -84,6 +85,20 @@ test('the synchronous host check matches the plane private-network policy', () =
     assert.equal(blockedEgressHost(host), false, host)
   }
   assert.equal(loopbackOrMetadataHostname('minio'), false)
+})
+
+test('trailing root dots normalize before loopback rejection', async () => {
+  let resolved = 0
+  const lookup = createPinnedLookup(async () => {
+    resolved += 1
+    return [{ address: '93.184.216.34', family: 4 }]
+  })
+  for (const hostname of ['localhost.', 'localhost..']) {
+    assert.equal(normalizeHostname(hostname), 'localhost')
+    const result = await lookupResult(lookup, hostname)
+    assert.match(result.error?.message ?? '', /host is not allowed/, hostname)
+  }
+  assert.equal(resolved, 0)
 })
 
 test('the pinned lookup vets DNS answers at connect time', async () => {

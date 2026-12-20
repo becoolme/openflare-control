@@ -16,6 +16,7 @@ import { publishCell } from './publish.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { testLogStore } from './logstore/index.js'
 import { secretContexts } from './secretContexts.js'
 import { workerEnvRef } from './workerEnvRefs.js'
 
@@ -163,6 +164,9 @@ maybe('reference plane routes', () => {
         metrics: { maxPending: 16, pending: expect.any(Number), active: expect.any(Number) },
         logs: null,
       },
+      ingestReaders: {
+        logs: null,
+      },
     })
     for (const path of ['of/desired', 'of/render-inputs', 'of/d1-ops', 'of/cell-ops']) {
       const res = await app.request(`/api/internal/clusters/${cluster}/${path}`)
@@ -175,6 +179,60 @@ maybe('reference plane routes', () => {
         })
       ).status
     ).toBe(401)
+  })
+
+  it('healthz and metrics report the log reader state separately from writers', async () => {
+    const logstore = testLogStore()
+    try {
+      const withLogs = createApp({
+        metrics: testMetricsStore(),
+        logstore,
+        store,
+        pool,
+        bundleStore: bundles,
+        secrets: TEST_SECRETS_CIPHER,
+        signing,
+        activationAckTimeoutMs: 0,
+        prometheus: { token: 'p'.repeat(32) },
+      })
+      const before = await withLogs.request('/healthz')
+      expect(await before.json()).toMatchObject({
+        ingestReaders: {
+          logs: {
+            state: 'idle',
+            pending: 0,
+            active: 0,
+            crashes: 0,
+            rejectedOverflow: 0,
+          },
+        },
+      })
+
+      await logstore.query({ limit: 10 })
+      const after = await withLogs.request('/healthz')
+      expect(await after.json()).toMatchObject({
+        ingestReaders: {
+          logs: {
+            state: 'running',
+            pending: 0,
+            active: 0,
+            crashes: 0,
+            rejectedOverflow: 0,
+          },
+        },
+      })
+
+      const scrape = await withLogs.request('/metrics', {
+        headers: { authorization: `Bearer ${'p'.repeat(32)}` },
+      })
+      expect(scrape.status).toBe(200)
+      const body = await scrape.text()
+      expect(body).toContain('openflare_ingest_reader_state{state="running",reader="logs"} 1')
+      expect(body).toContain('openflare_ingest_reader_pending{reader="logs"} 0')
+      expect(body).toContain('openflare_ingest_writer_state{state="idle",writer="logs"} 1')
+    } finally {
+      await logstore.closeAsync()
+    }
   })
 
   it('serves desired, render-inputs and bundles after a publish', async () => {

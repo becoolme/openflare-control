@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { formatBytes, formatCount, formatDuration } from '~/utils/format'
 
@@ -100,8 +101,15 @@ function niceCeil(v: number): number {
   return 10 * exp
 }
 const top = computed(() => niceCeil(Math.max(0, ...points.value.map((p) => value(p) ?? 0)) * 1.15))
-const t0 = computed(() => points.value[0]?.startMs ?? 0)
-const span = computed(() => Math.max(1, (points.value.at(-1)?.startMs ?? 0) - t0.value))
+const domain = computed(() => {
+  const first = points.value[0]?.startMs ?? 0
+  const last = points.value.at(-1)?.startMs ?? first
+  // A single bucket gets a span of one step either side so it sits mid-chart.
+  if (last <= first) return { t0: first - 60_000, span: 120_000 }
+  return { t0: first, span: last - first }
+})
+const t0 = computed(() => domain.value.t0)
+const span = computed(() => domain.value.span)
 const x = (t: number) => ((t - t0.value) / span.value) * W
 const y = (v: number) => PAD_T + (1 - Math.min(v, top.value) / top.value) * (H - PAD_T - PAD_B)
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -142,7 +150,7 @@ const dots = computed(() => runs.value.filter((r) => r.length === 1).map((r) => 
 const plot = ref<HTMLElement | null>(null)
 const hover = ref<number | null>(null)
 const keyboardInspect = ref(false)
-const readoutId = `rh-values-${Math.random().toString(36).slice(2, 9)}`
+const readoutId = `rh-values-${useId()}`
 const instructionsId = `${readoutId}-instructions`
 function onMove(e: PointerEvent) {
   keyboardInspect.value = false
