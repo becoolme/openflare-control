@@ -154,6 +154,32 @@ maybe('queued workflow admission through the plane API', () => {
     expect(
       (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status
     ).toBe(201)
+    // Only workers with an active version are published to the cell.
+    const versionId = `wfadm-version-${suffix}`
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+         values ($1,$2,$3,$4,$5)`,
+      [
+        versionId,
+        workerId,
+        '0'.repeat(64),
+        '1'.repeat(64),
+        {
+          versionId,
+          bundleSha256: '0'.repeat(64),
+          compatibilityDate: '2026-01-01',
+          compatibilityFlags: [],
+          bindings: [],
+          crons: [],
+          queueConsumers: [],
+          quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+        },
+      ]
+    )
+    await pool.query('update plane_workers set active_version_id=$1 where id=$2', [
+      versionId,
+      workerId,
+    ])
   })
 
   afterAll(async () => {
@@ -194,6 +220,7 @@ maybe('queued workflow admission through the plane API', () => {
     const refused = await call('POST', wfPath, {
       name: 'order-flow',
       className: 'OrderFlow',
+      binding: 'ORDER_FLOW',
       concurrencyLimit: 1,
       admissionMode: 'queue',
       queueDepthLimit: 250,
@@ -206,6 +233,7 @@ maybe('queued workflow admission through the plane API', () => {
     const created = await call('POST', wfPath, {
       name: 'order-flow',
       className: 'OrderFlow',
+      binding: 'ORDER_FLOW',
       concurrencyLimit: 1,
       admissionMode: 'queue',
       queueDepthLimit: 250,
@@ -285,6 +313,7 @@ maybe('queued workflow admission through the plane API', () => {
           await call('POST', wfPath, {
             name: 'order-flow',
             className: 'OrderFlow',
+            binding: 'ORDER_FLOW',
             ...bad,
           })
         ).status
@@ -297,6 +326,7 @@ maybe('queued workflow admission through the plane API', () => {
       {
         name: 'order-flow',
         className: 'OrderFlow',
+        binding: 'ORDER_FLOW',
         concurrencyLimit: 1,
         admissionMode: 'queue',
         queueDepthLimit: 10,

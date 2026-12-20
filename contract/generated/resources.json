@@ -1226,6 +1226,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.queueMessageRetention",
+          "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
         },
@@ -1948,7 +1953,7 @@
       "runtime": [
         {
           "variant": "ContainerService",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ContainerServiceBinding"
+          "schema": "openflare:snapshot-protocol/src/container_service_binding.rs#ContainerServiceBinding"
         }
       ],
       "runtimeSchemas": [
@@ -7593,9 +7598,24 @@
         }
       ],
       "bindings": [],
-      "runtime": [],
+      "runtime": [
+        {
+          "variant": "MtlsCertificate",
+          "schema": "openflare:snapshot-protocol/src/mtls_binding.rs#MtlsCertificateBinding"
+        }
+      ],
       "runtimeSchemas": [],
-      "inventory": [],
+      "inventory": [
+        {
+          "id": "mtls-certificates",
+          "source": "openflare:contract/binding-inventory.v1.json",
+          "smoke": {
+            "state": "unverified",
+            "owner": "facade-mtls",
+            "reason": "facade and provider mutual-TLS unit coverage exists but no deployable worker smoke case (needs a client-certificate fixture upstream)"
+          }
+        }
+      ],
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
@@ -8798,6 +8818,11 @@
           "repo": "control",
           "id": "storage-lifecycle-typed",
           "source": "contract/definitions/storage-lifecycle-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.queueMessageRetention",
+          "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
         },
         {
           "repo": "runtime",
@@ -11471,7 +11496,8 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
         "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas"
+        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas",
+        "openflare:snapshot-protocol/src/traffic_split.rs#TrafficSplitDesired"
       ],
       "inventory": [
         {
