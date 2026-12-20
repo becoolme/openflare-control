@@ -206,7 +206,7 @@ maybe('source map upload and log remapping e2e', () => {
       }),
     })
     expect(push.status).toBe(200)
-    const page = logstore.query({ cellId: cell, since: Date.now() - 60_000, limit: 10 })
+    const page = await logstore.query({ cellId: cell, since: Date.now() - 60_000, limit: 10 })
     expect(page.logs.find((row) => row.kind === 'exception')?.message).toBe(
       'TypeError: boom\n    at handler (src/foo.ts:1:1)'
     )
@@ -246,7 +246,11 @@ maybe('source map upload and log remapping e2e', () => {
       }),
     })
     expect(fallback.status).toBe(200)
-    const afterFallback = logstore.query({ cellId: cell, since: Date.now() - 60_000, limit: 10 })
+    const afterFallback = await logstore.query({
+      cellId: cell,
+      since: Date.now() - 60_000,
+      limit: 10,
+    })
     const rawRows = afterFallback.logs.filter(
       (row) => row.kind === 'exception' && row.invocationId === 'inv-2'
     )

@@ -729,7 +729,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
       const res = await push(h.app, [logRecord(1)])
       expect(res.status).toBe(200)
       expect(res.body.data).toMatchObject({ accepted: 1, dropped: 0, fastDrain: [] })
-      const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+      const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
       expect(stored.logs).toHaveLength(1)
       expect(warn.mock.calls.some((call) => String(call[0]).includes('subscriber failed'))).toBe(
         true
@@ -775,7 +775,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
     ])
     expect(res.status).toBe(200)
     expect(res.body.data).toMatchObject({ accepted: 2, dropped: 0 })
-    const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
     const exception = stored.logs.find((row) => row.kind === 'exception')
     expect(exception?.message).toBe('TypeError: boom\n    at handler (src/foo.ts:1:1)')
   })
@@ -808,7 +808,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
       },
     ])
     expect(res.status).toBe(200)
-    const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
     expect(stored.logs[0]?.message).toBe('TypeError: boom\n    at handler (src/active.ts:1:1)')
   })
 
@@ -841,7 +841,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
       },
     ])
     expect(res.status).toBe(200)
-    const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
     expect(stored.logs[0]?.message).toBe(raw)
   })
 
@@ -871,7 +871,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
       ])
       expect(res.status).toBe(200)
       expect(res.body.data).toMatchObject({ accepted: 1, dropped: 0 })
-      const stored = corrupt.logstore.query({
+      const stored = await corrupt.logstore.query({
         cellId: CELL,
         since: Date.now() - 60_000,
         limit: 10,
@@ -893,7 +893,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
       ])
       expect(failed.status).toBe(200)
       expect(failed.body.data).toMatchObject({ accepted: 1, dropped: 0 })
-      const storedFailing = failing.logstore.query({
+      const storedFailing = await failing.logstore.query({
         cellId: CELL,
         since: Date.now() - 60_000,
         limit: 10,

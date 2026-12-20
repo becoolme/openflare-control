@@ -62,7 +62,7 @@ describe('LogStore scanForExport', () => {
       f.store.writeBatchInline('cell-a', 'boot-other', [
         record({ workerId: 'team-b:api', teamId: 'team-b', tsMs: oldTs, seq: 1 }),
       ])
-      const first = f.store.scanForExport({
+      const first = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - 3 * DAY,
         until: now,
@@ -76,7 +76,7 @@ describe('LogStore scanForExport', () => {
       // is appended with a new ingestion-order id. At-least-once export must
       // still find it; a timestamp cursor would not.
       f.store.writeBatchInline('cell-a', 'boot-1', [record({ tsMs: oldTs, seq: 2 })])
-      const second = f.store.scanForExport({
+      const second = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - 3 * DAY,
         until: now,
@@ -95,7 +95,7 @@ describe('LogStore scanForExport', () => {
     const f = fixture()
     try {
       f.store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1 })])
-      const first = f.store.scanForExport({
+      const first = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - DAY,
         until: now,
@@ -108,9 +108,9 @@ describe('LogStore scanForExport', () => {
       // SQLite may reuse the logs rowid for the same unique key, while the
       // AUTOINCREMENT sidecar sequence still increases; the second write must
       // not be hidden behind the first watermark.
-      expect(f.store.deleteWorkerRows('cell-a', 'team-a:api')).toBe(1)
+      expect(f.store.deleteWorkerRowsInline('cell-a', 'team-a:api')).toBe(1)
       f.store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1 })])
-      const second = f.store.scanForExport({
+      const second = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - DAY,
         until: now,
@@ -142,10 +142,10 @@ describe('LogStore scanForExport', () => {
         includeInternal: false,
         limit: 2,
       }
-      const first = f.store.scanForExport(input)
+      const first = f.store.scanForExportInline(input)
       expect(first.logs.map((row) => row.seq)).toEqual([1, 2])
       expect(first.hasMore).toBe(true)
-      const second = f.store.scanForExport({ ...input, cursors: first.positions })
+      const second = f.store.scanForExportInline({ ...input, cursors: first.positions })
       expect(second.logs.map((row) => row.seq)).toEqual([3])
       expect(second.hasMore).toBe(false)
     } finally {
@@ -173,7 +173,7 @@ describe('LogStore scanForExport', () => {
         includeInternal: false,
         limit: 10,
       }
-      const first = store.scanForExport(input)
+      const first = store.scanForExportInline(input)
       expect(first.logs).toHaveLength(1)
       expect(first.positions[day]?.orderId).toBeGreaterThan(0)
       store.close()
@@ -187,7 +187,7 @@ describe('LogStore scanForExport', () => {
       }
       store = makeStore()
       store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1, message: 'after-reset' })])
-      const second = store.scanForExport({ ...input, cursors: first.positions })
+      const second = store.scanForExportInline({ ...input, cursors: first.positions })
       expect(second.logs.map((row) => row.message)).toEqual(['after-reset'])
       expect(second.positions[day]?.generation).not.toBe(first.positions[day]?.generation)
     } finally {
@@ -231,7 +231,7 @@ describe('LogStore scanForExport', () => {
       now: () => now,
     })
     try {
-      const scan = store.scanForExport({
+      const scan = store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - DAY,
         until: now,
@@ -252,7 +252,7 @@ describe('LogStore scanForExport', () => {
       f.store.writeBatchInline('cell-a', 'boot-1', [
         record({ seq: 1, tsMs: now + 60_000, message: 'future-skew-row' }),
       ])
-      const scan = f.store.scanForExport({
+      const scan = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - DAY,
         until: now,
@@ -276,7 +276,7 @@ describe('LogStore scanForExport', () => {
         record({ seq: 1, kind: 'internal', message: '' }),
         record({ seq: 2, kind: 'log', message: 'application row' }),
       ])
-      const scan = f.store.scanForExport({
+      const scan = f.store.scanForExportInline({
         teamIds: ['team-a'],
         since: now - DAY,
         until: now,

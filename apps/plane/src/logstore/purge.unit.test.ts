@@ -14,7 +14,7 @@ describe('purgeWorkerLogs', () => {
             },
           } as never,
           logstore: {
-            deleteWorkerRows: (cellId, workerId) => {
+            deleteWorkerRows: async (cellId, workerId) => {
               calls.push(`logstore:${cellId}:${workerId}`)
               throw new Error('sqlite locked')
             },
@@ -38,7 +38,7 @@ describe('purgeWorkerLogs', () => {
           },
         } as never,
         logstore: {
-          deleteWorkerRows: (cellId, workerId) => {
+          deleteWorkerRows: async (cellId, workerId) => {
             calls.push(`logstore:${cellId}:${workerId}`)
             return 2
           },

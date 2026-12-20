@@ -28,6 +28,37 @@ function deregister(entry: LiveTestStore): boolean {
   return wasLive
 }
 
+const INLINE_METHODS = {
+  query: 'queryInline',
+  scanForExport: 'scanForExportInline',
+  invocationPage: 'invocationPageInline',
+  invocationRecords: 'invocationRecordsInline',
+  stats: 'statsInline',
+  fieldKeys: 'fieldKeysInline',
+  deleteTeamRows: 'deleteTeamRowsInline',
+  deleteWorkerRows: 'deleteWorkerRowsInline',
+} as const
+
+type InlineMethodName = keyof typeof INLINE_METHODS
+export type InlineLogStore = {
+  [K in keyof LogStore]: K extends InlineMethodName
+    ? LogStore[(typeof INLINE_METHODS)[K]]
+    : LogStore[K]
+}
+
+/** Expose the synchronous inline read/delete methods under the production
+ * method names for focused store tests that assert SQL behavior directly. */
+export function inlineLogStore(store: LogStore): InlineLogStore {
+  const methods = store as unknown as Record<string, (...args: unknown[]) => unknown>
+  for (const [method, inline] of Object.entries(INLINE_METHODS)) {
+    Object.defineProperty(store, method, {
+      configurable: true,
+      value: methods[inline]!.bind(store),
+    })
+  }
+  return store as unknown as InlineLogStore
+}
+
 export function testLogStore(opts: ConstructorParameters<typeof LogStore>[1] = {}): LogStore {
   const dir = mkdtempSync(join(tmpdir(), 'plane-logs-test-'))
   const store = new LogStore(dir, { clientIpMode: 'full', retentionDays: 7, maxBytes: 0, ...opts })

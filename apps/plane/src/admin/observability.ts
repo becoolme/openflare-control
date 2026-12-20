@@ -891,7 +891,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const appWorkers = c.get('workerToken') ? [] : await resolveApps(deps, q.apps, scope.teamIds)
     const workers = [...(scope.workerIds ?? []), ...appWorkers]
     try {
-      const page = deps.logstore.query({
+      const page = await deps.logstore.query({
         ...queryInput(c, scope, q),
         workerIds: workers.length ? workers : scope.workerIds,
         matchNone: appFilterRequested && workers.length === 0,
@@ -918,7 +918,10 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     boundWindow(q)
     const scope = await scopeFor(c, deps, q)
     try {
-      const page = deps.logstore.invocationPage({ ...queryInput(c, scope, q), cursor: q.cursor })
+      const page = await deps.logstore.invocationPage({
+        ...queryInput(c, scope, q),
+        cursor: q.cursor,
+      })
       return c.json({ data: page })
     } catch (error) {
       if (error instanceof LogWhereError) throw new OfControlError(400, error.message)
@@ -931,7 +934,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const id = parse(z.string().min(1).max(128), c.req.param('id'))
     const q = parse(invocationDetailQuery, c.req.query())
     const scope = await scopeFor(c, deps, q)
-    const logs = deps.logstore.invocationRecords(id, {
+    const logs = await deps.logstore.invocationRecords(id, {
       ...queryInput(c, scope, { ...q, limit: 1000 }),
       limit: 1000,
     })
@@ -952,7 +955,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
       )
     const scope = await scopeFor(c, deps, q)
     try {
-      const buckets = deps.logstore.stats(queryInput(c, scope, q), {
+      const buckets = await deps.logstore.stats(queryInput(c, scope, q), {
         intervalMs: q.interval,
         groupBy: q.groupBy,
       })
@@ -967,7 +970,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     if (!deps.logstore) throw new OfControlError(503, 'Log store unavailable')
     const q = parse(fieldsQuery, c.req.query())
     const scope = await scopeFor(c, deps, q)
-    const keys = deps.logstore.fieldKeys({
+    const keys = await deps.logstore.fieldKeys({
       teamIds: scope.teamIds,
       workerIds: scope.workerIds ?? (names(q.workers).length ? names(q.workers) : undefined),
       since: undefined,
@@ -1095,21 +1098,30 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
           unsubscribe = deps.tailHub!.subscribe(filter, rateLimited)
           const lastEventId = c.req.header('last-event-id')
           if (lastEventId && LOG_CURSOR_PATTERN.test(lastEventId)) {
-            const backlog = deps.logstore!.query({
-              teamIds: filter.teamIds,
-              workerIds: filter.workerIds,
-              level: filter.level,
-              kind: filter.kind,
-              includeInternal: filter.includeInternal,
-              status: filter.status,
-              q: filter.q,
-              after: lastEventId,
-              limit: 1000,
-            }).logs
             // Replay through the same backpressure gate, yielding while the
             // queue is full: a reconnect with a large backlog fills the bounded
             // queue instead of overflowing it in one synchronous burst.
             void (async () => {
+              let backlog: WrittenLogRecord[]
+              try {
+                backlog = (
+                  await deps.logstore!.query({
+                    teamIds: filter.teamIds,
+                    workerIds: filter.workerIds,
+                    level: filter.level,
+                    kind: filter.kind,
+                    includeInternal: filter.includeInternal,
+                    status: filter.status,
+                    q: filter.q,
+                    after: lastEventId,
+                    limit: 1000,
+                  })
+                ).logs
+              } catch (error) {
+                // ignore: the live stream continues without replay when the backlog read fails
+                console.warn('[openflare-plane] log tail backlog read failed:', error)
+                return
+              }
               for (const row of backlog) {
                 if (closed) return
                 rateLimited(row)

@@ -6,6 +6,7 @@ export {
   LogStore,
   dayForTs,
   LOG_CURSOR_PATTERN,
+  LOG_READER_QUEUE_MAX,
   LogWhereError,
   MAX_AGGREGATION_WINDOW_MS,
   MAX_LOG_DAYS_PER_BATCH,
