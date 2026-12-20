@@ -181,7 +181,9 @@ async function save() {
           ...(steps.value !== '' ? { limitsSteps: Number(steps.value) } : {}),
           ...(concurrency.value !== '' ? { concurrencyLimit: Number(concurrency.value) } : {}),
           ...(admissionMode.value !== '' ? { admissionMode: admissionMode.value } : {}),
-          ...(queueDepth.value !== '' ? { queueDepthLimit: Number(queueDepth.value) } : {}),
+          ...(admissionMode.value === 'queue' && queueDepth.value !== ''
+            ? { queueDepthLimit: Number(queueDepth.value) }
+            : {}),
           ...(target.value ? { scriptName: target.value.split(':')[1] } : {}),
           ...(retention ? { defaultRetention: retention } : {}),
         },

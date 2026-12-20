@@ -162,6 +162,31 @@ describe('WorkflowSettings 412 recovery', () => {
     expect(bodies[0]).toMatchObject({ admissionMode: 'queue', queueDepthLimit: 300 })
   })
 
+  it('omits queue depth when saving a reject-mode workflow', async () => {
+    serveWorkers()
+    const inner = api.getMockImplementation()!
+    const bodies: Record<string, unknown>[] = []
+    api.mockImplementation(async (path: string, call: Call = {}) => {
+      if (call.method === 'POST') {
+        bodies.push(call.body ?? {})
+        return { revision: 6 }
+      }
+      return inner(path, call)
+    })
+    const wrapper = mountSettings({
+      ...baseWorkflow,
+      admissionMode: 'queue',
+      queueDepthLimit: 250,
+    })
+    await flushPromises()
+    await wrapper.get('select[aria-label="Admission mode"]').setValue('reject')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ admissionMode: 'reject' })
+    expect(bodies[0]).not.toHaveProperty('queueDepthLimit')
+  })
+
   it('create collision: flips to editing the existing workflow and locks its identity', async () => {
     serveWorkers()
     const inner = api.getMockImplementation()!
