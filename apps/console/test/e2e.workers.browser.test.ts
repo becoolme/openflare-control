@@ -1094,6 +1094,33 @@ describe.skipIf(!run)('workers browser e2e', () => {
     }
   }, 60_000)
 
+  it('cron page keeps its width on a narrow viewport while the last runs load', async () => {
+    const name = 'cronloading-w'
+    await createWorker(name)
+    await deploy(name, src('cronloading'), cell, {
+      // Wide enough to push the last-run column past the viewport.
+      crons: [{ scheduleId: 'every-five-minutes-all-day', expression: '*/5 * * * *' }],
+    })
+    const page = await openPage(`/workers/${name}?team=${team}`, cell, {
+      locale: 'en',
+      viewport: { width: 375, height: 800 },
+    })
+    try {
+      // Hold the last-run query so the skeleton stays in the table cell.
+      await page.route(/\/logs\?.*kind=cron/, () => undefined)
+      await page.goto(`/workers/${name}/cron?team=${team}`)
+      await page.locator('.cron-table-wrap tbody .sk-stack').first().waitFor()
+      const widths = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+      }))
+      expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1)
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.context().close()
+    }
+  }, 60_000)
+
   it('cron Run now: enqueues a CRON_RUN op and reports the executed outcome honestly', async () => {
     const name = 'cronrun-w'
     await createWorker(name, cronCell)
