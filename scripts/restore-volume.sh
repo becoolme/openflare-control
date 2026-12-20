@@ -256,6 +256,7 @@ decrypt_volume_archive() {
     identity_abs="$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")"
     case "$identity_abs" in *:*) die "identity path must not contain ':' for the container fallback: $identity_abs" ;; esac
     docker run --rm -i --network none --read-only \
+      --cap-drop=ALL --security-opt=no-new-privileges \
       -v "$identity_abs":/identity:ro "$TOOL_IMAGE" \
       sh -c 'age --decrypt --identity /identity | zstd -d -q -c' \
       <"$ARCHIVE"
@@ -534,7 +535,9 @@ extract_into_volume() {
   fi
   decrypt_volume_archive \
     | python3 "$WORK/sanitize-volume-tar.py" rewrite \
-    | docker run --rm -i --network none -v "${volume}:/restore" "$ALPINE_IMAGE" sh -c "$extract" \
+    | docker run --rm -i --network none --read-only \
+      --cap-drop=ALL --cap-add=DAC_OVERRIDE --security-opt=no-new-privileges \
+      -v "${volume}:/restore" "$ALPINE_IMAGE" sh -c "$extract" \
     || die 'restore failed — a damaged archive or the extraction failed; the staged volume was discarded'
 }
 

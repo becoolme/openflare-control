@@ -214,7 +214,7 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do
       case "$1" in
         -v) mounts+=("$2"); shift 2 ;;
-        -i|--network|none|bridge|--read-only) shift ;;
+        -i|--network|none|bridge|--read-only|--cap-drop=*|--cap-add=*|--security-opt=*) shift ;;
         alpine*) shift; break ;;
         *) break ;;
       esac
@@ -633,6 +633,9 @@ test('the container tool fallback installs packages without the identity and dec
     for (const line of decrypts) {
       assert.match(line, /--network none/)
       assert.match(line, /--read-only/)
+      assert.match(line, /--cap-drop=ALL/)
+      assert.doesNotMatch(line, /--cap-add/)
+      assert.match(line, /--security-opt=no-new-privileges/)
       assert.match(line, /:\/identity:ro/)
       assert.doesNotMatch(line, /:\/restore/)
       assert.doesNotMatch(line, /apk add/)
@@ -641,6 +644,10 @@ test('the container tool fallback installs packages without the identity and dec
     const extracts = lines.filter((line) => line.includes('tar --no-same-owner'))
     assert.equal(extracts.length, 1, r.calls)
     assert.match(extracts[0], /--network none/)
+    assert.match(extracts[0], /--read-only/)
+    assert.match(extracts[0], /--cap-drop=ALL/)
+    assert.match(extracts[0], /--cap-add=DAC_OVERRIDE/)
+    assert.match(extracts[0], /--security-opt=no-new-privileges/)
     assert.match(extracts[0], /--no-same-permissions/)
     assert.match(extracts[0], /:\/restore/)
     assert.doesNotMatch(extracts[0], /identity/)
