@@ -274,6 +274,7 @@ async function loadFields() {
   if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
   p.set('hours', '24')
+  fieldKeys.value = []
   fieldsState.value = 'pending'
   try {
     const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)

@@ -580,6 +580,29 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).not.toContain('fields.oldWorker')
   })
 
+  it('drops previous team suggestions when the fields reload fails', async () => {
+    let fieldsCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        fieldsCalls++
+        if (fieldsCalls === 1) return Promise.resolve({ fields: ['oldField'] })
+        return Promise.reject(new Error('fields down'))
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldField')
+
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(wrapper.text()).not.toContain('fields.oldField')
+    expect(wrapper.text()).toContain("Couldn't load structured fields.")
+  })
+
   it('ignores a late structured fields response for a previous team', async () => {
     let resolveFirst!: (value: unknown) => void
     let fieldsCalls = 0
