@@ -37,6 +37,7 @@ import {
   DEFAULT_BUILD_REGISTRY_TEAM_QUOTA_BYTES,
   checkTeamStorageQuota,
   declaredBlobsFromManifest,
+  invalidateTeamStorageUsageCache,
   teamUploadAllowance,
 } from './buildRegistryQuota.js'
 import {
@@ -581,10 +582,17 @@ export function createBuildRegistryServer(
     res: ServerResponse,
     url: URL,
     bufferedBody: Buffer | null,
-    uploadLimitBytes: number = Number.POSITIVE_INFINITY
+    options: { uploadLimitBytes?: number; onUpstreamAnswer?: () => void } = {}
   ): void => {
     const target = upstreamTarget(url)
+    const uploadLimitBytes = options.uploadLimitBytes ?? Number.POSITIVE_INFINITY
     let quotaAborted = false
+    let upstreamAnswered = false
+    const noteUpstreamAnswer = (): void => {
+      if (upstreamAnswered) return
+      upstreamAnswered = true
+      options.onUpstreamAnswer?.()
+    }
     const headers: Record<string, string | string[] | undefined> = {}
     for (const [name, value] of Object.entries(req.headers)) {
       if (STRIPPED_REQUEST_HEADERS.has(name.toLowerCase())) continue
@@ -606,6 +614,7 @@ export function createBuildRegistryServer(
         headers,
       },
       (upstreamRes) => {
+        noteUpstreamAnswer()
         const responseHeaders: Record<string, string | string[] | undefined> = {
           ...upstreamRes.headers,
         }
@@ -619,6 +628,7 @@ export function createBuildRegistryServer(
       }
     )
     upstreamReq.on('error', () => {
+      noteUpstreamAnswer()
       if (quotaAborted) return
       if (!res.headersSent) {
         sendOciError(res, 502, 'UNSUPPORTED', 'build registry upstream is unreachable')
@@ -762,6 +772,12 @@ export function createBuildRegistryServer(
       return
     }
 
+    const invalidateUsageCache =
+      (resource === 'manifests' || resource === 'blobs') &&
+      ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method ?? '')
+        ? () => invalidateTeamStorageUsageCache(config.storageDir, auth.principal.teamId)
+        : undefined
+
     const isPing = url.pathname === '/v2' || url.pathname === '/v2/'
     if (!isPing) {
       if (!repository || !resource) {
@@ -818,7 +834,7 @@ export function createBuildRegistryServer(
           sendOciError(res, 413, 'UNSUPPORTED', 'manifest exceeds the size limit')
           return
         }
-        const decision = checkTeamStorageQuota({
+        const decision = await checkTeamStorageQuota({
           storageDir: config.storageDir,
           teamId: auth.principal.teamId,
           quotaBytes: config.teamStorageQuotaBytes,
@@ -835,7 +851,7 @@ export function createBuildRegistryServer(
           )
           return
         }
-        proxy(req, res, url, body)
+        proxy(req, res, url, body, { onUpstreamAnswer: invalidateUsageCache })
         return
       }
 
@@ -846,7 +862,7 @@ export function createBuildRegistryServer(
         route?.upload &&
         (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT')
       ) {
-        const allowance = teamUploadAllowance({
+        const allowance = await teamUploadAllowance({
           storageDir: config.storageDir,
           teamId: auth.principal.teamId,
           quotaBytes: config.teamStorageQuotaBytes,
@@ -866,12 +882,15 @@ export function createBuildRegistryServer(
           )
           return
         }
-        proxy(req, res, url, null, allowance.remainingBytes)
+        proxy(req, res, url, null, {
+          uploadLimitBytes: allowance.remainingBytes,
+          onUpstreamAnswer: invalidateUsageCache,
+        })
         return
       }
     }
 
-    proxy(req, res, url, null)
+    proxy(req, res, url, null, { onUpstreamAnswer: invalidateUsageCache })
   }
 
   const onRequest = (req: IncomingMessage, res: ServerResponse): void => {

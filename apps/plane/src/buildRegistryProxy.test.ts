@@ -3,8 +3,9 @@ import type { AddressInfo } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildRegistryCredential } from './buildRegistryCredentials.js'
+import { teamStorageUsage } from './buildRegistryQuota.js'
 import {
   createBuildRegistryServer,
   loadBuildRegistryConfig,
@@ -16,6 +17,8 @@ const pullA = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-a
 const pushA = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-a', revision: 1 })
 const pullB = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-b', revision: 1 })
 const pushB = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-b', revision: 1 })
+const pushC = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-c', revision: 1 })
+const pushD = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-d', revision: 1 })
 
 const currentRevisions = new Map<string, number | Error>()
 const currentRevisionForTeam = async (teamId: string): Promise<number> => {
@@ -30,6 +33,40 @@ const basic = (credential: { username: string; password: string }): string =>
 const sha256 = async (data: Buffer): Promise<string> => {
   const { createHash } = await import('node:crypto')
   return `sha256:${createHash('sha256').update(data).digest('hex')}`
+}
+
+function writeLinkedBlob(
+  storageDir: string,
+  repository: string,
+  digest: string,
+  bytes: number
+): void {
+  const hex = digest.slice('sha256:'.length)
+  const blobDir = join(
+    storageDir,
+    'docker',
+    'registry',
+    'v2',
+    'blobs',
+    'sha256',
+    hex.slice(0, 2),
+    hex
+  )
+  mkdirSync(blobDir, { recursive: true })
+  writeFileSync(join(blobDir, 'data'), Buffer.alloc(bytes))
+  const linkDir = join(
+    storageDir,
+    'docker',
+    'registry',
+    'v2',
+    'repositories',
+    repository,
+    '_layers',
+    'sha256',
+    hex
+  )
+  mkdirSync(linkDir, { recursive: true })
+  writeFileSync(join(linkDir, 'link'), `${digest}\n`)
 }
 
 /**
@@ -597,6 +634,69 @@ describe('build registry auth shim', () => {
     )
     expect(res.status).toBe(507)
     expect(upstream.state.requests.length).toBe(before)
+  })
+
+  it('invalidates cached usage when a blob upload commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      const startUpload = async (): Promise<string> => {
+        const started = await fetch(`${shimBase}/v2/team-c/api/blobs/uploads/`, {
+          method: 'POST',
+          headers: { authorization: basic(pushC) },
+        })
+        expect(started.status).toBe(202)
+        return started.headers.get('location') ?? ''
+      }
+      const firstLocation = await startUpload()
+      const secondLocation = await startUpload()
+
+      const firstData = Buffer.alloc(100, 6)
+      const firstDigest = await sha256(firstData)
+      const firstPut = await fetch(`${firstLocation}?digest=${encodeURIComponent(firstDigest)}`, {
+        method: 'PUT',
+        body: new Uint8Array(firstData),
+        headers: { authorization: basic(pushC) },
+      })
+      expect(firstPut.status).toBe(201)
+
+      const oversized = Buffer.alloc(60, 7)
+      const oversizedDigest = await sha256(oversized)
+      const secondPut = await fetch(
+        `${secondLocation}?digest=${encodeURIComponent(oversizedDigest)}`,
+        {
+          method: 'PUT',
+          body: new Uint8Array(oversized),
+          headers: { authorization: basic(pushC) },
+        }
+      )
+      expect(secondPut.status).toBe(507)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('invalidates cached usage when a manifest commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(0)
+      writeLinkedBlob(storageDir, 'team-d/api', `sha256:${'9'.repeat(64)}`, 100)
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(0)
+
+      const pushed = await pushManifest(
+        'team-d/api',
+        'cache-invalidation',
+        {
+          schemaVersion: 2,
+          mediaType: 'application/vnd.oci.image.manifest.v1+json',
+          layers: [],
+        },
+        pushD
+      )
+      expect(pushed.status).toBe(201)
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(100)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('cuts off streamed blob uploads at the remaining team quota', async () => {
