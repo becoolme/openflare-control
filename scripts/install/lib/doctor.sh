@@ -1297,7 +1297,7 @@ doctor_check_backup_destinations() {
 # PLANE_IMAGE_BUILDS switch, and non-empty secret/TLS source files. Values
 # are never printed — only whether each required file exists and is non-empty.
 doctor_check_builds_profile() {
-  local host quota source path problems=0
+  local host host_name host_port host_valid hostname_alias quota source path problems=0
 
   if ! doctor_profile_enabled builds; then
     doctor_report PASS builds 'builds profile off (image builds and the first-party registry are disabled)'
@@ -1305,14 +1305,37 @@ doctor_check_builds_profile() {
   fi
 
   host=$(doctor_env PLANE_BUILD_REGISTRY_HOST)
+  # The host may carry an explicit :port (cells and the push claim use it
+  # verbatim); DNS on the builds network still only knows the bare name.
+  host_name='' host_port='' host_valid=0
+  if [[ $host =~ ^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:([0-9]{1,5}))?$ ]]; then
+    host_name=${BASH_REMATCH[1]}
+    host_port=${BASH_REMATCH[4]}
+    if [[ -z $host_port ]] || ((10#$host_port >= 1 && 10#$host_port <= 65535)); then
+      host_valid=1
+    fi
+  fi
   if [[ -z $host ]]; then
     doctor_report FAIL builds 'PLANE_BUILD_REGISTRY_HOST is empty' \
       'set PLANE_BUILD_REGISTRY_HOST to the registry hostname (for example registry.example.com), then recreate plane and build-registry'
     problems=$((problems + 1))
-  elif [[ ! $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
-    doctor_report FAIL builds "PLANE_BUILD_REGISTRY_HOST is not a bare hostname (got $host)" \
-      'set it to the bare registry hostname without scheme or port (for example registry.example.com), then recreate plane and build-registry'
+  elif ((host_valid == 0)); then
+    doctor_report FAIL builds "PLANE_BUILD_REGISTRY_HOST is not a hostname with an optional port (got $host)" \
+      'set it to the registry hostname without a scheme, optionally with :port (for example registry.example.com or registry.example.com:5000), then recreate plane and build-registry'
     problems=$((problems + 1))
+  elif [[ -n $host_port ]]; then
+    # The shim's second builds-network alias (PLANE_BUILD_REGISTRY_HOSTNAME)
+    # must be exactly the bare name, or plane and the runner cannot reach it.
+    hostname_alias=$(doctor_env PLANE_BUILD_REGISTRY_HOSTNAME)
+    if [[ -z $hostname_alias ]]; then
+      doctor_report FAIL builds "PLANE_BUILD_REGISTRY_HOST carries a port ($host) but PLANE_BUILD_REGISTRY_HOSTNAME is empty" \
+        "set PLANE_BUILD_REGISTRY_HOSTNAME=$host_name so the registry name resolves on the builds network, then recreate build-registry"
+      problems=$((problems + 1))
+    elif [[ $(printf '%s' "$hostname_alias" | tr '[:upper:]' '[:lower:]') != "$(printf '%s' "$host_name" | tr '[:upper:]' '[:lower:]')" ]]; then
+      doctor_report FAIL builds "PLANE_BUILD_REGISTRY_HOSTNAME ($hostname_alias) does not match the host in PLANE_BUILD_REGISTRY_HOST ($host)" \
+        "set PLANE_BUILD_REGISTRY_HOSTNAME=$host_name, then recreate build-registry"
+      problems=$((problems + 1))
+    fi
   fi
   if [[ $(doctor_env PLANE_IMAGE_BUILDS 0) != 1 ]]; then
     doctor_report FAIL builds 'PLANE_IMAGE_BUILDS is not 1' \

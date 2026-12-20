@@ -8396,6 +8396,32 @@ EOF_BUILDS
     return 1
   fi
 
+  # An explicit :port is the documented form when the shim listens on a
+  # non-443 port; it needs the bare-name alias in PLANE_BUILD_REGISTRY_HOSTNAME.
+  sed -i.bak 's/^PLANE_BUILD_REGISTRY_HOST=.*/PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds host:port without hostname exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds +PLANE_BUILD_REGISTRY_HOST carries a port \(registry\.example\.com:5000\) but PLANE_BUILD_REGISTRY_HOSTNAME is empty' || return 1
+  printf 'PLANE_BUILD_REGISTRY_HOSTNAME=registry.other.example\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds host:port mismatched hostname exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds +PLANE_BUILD_REGISTRY_HOSTNAME \(registry\.other\.example\) does not match' || return 1
+  sed -i.bak 's/^PLANE_BUILD_REGISTRY_HOSTNAME=.*/PLANE_BUILD_REGISTRY_HOSTNAME=Registry.Example.com/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "builds host:port with hostname exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  builds +registry host registry\.example\.com:5000: token' || return 1
+  for bad_host in 'https://registry.example.com' 'registry.example.com:0' 'registry.example.com:70000' 'registry.example.com:' '-registry.example.com'; do
+    sed -i.bak "s|^PLANE_BUILD_REGISTRY_HOST=.*|PLANE_BUILD_REGISTRY_HOST=$bad_host|" "$OPENFLARE_ENV_FILE"
+    rm -f "$OPENFLARE_ENV_FILE.bak"
+    doctor_test_run
+    assert_eq 1 "$DOCTOR_TEST_RC" "builds invalid host $bad_host exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+    doctor_test_expect_line '^FAIL  builds +PLANE_BUILD_REGISTRY_HOST is not a hostname with an optional port' || return 1
+  done
+  sed -i.bak -e 's/^PLANE_BUILD_REGISTRY_HOST=.*/PLANE_BUILD_REGISTRY_HOST=registry.example.com/' -e '/^PLANE_BUILD_REGISTRY_HOSTNAME=/d' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+
   # Single-owner without runsc warns but does not fail doctor.
   DOCTOR_TEST_RUNTIMES='{"runc":{}}'
   doctor_test_run
