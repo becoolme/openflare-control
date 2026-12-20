@@ -23,6 +23,29 @@ export function discoverRuntimeSchemas(source) {
   return [...source.matchAll(/^\s*pub\s+struct\s+(\w+)\b/gm)].map((m) => m[1])
 }
 
+const RUNTIME_PROTOCOL_DIR = 'snapshot-protocol/src'
+const RUNTIME_DESIRED = `${RUNTIME_PROTOCOL_DIR}/compute_desired.rs`
+
+/**
+ * Map every compute.desired payload struct to the file that declares it. The
+ * runtime keeps some payloads in sibling modules and re-exports them from
+ * compute_desired.rs, so follow those re-exports instead of reading one file.
+ * Re-exports that are not structs (constants, functions) are not payloads.
+ */
+export function discoverRuntimeSchemaSources(readModule) {
+  const root = readModule('compute_desired')
+  const sources = new Map(discoverRuntimeSchemas(root).map((name) => [name, RUNTIME_DESIRED]))
+  for (const [, module, single, group] of root.matchAll(
+    /^pub use crate::(\w+)::(?:(\w+)|\{([^}]*)\});/gm
+  )) {
+    const declared = new Set(discoverRuntimeSchemas(readModule(module)))
+    for (const name of (single ?? group).split(',').map((part) => part.trim())) {
+      if (declared.has(name)) sources.set(name, `${RUNTIME_PROTOCOL_DIR}/${module}.rs`)
+    }
+  }
+  return sources
+}
+
 export function loadResourceInputs(root, runtimeRoot, surface, matrix) {
   const conformance = []
   for (const family of fs
@@ -42,17 +65,17 @@ export function loadResourceInputs(root, runtimeRoot, surface, matrix) {
     .filter((f) => f.endsWith('.json'))
     .sort()
     .map((f) => ({ ...read(runtimeRoot, `contract/definitions/${f}`), file: f }))
+  const readModule = (name) =>
+    fs.readFileSync(path.join(runtimeRoot, RUNTIME_PROTOCOL_DIR, `${name}.rs`), 'utf8')
+  const runtimeSchemaSources = discoverRuntimeSchemaSources(readModule)
   return {
     catalog: read(root, RESOURCE_CATALOG),
     conformance,
     surface,
     matrix,
-    runtimeSchemas: discoverRuntimeSchemas(
-      fs.readFileSync(path.join(runtimeRoot, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
-    ),
-    runtimeBindings: discoverRuntimeBindings(
-      fs.readFileSync(path.join(runtimeRoot, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
-    ),
+    runtimeSchemas: [...runtimeSchemaSources.keys()],
+    runtimeSchemaSources,
+    runtimeBindings: discoverRuntimeBindings(readModule('compute_desired')),
     inventory: read(runtimeRoot, 'contract/binding-inventory.v1.json').bindings,
     runtimeDefinitions,
     metrics: read(root, 'contract/metrics.v1.json').endpoints,
@@ -67,6 +90,7 @@ export function compileResources(input) {
     matrix,
     runtimeBindings,
     runtimeSchemas,
+    runtimeSchemaSources = new Map(),
     inventory,
     runtimeDefinitions,
     metrics,
@@ -209,6 +233,8 @@ export function compileResources(input) {
   for (const scenario of metricScenarios)
     if (!linkedScenarios.has(scenario.id)) errors.push(`unlinked metric scenario: ${scenario.id}`)
   const runtimeByVariant = new Map(runtimeBindings.map((b) => [b.variant, b.schema]))
+  const runtimeSchemaRef = (name) =>
+    `openflare:${runtimeSchemaSources.get(name) ?? RUNTIME_DESIRED}#${name}`
   const projections = resources
     .map((r) => ({
       id: r.id,
@@ -226,11 +252,9 @@ export function compileResources(input) {
       })),
       runtime: r.runtime.map((variant) => ({
         variant,
-        schema: `openflare:snapshot-protocol/src/compute_desired.rs#${runtimeByVariant.get(variant)}`,
+        schema: runtimeSchemaRef(runtimeByVariant.get(variant)),
       })),
-      runtimeSchemas: r.runtimeSchemas.map(
-        (name) => `openflare:snapshot-protocol/src/compute_desired.rs#${name}`
-      ),
+      runtimeSchemas: r.runtimeSchemas.map(runtimeSchemaRef),
       inventory: r.inventory.map((id) => ({
         id,
         source: 'openflare:contract/binding-inventory.v1.json',

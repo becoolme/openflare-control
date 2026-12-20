@@ -81,7 +81,7 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
   w.unmount()
 })
 
-it('labels path templates with the raw-path matching warning in the chooser and editor', async () => {
+it('labels path templates with the canonical matching warning in the chooser and editor', async () => {
   for (const [k, v] of Object.entries({ ref, watch, computed })) vi.stubGlobal(k, v)
   vi.stubGlobal('useConsoleAuth', () => ({
     principal: ref({ kind: 'admin' }),
@@ -100,14 +100,32 @@ it('labels path templates with the raw-path matching warning in the chooser and 
   })
   await flushPromises()
   const warning = en['edge.pathWarning']
-  expect(warning).toContain('without URL decoding')
+  expect(warning).toMatch(/percent-encoded/i)
+  expect(warning).toMatch(/percent-decoded once/i)
+  expect(warning).toMatch(/duplicate slashes/i)
+  expect(warning).toMatch(/dot segments/i)
+  expect(warning).toMatch(/malformed encoding/i)
   expect(warning).toContain('not complete sensitive-file protection')
+  expect(warning).toMatch(/case-sensitive/i)
+  expect(warning).not.toMatch(/raw path/i)
   expect(w.find('[role="note"]').text()).toBe(warning)
+  const formConditions = () => ({
+    values: w
+      .findAll('form input[maxlength="256"]')
+      .map((el) => (el.element as HTMLInputElement).value),
+    operators: w
+      .findAll('form select[aria-label="Operator"]')
+      .map((el) => (el.element as HTMLSelectElement).value),
+  })
   await w
     .findAll('button')
     .find((b) => b.text() === 'Sensitive files')!
     .trigger('click')
   expect(w.find('form [role="note"]').text()).toBe(warning)
+  expect(formConditions()).toEqual({
+    values: ['/.env', '/.git/', '/.git'],
+    operators: ['is', 'prefix', 'is'],
+  })
   await w
     .findAll('button')
     .find((b) => b.text() === 'Cancel')!
@@ -117,19 +135,31 @@ it('labels path templates with the raw-path matching warning in the chooser and 
     .find((b) => b.text() === 'Admin paths')!
     .trigger('click')
   expect(w.find('form [role="note"]').text()).toBe(warning)
+  expect(formConditions()).toEqual({
+    values: ['/admin', '/admin/'],
+    operators: ['is', 'prefix'],
+  })
   w.unmount()
 })
 
-it('documents the raw-path matching limitation in the edge-security guide', () => {
+it('documents canonical path and query matching in the edge-security guide', () => {
   const docs = readFileSync(join(process.cwd(), '../../docs/edge-security.md'), 'utf8')
   const text = docs.replace(/\s+/g, ' ')
-  expect(text).toMatch(/without URL decoding/i)
-  expect(text).toMatch(/dot-segment/i)
+  expect(text).toMatch(/condition values may be written decoded or percent-encoded/i)
+  expect(text).toMatch(/percent-decoded once/i)
+  expect(text).toMatch(/duplicate slash/i)
+  expect(text).toMatch(/dot segment/i)
+  expect(text).toMatch(/up to three canonical forms/i)
+  expect(text).toMatch(/malformed percent triplet/i)
+  expect(text).toMatch(/matches every condition on that field/i)
   expect(text).toContain('/%2eenv')
   expect(text).toContain('/%2egit/config')
   expect(text).toContain('/admin/../admin')
+  expect(text).toContain('/%2561dmin')
   expect(text).toMatch(/not complete sensitive-file protection/i)
-  expect(text).toMatch(/upstream decodes or normalizes/i)
+  expect(text).toMatch(/upstream rewrites/i)
+  expect(text).not.toMatch(/without URL decoding/i)
+  expect(text).not.toMatch(/raw request path/i)
 })
 
 it('discards stale team responses, filters app ports by host and clears data on permission loss', async () => {

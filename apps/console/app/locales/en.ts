@@ -126,7 +126,7 @@ export const en = {
   'nav.Backups': 'Backups',
   'edge.templates': 'Templates',
   'edge.pathWarning':
-    'Raw path match only: condition values compare the request path and query as received by of-host, without URL decoding or dot-segment normalization. Encoded or normalized variants such as /%2eenv, /%2egit/config or /admin/../admin are not covered, so these templates are examples, not complete sensitive-file protection. Check the exact paths your upstream serves before enforcing.',
+    'Canonical matching: condition values may be written decoded or percent-encoded. Request paths and queries are percent-decoded once. Paths are checked against up to three normalized forms with duplicate slashes collapsed and dot segments resolved; malformed encoding matches every condition on that field. These templates are editable examples, not complete sensitive-file protection: matching is case-sensitive and upstream rewrites are not considered. Check the exact paths your upstream serves before enforcing.',
   'edge.sensitive': 'Sensitive files',
   'edge.adminPath': 'Admin paths',
   'edge.login': 'Login attempts',
