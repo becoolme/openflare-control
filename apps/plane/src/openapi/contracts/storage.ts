@@ -50,7 +50,7 @@ import {
 } from '../../admin/services/r2.js'
 import { createVectorizeIndexInput } from '../../admin/services/vectorize.js'
 import { createWorkflowInput, workflowOpsInput } from '../../admin/services/workflows.js'
-import { BoundWorker, OperationRecord, Workflow } from '../resourceSchemas.js'
+import { BoundWorker, D1OperationRecord, OperationRecord, Workflow } from '../resourceSchemas.js'
 import {
   D1Database,
   D1Insight,
@@ -245,7 +245,12 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/query': {
     summary: 'Submit a SQL statement',
-    description: 'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result.',
+    description:
+      'Asynchronous: poll `GET /api/v1/cells/{cellId}/ops/{opId}` for the result. ' +
+      '`session` optionally pins the statement to a D1 session: `first-primary`, ' +
+      '`first-unconstrained`, or a bookmark reported by an earlier DONE query op. ' +
+      'A query carrying a bookmark sees at least that commit (read-your-writes within the session). ' +
+      'The terminal op row reports the new signed `bookmark` when the cell supplies it.',
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
@@ -639,6 +644,7 @@ export const storageContracts: Record<string, OperationContract> = {
           status: z.string(),
           result: z.unknown(),
           error: z.string().nullable(),
+          bookmark: z.string().nullable().optional(),
           expiresAt: timestamp,
           createdAt: z.string(),
           payload: z.looseObject({}).nullable().optional(),
@@ -668,8 +674,8 @@ export const storageContracts: Record<string, OperationContract> = {
           appliedAt: z.string(),
         })
       ),
-      pending: z.array(OperationRecord),
-      failed: z.array(OperationRecord),
+      pending: z.array(D1OperationRecord),
+      failed: z.array(D1OperationRecord),
     }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/workers': {
