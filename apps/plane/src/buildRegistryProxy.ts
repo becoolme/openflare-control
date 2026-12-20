@@ -584,6 +584,9 @@ export function createBuildRegistryServer(
     bufferedBody: Buffer | null,
     options: { uploadLimitBytes?: number; onUpstreamAnswer?: () => void } = {}
   ): void => {
+    // The client can leave while the asynchronous checks run. Its request
+    // stream would then never end, so the upstream request would stay open.
+    if (res.destroyed) return
     const target = upstreamTarget(url)
     const uploadLimitBytes = options.uploadLimitBytes ?? Number.POSITIVE_INFINITY
     let quotaAborted = false
