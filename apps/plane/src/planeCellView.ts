@@ -90,6 +90,7 @@ export async function buildPlaneCellView(
     )
   const hydrateBindings = (
     workerId: string,
+    teamId: string,
     environmentId: string | null,
     bindings: readonly OfBindingRecord[],
     kvRoutes: Record<string, string>,
@@ -111,9 +112,7 @@ export async function buildPlaneCellView(
         }
       }
       if (binding.type === 'MTLS_CERTIFICATE') {
-        const revision = mtlsRevisions.get(
-          `${workerId.slice(0, workerId.indexOf(':'))}\u0000${binding.resourceId}`
-        )
+        const revision = mtlsRevisions.get(`${teamId}\u0000${binding.resourceId}`)
         // Admission, activation and delete-refusal all pin the certificate
         // under the team lock, so a missing row here means corruption or a
         // write that bypassed the lifecycle routes. Signing a wrong revision
@@ -308,6 +307,7 @@ export async function buildPlaneCellView(
       compatibilityFlags: version.compatibilityFlags,
       bindings: hydrateBindings(
         String(r.id),
+        String(r.team_id),
         (r.environment_id as string | null) ?? null,
         [...(version.bindings ?? []), ...synthesized],
         r.kv_binding_routes as Record<string, string>,

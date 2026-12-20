@@ -30,6 +30,40 @@ describe('serializeBinding', () => {
     expect(() => binding({ type: 'SECRET', resourceId: 'bad ref' })).toThrow(/secretRef/)
   })
 
+  it('MTLS_CERTIFICATE signs only the reference and rotation fence', () => {
+    expect(binding({ type: 'MTLS_CERTIFICATE', resourceId: 'a'.repeat(26) })).toEqual({
+      type: 'mtlsCertificate',
+      name: 'B',
+      certificateId: 'a'.repeat(26),
+      certificateRevision: 1,
+      permissions: { read: true, write: false },
+    })
+    expect(
+      binding({ type: 'MTLS_CERTIFICATE', resourceId: 'a'.repeat(26), certificateRevision: 7 })
+    ).toMatchObject({ certificateRevision: 7 })
+    // The wire record carries no certificate or key material field at all.
+    const wire = binding({ type: 'MTLS_CERTIFICATE', resourceId: 'a'.repeat(26) })
+    expect(Object.keys(wire).sort()).toEqual([
+      'certificateId',
+      'certificateRevision',
+      'name',
+      'permissions',
+      'type',
+    ])
+    for (const bad of ['short', 'A'.repeat(26), 'a'.repeat(27), 'not a certificate id']) {
+      expect(() => binding({ type: 'MTLS_CERTIFICATE', resourceId: bad })).toThrow(/certificateId/)
+    }
+    for (const badRevision of [0, -1, 1.5, Number.NaN]) {
+      expect(() =>
+        binding({
+          type: 'MTLS_CERTIFICATE',
+          resourceId: 'a'.repeat(26),
+          certificateRevision: badRevision,
+        })
+      ).toThrow(/certificateRevision/)
+    }
+  })
+
   it('validates all configured email addresses before publishing', () => {
     expect(
       binding({ type: 'SEND_EMAIL', allowedDestinationAddresses: ['name+tag@example.test'] })

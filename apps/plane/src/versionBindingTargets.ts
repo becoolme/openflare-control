@@ -534,7 +534,7 @@ export async function assertVersionBindingTargets(input: {
           binding,
           resourceId
         )
-      } else {
+      } else if (targetType === 'MTLS_CERTIFICATE') {
         await assertMtlsCertificateTarget(
           input.client,
           input.teamId,
@@ -542,6 +542,10 @@ export async function assertVersionBindingTargets(input: {
           binding,
           resourceId
         )
+      } else {
+        // Unreachable while the union and this dispatch stay in step; a loud
+        // throw beats silently applying the wrong validator to a new type.
+        throw new Error(`no binding target validator for ${targetType}`)
       }
     }
   }

@@ -1341,9 +1341,19 @@ rotates name and material under the stable certificate id and bumps `revision`;
 `DELETE .../{certificateId}` removes both. The private key is sealed with
 `PLANE_SECRETS_KEY` under the row-bound `enc:v2` format, rotation and deletion
 are audited without key material, and every route in this family is
-master-token-only. These rows are the control-plane certificate inventory for
-outbound mTLS bindings; worker binding injection and the egress fetch path are
-separate runtime integration work.
+master-token-only.
+
+Worker versions bind a certificate with a `MTLS_CERTIFICATE` binding
+(`{type, name, resourceId: certificateId}`). Admission fails closed unless the
+cell reported the `mtlsCertificates` capability bit, and the certificate must
+exist in the deploying team. The signed snapshot carries only the certificate
+reference plus the storing row's `revision` as a rotation fence; the chain and
+private key travel solely through the internal render-inputs channel. Rotation
+republishes every serving worker that references the certificate with the new
+revision — no redeploy — and deletion is refused with
+`OF_MTLS_CERTIFICATE_IN_USE` while an active version still references the
+certificate. The runtime egress facade that presents the certificate on the
+upstream handshake is tracked separately (becoolme/openflare#1292).
 
 ### Bundles
 
