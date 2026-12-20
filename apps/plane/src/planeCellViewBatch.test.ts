@@ -133,9 +133,13 @@ describe('buildPlaneCellView batched lookups', () => {
     })
 
     // One outer query, the two env-key queries, D1 writers, container
-    // targets, then exactly one batched query per dependent table — the
-    // count does not grow with the number of workers in the cell.
-    expect(calls).toHaveLength(9)
+    // targets, the cell-wide mTLS certificate revision lookup, then exactly
+    // one batched query per dependent table — the count does not grow with
+    // the number of workers in the cell.
+    expect(calls).toHaveLength(10)
+    const mtls = calls.filter((call) => call.sql.includes('from plane_mtls_certificates'))
+    expect(mtls).toHaveLength(1)
+    expect(mtls[0]!.sql).toContain('cluster_id=$1')
     const batched = calls.filter((call) => /plane_(hostnames|workflows|do_classes)/.test(call.sql))
     expect(batched).toHaveLength(3)
     for (const call of batched) {
@@ -161,7 +165,7 @@ describe('buildPlaneCellView batched lookups', () => {
 
     expect(view).toHaveLength(1)
     expect(view[0]?.hostnames).toEqual(['only.example.com'])
-    expect(calls).toHaveLength(9)
+    expect(calls).toHaveLength(10)
   })
 
   it('returns an empty view for an empty cell without issuing the batched queries', async () => {

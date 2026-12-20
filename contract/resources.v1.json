@@ -649,7 +649,7 @@
         "POST /api/v1/teams/{teamId}/mtls-certificates",
         "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
       ],
-      "bindings": [],
+      "bindings": ["MTLS_CERTIFICATE"],
       "runtime": ["MtlsCertificate"],
       "inventory": ["mtls-certificates"],
       "runtimeSchemas": []

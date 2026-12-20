@@ -36,6 +36,11 @@ export interface CellRenderInputs {
       vars: Record<string, string>
       secrets: Record<string, string>
       pg?: Record<string, unknown>
+      /** mTLS client-certificate payloads keyed by certificate id, present
+       * only while a serving version of the team references one. The
+       * private key exists exclusively in this trusted-side channel — never
+       * in signed desired state, API reads or audit records. */
+      mtls?: Record<string, { revision: number; certificatePem: string; privateKeyPem: string }>
     }
   >
 }
@@ -63,6 +68,7 @@ export async function collectRenderInputs(
   const tenants: CellRenderInputs['tenants'] = Object.create(null)
   const hyperdriveRefsByTeam = new Map<string, Set<string>>()
   const pgRefsByTeam = new Map<string, Set<string>>()
+  const mtlsRefsByTeam = new Map<string, Set<string>>()
   const activeBindings = await pool.query(
     `select w.team_id, v.row->'bindings' as bindings
        from plane_workers w
@@ -99,6 +105,15 @@ export async function collectRenderInputs(
           pgRefs.add(targetId)
           pgRefsByTeam.set(row.team_id, pgRefs)
         }
+      }
+      if (
+        binding.type === 'MTLS_CERTIFICATE' &&
+        typeof binding.resourceId === 'string' &&
+        /^[a-z0-9]{26}$/.test(binding.resourceId)
+      ) {
+        const mtlsRefs = mtlsRefsByTeam.get(row.team_id) ?? new Set<string>()
+        mtlsRefs.add(binding.resourceId)
+        mtlsRefsByTeam.set(row.team_id, mtlsRefs)
       }
     }
   }
@@ -370,6 +385,50 @@ export async function collectRenderInputs(
           tenantSlug: row.tenant_slug,
           credentialVersion: Number(row.credential_version),
           readOnly: row.read_only,
+        }
+      }
+    }
+  }
+  // mTLS certificate payloads for the certs a serving version references.
+  // Certificates are team-scoped (no cluster column): the scan above already
+  // restricted references to versions serving on THIS cell, and the team
+  // equality join means a binding can never receive another team's key —
+  // whatever id string it carries. Admission validates existence, so an
+  // omitted row is defense in depth for rows written before that boundary
+  // (or a deletion that bypassed the reference refusal); the provider fails
+  // the binding closed on the absent credential either way.
+  if (mtlsRefsByTeam.size > 0) {
+    const certRows = await pool.query(
+      `select certificate_id, team_id, revision, certificate_pem, private_key_enc
+         from plane_mtls_certificates
+        where team_id = any($1::text[])`,
+      [[...mtlsRefsByTeam.keys()]]
+    )
+    const byId = new Map(
+      (
+        certRows.rows as {
+          certificate_id: string
+          team_id: string
+          revision: string | number
+          certificate_pem: string
+          private_key_enc: string
+        }[]
+      ).map((row) => [`${row.team_id}\u0000${row.certificate_id}`, row])
+    )
+    for (const [team, refs] of mtlsRefsByTeam) {
+      const tenant = tenants[team]
+      if (!tenant) continue
+      for (const certificateId of refs) {
+        const row = byId.get(`${team}\u0000${certificateId}`)
+        if (!row) continue
+        tenant.mtls ??= {}
+        tenant.mtls[certificateId] = {
+          revision: Number(row.revision),
+          certificatePem: row.certificate_pem,
+          privateKeyPem: secrets.decrypt(
+            row.private_key_enc,
+            secretContexts.mtlsCertificatePrivateKey(row.certificate_id)
+          ),
         }
       }
     }

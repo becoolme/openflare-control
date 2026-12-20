@@ -2229,6 +2229,11 @@
       "stability": "contract"
     },
     {
+      "code": "OF_MTLS_CERTIFICATE_IN_USE",
+      "meaning": "The mTLS certificate cannot be deleted because an active version of a Worker still references it.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_MTLS_CERTIFICATE_INVALID",
       "meaning": "Uploaded mTLS certificate or private-key PEM failed structural, chain, expiry or key-match validation.",
       "stability": "contract"

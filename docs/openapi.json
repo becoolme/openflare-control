@@ -74973,6 +74973,37 @@
               "secretName"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+              },
+              "type": {
+                "type": "string",
+                "const": "MTLS_CERTIFICATE"
+              },
+              "resourceId": {
+                "type": "string",
+                "pattern": "^[a-z0-9]{26}$"
+              },
+              "permissionRead": {
+                "default": true,
+                "type": "boolean"
+              },
+              "permissionWrite": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "resourceId"
+            ],
+            "additionalProperties": false
           }
         ]
       },

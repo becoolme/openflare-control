@@ -10,7 +10,8 @@ export type VersionBindingTargetShape = {
 
 export type VersionBindingTargetPhase = 'creation' | 'activation'
 
-export type VersionBindingTargetType = 'KV' | 'R2' | 'D1' | 'QUEUE' | 'HYPERDRIVE'
+export type VersionBindingTargetType =
+  'KV' | 'R2' | 'D1' | 'QUEUE' | 'HYPERDRIVE' | 'MTLS_CERTIFICATE'
 
 const DEFAULT_TARGET_TYPES: readonly VersionBindingTargetType[] = [
   'KV',
@@ -18,6 +19,7 @@ const DEFAULT_TARGET_TYPES: readonly VersionBindingTargetType[] = [
   'D1',
   'QUEUE',
   'HYPERDRIVE',
+  'MTLS_CERTIFICATE',
 ]
 
 /** Admission error for a KV/R2 target that is not declared in the worker's
@@ -415,6 +417,50 @@ async function assertHyperdriveTarget(
   }
 }
 
+// mTLS certificates are team-scoped (not cell-scoped like the storage
+// catalogs): any Worker of the owning team may reference one on any cell.
+// The binding never carries certificate material — only the certificate id —
+// so the admission check is existence + ownership, with FOR SHARE pinning the
+// row against a concurrent delete for the rest of the transaction. Rotation
+// is deliberately not an admission conflict: the revision fence is resolved
+// at publication time, so a rotation mid-deploy simply publishes the newer
+// generation.
+async function assertMtlsCertificateTarget(
+  client: PoolClient,
+  teamId: string,
+  phase: VersionBindingTargetPhase,
+  binding: VersionBindingTargetShape,
+  resourceId: string
+): Promise<void> {
+  if (!/^[a-z0-9]{26}$/.test(resourceId)) {
+    throw phaseError(
+      phase,
+      new OfControlError(400, 'mTLS certificate binding must reference a plane certificate'),
+      `Invalid mTLS certificate target ${bindingDescription(
+        binding,
+        resourceId
+      )}: bindings must reference a plane certificate of the same team`
+    )
+  }
+  const rows = await queryRows(
+    client,
+    `select 1 from plane_mtls_certificates
+      where certificate_id=$1 and team_id=$2
+      limit 1 for share`,
+    [resourceId, teamId]
+  )
+  if (rows.length === 0) {
+    throw missingTargetError(
+      phase,
+      'MTLS_CERTIFICATE',
+      'mTLS certificate',
+      binding,
+      resourceId,
+      false
+    )
+  }
+}
+
 /** Validate catalog-backed binding targets at version admission and again
  * immediately before activation re-signs them. Creation keeps its established
  * 400/409 admission responses; activation always fails with 409 and names the
@@ -479,7 +525,7 @@ export async function assertVersionBindingTargets(input: {
           binding,
           resourceId
         )
-      } else {
+      } else if (targetType === 'HYPERDRIVE') {
         await assertHyperdriveTarget(
           input.client,
           input.teamId,
@@ -488,6 +534,18 @@ export async function assertVersionBindingTargets(input: {
           binding,
           resourceId
         )
+      } else if (targetType === 'MTLS_CERTIFICATE') {
+        await assertMtlsCertificateTarget(
+          input.client,
+          input.teamId,
+          input.phase,
+          binding,
+          resourceId
+        )
+      } else {
+        // Unreachable while the union and this dispatch stay in step; a loud
+        // throw beats silently applying the wrong validator to a new type.
+        throw new Error(`no binding target validator for ${targetType}`)
       }
     }
   }

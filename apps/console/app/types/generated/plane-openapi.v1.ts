@@ -2543,6 +2543,13 @@ export type WorkerBinding =
       permissionRead?: boolean
       permissionWrite?: boolean
     }
+  | {
+      name: string
+      type: 'MTLS_CERTIFICATE'
+      resourceId: string
+      permissionRead?: boolean
+      permissionWrite?: boolean
+    }
 
 export type WorkerGitBinding = {
   hasBuildEnvironment?: boolean

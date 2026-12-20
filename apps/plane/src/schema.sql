@@ -6183,6 +6183,54 @@ begin
 end
 $$;
 
+-- mTLS certificates are team-scoped, so the cluster-wide touch used for
+-- hyperdrives/pg tenants cannot find the affected cells: scan the serving
+-- versions that reference the certificate (same shape as secrets-store).
+create or replace function plane_render_inputs_mark_mtls_certificate(
+  p_team text,
+  p_certificate text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select distinct w.cluster_id as cell_id
+      from plane_workers w
+      join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(v.row->'bindings') = 'array'
+          then v.row->'bindings' else '[]'::jsonb end
+      ) b
+     where w.team_id = p_team
+       and w.runtime = 'OF'
+       and w.status = 'ACTIVE'
+       and b->>'type' = 'MTLS_CERTIFICATE'
+       and b->>'resourceId' = p_certificate
+  loop
+    perform plane_render_inputs_mark(r.cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mtls_certificates_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_mtls_certificate(new.team_id, new.certificate_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_mtls_certificate(old.team_id, old.certificate_id);
+  elsif old.team_id is distinct from new.team_id
+     or old.certificate_id is distinct from new.certificate_id then
+    perform plane_render_inputs_mark_mtls_certificate(old.team_id, old.certificate_id);
+    perform plane_render_inputs_mark_mtls_certificate(new.team_id, new.certificate_id);
+  else
+    perform plane_render_inputs_mark_mtls_certificate(new.team_id, new.certificate_id);
+  end if;
+  return null;
+end
+$$;
+
 create or replace function plane_render_inputs_registry_credentials_touch() returns trigger
 language plpgsql as $$
 begin
@@ -6256,6 +6304,10 @@ create trigger plane_render_inputs_hyperdrives after insert or update or delete 
 drop trigger if exists plane_render_inputs_pg_tenants on plane_pg_tenants;
 create trigger plane_render_inputs_pg_tenants after insert or update or delete on plane_pg_tenants
   for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_mtls_certificates on plane_mtls_certificates;
+create trigger plane_render_inputs_mtls_certificates
+  after insert or update or delete on plane_mtls_certificates
+  for each row execute function plane_render_inputs_mtls_certificates_touch();
 drop trigger if exists plane_render_inputs_registry_credentials on plane_registry_credentials;
 create trigger plane_render_inputs_registry_credentials
   after insert or update or delete on plane_registry_credentials

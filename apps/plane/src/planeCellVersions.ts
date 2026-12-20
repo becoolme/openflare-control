@@ -144,8 +144,13 @@ export async function planeCellAssertVersionReferences(
   const needs = quotaNeeds(version.quotas)
   const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
   const containerNeeds = containerCapabilityNeeds(version.containers)
+  // mTLS certificate bindings fail the WHOLE snapshot on a cell that
+  // predates the wire variant, so activation re-gates them exactly like
+  // admission does — a rollback must never re-sign what the cell rejects.
+  const hasMtls = (version.bindings ?? []).some((binding) => binding.type === 'MTLS_CERTIFICATE')
   if (
     hasJson ||
+    hasMtls ||
     containerNeeds.containersDeclared ||
     version.versionMetadata ||
     needs.quotaDeviation ||
@@ -161,6 +166,12 @@ export async function planeCellAssertVersionReferences(
       throw new OfControlError(
         409,
         'Cell lacks capability: jsonBindings',
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    if (hasMtls && caps?.mtlsCertificates !== true)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: mtlsCertificates',
         'OF_CELL_CAPABILITY_MISSING'
       )
     if (caps) {

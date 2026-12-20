@@ -639,6 +639,34 @@ async function translateSecretsStoreFamily(
   }
 }
 
+async function translateMtlsCertificatesFamily(
+  ctx: TranslationContext,
+  entries: [string, unknown][],
+  push: (binding: BindingOut) => void
+): Promise<void> {
+  for (const [rawName, target] of entries) {
+    const name = bindingName(rawName, 'bindings.mtlsCertificates binding name')
+    const certificateId = stringTarget(target, `bindings.mtlsCertificates.${name}`)
+    if (!RESOURCE_ID_SHAPE.test(certificateId)) {
+      invalid(`bindings.mtlsCertificates.${name} must be a 26-character certificate id`)
+    }
+    // Certificates are team-scoped credential material: like secrets-store
+    // coordinates they must already exist, and there is no creation path
+    // here by design — private keys can never cross this API.
+    const found = await ctx.client.query(
+      'select 1 from plane_mtls_certificates where team_id=$1 and certificate_id=$2',
+      [ctx.scope.teamId, certificateId]
+    )
+    if ((found.rowCount ?? 0) === 0) {
+      notFound(`mTLS certificate is not declared for this team: ${certificateId} (binding ${name})`)
+    }
+    push({
+      name,
+      record: { name, type: 'MTLS_CERTIFICATE', resourceId: certificateId },
+    })
+  }
+}
+
 function translateSendEmailFamily(
   entries: [string, unknown][],
   push: (binding: BindingOut) => void
@@ -795,6 +823,7 @@ const KNOWN_FAMILIES = new Set([
   'ai',
   'versionMetadata',
   'secretsStore',
+  'mtlsCertificates',
   'flagship',
   ...Object.keys(UNSUPPORTED_FAMILIES),
 ])
@@ -854,6 +883,7 @@ async function translateBindings(
     'queue',
     'service',
     'secretsStore',
+    'mtlsCertificates',
     'sendEmail',
     'ratelimit',
     'flagship',
@@ -879,6 +909,11 @@ async function translateBindings(
   await translateSecretsStoreFamily(
     ctx,
     objectEntries(bindings.secretsStore, 'bindings.secretsStore'),
+    push
+  )
+  await translateMtlsCertificatesFamily(
+    ctx,
+    objectEntries(bindings.mtlsCertificates, 'bindings.mtlsCertificates'),
     push
   )
   translateSendEmailFamily(objectEntries(bindings.sendEmail, 'bindings.sendEmail'), push)

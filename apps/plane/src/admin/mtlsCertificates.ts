@@ -20,6 +20,8 @@ import {
   validateMtlsCertificateMaterial,
   type ValidatedMtlsCertificateMaterial,
 } from '../mtlsCertificates.js'
+import { publishCellInTransaction } from '../publish.js'
+import { createPlaneCellTx } from '../planeCellTx.js'
 import { secretContexts } from '../secretContexts.js'
 import {
   type AdminDeps,
@@ -126,6 +128,58 @@ async function withCertificateTransaction<T>(
       throw error
     }
   })
+}
+
+/** Cells whose serving versions reference the certificate, sorted for a
+ * canonical lock order (two rotations for different teams can overlap on a
+ * shared multi-tenant cell). Versions with status ACTIVE cover exactly the
+ * serving set — the primary version plus every traffic-split member. */
+async function cellsServingCertificate(
+  client: PoolClient,
+  team: string,
+  certificateId: string
+): Promise<string[]> {
+  const found = await rows(
+    client,
+    `select distinct w.cluster_id as cell_id
+       from plane_workers w
+       join plane_versions v on v.worker_id=w.id and v.status='ACTIVE'
+       cross join lateral jsonb_array_elements(
+         case when jsonb_typeof(v.row->'bindings')='array'
+           then v.row->'bindings' else '[]'::jsonb end
+       ) b
+      where w.team_id=$1 and w.runtime='OF'
+        and b->>'type'='MTLS_CERTIFICATE' and b->>'resourceId'=$2
+      order by 1`,
+    [team, certificateId]
+  )
+  return found.map((row) => String(row.cell_id))
+}
+
+/** Republish every cell that serves the rotated certificate, inside the
+ * rotation's own transaction. The signed binding embeds the certificate
+ * row's revision as its rotation fence, so without a republication the
+ * render-inputs payload (new revision) and the signed snapshot (old
+ * revision) disagree and the provider fails the binding closed — a silent
+ * outage. Rolling the publication back with the rotation is the only
+ * all-or-nothing answer; a plane without signing cannot propagate anything
+ * anyway, so the publish is skipped there exactly like the other
+ * lifecycle auto-publishes. */
+async function republishCertificateCells(
+  deps: AdminDeps,
+  client: PoolClient,
+  team: string,
+  certificateId: string
+): Promise<void> {
+  if (!deps.signing) return
+  for (const cellId of await cellsServingCertificate(client, team, certificateId)) {
+    await publishCellInTransaction(createPlaneCellTx(client, cellId), {
+      cellId,
+      signing: deps.signing,
+      cause: 'MTLS_CERTIFICATE_ROTATION',
+      requestTeamId: team,
+    })
+  }
 }
 
 export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
@@ -325,6 +379,7 @@ export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
         },
         client
       )
+      await republishCertificateCells(deps, client, team, certificateId)
       return updated
     })
     return c.json({ data: view(row) })
@@ -342,6 +397,33 @@ export function registerMtlsCertificates(app: Hono, deps: AdminDeps): void {
       resourceId: certificateId,
     })
     await withCertificateTransaction(deps, team, async (client) => {
+      // A serving version's signed binding fences on this certificate's
+      // revision; deleting the row underneath it would strand the reference
+      // and fail every later publication of the cell. Versions with status
+      // ACTIVE cover exactly the serving set (primary + traffic-split
+      // members); an inactive version is no obstacle because activation
+      // revalidates the target and fails closed instead.
+      const [referenced] = await rows(
+        client,
+        `select w.id as worker_id
+           from plane_workers w
+           join plane_versions v on v.worker_id=w.id and v.status='ACTIVE'
+           cross join lateral jsonb_array_elements(
+             case when jsonb_typeof(v.row->'bindings')='array'
+               then v.row->'bindings' else '[]'::jsonb end
+           ) b
+          where w.team_id=$1 and w.runtime='OF'
+            and b->>'type'='MTLS_CERTIFICATE' and b->>'resourceId'=$2
+          limit 1`,
+        [team, certificateId]
+      )
+      if (referenced) {
+        throw new OfControlError(
+          409,
+          `mTLS certificate is referenced by an active version of worker ${String(referenced.worker_id)}`,
+          'OF_MTLS_CERTIFICATE_IN_USE'
+        )
+      }
       const deleted = await client.query(
         `delete from plane_mtls_certificates
           where team_id=$1 and certificate_id=$2

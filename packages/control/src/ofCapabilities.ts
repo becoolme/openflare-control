@@ -161,6 +161,13 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * `WorkerDesired.trafficSplit` and picks a version per request by weight.
    * Absent ⇒ only the single `activeVersion` model is safe to publish. */
   'versionTrafficSplits',
+  /** `{"type":"mtlsCertificate"}` bindings render on this cell generation:
+   * the provider presents the referenced client certificate on outbound
+   * fetches and enforces the revision fence against the render-inputs
+   * credential file. A pre-mTLS cell rejects the unknown binding variant
+   * via `deny_unknown_fields` — failing the WHOLE cell snapshot — so the
+   * control plane only admits or publishes them onto cells that claim it. */
+  'mtlsCertificates',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
@@ -327,6 +334,10 @@ export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapability
     // AI renders a wrapped binding into cloudflare-internal:ai-api over
     // facade-ai — an old cell fails the whole config load.
     if (t === 'AI') out.add('ai')
+    // MTLS_CERTIFICATE renders the certificate reference and presents the
+    // render-inputs credential provider-side — an old cell rejects the
+    // unknown binding variant and with it the whole snapshot.
+    if (t === 'MTLS_CERTIFICATE') out.add('mtlsCertificates')
   }
   if (needs.workflowCount > 0) out.add('workflows')
   if (needs.crossWorkerWorkflowCount > 0) out.add('workflowsCrossWorker')

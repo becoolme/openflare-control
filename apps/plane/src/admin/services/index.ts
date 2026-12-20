@@ -83,6 +83,19 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
       "select pg_id, team_id, name, endpoint, tenant_slug, read_only, (credential_token is not null and credential_token <> '') as credential_configured from plane_pg_tenants where cluster_id=$1 and ($2::text is null or team_id=$2) order by name",
       scope
     )
+    // mTLS certificates are team-scoped rather than cell-owned: an
+    // unfiltered catalog answers the certificates of the teams present on
+    // this cell, a filtered one exactly that team's. Metadata only — the
+    // chain and the sealed key never leave the certificate routes.
+    const mtlsCertificates = await rows(
+      deps,
+      `select certificate_id, team_id, name, not_after, revision from plane_mtls_certificates
+        where ($2::text is not null and team_id=$2)
+           or ($2::text is null and team_id in (
+             select distinct team_id from plane_workers where cluster_id=$1))
+        order by name`,
+      scope
+    )
     return c.json({
       data: {
         d1: d1.map((r) => ({
@@ -204,6 +217,19 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
           binding: {
             type: 'K2',
             resourceId: r.stream_id,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        })),
+        mtlsCertificates: mtlsCertificates.map((r) => ({
+          certificateId: r.certificate_id,
+          teamId: r.team_id,
+          name: r.name,
+          notAfter: r.not_after,
+          revision: Number(r.revision),
+          binding: {
+            type: 'MTLS_CERTIFICATE',
+            resourceId: r.certificate_id,
             permissionRead: true,
             permissionWrite: true,
           },
