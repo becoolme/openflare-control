@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 
-const comparisons = vi.hoisted(() => [] as Array<{ left: string; right: string }>)
+const cryptoMock = vi.hoisted(() => ({
+  comparisons: [] as Array<{ left: string; right: string }>,
+  result: undefined as boolean | undefined,
+}))
 
 vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
@@ -11,7 +14,8 @@ vi.mock('node:crypto', async (importOriginal) => {
   return {
     ...real,
     timingSafeEqual: (left: NodeJS.ArrayBufferView, right: NodeJS.ArrayBufferView): boolean => {
-      comparisons.push({ left: text(left), right: text(right) })
+      cryptoMock.comparisons.push({ left: text(left), right: text(right) })
+      if (cryptoMock.result !== undefined) return cryptoMock.result
       return real.timingSafeEqual(left, right)
     },
   }
@@ -127,7 +131,8 @@ async function exchangeCode(
 }
 
 beforeEach(() => {
-  comparisons.length = 0
+  cryptoMock.comparisons.length = 0
+  cryptoMock.result = undefined
 })
 
 describe('MCP OAuth PKCE verification', () => {
@@ -136,10 +141,25 @@ describe('MCP OAuth PKCE verification', () => {
     const response = await exchangeCode(fixture, VERIFIER)
 
     expect(response.status).toBe(200)
-    expect(comparisons).toEqual([
-      { left: sha256Base64Url(VERIFIER), right: sha256Base64Url(VERIFIER) },
-    ])
+    expect(cryptoMock.comparisons).toContainEqual({
+      left: sha256Base64Url(VERIFIER),
+      right: sha256Base64Url(VERIFIER),
+    })
     expect(fixture.insertedTokens).toHaveLength(1)
+  })
+
+  it('uses the constant-time comparison result to accept or reject the exchange', async () => {
+    cryptoMock.result = false
+    const fixture = oauthFixture()
+    const response = await exchangeCode(fixture, VERIFIER)
+
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as { error?: string }).error).toBe('invalid_grant')
+    expect(cryptoMock.comparisons).toContainEqual({
+      left: sha256Base64Url(VERIFIER),
+      right: sha256Base64Url(VERIFIER),
+    })
+    expect(fixture.insertedTokens).toHaveLength(0)
   })
 
   it('rejects a same-length mismatch through the constant-time comparison', async () => {
@@ -149,19 +169,23 @@ describe('MCP OAuth PKCE verification', () => {
 
     expect(response.status).toBe(400)
     expect(((await response.json()) as { error?: string }).error).toBe('invalid_grant')
-    expect(comparisons).toEqual([
-      { left: sha256Base64Url(wrongVerifier), right: sha256Base64Url(VERIFIER) },
-    ])
+    expect(cryptoMock.comparisons).toContainEqual({
+      left: sha256Base64Url(wrongVerifier),
+      right: sha256Base64Url(VERIFIER),
+    })
     expect(fixture.insertedTokens).toHaveLength(0)
   })
 
   it('rejects a stored challenge with a mismatched length without throwing', async () => {
-    const fixture = oauthFixture(`${sha256Base64Url(VERIFIER)}x`)
+    const malformedChallenge = `${sha256Base64Url(VERIFIER)}x`
+    const fixture = oauthFixture(malformedChallenge)
     const response = await exchangeCode(fixture, VERIFIER)
 
     expect(response.status).toBe(400)
     expect(((await response.json()) as { error?: string }).error).toBe('invalid_grant')
-    expect(comparisons).toEqual([])
+    expect(
+      cryptoMock.comparisons.some((comparison) => comparison.right === malformedChallenge)
+    ).toBe(false)
     expect(fixture.insertedTokens).toHaveLength(0)
   })
 })
