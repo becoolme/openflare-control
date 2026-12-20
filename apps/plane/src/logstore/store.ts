@@ -213,9 +213,13 @@ export class LogStore {
     return this.reader
   }
 
-  private async readCall<T>(type: string, payload: unknown): Promise<T> {
+  private async readCall<T>(
+    type: string,
+    payload: unknown,
+    opts: { force?: boolean } = {}
+  ): Promise<T> {
     try {
-      return await this.readerClient().call<T>(type, payload)
+      return await this.readerClient().call<T>(type, payload, opts)
     } catch (error) {
       // The worker boundary strips custom error prototypes; restore the
       // validation error type HTTP handlers branch on.
@@ -373,7 +377,10 @@ export class LogStore {
       }
     }
     if (this.reader && result.deletedDays.length) {
-      await this.readCall<null>('closeDays', { days: result.deletedDays })
+      // This control message must not be dropped when concurrent reads fill
+      // the bounded queue; leaving a deleted day handle cached would let a
+      // recreated file be read through the old unlinked inode.
+      await this.readCall<null>('closeDays', { days: result.deletedDays }, { force: true })
     }
     return result.report
   }

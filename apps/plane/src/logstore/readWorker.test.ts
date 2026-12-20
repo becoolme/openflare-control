@@ -275,4 +275,54 @@ describe('LogStore reader worker', () => {
       await f.cleanup()
     }
   })
+
+  it('delivers the maintenance handle close even when the reader queue is full', async () => {
+    const f = fixture({ readQueueMax: 1 })
+    const oldTs = NOW - 3 * DAY
+    const oldDay = dayForTs(oldTs)
+    const blocker = new DatabaseSync(join(f.dir, `${oldDay}.db`))
+    try {
+      f.store.writeBatchInline('cell-a', 'boot-1', [
+        record({ tsMs: oldTs, message: 'before-maintenance' }),
+      ])
+      await f.store.query({
+        teamIds: ['team-a'],
+        since: oldTs - 1000,
+        until: oldTs + 1000,
+        limit: 10,
+      })
+      blocker.exec('pragma busy_timeout = 0')
+      blocker.exec('begin immediate')
+      const queued = f.store.deleteWorkerRows('cell-other', 'other-team:api')
+      const maintaining = f.store.maintain({ retentionDays: 1, maxBytes: 0 })
+      await waitFor(() => !existsSync(join(f.dir, `${oldDay}.db`)), 'old day deletion')
+      blocker.exec('rollback')
+      blocker.close()
+      expect(await queued).toBe(0)
+      expect((await maintaining).deletedFiles).toBe(1)
+
+      f.store.writeBatchInline('cell-a', 'boot-1', [
+        record({ tsMs: oldTs, message: 'after-maintenance' }),
+      ])
+      const after = await f.store.query({
+        teamIds: ['team-a'],
+        since: oldTs - 1000,
+        until: oldTs + 1000,
+        limit: 10,
+      })
+      expect(after.logs.map((row) => row.message)).toEqual(['after-maintenance'])
+    } finally {
+      try {
+        blocker.exec('rollback')
+      } catch {
+        // ignore: already rolled back
+      }
+      try {
+        blocker.close()
+      } catch {
+        // ignore: already closed
+      }
+      await f.cleanup()
+    }
+  })
 })

@@ -53,6 +53,7 @@ export function inlineLogStore(store: LogStore): InlineLogStore {
   for (const [method, inline] of Object.entries(INLINE_METHODS)) {
     Object.defineProperty(store, method, {
       configurable: true,
+      writable: true,
       value: methods[inline]!.bind(store),
     })
   }

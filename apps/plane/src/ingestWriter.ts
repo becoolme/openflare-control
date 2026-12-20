@@ -83,9 +83,9 @@ export class IngestWriterClient {
     }
   }
 
-  async call<T>(type: string, payload: unknown): Promise<T> {
+  async call<T>(type: string, payload: unknown, opts: { force?: boolean } = {}): Promise<T> {
     if (this.closed) throw this.unavailable()
-    if (this.pending.size >= this.opts.maxPending) {
+    if (!opts.force && this.pending.size >= this.opts.maxPending) {
       this.rejectedOverflow++
       throw new OfControlError(
         503,
