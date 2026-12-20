@@ -688,7 +688,7 @@ describe('cell log ingest accounting and post-commit failures', () => {
     return {
       status: res.status,
       body: (await res.json()) as {
-        data: { accepted: number; dropped: number; fastDrain: string[] }
+        data: { accepted: number; dropped: number; fastDrain?: string[] }
       },
     }
   }

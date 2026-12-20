@@ -335,8 +335,10 @@ maybe('management API e2e', () => {
   })
 
   it('ignores legacy log records for workers assigned to another cell', async () => {
+    const foreignCell = `${cell}-foreign`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [foreignCell])
     const ownedWorkerId = await seedLogWorker('ingest-owned')
-    const foreignWorkerId = await seedLogWorker('ingest-foreign', `${cell}-foreign`)
+    const foreignWorkerId = await seedLogWorker('ingest-foreign', foreignCell)
     const res = await call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
       bootId: 'ownership-boot',
       records: [
