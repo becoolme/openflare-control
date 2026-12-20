@@ -13,11 +13,13 @@ import {
   PasskeyRequestError,
   passkeyErrorMessage,
   passkeyProof,
+  passkeySetupLine,
   passkeySupport,
   passkeySupportText,
   type PasskeyItem,
   type PasskeyStatus,
 } from '~/utils/passkeys'
+import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
 
 interface MfaStatus {
@@ -39,6 +41,7 @@ type Gated =
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
 const { t } = useI18n()
+const { copy } = useCopy()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
@@ -65,6 +68,7 @@ const passkeys = computed(() => status.value?.passkeys?.items ?? [])
 const passkeyAvailability = computed(() =>
   status.value?.passkeys ? passkeySupport(status.value.passkeys) : null
 )
+const passkeySetup = computed(() => passkeySetupLine(status.value?.passkeys))
 const passkeyUsable = computed(() => passkeyAvailability.value?.ok === true)
 const anyFactor = computed(() => status.value?.totp.enrolled === true || passkeys.value.length > 0)
 const passkeyLimit = computed(() => passkeys.value.length >= (status.value?.passkeys?.max ?? 20))
@@ -398,8 +402,17 @@ const proofLabel: Record<ProofMethod, string> = {
             >Add passkey</UiButton
           ></div
         >
+        <div v-if="passkeySetup" class="mfa-setup" data-test="passkey-unavailable">
+          <p class="pnl-note">{{ t('signIn.passkey.setup') }}</p>
+          <div class="mfa-setup-line">
+            <code class="mono mfa-secret" data-test="passkey-setup-line">{{ passkeySetup }}</code>
+            <UiButton size="sm" data-test="passkey-setup-copy" @click="copy(passkeySetup)">{{
+              t('common.copy')
+            }}</UiButton>
+          </div>
+        </div>
         <p
-          v-if="passkeyAvailability && !passkeyAvailability.ok"
+          v-else-if="passkeyAvailability && !passkeyAvailability.ok"
           class="pnl-note"
           data-test="passkey-unavailable"
           >{{ passkeyAvailability ? passkeySupportText(passkeyAvailability, t) : '' }}</p
@@ -644,6 +657,18 @@ const proofLabel: Record<ProofMethod, string> = {
   overflow-wrap: anywhere;
   font-size: 13px;
   user-select: all;
+}
+.mfa-setup,
+.mfa-setup-line {
+  display: flex;
+  gap: 8px;
+}
+.mfa-setup {
+  flex-direction: column;
+}
+.mfa-setup-line {
+  flex-wrap: wrap;
+  align-items: center;
 }
 .mfa-section {
   display: flex;

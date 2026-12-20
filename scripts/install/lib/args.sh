@@ -134,6 +134,8 @@ Environment-only advanced knobs:
   OF_TLS_BIND                   Traefik 80/443 bind address. With Standalone
                                 containers this must be a specific local IPv4;
                                 unset auto-detects the primary egress address.
+  CONSOLE_PUBLIC_ORIGIN         console origin as browsers open it, for passkeys
+                                and emailed links (default https://CONSOLE_HOST)
   OPENFLARE_SCALE_TO_ZERO       1 (default) or 0: hibernate idle tenants
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS
                                 idle milliseconds before hibernation (default 600000)
@@ -186,7 +188,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
-    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND CONSOLE_PUBLIC_ORIGIN OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   )
 
   for var in "${tracked[@]}"; do
@@ -266,6 +268,7 @@ installer_init_defaults() {
   OF_PORT=${OF_PORT:-8080}
   WORKERS_DNS_PORT=${WORKERS_DNS_PORT:-15353}
   OF_TLS_BIND=${OF_TLS_BIND:-}
+  CONSOLE_PUBLIC_ORIGIN=${CONSOLE_PUBLIC_ORIGIN:-}
   OPENFLARE_SCALE_TO_ZERO=${OPENFLARE_SCALE_TO_ZERO:-1}
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
@@ -583,6 +586,9 @@ installer_apply_config_key_or_die() {
       ;;
     OF_TLS_BIND)
       installer_set_config_input OF_TLS_BIND "$value"
+      ;;
+    CONSOLE_PUBLIC_ORIGIN)
+      installer_set_config_input CONSOLE_PUBLIC_ORIGIN "$value"
       ;;
     OPENFLARE_SCALE_TO_ZERO)
       installer_set_config_input OPENFLARE_SCALE_TO_ZERO "$value"
