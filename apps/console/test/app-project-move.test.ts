@@ -82,4 +82,49 @@ describe('AppProjectMove', () => {
     })
     expect(toastOk).toHaveBeenCalledWith('App moved to target/staging')
   })
+
+  it('clears a failed move error before the confirmation dialog is reopened', async () => {
+    api.mockImplementation((path: string) => {
+      if (path === '/api/v1/teams/team/projects')
+        return Promise.resolve({
+          projects: [
+            { name: 'source', environments: [{ name: 'production' }] },
+            { name: 'target', environments: [{ name: 'staging' }] },
+          ],
+        })
+      if (path === `${props.apiPath}/move`) return Promise.reject(new Error('move failed'))
+      return Promise.resolve({})
+    })
+    const panel = mount(AppProjectMove, {
+      props,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    const [project] = panel.findAll('form select')
+    await project!.setValue('target')
+    await flushPromises()
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    const confirm = panel
+      .get('.dlg')
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Move app')!
+    await confirm.trigger('click')
+    await flushPromises()
+
+    expect(panel.get('.dlg').find('[role="alert"]').text()).toContain('move failed')
+
+    const cancel = panel
+      .get('.dlg')
+      .findAll('button')
+      .find((button) => button.text().trim() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(panel.find('.dlg').exists()).toBe(false)
+
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.get('.dlg').find('[role="alert"]').exists()).toBe(false)
+  })
 })
