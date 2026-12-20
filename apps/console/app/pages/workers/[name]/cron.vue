@@ -129,6 +129,22 @@ const runBusy = (target: string) => {
   return phase === 'queued' || phase === 'pending'
 }
 
+/* Refresh the last-run column shortly after a manual run succeeds; the
+ * closing cron log lands asynchronously. Clear the one-shot timer on unmount
+ * so leaving the tab cancels the pending request. */
+let lastRunRefresh: ReturnType<typeof setTimeout> | null = null
+function scheduleLastRunRefresh() {
+  if (lastRunRefresh) clearTimeout(lastRunRefresh)
+  lastRunRefresh = setTimeout(() => {
+    lastRunRefresh = null
+    void loadLast()
+  }, 2_000)
+}
+onBeforeUnmount(() => {
+  if (lastRunRefresh) clearTimeout(lastRunRefresh)
+  lastRunRefresh = null
+})
+
 async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
@@ -149,7 +165,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
         message: t('worker.cron.run.executed', { outcome: text }),
       })
       // the run-closing cron log lands asynchronously; refresh the column.
-      setTimeout(() => void loadLast(), 2_000)
+      scheduleLastRunRefresh()
     } else if (op.status === 'FAILED') {
       // 'unknown op kind' is what a cell whose runtime predates manual-trigger
       // support acks — say so plainly instead of echoing the wire error.

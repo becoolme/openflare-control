@@ -503,7 +503,7 @@ async function applyRestore() {
         </tr>
       </thead>
       <tbody>
-        <UiSkeletonRows v-if="pending && !data" :cols="11" />
+        <UiSkeletonRows v-if="pending && !data" :cols="12" />
         <tr v-else-if="error">
           <td colspan="12" style="padding: 18px; color: var(--err)"
             ><span role="alert">{{ error.message }}</span

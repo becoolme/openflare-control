@@ -1366,7 +1366,8 @@ const timelineMetaOf = (row: LogRow) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 380px;
+  max-width: 100%;
+  min-width: 0;
 }
 .inv-meta {
   display: grid;
@@ -1467,6 +1468,12 @@ const timelineMetaOf = (row: LogRow) => {
   gap: 10px;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .rb-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 .rb-name {
   color: var(--t2);

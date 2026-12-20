@@ -276,6 +276,24 @@ describe('createProxy', () => {
     up.srv.close()
   })
 
+  it('drops upstream Set-Cookie headers instead of collapsing multiple values', async () => {
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'set-cookie': ['first=one; Path=/', 'second=two; Path=/'],
+      })
+      res.end('ok')
+    })
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+    const { port } = srv.address() as { port: number }
+    const proxy = createProxy({ planeUrl: `http://127.0.0.1:${port}`, adminToken: 'adm' })
+    const res = await callProxy(proxy, { method: 'GET' })
+    expect(res.status).toBe(200)
+    expect(res.headers['set-cookie']).toBeUndefined()
+    expect(res.body.toString()).toBe('ok')
+    srv.close()
+  })
+
   it('asks upstream for identity and drops stale length/encoding headers', async () => {
     // Even if an upstream ignored `accept-encoding: identity` and sent gzip,
     // undici decodes it — so the forwarded framing fields must not describe
