@@ -104,13 +104,13 @@ maybe('management API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
-  const seedLogWorker = async (name: string) => {
+  const seedLogWorker = async (name: string, cellId = cell) => {
     const logTeam = `${team}-${name}`
     await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [logTeam, logTeam])
     const id = `${logTeam}:${name}`
     await pool.query(
       'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
-      [id, logTeam, cell, name]
+      [id, logTeam, cellId, name]
     )
     return id
   }
@@ -332,6 +332,25 @@ maybe('management API e2e', () => {
     } finally {
       await pool.query('delete from plane_logs where cell_id=$1', [target])
     }
+  })
+
+  it('ignores legacy log records for workers assigned to another cell', async () => {
+    const ownedWorkerId = await seedLogWorker('ingest-owned')
+    const foreignWorkerId = await seedLogWorker('ingest-foreign', `${cell}-foreign`)
+    const res = await call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
+      bootId: 'ownership-boot',
+      records: [
+        { workerId: ownedWorkerId, seq: 1, tsMs: Date.now(), message: 'owned' },
+        { workerId: foreignWorkerId, seq: 1, tsMs: Date.now(), message: 'foreign' },
+      ],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 1, dropped: 1 })
+    const stored = await pool.query(
+      'select worker_id from plane_logs where cell_id=$1 and worker_id=any($2::text[])',
+      [cell, [ownedWorkerId, foreignWorkerId]]
+    )
+    expect(stored.rows).toEqual([{ worker_id: ownedWorkerId }])
   })
 
   it('never exposes a higher tail id while an earlier upload for the same cell is pending', async () => {
