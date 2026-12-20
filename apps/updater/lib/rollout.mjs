@@ -13,6 +13,20 @@ import { UpdateFailed } from './updateErrors.mjs'
 // verifyTimeoutMs inside the convergence loop.
 const COMPOSE_UP_TIMEOUT_MS = 300_000
 
+/** Plane must keep the same container start timestamp and restart count for
+ * this long after compose first reports it healthy. A crash-looping plane is
+ * typically healthy for a few seconds between exits; the momentary snapshot
+ * alone is therefore not evidence that the process will stay up. */
+export const PLANE_STABILITY_WINDOW_MS = 12_000
+
+const STABILITY_INSPECT_FORMAT = '{{.State.StartedAt}}|{{.RestartCount}}'
+
+export function containerStabilitySignature(stdout) {
+  const match = /^(.+)\|(\d+)\s*$/.exec(stdout.trim())
+  if (!match) throw new Error('docker inspect returned malformed container stability evidence')
+  return `${match[1]}|${match[2]}`
+}
+
 /** Plan the fixed control -> edge -> runtime -> console stages. Every service in a
  *  stage's up set is convergence-gated — not just a hardcoded allowlist:
  *  edge/ingress and infrastructure services (traefik, postgres, redis,
@@ -70,25 +84,82 @@ export function rolloutStagePlan(services, composeModel) {
 async function waitForServiceConvergence({
   compose,
   composeEnv,
+  execTextImpl,
   services,
   oneShotServices,
   noRestartServices = [],
+  stabilityServices = [],
+  stabilityWindowMs = 0,
+  stabilityState = new Map(),
   dockerQueryTimeoutMs,
   label,
   step,
   verifyTimeoutMs,
   pollIntervalMs,
+  sleepImpl = sleep,
 }) {
   const deadline = Date.now() + verifyTimeoutMs
+  const stableSince = stabilityState
   for (;;) {
     const ps = await compose(['ps', '--all', '--format', 'json'], {
       env: composeEnv,
       timeoutMs: dockerQueryTimeoutMs,
     })
-    const state = convergenceState(parseComposePs(ps.stdout), services, {
+    const rows = parseComposePs(ps.stdout)
+    let state = convergenceState(rows, services, {
       oneShotServices,
       noRestartServices,
     })
+    if (stabilityWindowMs > 0 && execTextImpl) {
+      // Observe on every poll, not only once compose reports health: the
+      // stability clock then starts when the container is first seen after
+      // the stage's recreate, so a slow-but-steady boot (for example a long
+      // schema migration) does not have the quiet window eat into the
+      // convergence deadline. A crash loop resets the clock at every restart
+      // either way, because the start timestamp and restart count change.
+      const watchedServices = stabilityServices.filter((service) => services.includes(service))
+      for (const service of watchedServices) {
+        const row = rows.find((candidate) => candidate.Service === service)
+        const handle = row?.ID ?? row?.Name
+        let signature = null
+        if (handle) {
+          try {
+            const inspect = await execTextImpl(
+              'docker',
+              ['inspect', '--format', STABILITY_INSPECT_FORMAT, handle],
+              { env: composeEnv, timeoutMs: dockerQueryTimeoutMs }
+            )
+            signature = containerStabilitySignature(inspect.stdout)
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            if (!/No such (object|container)/.test(message)) throw error
+          }
+        }
+        const observed = signature ? stableSince.get(service) : null
+        if (!signature || observed?.signature !== signature) {
+          stableSince.set(service, { signature, since: Date.now() })
+        }
+      }
+      if (state.done) {
+        const now = Date.now()
+        const waitingForStability = watchedServices.filter((service) => {
+          const observed = stableSince.get(service)
+          return !observed?.signature || now - observed.since < stabilityWindowMs
+        })
+        if (waitingForStability.length) {
+          state = {
+            ...state,
+            done: false,
+            pending: [
+              ...state.pending,
+              ...waitingForStability.map(
+                (service) => `${service} stability observation in progress`
+              ),
+            ],
+          }
+        }
+      }
+    }
     if (state.done) return state
     // An exited/dead long-running service — or a one-shot init service that
     // exited non-zero — does not recover by waiting. Fail fast so rollback
@@ -105,7 +176,7 @@ async function waitForServiceConvergence({
         `${label}: timed out waiting for service convergence: ${JSON.stringify(state)}`
       )
     }
-    await sleep(pollIntervalMs)
+    await sleepImpl(pollIntervalMs)
   }
 }
 
@@ -159,11 +230,14 @@ function stageMessage(rollback, stage, phase) {
 export async function executeRolloutStages({
   compose,
   composeEnv,
+  execTextImpl,
   services,
   composeModel,
   dockerQueryTimeoutMs,
   verifyTimeoutMs,
   pollIntervalMs,
+  stabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
+  sleepImpl = sleep,
   log,
   rollback = false,
   onStage = null,
@@ -172,6 +246,11 @@ export async function executeRolloutStages({
   const verifiedServices = []
   const oneShotServices = [...new Set(stages.flatMap((stage) => stage.oneShotServices))]
   const noRestartServices = [...new Set(stages.flatMap((stage) => stage.noRestartServices))]
+  const stabilityServices = services.includes('plane') ? ['plane'] : []
+  // Stage gates deliberately share stability observations: once the control
+  // stage has proven the plane stable, the edge/runtime/final plane re-checks
+  // do not each add another full quiet window unless the plane restarts.
+  const stabilityState = new Map()
   for (const stage of stages) {
     await onStage?.(stage)
     const label = rollback ? `rollback ${stage.name}` : stage.name
@@ -191,14 +270,19 @@ export async function executeRolloutStages({
         await waitForServiceConvergence({
           compose,
           composeEnv,
+          execTextImpl,
           services: ['plane'],
           oneShotServices: [],
           noRestartServices: [],
+          stabilityServices,
+          stabilityWindowMs,
+          stabilityState,
           dockerQueryTimeoutMs,
           label,
           step: rollback ? 'rollback' : stage.name,
           verifyTimeoutMs,
           pollIntervalMs,
+          sleepImpl,
         })
       } catch (error) {
         annotateFailureStage(error, {
@@ -224,14 +308,19 @@ export async function executeRolloutStages({
       await waitForServiceConvergence({
         compose,
         composeEnv,
+        execTextImpl,
         services: stage.waitServices,
         oneShotServices: stage.oneShotServices,
         noRestartServices: stage.noRestartServices,
+        stabilityServices,
+        stabilityWindowMs,
+        stabilityState,
         dockerQueryTimeoutMs,
         label,
         step: rollback ? 'rollback' : stage.name,
         verifyTimeoutMs,
         pollIntervalMs,
+        sleepImpl,
       })
     } catch (error) {
       annotateFailureStage(error, { name: stage.name, services: stage.upServices })
@@ -252,14 +341,19 @@ export async function executeRolloutStages({
       await waitForServiceConvergence({
         compose,
         composeEnv,
+        execTextImpl,
         services: allVerifiedServices,
         oneShotServices,
         noRestartServices,
+        stabilityServices,
+        stabilityWindowMs,
+        stabilityState,
         dockerQueryTimeoutMs,
         label: rollback ? 'rollback final' : 'final',
         step: rollback ? 'rollback' : 'verify',
         verifyTimeoutMs,
         pollIntervalMs,
+        sleepImpl,
       })
     } catch (error) {
       annotateFailureStage(error, { name: 'final', services: allVerifiedServices })

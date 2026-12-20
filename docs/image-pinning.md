@@ -216,6 +216,7 @@ Current shipped pins:
 | `ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3` (TLS e2e)   | `sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c` |
 | `registry:2` (drill helper)                                  | `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373` |
 | `nginx:alpine` (drill helper base)                           | `sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae` |
+| `node:26-alpine` (drill release-fixture base)                | `sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3` |
 | `cloudflare/proxy-everything` (container egress interceptor) | `sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608` |
 
 These are registry manifest/index digests, not locally computed config-object

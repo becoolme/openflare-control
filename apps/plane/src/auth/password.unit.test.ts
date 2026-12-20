@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { consolePasswordBootProblem } from './consolePasswordBoot.js'
 import {
   PASSWORD_MIN_LENGTH,
   burnPasswordCheck,
@@ -66,5 +67,13 @@ describe('console passwords', () => {
     expect(consolePasswordProblem('openflare-console-2025')).toMatch(/common|predictable/)
     expect(consolePasswordProblem('changeme-changeme-changeme')).toMatch(/common|predictable/)
     expect(consolePasswordProblem('correct horse battery staple')).toBeNull()
+  })
+
+  it('applies the exact console boot acceptance contract', () => {
+    expect(consolePasswordBootProblem('short')).toBe('must be at least 16 characters')
+    expect(consolePasswordBootProblem('openflare-console-2025')).toMatch(
+      /^is too weak: .*(common|predictable)/
+    )
+    expect(consolePasswordBootProblem('correct horse battery staple')).toBeNull()
   })
 })

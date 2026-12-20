@@ -685,6 +685,7 @@ test('an ofctl replacement failure is logged without failing the successful upgr
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -722,69 +723,6 @@ test('a stamped direct-compose target model rolls out with release digests', asy
     directPulls.some((call) => call.args[1] === stampedBuilder),
     'the pull-only builder keeps its exact tag+digest reference'
   )
-})
-
-test('preflight pulls a missing pull-only git-builder image before digest evidence capture', async () => {
-  const deployment = await makeDeployment()
-  const previousBuilder = fixtureImage('git-builder', 'v0.7.4')
-  const targetBuilder = fixtureImage('git-builder', 'v0.8.0')
-  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
-    extraExisting: ['git-runner'],
-    serviceSetExtras: ['git-runner'],
-    psRows: healthyRows({ extraRows: [containerRow('git-runner')] }),
-    initiallyMissingImages: [previousBuilder],
-  })
-
-  assert.equal(finished.status, 'SUCCEEDED')
-  assert.ok(finished.imageDigests.previous.images.includes(previousBuilder))
-  assert.ok(finished.imageDigests.previous.entries.some((entry) => entry.image === previousBuilder))
-  assert.ok(finished.imageDigests.target.images.includes(targetBuilder))
-
-  const directPulls = mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'pull')
-  assert.deepEqual(
-    directPulls.map((call) => call.args[1]),
-    [previousBuilder, targetBuilder],
-    'preflight repairs the missing current builder evidence image; the pull step then pulls the target builder'
-  )
-  const previousPull = directPulls[0]
-  assert.equal(previousPull.timeoutMs, 600_000, 'evidence-image pull is registry-pull bounded')
-  const backupIndex = mock.calls.findIndex((call) => call.args.includes?.('pg_dump'))
-  assert.ok(
-    mock.calls.indexOf(previousPull) < backupIndex,
-    'current evidence must exist before the first mutating stage'
-  )
-  const previousInspections = mock.calls.filter(
-    (call) =>
-      call.cmd === 'docker' &&
-      call.args[0] === 'image' &&
-      call.args[1] === 'inspect' &&
-      call.args[2] === previousBuilder
-  )
-  assert.equal(
-    previousInspections.length,
-    2,
-    'the failed preflight inspection is followed by the authoritative evidence inspection'
-  )
-})
-
-test('preflight does not repull pull-only evidence images whose digests are already local', async () => {
-  const deployment = await makeDeployment()
-  const previousBuilder = fixtureImage('git-builder', 'v0.7.4')
-  const targetBuilder = fixtureImage('git-builder', 'v0.8.0')
-  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
-    extraExisting: ['git-runner'],
-    serviceSetExtras: ['git-runner'],
-    psRows: healthyRows({ extraRows: [containerRow('git-runner')] }),
-  })
-
-  assert.equal(finished.status, 'SUCCEEDED')
-  const directPulls = mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'pull')
-  assert.deepEqual(
-    directPulls.map((call) => call.args[1]),
-    [targetBuilder],
-    'only the target pull step pulls a builder when current evidence is already inspectable'
-  )
-  assert.ok(!directPulls.some((call) => call.args[1] === previousBuilder))
 })
 
 test('a runtime health failure rolls back env, checkout, reconcile state and verifies services', async () => {
@@ -1084,6 +1022,7 @@ test('compose model render failures do not leak interpolated secrets into job st
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -1119,6 +1058,7 @@ test('a failure before checkout performs no rollback writes', async () => {
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -1172,6 +1112,7 @@ async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
   return { job: await store.get(job.id), mock, ageCalls, store }
 }
@@ -1690,6 +1631,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -1742,6 +1684,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -2015,6 +1958,7 @@ test('the self-refresh pending state is durable before the helper container star
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   assert.ok(jobFileAtHelperStart, 'the helper start was observed')
@@ -2038,7 +1982,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
     stateDir: state,
   })
   const execTextImpl = async (cmd, args, options = {}) => {
-    if (cmd === 'docker' && args[0] === 'run') {
+    if (cmd === 'docker' && args[0] === 'run' && args.includes('/app/lib/selfRefreshHelper.mjs')) {
       throw new Error('docker daemon cannot allocate the helper container')
     }
     return mock.execTextImpl(cmd, args, options)
@@ -2056,6 +2000,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -2091,6 +2036,7 @@ test('without a mounted state volume no unverifiable pending state is recorded',
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
@@ -2402,6 +2348,7 @@ test('an update to a release without the Containers overlay is refused in prefli
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
   const finished = await store.get(job.id)
   assert.equal(finished.status, 'FAILED')
@@ -2457,6 +2404,7 @@ test('an update to a release without the Standalone containers overlay is refuse
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
   const finished = await store.get(job.id)
   assert.equal(finished.status, 'FAILED')

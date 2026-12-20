@@ -27,8 +27,12 @@ import {
   DOCKER_SOCKET_GID_ENV,
   resolveDockerSocketGid,
 } from './dockerSocket.mjs'
+import {
+  consolePasswordPreflightFailure,
+  preflightConsolePasswordAgainstTarget,
+} from './consolePasswordPreflight.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
-import { executeRolloutStages } from './rollout.mjs'
+import { executeRolloutStages, PLANE_STABILITY_WINDOW_MS } from './rollout.mjs'
 import { UpdateFailed } from './updateErrors.mjs'
 import { sleep } from './timers.mjs'
 import { collectFailureDiagnostics } from './failureDiagnostics.mjs'
@@ -832,6 +836,7 @@ async function restoreRelease({
   activeProfiles,
   verifyTimeoutMs,
   pollIntervalMs,
+  planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
   sleepImpl = sleep,
 }) {
   const log = (line) => store.appendLog(job, line)
@@ -957,11 +962,14 @@ async function restoreRelease({
   const rollbackRollout = await executeRolloutStages({
     compose,
     composeEnv,
+    execTextImpl,
     dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
     services: rollbackServices,
     composeModel: rollbackComposeModel,
     verifyTimeoutMs,
     pollIntervalMs,
+    stabilityWindowMs: planeStabilityWindowMs,
+    sleepImpl,
     log,
     rollback: true,
   })
@@ -1014,6 +1022,7 @@ export async function performUpdate(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
     updateChannel = 'stable',
     sigstore = sigstoreConfigFromEnv(),
     sleepImpl = sleep,
@@ -1545,11 +1554,47 @@ export async function performUpdate(job, store, config) {
       }
     }
 
+    const currentComposeModel = await readComposeModel()
+
+    // A password can be long enough for the old plane and still be refused by
+    // the target plane's boot validator. Run that validator from the signed
+    // target image before backup/checkout/env mutation; the password itself
+    // only crosses the probe container's stdin and is never logged.
+    const consolePasswordCheck = await preflightConsolePasswordAgainstTarget({
+      envText,
+      composeModel: currentComposeModel,
+      releaseDigestEvidence,
+      execTextImpl,
+      composeEnv,
+      pullTimeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+      log,
+    })
+    if (consolePasswordCheck.status === 'unavailable') {
+      throw new UpdateFailed(
+        step,
+        'the target plane image does not expose its console-password boot validator, so the updater cannot prove CONSOLE_AUTH_PASSWORD will be accepted; refusing to mutate the deployment'
+      )
+    }
+    if (consolePasswordCheck.status === 'problem') {
+      throw new UpdateFailed(
+        step,
+        consolePasswordPreflightFailure({
+          target,
+          envFile,
+          problem: consolePasswordCheck.problem,
+        })
+      )
+    }
+    await log(
+      consolePasswordCheck.status === 'skipped'
+        ? 'preflight: CONSOLE_AUTH_PASSWORD is not configured; target plane console-password check skipped'
+        : 'preflight: CONSOLE_AUTH_PASSWORD passes the target plane boot check'
+    )
+
     // Capture the rollback point before any mutation. This evidence is
     // inspected from the local Docker daemon rather than trusting the prior
     // canonical file, so it describes the images actually available to the
     // automatic rollback path.
-    const currentComposeModel = await readComposeModel()
     const currentDigestServices = Object.keys(currentComposeModel.services ?? {}).filter(
       (service) => existingServices.includes(service)
     )
@@ -1845,11 +1890,14 @@ export async function performUpdate(job, store, config) {
     const rollout = await executeRolloutStages({
       compose,
       composeEnv,
+      execTextImpl,
       dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
       services: updateServices,
       composeModel: targetComposeModel,
       verifyTimeoutMs,
       pollIntervalMs,
+      stabilityWindowMs: planeStabilityWindowMs,
+      sleepImpl,
       log,
       onStage: async (stage) => {
         step = stage.name
@@ -2081,6 +2129,7 @@ export async function performUpdate(job, store, config) {
           activeProfiles: profiles,
           verifyTimeoutMs,
           pollIntervalMs,
+          planeStabilityWindowMs,
           sleepImpl,
         })
         digestEvidence.rollback = {
@@ -2337,6 +2386,7 @@ export async function performRollback(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
     updateChannel = 'stable',
     sourceJob = null,
     sleepImpl = sleep,
@@ -2582,6 +2632,7 @@ export async function performRollback(job, store, config) {
       activeProfiles: profiles,
       verifyTimeoutMs,
       pollIntervalMs,
+      planeStabilityWindowMs,
       sleepImpl,
     })
     const completedAt = new Date().toISOString()
