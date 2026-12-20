@@ -1,7 +1,7 @@
 /**
  * Queue document and statistics types, split out of useConsoleApi.ts under
- * the shrink-only file-size budget. They are re-exported there so consumer
- * imports keep working unchanged.
+ * the shrink-only file-size budget. Consumers pick them up through the Nuxt
+ * composables auto-import scan or import them from this module directly.
  */
 export interface QueueInfo {
   http_pull: boolean
