@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   MAX_SOURCE_MAP_BYTES,
   cachedSourceMap,
@@ -92,6 +92,17 @@ describe('source map validation and decoding', () => {
       'source map must not contain NUL characters'
     )
     expect(sourceMapTextError(' '.repeat(MAX_SOURCE_MAP_BYTES + 1))).toContain('exceeds')
+  })
+
+  it('parses the map text once when validating an upload', () => {
+    const valid = mapText()
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    try {
+      expect(sourceMapUploadError(valid)).toBeNull()
+      expect(parseSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      parseSpy.mockRestore()
+    }
   })
 
   it('rejects uploads whose mappings do not decode', () => {

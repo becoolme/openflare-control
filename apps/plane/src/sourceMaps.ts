@@ -48,47 +48,55 @@ interface RawSourceMap {
   sections?: unknown
 }
 
-/**
- * Return a validation error for source map text, or null when it is acceptable.
- * Kept separate from the zod schema so the API can share the exact message and
- * the decoder can rely on the same structural bounds.
- */
-export function sourceMapTextError(text: string): string | null {
-  if (typeof text !== 'string' || text.length === 0) return 'source map must be non-empty text'
-  if (text.includes('\u0000')) return 'source map must not contain NUL characters'
+type ParseSourceMapResult = { error: string } | { map: RawSourceMap }
+
+function parseSourceMapText(text: string): ParseSourceMapResult {
+  if (typeof text !== 'string' || text.length === 0)
+    return { error: 'source map must be non-empty text' }
+  if (text.includes('\u0000')) return { error: 'source map must not contain NUL characters' }
   if (Buffer.byteLength(text, 'utf8') > MAX_SOURCE_MAP_BYTES) {
-    return `source map exceeds ${MAX_SOURCE_MAP_BYTES} UTF-8 bytes`
+    return { error: `source map exceeds ${MAX_SOURCE_MAP_BYTES} UTF-8 bytes` }
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
   } catch {
     // ignore: invalid JSON is reported to the caller as a validation message
-    return 'source map must be valid JSON'
+    return { error: 'source map must be valid JSON' }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return 'source map must be a JSON object'
+    return { error: 'source map must be a JSON object' }
   }
   const map = parsed as RawSourceMap
-  if (map.version !== 3) return 'source map version must be 3'
-  if (map.sections !== undefined) return 'indexed source maps are not supported'
+  if (map.version !== 3) return { error: 'source map version must be 3' }
+  if (map.sections !== undefined) return { error: 'indexed source maps are not supported' }
   if (!Array.isArray(map.sources) || !map.sources.every((s) => typeof s === 'string')) {
-    return 'source map sources must be an array of strings'
+    return { error: 'source map sources must be an array of strings' }
   }
   if (map.sourceRoot !== undefined && typeof map.sourceRoot !== 'string') {
-    return 'source map sourceRoot must be a string'
+    return { error: 'source map sourceRoot must be a string' }
   }
   if (map.file !== undefined && typeof map.file !== 'string') {
-    return 'source map file must be a string'
+    return { error: 'source map file must be a string' }
   }
   if (
     map.names !== undefined &&
     (!Array.isArray(map.names) || !map.names.every((n) => typeof n === 'string'))
   ) {
-    return 'source map names must be an array of strings'
+    return { error: 'source map names must be an array of strings' }
   }
-  if (typeof map.mappings !== 'string') return 'source map mappings must be a string'
-  return null
+  if (typeof map.mappings !== 'string') return { error: 'source map mappings must be a string' }
+  return { map }
+}
+
+/**
+ * Return a validation error for source map text, or null when it is acceptable.
+ * Kept separate from the zod schema so the API can share the exact message and
+ * the decoder can rely on the same structural bounds.
+ */
+export function sourceMapTextError(text: string): string | null {
+  const parsed = parseSourceMapText(text)
+  return 'error' in parsed ? parsed.error : null
 }
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -135,8 +143,12 @@ function resolveSource(sourceRoot: string, source: string): string {
  * exceeds the segment budget; callers treat that as "fall back to raw trace".
  */
 export function decodeSourceMap(text: string): DecodedSourceMap | null {
-  if (sourceMapTextError(text) !== null) return null
-  const raw = JSON.parse(text) as RawSourceMap
+  const parsed = parseSourceMapText(text)
+  if ('error' in parsed) return null
+  return decodeParsedSourceMap(parsed.map)
+}
+
+function decodeParsedSourceMap(raw: RawSourceMap): DecodedSourceMap | null {
   const sourceRoot = typeof raw.sourceRoot === 'string' ? raw.sourceRoot : ''
   const sources = (raw.sources as string[]).map((source) => resolveSource(sourceRoot, source))
   const file = typeof raw.file === 'string' && raw.file.length > 0 ? raw.file : null
@@ -192,9 +204,9 @@ export function decodeSourceMap(text: string): DecodedSourceMap | null {
  * and silently never remapping anything.
  */
 export function sourceMapUploadError(text: string): string | null {
-  const textError = sourceMapTextError(text)
-  if (textError !== null) return textError
-  if (decodeSourceMap(text) === null) {
+  const parsed = parseSourceMapText(text)
+  if ('error' in parsed) return parsed.error
+  if (decodeParsedSourceMap(parsed.map) === null) {
     return `source map mappings must be valid VLQ referencing listed sources, with at most ${MAX_DECODED_SEGMENTS} segments`
   }
   return null
