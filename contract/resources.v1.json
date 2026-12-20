@@ -1287,7 +1287,10 @@
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
       "runtime-queue-delay": ["queues"],
-      "runtime.ack.queueMessageRetention": ["cells", "queues"]
+      "runtime.ack.queueMessageRetention": ["cells", "queues"],
+      "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
+      "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
+      "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }
 }

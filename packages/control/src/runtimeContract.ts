@@ -158,26 +158,6 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
-  {
-    // The pinned runtime implements the `mtlsCertificate` binding
-    // (becoolme/openflare#1241) but reports no ACK capability bit for it
-    // (becoolme/openflare#1292). Until a pin bump first reports the bit every
-    // cell lacks it, so deploys carrying an MTLS_CERTIFICATE binding fail
-    // closed with OF_CELL_CAPABILITY_MISSING: the plane cannot tell such a
-    // cell from an older one that would reject the whole snapshot.
-    name: 'mtlsCertificates',
-    issue: 'becoolme/openflare#1292',
-  },
-  {
-    // The runtime understands queued workflow admission
-    // (becoolme/openflare#1240) but does not report a bit for it yet. Older
-    // cells reject the unknown workflow fields and refuse the whole snapshot,
-    // so the control plane gates publication on this bit and refuses the
-    // declaration until a cell reports it. Remove this entry when a pin bump
-    // first reports it.
-    name: 'workflowsQueueAdmission',
-    issue: 'becoolme/openflare#1295',
-  },
 ]
 
 /**

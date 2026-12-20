@@ -4,7 +4,8 @@ export const releaseAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized keys: "ai", "queueMessageRetention", "versionTrafficSplits"',
+    message:
+      'Unrecognized keys: "ai", "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
   }),
 ])
 export const durableObjectUsageAddition = freezeIssue({
@@ -12,25 +13,36 @@ export const durableObjectUsageAddition = freezeIssue({
   path: 'resources.durableObjects.team-001:api.Counter',
   message: 'Unrecognized key: "usage"',
 })
+// Cell reports carry `messageRetentionMs` per queue (runtime #1297), which both
+// immutable control generations predate.
+export const queueMessageRetentionAddition = freezeIssue({
+  code: 'unrecognized_keys',
+  path: 'resources.queues.qqqqqqqqqqqqqqqqqqqqqqqqqq',
+  message: 'Unrecognized key: "messageRetentionMs"',
+})
 export const releaseCellReportAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'resources.d1.01jqqm3b4y6zq8f0v2w5x7k9ae',
     message: 'Unrecognized key: "queries"',
   }),
+  queueMessageRetentionAddition,
   durableObjectUsageAddition,
 ])
 
 // The runtime also advertises `capabilities.versionTrafficSplits` (runtime
-// #1238) and `capabilities.queueMessageRetention` (runtime #1222), which both
-// immutable control generations predate. Zod reports every unknown key of one
+// #1238), `capabilities.queueMessageRetention` (runtime #1222),
+// `capabilities.mtlsCertificates` (runtime #1293) and
+// `capabilities.workflowsQueueAdmission` (runtime #1296), which both immutable
+// control generations predate. Zod reports every unknown key of one
 // object in a single issue, so the release consumer sees them merged with the
 // older `ai` addition.
 export const pinnedAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized keys: "queueMessageRetention", "versionTrafficSplits"',
+    message:
+      'Unrecognized keys: "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
   }),
 ])
 
@@ -39,7 +51,10 @@ for (const producer of ['pinned', 'main']) {
   expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
   expectedControlRejections.set(`${producer}/pinned/ack`, pinnedAckAdditions)
   expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
-  expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
+  expectedControlRejections.set(`${producer}/pinned/cell-report`, [
+    queueMessageRetentionAddition,
+    durableObjectUsageAddition,
+  ])
 }
 
 const isObject = (value) => value !== null && typeof value === 'object'

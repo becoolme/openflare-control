@@ -1226,6 +1226,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.mtlsCertificates",
+          "source": "contract/definitions/runtime-ack-mtls-certificates-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.queueMessageRetention",
           "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
         },
@@ -1233,6 +1238,16 @@
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.workflowsQueueAdmission",
+          "source": "contract/definitions/runtime-ack-workflows-queue-admission-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.cellReport.queueMessageRetention",
+          "source": "contract/definitions/runtime-cell-report-queue-retention.v1.json"
         },
         {
           "repo": "runtime",
@@ -7633,6 +7648,11 @@
           "repo": "control",
           "id": "mtls-certificates-typed",
           "source": "contract/definitions/mtls-certificates-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.mtlsCertificates",
+          "source": "contract/definitions/runtime-ack-mtls-certificates-capability.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -8856,6 +8876,11 @@
           "repo": "runtime",
           "id": "runtime.ack.queueMessageRetention",
           "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.cellReport.queueMessageRetention",
+          "source": "contract/definitions/runtime-cell-report-queue-retention.v1.json"
         },
         {
           "repo": "runtime",
@@ -13219,6 +13244,11 @@
           "repo": "control",
           "id": "worker-admin-typed",
           "source": "contract/definitions/worker-admin-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.workflowsQueueAdmission",
+          "source": "contract/definitions/runtime-ack-workflows-queue-admission-capability.v1.json"
         },
         {
           "repo": "runtime",

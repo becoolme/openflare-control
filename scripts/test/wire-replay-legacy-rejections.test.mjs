@@ -6,6 +6,7 @@ import {
   durableObjectUsageAddition,
   expectedControlRejections,
   pinnedAckAdditions,
+  queueMessageRetentionAddition,
   releaseAckAdditions,
   releaseCellReportAdditions,
   sameIssues,
@@ -34,6 +35,7 @@ test('reviewed legacy rejection inventory covers release and pinned consumers ex
       releaseCellReportAdditions
     )
     assert.deepEqual(expectedControlRejections.get(`${producer}/pinned/cell-report`), [
+      queueMessageRetentionAddition,
       durableObjectUsageAddition,
     ])
   }
@@ -95,7 +97,9 @@ test('only the added keys are dropped from a legacy rejection', () => {
   const issue = (message, path = 'capabilities') => ({ code: 'unrecognized_keys', path, message })
   const added = new Map([['capabilities', ['newBit']]])
   const reported = [
-    issue('Unrecognized keys: "ai", "newBit", "queueMessageRetention", "versionTrafficSplits"'),
+    issue(
+      'Unrecognized keys: "ai", "mtlsCertificates", "newBit", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"'
+    ),
   ]
   assert.equal(sameIssues(reported, releaseAckAdditions), false)
   assert.equal(sameIssues(withoutAddedKeys(reported, added), releaseAckAdditions), true)
