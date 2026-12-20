@@ -323,14 +323,14 @@ export class LogStore {
 
   /** Delete every stored row of one worker in one cell across all day files.
    * Worker ids are deterministic (`team:name`), so a deleted worker's logs
-   * would otherwise reattach to a same-named recreation. Returns the number
-   * of rows removed. */
-  deleteWorkerRowsInline(cellId: string, workerId: string): number {
-    return deleteWorkerRowsLogs(this.reads, cellId, workerId)
+   * would otherwise reattach to a same-named recreation. `throughMs` keeps
+   * rows logged after that instant. Returns the number of rows removed. */
+  deleteWorkerRowsInline(cellId: string, workerId: string, throughMs?: number): number {
+    return deleteWorkerRowsLogs(this.reads, cellId, workerId, throughMs)
   }
 
-  async deleteWorkerRows(cellId: string, workerId: string): Promise<number> {
-    return await this.readCall<number>('deleteWorkerRows', { cellId, workerId })
+  async deleteWorkerRows(cellId: string, workerId: string, throughMs?: number): Promise<number> {
+    return await this.readCall<number>('deleteWorkerRows', { cellId, workerId, throughMs })
   }
 
   /** Inline maintenance for focused store tests and maintenance tooling. */

@@ -92,6 +92,9 @@ maybe('worker logs lifecycle purge e2e', () => {
   })
   afterAll(async () => {
     await pool.query('delete from plane_logs where cell_id=$1', [cell]).catch(() => {})
+    await pool
+      .query('delete from plane_worker_log_deletions where cell_id=$1', [cell])
+      .catch(() => {})
     await pool.query('delete from plane_git_previews where cell_id=$1', [cell]).catch(() => {})
     await pool.query('delete from plane_version_previews where cell_id=$1', [cell]).catch(() => {})
     await pool.query('delete from plane_workers where cluster_id=$1', [cell]).catch(() => {})
@@ -130,6 +133,15 @@ maybe('worker logs lifecycle purge e2e', () => {
     )
     return res.body.data.logs as { message: string }[]
   }
+  const queuedLogPurges = async (workerId: string) =>
+    Number(
+      (
+        await pool.query(
+          'select count(*)::int as n from plane_worker_log_deletions where cell_id=$1 and worker_id=$2',
+          [cell, workerId]
+        )
+      ).rows[0]!.n
+    )
 
   it('worker deletion purges old logs so a same-name recreation starts clean', async () => {
     const team = `wl-${suffix}`
@@ -155,6 +167,7 @@ maybe('worker logs lifecycle purge e2e', () => {
       [cell, workerId]
     )
     expect(deadRows.rows[0]!.n).toBe(0)
+    expect(await queuedLogPurges(workerId)).toBe(0)
     const survivingRows = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
       [cell, controlWorker]
@@ -171,7 +184,7 @@ maybe('worker logs lifecycle purge e2e', () => {
     ])
   })
 
-  it('still deletes the worker when the log purge fails', async () => {
+  it('still deletes the worker when the log purge fails and retries the purge from the sweep', async () => {
     const team = `wf-${suffix}`
     await createTeam(team)
     await createWorker(team, 'api')
@@ -181,6 +194,7 @@ maybe('worker logs lifecycle purge e2e', () => {
        values ($1,$2,'b1',1,$3,'legacy-log')`,
       [cell, workerId, NOW]
     )
+    logstore.writeBatchInline(cell, 'boot-1', [logRecord(cell, workerId, NOW, 'sqlite-log')])
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const original = logstore.deleteWorkerRows.bind(logstore)
     logstore.deleteWorkerRows = async () => {
@@ -207,6 +221,96 @@ maybe('worker logs lifecycle purge e2e', () => {
       [cell, workerId]
     )
     expect(legacy.rows[0]!.n).toBe(0)
+    // The SQLite failure left a durable retry record and the dead worker's
+    // logstore rows in place.
+    expect(await queuedLogPurges(workerId)).toBe(1)
+    expect(
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
+    ).toHaveLength(1)
+
+    // A subsequent sweep retries the queued purge and clears the record only
+    // after the logstore succeeds.
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {})
+    expect(pruned.status).toBe(200)
+    expect(await queuedLogPurges(workerId)).toBe(0)
+    expect(
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
+    ).toEqual([])
+  })
+
+  it('a retried purge keeps the logs of a worker recreated since', async () => {
+    const team = `wr-${suffix}`
+    await createTeam(team)
+    await createWorker(team, 'api')
+    const workerId = `${team}:api`
+    const failingDelete = async (message: string, tsMs: number) => {
+      logstore.writeBatchInline(cell, `boot-${message}`, [logRecord(cell, workerId, tsMs, message)])
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const purge = vi
+        .spyOn(logstore, 'deleteWorkerRows')
+        .mockRejectedValue(new Error('sqlite locked'))
+      try {
+        expect((await deleteWorker(team, 'api')).status).toBe(200)
+      } finally {
+        purge.mockRestore()
+        warn.mockRestore()
+      }
+      expect(await queuedLogPurges(workerId)).toBe(1)
+    }
+    const queuedAt = async () =>
+      (
+        await pool.query<{ created_at: Date }>(
+          'select created_at from plane_worker_log_deletions where cell_id=$1 and worker_id=$2',
+          [cell, workerId]
+        )
+      ).rows[0]!.created_at.getTime()
+
+    await failingDelete('first-worker-log', NOW - 1_000)
+    const firstDeletion = await queuedAt()
+    await createWorker(team, 'api')
+    // The second deletion moves the queued record, so one retry covers both.
+    await failingDelete('second-worker-log', firstDeletion + 1)
+    const secondDeletion = await queuedAt()
+    expect(secondDeletion).toBeGreaterThan(firstDeletion)
+
+    await createWorker(team, 'api')
+    const liveTs = secondDeletion + 1_000
+    logstore.writeBatchInline(cell, 'boot-live', [logRecord(cell, workerId, liveTs, 'live-log')])
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,$3,'dead-legacy-log'), ($1,$2,'b2',1,$4,'live-legacy-log')`,
+      [cell, workerId, secondDeletion, liveTs]
+    )
+
+    expect((await call('POST', '/api/v1/maintenance/prune', {})).status).toBe(200)
+    expect(await queuedLogPurges(workerId)).toBe(0)
+    const { logs } = await logstore.query({
+      cellId: cell,
+      workerIds: [workerId],
+      since: NOW - 60_000,
+      until: liveTs,
+      limit: 100,
+    })
+    expect(logs.map((row) => row.message)).toEqual(['live-log'])
+    const legacy = await pool.query(
+      'select message from plane_logs where cell_id=$1 and worker_id=$2',
+      [cell, workerId]
+    )
+    expect(legacy.rows).toEqual([{ message: 'live-legacy-log' }])
   })
 
   it('preview teardown purges the preview worker logs', async () => {
@@ -238,6 +342,82 @@ maybe('worker logs lifecycle purge e2e', () => {
     const outcome = await teardownPreview({ pool, signing, metrics, logstore }, previewId)
 
     expect(outcome).toBe('TORN_DOWN')
+    expect(await queuedLogPurges(workerId)).toBe(0)
+    const legacy = await pool.query(
+      'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
+      [cell, workerId]
+    )
+    expect(legacy.rows[0]!.n).toBe(0)
+    expect(
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
+    ).toEqual([])
+  })
+
+  it('preview teardown keeps a durable purge record when the logstore purge fails', async () => {
+    const team = `pvf-${suffix}`
+    await createTeam(team)
+    const workerName = 'pr-3--api'
+    const workerId = `${team}:${workerName}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, workerName]
+    )
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, boot_id, seq, ts_ms, message)
+       values ($1,$2,'b1',1,$3,'preview-retry-log')`,
+      [cell, workerId, NOW]
+    )
+    logstore.writeBatchInline(cell, 'boot-1', [logRecord(cell, workerId, NOW, 'preview-retry-log')])
+    const previewId = randomBytes(13).toString('hex')
+    await pool.query(
+      `insert into plane_git_previews
+         (preview_id, team_id, cell_id, provider, pr_number, is_fork, head_sha,
+          base_worker_id, worker_id, worker_name, target_type, hostname, access_mode,
+          access_token_sha256, status, worker_created, expires_at)
+       values ($1,$2,$3,'github',3,false,$4,$7,$5,$6,'worker','pr-3--api.preview.example.com',
+               'TOKEN',$8,'TEARDOWN_PENDING',true,now()+interval '1 day')`,
+      [previewId, team, cell, 'a'.repeat(40), workerId, workerName, `${team}:api`, 'b'.repeat(64)]
+    )
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const original = logstore.deleteWorkerRows.bind(logstore)
+    logstore.deleteWorkerRows = async () => {
+      throw new Error('sqlite locked')
+    }
+    try {
+      expect(await teardownPreview({ pool, signing, metrics, logstore }, previewId)).toBe(
+        'TORN_DOWN'
+      )
+      expect(warn).toHaveBeenCalledWith(
+        'preview worker logs cleanup failed',
+        expect.objectContaining({ cell, worker: workerId })
+      )
+    } finally {
+      logstore.deleteWorkerRows = original
+      warn.mockRestore()
+    }
+    expect(await queuedLogPurges(workerId)).toBe(1)
+    expect(
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
+    ).toHaveLength(1)
+
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {})
+    expect(pruned.status).toBe(200)
+    expect(await queuedLogPurges(workerId)).toBe(0)
     const legacy = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
       [cell, workerId]
@@ -287,6 +467,7 @@ maybe('worker logs lifecycle purge e2e', () => {
     const outcome = await teardownVersionPreview({ pool, signing, metrics, logstore }, previewId)
 
     expect(outcome).toBe('TORN_DOWN')
+    expect(await queuedLogPurges(workerId)).toBe(0)
     const legacy = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1 and worker_id=$2',
       [cell, workerId]
