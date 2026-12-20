@@ -24,13 +24,17 @@ export function parseDeleteObjectsXml(xml: string): { keys: string[]; quiet: boo
   if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) {
     throw new S3Error(400, 'MalformedXML', MALFORMED_DELETE_XML)
   }
-  const root = /<Delete(?:\s[^>]*)?>([\s\S]*?)<\/Delete>/.exec(xml)
+  const document = xml.replace(/<!--[\s\S]*?-->/g, '')
+  const root = /<Delete(?:\s[^>]*)?>([\s\S]*?)<\/Delete>/.exec(document)
   if (!root) throw new S3Error(400, 'MalformedXML', MALFORMED_DELETE_XML)
-  const outside = `${xml.slice(0, root.index)}${xml.slice(root.index + root[0].length)}`
+  const before = document
+    .slice(0, root.index)
     .replace(/^\uFEFF/, '')
     .replace(/<\?xml\s[^?]*\?>/i, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-  if (outside.trim() !== '') throw new S3Error(400, 'MalformedXML', MALFORMED_DELETE_XML)
+  const after = document.slice(root.index + root[0].length)
+  if (before.trim() !== '' || after.trim() !== '') {
+    throw new S3Error(400, 'MalformedXML', MALFORMED_DELETE_XML)
+  }
   const body = root[1] ?? ''
   const keys: string[] = []
   for (const match of body.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {

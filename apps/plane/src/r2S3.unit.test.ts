@@ -419,12 +419,26 @@ describe('DeleteObjects XML parsing', () => {
     )
   })
 
-  it('rejects missing or unclosed Delete elements', () => {
+  it('rejects missing, unclosed or commented-out Delete elements', () => {
     expectS3Error(() => parseDeleteObjectsXml('<Object><Key>a</Key></Object>'), 'MalformedXML', 400)
     expectS3Error(
       () => parseDeleteObjectsXml('<Delete><Object><Key>a</Key></Object>'),
       'MalformedXML',
       400
     )
+    expectS3Error(
+      () => parseDeleteObjectsXml('<!-- <Delete><Object><Key>a</Key></Object></Delete> -->'),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('ignores comments when locating the Delete root and parsing keys', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<!-- <Delete><Object><Key>fake</Key></Object></Delete> -->` +
+          `<Delete><!-- <Quiet>true</Quiet> --><Object><!-- note --><Key>real</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['real'], quiet: false })
   })
 })
