@@ -45,6 +45,8 @@ const baseWorkflow: Workflow = {
   successRetentionMs: null,
   errorRetentionMs: null,
   concurrencyLimit: null,
+  admissionMode: null,
+  queueDepthLimit: null,
   workerId: 'team-1:api',
   name: 'order-pipeline',
   className: 'OrderPipeline',
@@ -130,6 +132,59 @@ describe('WorkflowSettings 412 recovery', () => {
     await flushPromises()
     expect(posts).toBe(2)
     expect(wrapper.emitted('saved')).toEqual([[7]])
+  })
+
+  it('loads and saves admission mode and queue depth limit', async () => {
+    serveWorkers()
+    const inner = api.getMockImplementation()!
+    const bodies: Record<string, unknown>[] = []
+    api.mockImplementation(async (path: string, call: Call = {}) => {
+      if (call.method === 'POST') {
+        bodies.push(call.body ?? {})
+        return { revision: 5 }
+      }
+      return inner(path, call)
+    })
+    const wrapper = mountSettings({
+      ...baseWorkflow,
+      admissionMode: 'queue',
+      queueDepthLimit: 250,
+    })
+    await flushPromises()
+    const mode = wrapper.get('select[aria-label="Admission mode"]')
+    expect((mode.element as HTMLSelectElement).value).toBe('queue')
+    const depth = wrapper.get('input[aria-label="Queue depth limit"]')
+    expect((depth.element as HTMLInputElement).value).toBe('250')
+    await depth.setValue('300')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ admissionMode: 'queue', queueDepthLimit: 300 })
+  })
+
+  it('omits queue depth when saving a reject-mode workflow', async () => {
+    serveWorkers()
+    const inner = api.getMockImplementation()!
+    const bodies: Record<string, unknown>[] = []
+    api.mockImplementation(async (path: string, call: Call = {}) => {
+      if (call.method === 'POST') {
+        bodies.push(call.body ?? {})
+        return { revision: 6 }
+      }
+      return inner(path, call)
+    })
+    const wrapper = mountSettings({
+      ...baseWorkflow,
+      admissionMode: 'queue',
+      queueDepthLimit: 250,
+    })
+    await flushPromises()
+    await wrapper.get('select[aria-label="Admission mode"]').setValue('reject')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ admissionMode: 'reject' })
+    expect(bodies[0]).not.toHaveProperty('queueDepthLimit')
   })
 
   it('create collision: flips to editing the existing workflow and locks its identity', async () => {

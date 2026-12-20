@@ -1739,7 +1739,7 @@ traffic can be told apart from a report that has not landed yet.
 | `GET /api/v1/cells/{cell}/r2/buckets/{bucket}/stats`                              | op counts with 24 h class-A/class-B split; object count/size are collected on demand through a `R2_STATS` cell op, cached for a TTL — `?refresh=1&waitMs=` forces a fresh sample (no-op when the cell lacks the `r2` capability)   |
 | `GET /api/v1/cells/{cell}/queues/{id}/stats`                                      | op ledger counts plus runtime queue depth/backlog gauges when sampled                                                                                                                                                              |
 | `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/workflows/{wf}/stats`       | workflow op ledger counts plus `instances`/`storageBytes`/`truncated` from the engine class dir; per-state counters (`runningInstances` etc.) read committed engine states; absent facts from older Runtime versions remain `null` |
-| `GET /api/v1/cells/{cell}/workflows/{name}/instances`                             | engine-reported instance ids, bytes and owning worker ids for the workflow name, aggregated cell-wide                                                                                                                              |
+| `GET /api/v1/cells/{cell}/workflows/{name}/instances`                             | engine-reported instance ids, bytes and owning worker ids for the workflow name, aggregated cell-wide; instance status includes `queued`                                                                                           |
 | `GET /api/v1/cells/{cell}/durable-objects/{className}/stats`                      | binding reference count plus aggregated `instances`/`storageBytes` across the ACTIVE workers declaring the class                                                                                                                   |
 | `GET /api/v1/cells/{cell}/durable-objects/{className}/instances`                  | engine-reported instance ids, bytes and owning worker ids for the class                                                                                                                                                            |
 | `GET /api/v1/cells/{cell}/metrics`, `GET .../teams/{team}/workers/{name}/metrics` | cell/worker time-series counters over `?windowMs=`                                                                                                                                                                                 |
@@ -1948,7 +1948,7 @@ portable store contract supports version-scoped application
 (`applyWorkflowDeclarations` / `applyDoClasses`) for product control planes; the minimal reference plane intentionally keeps them worker-level.
 
 Workflow declarations are worker-scoped in the reference plane: POST accepts
-`{name, className, binding?, limitsSteps?, scriptName?, defaultRetention?, concurrencyLimit?}`.
+`{name, className, binding?, limitsSteps?, scriptName?, defaultRetention?, concurrencyLimit?, admissionMode?, queueDepthLimit?}`.
 A POST is a full replacement: omitted `binding` resets to `name` (which must
 itself be a valid JS identifier, so hyphenated names need an explicit binding),
 and omitted `scriptName` makes the declaration same-worker. `scriptName` must
@@ -1961,9 +1961,22 @@ for cross-worker declarations); the write is rejected with
 `defaultRetention` accepts `{successRetention?, errorRetention?}` as whole
 milliseconds or duration strings such as `"3 days"` (max 30 days) and cannot be
 combined with `scriptName`. `concurrencyLimit` lowers the per-Workflow active
-instance cap (1–4,500; default 4,500). Both are emitted into the signed
-workflow declaration; older cells reject unknown fields, so only target cells
-with matching runtime support.
+instance cap (1–4,500; default 4,500). `admissionMode` is `reject` (default) or
+`queue`; with `queue`, instances over the concurrency limit are created with
+status `queued` and started in FIFO order when a slot releases. `queueDepthLimit`
+bounds newly queued instances (1–100,000; default 10,000); a create beyond the
+bound fails with the typed engine error `workflow.queue_full`. Both fields are
+omitted from the signed declaration when not configured, so declarations that
+predate them stay byte-identical. A cell must report `workflowsQueueAdmission`
+to accept or publish either field; older cells reject the unknown workflow
+fields and refuse the whole snapshot, so the write and every publication fail
+closed with `409 OF_CELL_CAPABILITY_MISSING` until the cell claims the bit.
+
+Workflow operation records expose the engine error code as `errorCode` when the
+cell fails with a typed code (for example `workflow.queue_full` or
+`workflow.concurrency_limit`), alongside the human-readable `error` string.
+`GET .../workflows/{workflow}/instances` returns the observed engine status,
+including `queued`, and accepts `?status=queued`.
 
 `GET /api/v1/cells/{cell}/services` returns every resource with a ready-to-paste
 canonical `OfBindingRecord` (uppercase `type`, `resourceId`, permissions), plus

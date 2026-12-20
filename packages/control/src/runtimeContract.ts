@@ -158,6 +158,16 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
+  {
+    // The runtime understands queued workflow admission
+    // (becoolme/openflare#1240) but does not report a bit for it yet. Older
+    // cells reject the unknown workflow fields and refuse the whole snapshot,
+    // so the control plane gates publication on this bit and refuses the
+    // declaration until a cell reports it. Remove this entry when a pin bump
+    // first reports it.
+    name: 'workflowsQueueAdmission',
+    issue: 'becoolme/openflare#1295',
+  },
 ]
 
 /**

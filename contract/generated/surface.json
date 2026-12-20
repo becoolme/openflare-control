@@ -13893,6 +13893,13 @@
           "defaulted": false
         },
         {
+          "path": "errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "expiresAt",
           "type": "string",
           "optional": false,
@@ -15775,6 +15782,23 @@
           "defaulted": false
         },
         {
+          "path": "workflows[].admissionMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "reject",
+              "queue"
+            ]
+          },
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        {
           "path": "workflows[].bindingName",
           "type": "string",
           "optional": false,
@@ -15821,6 +15845,13 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workflows[].queueDepthLimit",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -28154,6 +28185,23 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "workflows[].admission_mode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "reject",
+              "queue"
+            ]
+          },
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        {
           "path": "workflows[].binding",
           "type": "string",
           "optional": false,
@@ -28216,6 +28264,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "workflows[].queue_depth_limit",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "workflows[].service_worker_id",
@@ -70880,6 +70939,23 @@
       "typed": true,
       "bodyFields": [
         {
+          "path": "admissionMode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "reject",
+              "queue"
+            ]
+          },
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        {
           "path": "binding",
           "type": "string",
           "optional": true,
@@ -70957,6 +71033,21 @@
           }
         },
         {
+          "path": "queueDepthLimit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100000,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "scriptName",
           "type": "string",
           "optional": true,
@@ -70980,6 +71071,23 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "workflow.admission_mode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "reject",
+              "queue"
+            ]
+          },
+          "values": [
+            "reject",
+            "queue"
+          ]
         },
         {
           "path": "workflow.binding",
@@ -71051,6 +71159,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "workflow.queue_depth_limit",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "workflow.service_worker_id",

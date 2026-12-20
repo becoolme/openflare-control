@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   MAX_WORKFLOWS_PER_WORKER,
+  MAX_WORKFLOW_QUEUE_DEPTH,
   MAX_WORKFLOW_STEPS,
+  WORKFLOW_ADMISSION_MODES,
   OfControlError,
   type OfCellCapabilities,
   WORKFLOW_IDENT_RE,
@@ -57,6 +59,8 @@ export const createWorkflowInput = z
       .strict()
       .optional(),
     concurrencyLimit: z.number().int().min(1).max(4_500).optional(),
+    admissionMode: z.enum(WORKFLOW_ADMISSION_MODES).optional(),
+    queueDepthLimit: z.number().int().min(1).max(MAX_WORKFLOW_QUEUE_DEPTH).optional(),
   })
   .strict()
 
@@ -190,6 +194,8 @@ export function assertWorkflowCapabilities(
     queueConsumerCount: 0,
     workflowCount: 1,
     crossWorkerWorkflowCount: crossWorker ? 1 : 0,
+    workflowQueueAdmissionDeclared:
+      prepared.body.admissionMode !== undefined || prepared.body.queueDepthLimit !== undefined,
     serviceEntrypointCount: 0,
   })
   const missing = missingCapabilities(required, capabilities)
@@ -411,8 +417,8 @@ export async function writeWorkflowDeclaration(
     `insert into plane_workflows
          (workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
           unique_key, limits_steps, service_worker_id, success_retention_ms,
-          error_retention_ms, concurrency_limit)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+          error_retention_ms, concurrency_limit, admission_mode, queue_depth_limit)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        on conflict (worker_id, name) do update set
          class_name=excluded.class_name,
          binding=excluded.binding,
@@ -421,7 +427,10 @@ export async function writeWorkflowDeclaration(
          service_worker_id=excluded.service_worker_id,
          success_retention_ms=excluded.success_retention_ms,
          error_retention_ms=excluded.error_retention_ms,
-         concurrency_limit=excluded.concurrency_limit,config_etag=gen_random_uuid() returning *`,
+         concurrency_limit=excluded.concurrency_limit,
+         admission_mode=excluded.admission_mode,
+         queue_depth_limit=excluded.queue_depth_limit,
+         config_etag=gen_random_uuid() returning *`,
     [
       workflowId,
       id,
@@ -436,6 +445,8 @@ export async function writeWorkflowDeclaration(
       prepared.successRetentionMs ?? null,
       prepared.errorRetentionMs ?? null,
       body.concurrencyLimit ?? null,
+      body.admissionMode ?? null,
+      body.queueDepthLimit ?? null,
     ]
   )
   return workflow!
@@ -449,7 +460,8 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       deps,
       `select workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
               unique_key, limits_steps, service_worker_id, success_retention_ms,
-              error_retention_ms, concurrency_limit, created_at
+              error_retention_ms, concurrency_limit, admission_mode, queue_depth_limit,
+              created_at
          from plane_workflows where worker_id=$1 and cluster_id=$2 order by name`,
       [workerId(c.req.param('teamId'), c.req.param('name')), c.req.param('cellId')]
     )

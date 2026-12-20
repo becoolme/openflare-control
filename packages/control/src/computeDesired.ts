@@ -85,6 +85,8 @@ import {
   MAX_WORKFLOW_STEPS,
   WORKFLOW_IDENT_RE,
   WORKFLOW_NAME_RE,
+  isWorkflowAdmissionMode,
+  validWorkflowQueueDepth,
 } from './workflowConstants.js'
 import {
   OF_DO_TOMBSTONE_MAX,
@@ -1495,6 +1497,12 @@ export function buildComputeDesiredPayload(input: {
             ) {
               throw invalid('workflows.concurrencyLimit')
             }
+            if (w.admissionMode != null && !isWorkflowAdmissionMode(w.admissionMode)) {
+              throw invalid('workflows.admissionMode')
+            }
+            if (w.queueDepthLimit != null && !validWorkflowQueueDepth(w.queueDepthLimit)) {
+              throw invalid('workflows.queueDepthLimit')
+            }
             // W7: `serviceWorkerId` (wrangler script_name resolved
             // server-side at deploy) — emitted only when it names a
             // DIFFERENT worker (Rust `skip_serializing_if` parity);
@@ -1514,6 +1522,8 @@ export function buildComputeDesiredPayload(input: {
               ...(w.successRetentionMs != null ? { successRetentionMs: w.successRetentionMs } : {}),
               ...(w.errorRetentionMs != null ? { errorRetentionMs: w.errorRetentionMs } : {}),
               ...(w.concurrencyLimit != null ? { concurrencyLimit: w.concurrencyLimit } : {}),
+              ...(w.admissionMode != null ? { admissionMode: w.admissionMode } : {}),
+              ...(w.queueDepthLimit != null ? { queueDepthLimit: w.queueDepthLimit } : {}),
               ...(sw !== null && sw !== worker.workerId ? { serviceWorkerId: sw } : {}),
             }
           })

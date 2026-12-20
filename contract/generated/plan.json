@@ -1956,6 +1956,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
           "io": "body",
           "fields": [
+            "admissionMode",
             "binding",
             "className",
             "concurrencyLimit",
@@ -1963,13 +1964,14 @@
             "defaultRetention.successRetention",
             "limitsSteps",
             "name",
+            "queueDepthLimit",
             "scriptName"
           ],
           "owner": "workflows",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema createWorkflowInput in apps/plane/src/admin/services/workflows.ts. apps/plane/src/services.e2e.test.ts creates a workflow with retention and concurrency settings, exercises If-Match/If-None-Match, and rejects an over-long retention and scriptName combined with defaultRetention."
+          "evidence": "Production schema createWorkflowInput in apps/plane/src/admin/services/workflows.ts. apps/plane/src/services.e2e.test.ts creates a workflow with retention and concurrency settings, exercises If-Match/If-None-Match, and rejects an over-long retention and scriptName combined with defaultRetention. apps/plane/src/workflowAdmission.e2e.test.ts validates admissionMode/queueDepthLimit bounds and the capability gate."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
@@ -2147,6 +2149,7 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
           "fields": [
             "revision",
+            "workflow.admission_mode",
             "workflow.binding",
             "workflow.class_name",
             "workflow.cluster_id",
@@ -2156,6 +2159,7 @@
             "workflow.error_retention_ms",
             "workflow.limits_steps",
             "workflow.name",
+            "workflow.queue_depth_limit",
             "workflow.service_worker_id",
             "workflow.success_retention_ms",
             "workflow.team_id",
@@ -10383,6 +10387,7 @@
             "vectorize[].metric",
             "vectorize[].name",
             "vectorize[].teamId",
+            "workflows[].admissionMode",
             "workflows[].bindingName",
             "workflows[].className",
             "workflows[].concurrencyLimit",
@@ -10390,6 +10395,7 @@
             "workflows[].errorRetentionMs",
             "workflows[].limitsSteps",
             "workflows[].name",
+            "workflows[].queueDepthLimit",
             "workflows[].serviceWorkerId",
             "workflows[].successRetentionMs",
             "workflows[].teamId",
@@ -10410,6 +10416,7 @@
             "createdAt",
             "databaseId",
             "error",
+            "errorCode",
             "expiresAt",
             "id",
             "kind",
@@ -13222,6 +13229,7 @@
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
           "fields": [
+            "workflows[].admission_mode",
             "workflows[].binding",
             "workflows[].class_name",
             "workflows[].cluster_id",
@@ -13230,6 +13238,7 @@
             "workflows[].error_retention_ms",
             "workflows[].limits_steps",
             "workflows[].name",
+            "workflows[].queue_depth_limit",
             "workflows[].service_worker_id",
             "workflows[].success_retention_ms",
             "workflows[].team_id",
@@ -13267,6 +13276,7 @@
             "ops[].createdAt",
             "ops[].databaseId",
             "ops[].error",
+            "ops[].errorCode",
             "ops[].expiresAt",
             "ops[].id",
             "ops[].kind",
@@ -460280,6 +460290,216 @@
       "unionBranch": 4
     },
     {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.admissionMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "admissionMode",
+      "derivedField": {
+        "path": "admissionMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        "values": [
+          "reject",
+          "queue"
+        ]
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.admissionMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "admissionMode",
+      "derivedField": {
+        "path": "admissionMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        "values": [
+          "reject",
+          "queue"
+        ]
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.admissionMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "admissionMode",
+      "derivedField": {
+        "path": "admissionMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        "values": [
+          "reject",
+          "queue"
+        ]
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.admissionMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "admissionMode",
+      "derivedField": {
+        "path": "admissionMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "reject",
+            "queue"
+          ]
+        },
+        "values": [
+          "reject",
+          "queue"
+        ]
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.binding.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -460300,11 +460520,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460343,11 +460565,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460386,11 +460610,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460432,11 +460658,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460478,11 +460706,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460521,11 +460751,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460564,11 +460796,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460610,11 +460844,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460660,11 +460896,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460710,11 +460948,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460760,11 +461000,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460809,11 +461051,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460858,11 +461102,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460905,11 +461151,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -460952,11 +461200,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461002,11 +461252,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461052,11 +461304,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461102,11 +461356,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461151,11 +461407,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461200,11 +461458,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461247,11 +461507,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461294,11 +461556,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461340,11 +461604,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461383,11 +461649,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461426,11 +461694,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461472,17 +461742,375 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 100001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 100000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 100000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_workflows.body.queueDepthLimit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "operationPart": "body",
+      "path": "queueDepthLimit",
+      "derivedField": {
+        "path": "queueDepthLimit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "admissionMode": "reject",
+        "binding": "valid",
+        "className": "valid",
+        "concurrencyLimit": 1,
+        "limitsSteps": 1,
+        "name": "valid",
+        "queueDepthLimit": 1,
+        "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -461518,11 +462146,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461561,11 +462191,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461604,11 +462236,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {
@@ -461650,11 +462284,13 @@
         }
       },
       "base": {
+        "admissionMode": "reject",
         "binding": "valid",
         "className": "valid",
         "concurrencyLimit": 1,
         "limitsSteps": 1,
         "name": "valid",
+        "queueDepthLimit": 1,
         "scriptName": "valid-name"
       },
       "input": {

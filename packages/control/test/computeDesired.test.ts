@@ -704,6 +704,64 @@ describe('cross-worker workflow uniqueness fixpoint', () => {
   })
 })
 
+describe('workflow queue admission wire emission', () => {
+  const workflow = (over: Record<string, unknown> = {}) => ({
+    name: 'order-flow',
+    binding: 'ORDER_FLOW',
+    className: 'OrderFlow',
+    uniqueKey: 'b'.repeat(64),
+    ...over,
+  })
+
+  it('omits admission fields when absent so legacy declarations stay byte-identical', () => {
+    const built = build([view({ workflows: [workflow()] as never })])
+    const emitted = built.payload.tenants[0]!.workers[0]!.workflows![0]!
+    expect(emitted).toEqual({
+      name: 'order-flow',
+      binding: 'ORDER_FLOW',
+      className: 'OrderFlow',
+      uniqueKey: 'b'.repeat(64),
+    })
+    expect(emitted).not.toHaveProperty('admissionMode')
+    expect(emitted).not.toHaveProperty('queueDepthLimit')
+  })
+
+  it('emits admissionMode and queueDepthLimit with runtime bounds', () => {
+    const built = build([
+      view({
+        workflows: [
+          workflow({ admissionMode: 'queue', queueDepthLimit: 100_000, limitsSteps: 50 }),
+        ] as never,
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.workflows![0]).toEqual({
+      name: 'order-flow',
+      binding: 'ORDER_FLOW',
+      className: 'OrderFlow',
+      uniqueKey: 'b'.repeat(64),
+      limitsSteps: 50,
+      admissionMode: 'queue',
+      queueDepthLimit: 100_000,
+    })
+  })
+
+  it('rejects invalid admission values by excluding the poisoned worker', () => {
+    for (const bad of [
+      { admissionMode: 'sometimes' },
+      { admissionMode: 1 },
+      { queueDepthLimit: 0 },
+      { queueDepthLimit: 100_001 },
+      { queueDepthLimit: 1.5 },
+    ]) {
+      const built = build([view({ workflows: [workflow(bad)] as never })])
+      expect(built.excluded, JSON.stringify(bad)).toEqual([
+        expect.objectContaining({ workerId: 'w1' }),
+      ])
+    }
+  })
+})
+
 describe('containers wire emission', () => {
   const key = 'a'.repeat(64)
   const image = `registry.example.com/of/app@sha256:${'c'.repeat(64)}`

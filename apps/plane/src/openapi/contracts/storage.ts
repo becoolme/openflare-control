@@ -581,8 +581,10 @@ export const storageContracts: Record<string, OperationContract> = {
     summary: 'Declare a Workflow for a Worker',
     description:
       'Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker ' +
-      'definition) cannot be combined with `defaultRetention`. The response carries the stored row and ' +
-      'an `ETag` header with its `config_etag`.',
+      'definition) cannot be combined with `defaultRetention`. `admissionMode` selects reject (default) or ' +
+      'queue admission at the concurrency limit; `queueDepthLimit` bounds queued instances (1-100,000). ' +
+      'A cell must report the `workflowsQueueAdmission` capability to accept either field. The response ' +
+      'carries the stored row and an `ETag` header with its `config_etag`.',
     body: createWorkflowInput,
     status: 201,
     response: z.looseObject({ workflow: Workflow, revision }),
