@@ -92,7 +92,7 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--disable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=0` | boolean | n/a | Turns push deploy off. |
 | `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `0` | Opt-in Container template support (needs gVisor `runsc` registered with dockerd). Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
 | `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. |
-| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | `0` | Enables the `builds` profile (first-party image-build registry and build-runner) and renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. The build-specific secrets and registry settings remain explicit env-file inputs. |
+| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | `0` | Enables the `builds` profile (first-party image-build registry and build-runner) and bootstraps it end to end: generates the build-runner token and registry credential secret, renders the public registry route, and waits for the registry TLS material before finishing. Renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. Requires `--build-registry-host` (or a stored value on `--reconfigure`). |
 | `--disable-builds` | `OPENFLARE_ENABLE_BUILDS=0` | boolean | n/a | Turns image builds off and removes the `builds` profile. |
 | `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | `0` | Opt-in long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
 | `--disable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0` | boolean | n/a | Turns Standalone containers off. |
@@ -106,6 +106,16 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | none | `OPENFLARE_UPDATE_CHANNEL` | `stable` or `rc` | `stable` | Update-discovery channel written to the env file for the in-console updater. Environment only. |
 
 The installer translates these into the `COMPOSE_PROFILES` value in the env file: always `tls`, plus `update`, `gitdeploy`, `containers` and `builds` when enabled.
+
+## Image build inputs
+
+These apply only with `--enable-builds`.
+
+| Flag | Environment variable | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `--build-registry-host HOST` | `PLANE_BUILD_REGISTRY_HOST` | bare hostname | none (the interactive prompt suggests `registry.<worker-base-domain>`) | Public hostname of the image-build registry. Must differ from the base domain apex, worker base domain and the console, API and webhook hosts. No port: remote cells reach the registry through the HTTPS edge on port 443, while the local build-runner uses the same name on the internal network. On `--reconfigure` the stored value is kept. |
+
+The registry host gets its own exact-host certificate and edge route serving only the `/v2` registry API. Builds are off by default; [`--disable-builds`](#optional-features) turns them off again and leaves the generated secrets in place so re-enabling keeps the same credentials.
 
 ## GitHub push deploy inputs
 

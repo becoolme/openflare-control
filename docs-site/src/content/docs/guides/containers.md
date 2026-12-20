@@ -33,6 +33,7 @@ Container workers and standalone containers use the same container-capable cell 
 | --- | --- |
 | Container workers | `--enable-containers` |
 | Standalone containers (Projects/Apps) | `--enable-containers --enable-standalone-containers` |
+| First-party image builds (GitHub import, Dockerfile builds) | `--enable-builds --build-registry-host registry.example.com` |
 
 The installer checks that the host is Linux, verifies the Docker runtime and socket, derives the socket's group id, checks the host-network ports and firewall, writes the exact Compose settings and pre-pulls the egress interceptor. It does not install gVisor; install and register `runsc` first as described below.
 
@@ -392,6 +393,33 @@ With containers enabled, the installer stops before changing anything if one of 
 | `E_PREFLIGHT_FIREWALL` | ufw is active and does not let the Compose bridge reach the cell ingress. Run `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp`, then re-run the installer. |
 
 After the install, the cell reports the capability within a minute or so. [Check it](#check-whether-a-cell-can-run-containers), then create a worker from the **Container** template. Its first request pulls nginx and starts it under gVisor, which can take a while on a cold host.
+
+### Image builds on an all-in-one install
+
+First-party image builds (the **Import from GitHub** and Dockerfile paths on the **New app** page) are a separate opt-in, enabled with one installer flag pair:
+
+```sh
+sudo bash install.sh --enable-builds --build-registry-host registry.example.com
+```
+
+or, on an existing install, keeping every other setting:
+
+```sh
+sudo bash install.sh --reconfigure --enable-builds --build-registry-host registry.example.com
+```
+
+The registry host must be its own bare hostname (no port): the registry API lives at `/v2/` on the root of that host, so it cannot share the console or API names. Remote cells reach it through the HTTPS edge on port 443 with the same kind of exact-host certificate as the console; the local build-runner uses the same name on the internal Compose network, so on a single-host install nothing extra is needed beyond the flag pair.
+
+That single command is the complete setup. The installer:
+
+- generates the build-runner token and the registry credential secret into `<config-root>/secrets/` (mode `0640`, state group) — re-running keeps existing secrets, so credentials survive `--reconfigure` and updates;
+- writes `PLANE_IMAGE_BUILDS=1`, the registry host and the secret wiring into the install's `.env`;
+- checks that the registry hostname is a valid, conflict-free name and that its Cloudflare record resolves to this host before changing anything, and stops with a preflight error otherwise;
+- renders the exact-host edge route for the registry, restricted to the `/v2` registry API, and waits for the registry's TLS material before finishing — a failure there fails the install instead of leaving a broken stack.
+
+`install.sh doctor` then reports the `builds` profile green. `sudo bash install.sh --reconfigure --disable-builds` turns image builds off again: it removes the profile and the edge route but leaves the generated secrets in place, so re-enabling later keeps the same registry credentials. In-flight builds drain through the attempt-fenced endpoints.
+
+On `shared` trust mode the build runner runs its BuildKit daemon under gVisor, which needs `runsc` registered with `--allow-suid` (see the [manual contract](#1-prepare-the-linux-host) for the exact `runsc install` invocation); `single-owner` mode uses `auto` detection. Builds do not require `--enable-containers`.
 
 ### What changes on the host
 
