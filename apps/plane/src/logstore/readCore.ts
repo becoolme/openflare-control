@@ -949,24 +949,37 @@ export function deleteWorkerRowsLogs(
   workerId: string
 ): number {
   let removed = 0
+  let firstError: unknown
   for (const file of access.dayFiles()) {
-    const db = access.existing(file.day)
-    if (!db) continue
-    db.exec('begin immediate')
     try {
-      db.prepare(
-        `delete from log_export_order
-          where log_id in (select id from logs where cell_id = ? and worker_id = ?)`
-      ).run(cellId, workerId)
-      const result = db
-        .prepare('delete from logs where cell_id = ? and worker_id = ?')
-        .run(cellId, workerId)
-      removed += Number(result.changes)
-      db.exec('commit')
+      const db = access.existing(file.day)
+      if (!db) continue
+      db.exec('begin immediate')
+      try {
+        db.prepare(
+          `delete from log_export_order
+            where log_id in (select id from logs where cell_id = ? and worker_id = ?)`
+        ).run(cellId, workerId)
+        const result = db
+          .prepare('delete from logs where cell_id = ? and worker_id = ?')
+          .run(cellId, workerId)
+        removed += Number(result.changes)
+        db.exec('commit')
+      } catch (error) {
+        try {
+          db.exec('rollback')
+        } catch {
+          // ignore: the original delete error is the one reported below
+        }
+        throw error
+      }
     } catch (error) {
-      db.exec('rollback')
-      throw error
+      // One locked or corrupt day file must not leave the dead worker's rows
+      // in every later day file; keep attempting the remaining files and
+      // rethrow the first failure once every day has been tried.
+      firstError ??= error
     }
   }
+  if (firstError !== undefined) throw firstError
   return removed
 }

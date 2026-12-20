@@ -23,6 +23,7 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
+import { enqueueWorkerLogPurge } from './logstore/purge.js'
 import { assertVersionVarsRevision, bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
   createPlaneCellPublication,
@@ -504,6 +505,7 @@ class PlaneCellTx {
       [workerId]
     )
     await this.client.query('delete from plane_cell_ops where worker_id=$1', [workerId])
+    await enqueueWorkerLogPurge(this.client, this.clusterId, workerId)
   }
 
   async pendingDoTombstones(

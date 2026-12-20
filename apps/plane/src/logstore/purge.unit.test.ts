@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { purgeWorkerLogs } from './purge.js'
+import { purgeQueuedWorkerLogs, purgeWorkerLogs } from './purge.js'
 
 describe('purgeWorkerLogs', () => {
   it('attempts both stores and rethrows the first failure', async () => {
@@ -50,6 +50,51 @@ describe('purgeWorkerLogs', () => {
     expect(calls).toEqual([
       'delete from plane_logs where cell_id=$1 and worker_id=$2:cell-1,dead:api',
       'logstore:cell-1:dead:api',
+    ])
+  })
+
+  it('keeps the queue row when either store fails and clears it after both succeed', async () => {
+    const calls: string[] = []
+    await expect(
+      purgeQueuedWorkerLogs(
+        {
+          pool: {
+            query: async (sql: string) => {
+              calls.push(sql)
+              return {}
+            },
+          } as never,
+          logstore: {
+            deleteWorkerRows: async () => {
+              throw new Error('sqlite locked')
+            },
+          },
+        },
+        'cell-1',
+        'dead:api'
+      )
+    ).rejects.toThrow('sqlite locked')
+    expect(calls).toEqual(['delete from plane_logs where cell_id=$1 and worker_id=$2'])
+
+    calls.length = 0
+    await purgeQueuedWorkerLogs(
+      {
+        pool: {
+          query: async (sql: string) => {
+            calls.push(sql)
+            return {}
+          },
+        } as never,
+        logstore: {
+          deleteWorkerRows: async () => 2,
+        },
+      },
+      'cell-1',
+      'dead:api'
+    )
+    expect(calls).toEqual([
+      'delete from plane_logs where cell_id=$1 and worker_id=$2',
+      'delete from plane_worker_log_deletions where cell_id=$1 and worker_id=$2',
     ])
   })
 })

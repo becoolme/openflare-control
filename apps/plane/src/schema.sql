@@ -1686,6 +1686,20 @@ create index if not exists plane_logs_worker_ts_id on plane_logs (cell_id, worke
 create index if not exists plane_logs_worker_id on plane_logs (cell_id, worker_id, id);
 create index if not exists plane_logs_created on plane_logs (created_at);
 
+-- Durable retry record for worker log purges after a worker or preview
+-- deletion commits. Worker ids are deterministic (`team:name`), so the SQL
+-- and SQLite log rows must disappear before a same-named worker can be
+-- recreated. The worker row is already gone when this row is written; there
+-- is deliberately no foreign key. Retention retries both stores and removes
+-- the row only after every store succeeds, so a crash or transient failure
+-- leaves a replayable idempotent delete instead of silently losing it.
+create table if not exists plane_worker_log_deletions (
+  cell_id text not null,
+  worker_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (cell_id, worker_id)
+);
+
 -- Batched worker-log export configuration. The destination JSON is one
 -- cipher-sealed value (`enc:v2:`); it contains either the HTTPS webhook URL
 -- plus signing secret or the S3-compatible endpoint, bucket and credential

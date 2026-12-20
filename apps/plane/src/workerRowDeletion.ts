@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { enqueueWorkerLogPurge } from './logstore/purge.js'
 
 /**
  * Delete one worker catalog row and revoke its deploy hooks atomically.
@@ -28,6 +29,7 @@ export async function deleteWorkerRowAndRevokeDeployHooks(
         where target_kind='worker' and target_id=$1 and revoked_at is null`,
       [workerId]
     )
+    await enqueueWorkerLogPurge(client, cellId, workerId)
     await client.query('commit')
     inTransaction = false
   } catch (error) {
