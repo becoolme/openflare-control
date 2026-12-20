@@ -78,7 +78,16 @@ async function startServer(t, { stateDir, envFile, repoDir, extraEnv = {} } = {}
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  return { base, state, child }
+  return { base, state, child, stderr: () => stderr }
+}
+
+async function waitForServerLog(stderr, pattern) {
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    if (pattern.test(stderr())) return
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`server log did not contain ${pattern}: ${stderr()}`)
 }
 
 async function api(base, method, path, { body, token = TOKEN } = {}) {
@@ -183,6 +192,60 @@ async function rollbackDeployment(t, { state, schemaChanged = false, seedJob = t
   const { base } = await startServer(t, { stateDir, envFile, repoDir })
   return { base, stateDir, repoDir, envFile, job }
 }
+
+test('registry failures answer fixed 502 messages and log the raw cause server-side', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  const rejectingGhcr = fileURLToPath(new URL('./fixtures/reject-ghcr-fetch.mjs', import.meta.url))
+  const { base, stderr } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(rejectingGhcr).href}` },
+  })
+
+  for (const response of [
+    await api(base, 'POST', '/v1/check'),
+    await api(base, 'POST', '/v1/update', {
+      body: { targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0' },
+    }),
+  ]) {
+    assert.equal(response.status, 502)
+    assert.equal(response.body.error.code, 'REGISTRY_UNAVAILABLE')
+    assert.equal(
+      response.body.error.message,
+      'update check failed; details are in the updater logs'
+    )
+    assert.doesNotMatch(JSON.stringify(response.body), /10\.23\.4\.5|registry dial/)
+  }
+  await waitForServerLog(
+    stderr,
+    /registry dial 10\.23\.4\.5:443 refused[\s\S]*registry dial 10\.23\.4\.5:443 refused/
+  )
+  assert.match(stderr(), /\[openflare-updater\] update check failed:/)
+  assert.match(stderr(), /\[openflare-updater\] pre-update release check failed:/)
+})
+
+test('unexpected updater 500s answer fixed text and log the raw cause server-side', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  // JobStore.list deliberately ignores corrupt job files at boot, but a direct
+  // read of this valid job id then hits a genuine filesystem error: exactly
+  // the unexpected-exception path the outer HTTP handler owns.
+  await mkdir(join(state, 'jobs', 'badjob.json'), { recursive: true })
+  const { base, stderr } = await startServer(t, { stateDir: state })
+
+  const response = await api(base, 'GET', '/v1/jobs/badjob')
+  assert.equal(response.status, 500)
+  assert.deepEqual(response.body, { error: { code: 'INTERNAL', message: 'internal error' } })
+  await waitForServerLog(stderr, /EISDIR|illegal operation on a directory/)
+})
 
 test('a timed-out GHCR release query releases the update start mutex', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))

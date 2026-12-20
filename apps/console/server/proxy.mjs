@@ -30,7 +30,7 @@ export function createProxy({
   forwardAuthorization = false,
   extraHeaders = {},
   unavailableCode = 'PLANE_UNAVAILABLE',
-  unavailableMessage,
+  unavailableMessage = 'the control plane is unreachable',
   trustProxy = false,
 }) {
   const base = planeUrl.replace(/\/$/, '')
@@ -85,11 +85,12 @@ export function createProxy({
     try {
       upstream = await fetch(`${base}${target}`, init)
     } catch (error) {
+      console.error('[openflare-console] proxied upstream request failed:', error)
       res.writeHead(502, { 'content-type': 'application/json' })
       res.end(
         JSON.stringify({
           data: null,
-          error: { code: unavailableCode, message: unavailableMessage ?? String(error) },
+          error: { code: unavailableCode, message: unavailableMessage },
         })
       )
       return

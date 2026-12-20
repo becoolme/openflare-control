@@ -3,7 +3,7 @@ import { createServer, request } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — plain .mjs modules, no types
 import { createProxy } from '../server/proxy.mjs'
 
@@ -201,9 +201,43 @@ describe('createProxy', () => {
     up.srv.close()
 
     const dead = createProxy({ planeUrl: 'http://127.0.0.1:1', adminToken: 'adm' })
-    const res2 = await callProxy(dead, { method: 'GET' })
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let res2
+    try {
+      res2 = await callProxy(dead, { method: 'GET' })
+      expect(logSpy).toHaveBeenCalledWith(
+        '[openflare-console] proxied upstream request failed:',
+        expect.any(Error)
+      )
+    } finally {
+      logSpy.mockRestore()
+    }
     expect(res2.status).toBe(502)
-    expect(JSON.parse(res2.body.toString()).error.code).toBe('PLANE_UNAVAILABLE')
+    expect(JSON.parse(res2.body.toString())).toEqual({
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  })
+
+  it('keeps an explicit unavailable message while omitting exception details', async () => {
+    const dead = createProxy({
+      planeUrl: 'http://127.0.0.1:1',
+      adminToken: 'adm',
+      unavailableCode: 'UPDATER_UNAVAILABLE',
+      unavailableMessage: 'updater service is unavailable',
+    })
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let res
+    try {
+      res = await callProxy(dead, { method: 'GET' })
+    } finally {
+      logSpy.mockRestore()
+    }
+    expect(res.status).toBe(502)
+    expect(JSON.parse(res.body.toString()).error).toEqual({
+      code: 'UPDATER_UNAVAILABLE',
+      message: 'updater service is unavailable',
+    })
   })
 
   it('never relays upstream hop-by-hop headers', async () => {
