@@ -255,7 +255,7 @@ decrypt_volume_archive() {
     local identity_abs
     identity_abs="$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")"
     case "$identity_abs" in *:*) die "identity path must not contain ':' for the container fallback: $identity_abs" ;; esac
-    docker run --rm -i --network none \
+    docker run --rm -i --network none --read-only \
       -v "$identity_abs":/identity:ro "$TOOL_IMAGE" \
       sh -c 'age --decrypt --identity /identity | zstd -d -q -c' \
       <"$ARCHIVE"
@@ -354,12 +354,16 @@ def count_archive_member():
 
 class BoundedTarInfo(tarfile.TarInfo):
     def guard_extended_header(self, label):
+        global payload_bytes
         count_archive_member()
         if self.size < 0 or self.size > MAX_EXTENDED_HEADER_BYTES:
             reject(
                 f"{label} metadata is {self.size} bytes, above the "
                 f"{MAX_EXTENDED_HEADER_BYTES}-byte limit"
             )
+        payload_bytes += self.size
+        if payload_bytes > MAX_PAYLOAD_BYTES:
+            reject(f"archive expands beyond the {MAX_PAYLOAD_BYTES}-byte restore limit")
 
     def _proc_pax(self, tarfile_object):
         self.guard_extended_header("pax extended header")
@@ -495,6 +499,7 @@ try:
             with tarfile.open(
                 fileobj=sys.stdout.buffer,
                 mode="w|",
+                format=tarfile.GNU_FORMAT,
                 encoding="utf-8",
                 errors="surrogateescape",
             ) as target:

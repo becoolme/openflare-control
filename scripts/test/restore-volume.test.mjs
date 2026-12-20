@@ -29,15 +29,15 @@ function writeOctal(header, value, offset, length) {
   header[offset + length - 1] = 0
 }
 
-function tarEntry({ name, type = '0', content = '', linkname = '', mode, size }) {
+function tarEntry({ name, type = '0', content = '', linkname = '', mode, size, uid, gid }) {
   const data = Buffer.isBuffer(content) ? content : Buffer.from(content)
   const carriesData = type === '0' || type === 'x' || type === 'L'
   const header = Buffer.alloc(512)
   if (Buffer.byteLength(name) > 100) throw new Error(`test tar name is too long: ${name}`)
   header.write(name, 0, 100, 'utf8')
   writeOctal(header, mode ?? (type === '5' ? 0o755 : 0o644), 100, 8)
-  writeOctal(header, 0, 108, 8)
-  writeOctal(header, 0, 116, 8)
+  writeOctal(header, uid ?? 0, 108, 8)
+  writeOctal(header, gid ?? 0, 116, 8)
   writeOctal(header, carriesData ? (size ?? data.length) : 0, 124, 12)
   writeOctal(header, 1_700_000_000, 136, 12)
   header.write(type, 156, 1, 'ascii')
@@ -214,7 +214,7 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do
       case "$1" in
         -v) mounts+=("$2"); shift 2 ;;
-        -i|--network|none|bridge) shift ;;
+        -i|--network|none|bridge|--read-only) shift ;;
         alpine*) shift; break ;;
         *) break ;;
       esac
@@ -227,7 +227,8 @@ case "$1 $2" in
     case "$script" in
       *"tar --no-same-owner"*)
         mkdir -p "$(map_vol "$vol_restore")"
-        tar -x -f - -C "$(map_vol "$vol_restore")" || exit 1
+        cat >"$VOLROOT/.extract-input.tar"
+        tar -x -f "$VOLROOT/.extract-input.tar" -C "$(map_vol "$vol_restore")" || exit 1
         if [ "\${FIXTURE_PLANT_SYMLINK:-0}" = 1 ]; then
           ln -s /etc/passwd "$(map_vol "$vol_restore")/planted-link"
         fi ;;
@@ -558,11 +559,44 @@ for (const [format, longFileEntry] of [
       assert.equal(r.status, 0, r.stderr)
       const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
       assert.equal(readFileSync(join(f.state, plan.stageVolume, relative), 'utf8'), 'payload')
+      const rewritten = readFileSync(join(f.state, '.extract-input.tar'))
+      assert.ok(rewritten.includes(Buffer.from('././@LongLink')))
+      assert.ok(!rewritten.includes(Buffer.from('PaxHeader')))
     } finally {
       f.cleanup()
     }
   })
 }
+
+test('prepare strips privileged owner and mode metadata in the rewritten tar', () => {
+  const f = fixture()
+  try {
+    const privilegedTar = join(f.dir, 'privileged.tar')
+    writeFileSync(
+      privilegedTar,
+      tarArchive([
+        { name: 'volume/', type: '5' },
+        { name: 'volume/payload.txt', content: 'payload', mode: 0o4755, uid: 1234, gid: 4321 },
+      ])
+    )
+    const r = f.run(f.prepareArgs(), { FIXTURE_TAR: privilegedTar })
+    assert.equal(r.status, 0, r.stderr)
+    const rewritten = readFileSync(join(f.state, '.extract-input.tar'))
+    const octal = (start, length) =>
+      Number.parseInt(
+        rewritten
+          .subarray(start, start + length)
+          .toString('ascii')
+          .split('\0')[0],
+        8
+      )
+    assert.equal(octal(100, 8), 0o755)
+    assert.equal(octal(108, 8), 0)
+    assert.equal(octal(116, 8), 0)
+  } finally {
+    f.cleanup()
+  }
+})
 
 test('prepare rejects a non-regular entry produced at extraction time', () => {
   const f = fixture()
@@ -598,6 +632,7 @@ test('the container tool fallback installs packages without the identity and dec
     assert.equal(decrypts.length, 2, r.calls)
     for (const line of decrypts) {
       assert.match(line, /--network none/)
+      assert.match(line, /--read-only/)
       assert.match(line, /:\/identity:ro/)
       assert.doesNotMatch(line, /:\/restore/)
       assert.doesNotMatch(line, /apk add/)
