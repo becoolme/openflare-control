@@ -156,6 +156,7 @@ let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
  * invocation) must never overwrite the rows for the current selection. */
 let requestSeq = 0
 let drawerSeq = 0
+let fieldsSeq = 0
 const drawerPanel = ref<HTMLElement | null>(null)
 let drawerReturnFocus: HTMLElement | null = null
 
@@ -268,6 +269,7 @@ async function loadMore() {
   }
 }
 async function loadFields() {
+  const seq = ++fieldsSeq
   const p = new URLSearchParams()
   if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
@@ -275,10 +277,11 @@ async function loadFields() {
   fieldsState.value = 'pending'
   try {
     const data = await consoleApi<{ fields: string[] }>(`/api/v1/observability/fields?${p}`)
+    if (seq !== fieldsSeq) return
     fieldKeys.value = data.fields
     fieldsState.value = 'ready'
   } catch {
-    fieldsState.value = 'error'
+    if (seq === fieldsSeq) fieldsState.value = 'error'
   }
 }
 async function applyFilters() {
@@ -430,9 +433,11 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void loadFields()
 })
+watch([activeTeam, () => props.lockedWorkerId], () => void loadFields())
 onBeforeUnmount(() => {
   ++requestSeq
   ++drawerSeq
+  ++fieldsSeq
   restoreDrawerFocus()
   window.removeEventListener('keydown', onKeydown)
   if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
