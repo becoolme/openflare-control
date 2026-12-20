@@ -333,11 +333,7 @@ function parseRequestAuth(c: Context, url: URL): ParsedSigV4 {
   throw new S3Error(403, 'AccessDenied', 'Access Denied')
 }
 
-/**
- * Verify a parsed SigV4 request against the token secret and body. Exported
- * so unit tests can pin canonicalization and timestamp rejection directly.
- */
-export function verifySigV4(input: {
+interface VerifySigV4Input {
   parsed: ParsedSigV4
   method: string
   rawPath: string
@@ -345,29 +341,25 @@ export function verifySigV4(input: {
   headers: Headers
   url: URL
   body: Buffer
-  nowMs: number
   secretAccessKey: string
-}): void {
-  const { parsed, method, rawPath, rawQuery, headers, url, body, nowMs, secretAccessKey } = input
+}
+
+export function validateR2S3SigV4Timestamp(
+  parsed: ParsedSigV4,
+  headers: Headers,
+  nowMs: number
+): void {
   const amzDate = parsed.scheme === 'header' ? (headers.get('x-amz-date') ?? '') : parsed.amzDate
+  const malformedCode =
+    parsed.scheme === 'header'
+      ? 'AuthorizationHeaderMalformed'
+      : 'AuthorizationQueryParametersError'
   const issuedAtMs = parseAmzDate(amzDate)
   if (issuedAtMs === null) {
-    throw new S3Error(
-      400,
-      parsed.scheme === 'header'
-        ? 'AuthorizationHeaderMalformed'
-        : 'AuthorizationQueryParametersError',
-      'X-Amz-Date is missing or malformed.'
-    )
+    throw new S3Error(400, malformedCode, 'X-Amz-Date is missing or malformed.')
   }
   if (amzDate.slice(0, 8) !== parsed.dateStamp) {
-    throw new S3Error(
-      400,
-      parsed.scheme === 'header'
-        ? 'AuthorizationHeaderMalformed'
-        : 'AuthorizationQueryParametersError',
-      'The credential date does not match X-Amz-Date.'
-    )
+    throw new S3Error(400, malformedCode, 'The credential date does not match X-Amz-Date.')
   }
   if (parsed.scheme === 'header') {
     if (Math.abs(nowMs - issuedAtMs) > MAX_SKEW_MS) {
@@ -385,6 +377,15 @@ export function verifySigV4(input: {
       throw new S3Error(403, 'AccessDenied', 'Request has expired')
     }
   }
+}
+
+/**
+ * Verify a parsed SigV4 request signature against the token secret and body.
+ * Timestamp skew and expiry are checked before the body is read.
+ */
+export function verifySigV4(input: VerifySigV4Input): void {
+  const { parsed, method, rawPath, rawQuery, headers, url, body, secretAccessKey } = input
+  const amzDate = parsed.scheme === 'header' ? (headers.get('x-amz-date') ?? '') : parsed.amzDate
 
   const contentSha = headers.get('x-amz-content-sha256')
   const payloadHash =
@@ -446,16 +447,16 @@ export function verifySigV4(input: {
   }
 }
 
-async function authenticate(
+type CheckedR2S3Auth = { parsed: ParsedSigV4; token: R2S3Token; secretAccessKey: string }
+
+async function loadAndCheckAuthHeader(
   c: Context,
   deps: AppDeps,
   url: URL,
-  rawPath: string,
-  rawQuery: string,
-  body: Buffer,
   nowMs: number
-): Promise<R2S3Token> {
+): Promise<CheckedR2S3Auth> {
   const parsed = parseRequestAuth(c, url)
+  validateR2S3SigV4Timestamp(parsed, c.req.raw.headers, nowMs)
   const {
     rows: [token],
   } = await deps.pool.query<R2S3Token>(
@@ -466,45 +467,20 @@ async function authenticate(
         and (t.expires_at is null or t.expires_at > now())`,
     [parsed.accessKeyId]
   )
+  const invalidAccessKeyMessage = 'The access key id you provided does not exist or is disabled.'
   if (!token) {
-    throw new S3Error(
-      403,
-      'InvalidAccessKeyId',
-      'The access key id you provided does not exist or is disabled.'
-    )
+    throw new S3Error(403, 'InvalidAccessKeyId', invalidAccessKeyMessage)
   }
-  let secret: string
+  let secretAccessKey: string
   try {
-    secret = deps.secrets.decrypt(
+    secretAccessKey = deps.secrets.decrypt(
       String(token.secret_enc),
       secretContexts.r2S3TokenSecret(String(token.id))
     )
   } catch {
-    throw new S3Error(
-      403,
-      'InvalidAccessKeyId',
-      'The access key id you provided does not exist or is disabled.'
-    )
+    throw new S3Error(403, 'InvalidAccessKeyId', invalidAccessKeyMessage)
   }
-  verifySigV4({
-    parsed,
-    method: c.req.method.toUpperCase(),
-    rawPath,
-    rawQuery,
-    headers: c.req.raw.headers,
-    url,
-    body,
-    nowMs,
-    secretAccessKey: secret,
-  })
-  await deps.pool
-    .query(
-      `update plane_r2_s3_tokens set last_used_at=now()
-        where id=$1 and (last_used_at is null or last_used_at <= now()-interval '1 minute')`,
-      [token.id]
-    )
-    .catch(() => undefined)
-  return token
+  return { parsed, token, secretAccessKey }
 }
 
 async function readRequestBody(c: Context, maxBytes: number): Promise<Buffer> {
@@ -1608,13 +1584,32 @@ export async function handleR2S3Request(c: Context, deps: AppDeps): Promise<Resp
   }
   let token: R2S3Token | null = null
   try {
+    const nowMs = Date.now()
+    const auth = await loadAndCheckAuthHeader(c, deps, url, nowMs)
     const body =
       method === 'PUT'
         ? await readRequestBody(c, MAX_OBJECT_BYTES)
         : method === 'POST'
           ? await readRequestBody(c, MAX_XML_BYTES)
           : Buffer.alloc(0)
-    token = await authenticate(c, deps, url, rawPath, rawQuery, body, Date.now())
+    verifySigV4({
+      parsed: auth.parsed,
+      method,
+      rawPath,
+      rawQuery,
+      headers: c.req.raw.headers,
+      url,
+      body,
+      secretAccessKey: auth.secretAccessKey,
+    })
+    await deps.pool
+      .query(
+        `update plane_r2_s3_tokens set last_used_at=now()
+          where id=$1 and (last_used_at is null or last_used_at <= now()-interval '1 minute')`,
+        [auth.token.id]
+      )
+      .catch(() => undefined)
+    token = auth.token
     const response = await dispatch(c, deps, token, method, rawPath, url, body, audit, requestId)
     const outcome =
       response.status >= 400 ? (response.status === 403 ? 'denied' : 'failed') : 'success'

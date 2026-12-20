@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { Hono } from 'hono'
 import { presignUrl, signRequest } from './s3Client.js'
+import type { AppDeps } from './routes.js'
 import {
   canonicalS3Query,
   canonicalS3Uri,
   parseR2S3HeaderAuth,
   parseR2S3QueryAuth,
+  registerR2S3,
   S3Error,
+  validateR2S3SigV4Timestamp,
   verifySigV4,
 } from './r2S3.js'
 
@@ -56,6 +60,7 @@ describe('S3 SigV4 verification', () => {
     const url = new URL(signed.url)
     const parsed = parseR2S3HeaderAuth(signed.headers.authorization!)
     const headers = new Headers({ ...signed.headers, host: url.host })
+    validateR2S3SigV4Timestamp(parsed, headers, NOW.getTime())
     verifySigV4({
       parsed,
       method: 'PUT',
@@ -64,7 +69,6 @@ describe('S3 SigV4 verification', () => {
       headers,
       url,
       body: Buffer.from('hello'),
-      nowMs: NOW.getTime(),
       secretAccessKey: SECRET,
     })
     expectS3Error(
@@ -77,25 +81,13 @@ describe('S3 SigV4 verification', () => {
           headers,
           url,
           body: Buffer.from('hello'),
-          nowMs: NOW.getTime(),
           secretAccessKey: 'wrong-secret',
         }),
       'SignatureDoesNotMatch',
       403
     )
     expectS3Error(
-      () =>
-        verifySigV4({
-          parsed,
-          method: 'PUT',
-          rawPath: url.pathname,
-          rawQuery: url.search.slice(1),
-          headers,
-          url,
-          body: Buffer.from('hello'),
-          nowMs: NOW.getTime() + 16 * 60_000,
-          secretAccessKey: SECRET,
-        }),
+      () => validateR2S3SigV4Timestamp(parsed, headers, NOW.getTime() + 16 * 60_000),
       'RequestTimeTooSkewed',
       403
     )
@@ -114,6 +106,7 @@ describe('S3 SigV4 verification', () => {
     const url = new URL(presigned)
     const parsed = parseR2S3QueryAuth(url.searchParams)!
     const headers = new Headers({ host: url.host })
+    validateR2S3SigV4Timestamp(parsed, headers, NOW.getTime() + 30_000)
     verifySigV4({
       parsed,
       method: 'GET',
@@ -122,22 +115,10 @@ describe('S3 SigV4 verification', () => {
       headers,
       url,
       body: Buffer.alloc(0),
-      nowMs: NOW.getTime() + 30_000,
       secretAccessKey: SECRET,
     })
     expectS3Error(
-      () =>
-        verifySigV4({
-          parsed,
-          method: 'GET',
-          rawPath: url.pathname,
-          rawQuery: url.search.slice(1),
-          headers,
-          url,
-          body: Buffer.alloc(0),
-          nowMs: NOW.getTime() + 61_000,
-          secretAccessKey: SECRET,
-        }),
+      () => validateR2S3SigV4Timestamp(parsed, headers, NOW.getTime() + 61_000),
       'AccessDenied',
       403
     )
@@ -151,7 +132,6 @@ describe('S3 SigV4 verification', () => {
           headers,
           url,
           body: Buffer.alloc(0),
-          nowMs: NOW.getTime() + 30_000,
           secretAccessKey: 'wrong-secret',
         }),
       'SignatureDoesNotMatch',
@@ -182,11 +162,106 @@ describe('S3 SigV4 verification', () => {
           headers,
           url,
           body: Buffer.from('tampered'),
-          nowMs: NOW.getTime(),
           secretAccessKey: SECRET,
         }),
       'XAmzContentSHA256Mismatch',
       400
     )
+  })
+})
+
+describe('S3 authentication before request-body buffering', () => {
+  function largeCountedStream(): { stream: ReadableStream<Uint8Array>; pulls: () => number } {
+    let pulls = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(new Uint8Array(512 * 1024).fill(120))
+        if (pulls >= 8) controller.close()
+      },
+    })
+    return { stream, pulls: () => pulls }
+  }
+
+  function s3TestApp(): Hono {
+    const app = new Hono()
+    registerR2S3(app, {
+      pool: {
+        query: async () => ({ rows: [] }),
+      },
+    } as unknown as AppDeps)
+    return app
+  }
+
+  async function sendLargePut(
+    path: string,
+    headers: Record<string, string> = {}
+  ): Promise<{ response: Response; pulls: number }> {
+    const body = largeCountedStream()
+    const response = await s3TestApp().request(path, {
+      method: 'PUT',
+      headers,
+      body: body.stream,
+      // @ts-expect-error — RequestInit.duplex is required for stream bodies
+      duplex: 'half',
+    })
+    return { response, pulls: body.pulls() }
+  }
+
+  function signedPutHeaders(now: Date): { path: string; headers: Record<string, string> } {
+    const signed = signRequest({
+      method: 'PUT',
+      url: 'http://s3.test/s3/bucket/key',
+      region: 'auto',
+      accessKey: ACCESS,
+      secretKey: SECRET,
+      body: 'x',
+      now,
+    })
+    const url = new URL(signed.url)
+    return { path: url.pathname, headers: { ...signed.headers, host: url.host } }
+  }
+
+  it('rejects a PUT without authorization before draining a large streaming body', async () => {
+    const { response, pulls } = await sendLargePut('/s3/bucket/key')
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain('<Code>AccessDenied</Code>')
+    expect(pulls).toBeLessThan(4)
+  })
+
+  it('rejects a PUT with an unknown access key before draining a large streaming body', async () => {
+    const signed = signedPutHeaders(new Date())
+    const { response, pulls } = await sendLargePut(signed.path, signed.headers)
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain('<Code>InvalidAccessKeyId</Code>')
+    expect(pulls).toBeLessThan(4)
+  })
+
+  it('rejects a skewed PUT before draining a large streaming body', async () => {
+    const signed = signedPutHeaders(new Date(Date.now() - 20 * 60_000))
+    const { response, pulls } = await sendLargePut(signed.path, signed.headers)
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain('<Code>RequestTimeTooSkewed</Code>')
+    expect(pulls).toBeLessThan(4)
+  })
+
+  it('rejects an expired presigned PUT before draining a large streaming body', async () => {
+    const presigned = new URL(
+      presignUrl({
+        method: 'PUT',
+        url: 'http://s3.test/s3/bucket/key',
+        region: 'auto',
+        accessKey: ACCESS,
+        secretKey: SECRET,
+        expiresSec: 1,
+        now: new Date(Date.now() - 10_000),
+      })
+    )
+    const { response, pulls } = await sendLargePut(presigned.pathname + presigned.search, {
+      host: presigned.host,
+    })
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain('Request has expired')
+    expect(pulls).toBeLessThan(4)
   })
 })
