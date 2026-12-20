@@ -203,4 +203,88 @@ describe('DoPreDeploySnapshots', () => {
     expect(wrapper.emitted('restored')).toBeUndefined()
     expect(toastOk).not.toHaveBeenCalled()
   })
+
+  it('does not invite a duplicate when polling the confirmed outcome fails', async () => {
+    mockHappyOps()
+    let confirmPolls = 0
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op') {
+        confirmPolls += 1
+        if (confirmPolls === 1) throw new Error('plane unreachable')
+        return { id: opId, status: 'DONE', result: restored }
+      }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('outcome is unknown')
+    expect(
+      wrapper.get('[data-test="do-pre-deploy-confirm-submit"]').attributes('disabled')
+    ).toBeDefined()
+    expect(
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === `${base}/pre-deploy-restore` &&
+          (options as { body?: { confirm?: boolean } }).body?.confirm === true
+      )
+    ).toHaveLength(1)
+
+    await wrapper.get('[data-test="do-pre-deploy-check-restore"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('restored')).toHaveLength(1)
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(true)
+  })
+
+  it('does not invite a duplicate while a confirmed restore is still pending', async () => {
+    mockHappyOps()
+    let confirmPolls = 0
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op') {
+        confirmPolls += 1
+        return confirmPolls === 1
+          ? { id: opId, status: 'PENDING' }
+          : { id: opId, status: 'DONE', result: restored }
+      }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Do not submit it again')
+    expect(
+      wrapper.get('[data-test="do-pre-deploy-confirm-submit"]').attributes('disabled')
+    ).toBeDefined()
+    expect(
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === `${base}/pre-deploy-restore` &&
+          (options as { body?: { confirm?: boolean } }).body?.confirm === true
+      )
+    ).toHaveLength(1)
+
+    await wrapper.get('[data-test="do-pre-deploy-check-restore"]').trigger('click')
+    await flushPromises()
+
+    expect(opWait).toHaveBeenCalledWith('cell-1', 'confirm-op', 15_000)
+    expect(wrapper.emitted('restored')).toHaveLength(1)
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(true)
+  })
 })

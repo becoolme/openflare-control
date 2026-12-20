@@ -36457,7 +36457,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_by_className_pre_deploy_restore",
         "summary": "Restore a Durable Object pre-deploy snapshot",
-        "description": "Two-step restore of the pinned snapshot named by `epoch` and `seq`. Submit without `confirm:true` first: the DONE result is the estimate `{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with `confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}`. The restore discards writes after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Cells that do not report `doPreDeploySnapshots` answer 409 before an op is minted.",
+        "description": "Two-step restore of the pinned snapshot named by `epoch` and `seq`. Submit without `confirm:true` first: the DONE result is the estimate `{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with `confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}`. The restore discards writes after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Only one confirmed restore can be pending for a class; an overlapping confirmed submission answers 409. Cells that do not report `doPreDeploySnapshots` answer 409 before an op is minted.",
         "tags": [
           "cells",
           "teams",

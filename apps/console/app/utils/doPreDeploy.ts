@@ -46,6 +46,7 @@ const unsigned = (value: unknown, inDateRange = false): value is number =>
   value <= Number.MAX_SAFE_INTEGER &&
   (!inDateRange || value <= DATE_RANGE_MS)
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+const versionText = (value: unknown): value is string => typeof value === 'string'
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -60,8 +61,8 @@ export function parseDoPreDeploySnapshot(value: unknown): DoPreDeploySnapshot | 
     !unsigned(value.snapshotAtMs, true) ||
     !unsigned(value.pinnedAtMs, true) ||
     !unsigned(value.expiresAtMs, true) ||
-    !text(value.replacedVersion) ||
-    !text(value.version) ||
+    !versionText(value.replacedVersion) ||
+    !versionText(value.version) ||
     !unsigned(value.writesLostMs) ||
     !unsigned(value.writesLostMsAtMs, true)
   )
@@ -101,8 +102,8 @@ export function parseDoPreDeployRestoreConfirmation(
     value.confirmationRequired !== true ||
     !unsigned(value.writesLostMs) ||
     !unsigned(value.snapshotAtMs, true) ||
-    !text(value.replacedVersion) ||
-    !text(value.version)
+    !versionText(value.replacedVersion) ||
+    !versionText(value.version)
   )
     return null
   return {
@@ -121,8 +122,8 @@ export function parseDoPreDeployRestored(value: unknown): DoPreDeployRestored | 
     !unsigned(value.seq) ||
     !text(value.manifest) ||
     !unsigned(value.writesLostMs) ||
-    !text(value.replacedVersion) ||
-    !text(value.version) ||
+    !versionText(value.replacedVersion) ||
+    !versionText(value.version) ||
     !unsigned(value.fencedEpoch) ||
     !(value.resumedEpoch === null || unsigned(value.resumedEpoch)) ||
     value.backupKept !== true
@@ -142,7 +143,10 @@ export function parseDoPreDeployRestored(value: unknown): DoPreDeployRestored | 
 }
 
 /** The confirmation does not carry the probe's wall-clock time separately:
- * the runtime calculates writesLostMs as probe-time minus snapshot time. */
-export function confirmationAsOfMs(confirmation: DoPreDeployRestoreConfirmation): number {
-  return confirmation.snapshotAtMs + confirmation.writesLostMs
+ * the runtime calculates writesLostMs as probe-time minus snapshot time. A
+ * contradictory huge duration cannot be rendered as a valid Date; the
+ * dialog renders the absent-value dash instead. */
+export function confirmationAsOfMs(confirmation: DoPreDeployRestoreConfirmation): number | null {
+  const atMs = confirmation.snapshotAtMs + confirmation.writesLostMs
+  return Number.isSafeInteger(atMs) && atMs <= DATE_RANGE_MS ? atMs : null
 }

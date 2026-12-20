@@ -575,8 +575,9 @@ export const storageContracts: Record<string, OperationContract> = {
       'writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with ' +
       '`confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,' +
       'replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}`. The restore discards writes ' +
-      'after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Cells that ' +
-      'do not report `doPreDeploySnapshots` answer 409 before an op is minted.',
+      'after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Only one ' +
+      'confirmed restore can be pending for a class; an overlapping confirmed submission answers ' +
+      '409. Cells that do not report `doPreDeploySnapshots` answer 409 before an op is minted.',
     body: doPreDeployRestoreInput,
     status: 202,
     response: cellAsyncOp,

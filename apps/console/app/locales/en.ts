@@ -2254,6 +2254,11 @@ export const en = {
   'doPreDeploy.listMalformed': 'The cell reported success without a valid snapshot list.',
   'doPreDeploy.estimateMalformed': 'The cell reported success without a valid write-loss estimate.',
   'doPreDeploy.restoreMalformed': 'The cell reported success without a valid restore receipt.',
+  'doPreDeploy.checkRestoreStatus': 'Check restore status',
+  'doPreDeploy.restoreStillPending':
+    'The confirmed restore is still pending. Do not submit it again; check its status first.',
+  'doPreDeploy.restoreOutcomeUnknown':
+    'The confirmed restore was accepted, but its outcome is unknown ({error}). Do not submit it again; check its status first.',
 
   'audit.access': 'Access',
   'audit.team': 'Team',

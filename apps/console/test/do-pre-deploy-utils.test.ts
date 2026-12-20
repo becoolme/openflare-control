@@ -36,6 +36,11 @@ describe('Durable Object pre-deploy result parsers', () => {
     expect(parseDoPreDeployListResult({ snapshots: [poisoned] })).toBeNull()
   })
 
+  it('accepts empty version attribution from legacy runtime shapes', () => {
+    const unattributed = { ...snapshot, replacedVersion: '', version: '' }
+    expect(parseDoPreDeployListResult({ snapshots: [unattributed] })).toEqual([unattributed])
+  })
+
   it('parses only the confirmation shape for the first restore step', () => {
     const confirmation = {
       confirmationRequired: true,
@@ -45,7 +50,12 @@ describe('Durable Object pre-deploy result parsers', () => {
       version: 'new',
     }
     expect(parseDoPreDeployRestoreConfirmation(confirmation)).toEqual(confirmation)
+    const unattributed = { ...confirmation, replacedVersion: '', version: '' }
+    expect(parseDoPreDeployRestoreConfirmation(unattributed)).toEqual(unattributed)
     expect(confirmationAsOfMs(confirmation)).toBe(snapshot.writesLostMsAtMs)
+    expect(
+      confirmationAsOfMs({ ...confirmation, writesLostMs: Number.MAX_SAFE_INTEGER })
+    ).toBeNull()
     expect(
       parseDoPreDeployRestoreConfirmation({ ...confirmation, confirmationRequired: false })
     ).toBeNull()
@@ -65,6 +75,8 @@ describe('Durable Object pre-deploy result parsers', () => {
       backupKept: true,
     }
     expect(parseDoPreDeployRestored(restored)).toEqual(restored)
+    const unattributed = { ...restored, replacedVersion: '', version: '' }
+    expect(parseDoPreDeployRestored(unattributed)).toEqual(unattributed)
     expect(parseDoPreDeployRestored({ ...restored, backupKept: false })).toBeNull()
     expect(parseDoPreDeployRestored({ ...restored, resumedEpoch: '8' })).toBeNull()
     expect(parseDoPreDeployRestored({ epoch: 7, seq: 42 })).toBeNull()

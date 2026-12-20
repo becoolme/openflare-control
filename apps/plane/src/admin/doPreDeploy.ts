@@ -6,6 +6,7 @@ import { OfControlError, workerDoClassNameSchema } from 'openflare-control'
 import {
   type AdminDeps,
   doClassLockKey,
+  doWorkerLockKey,
   opStatusUrl,
   opSubmitter,
   opSubmitterValues,
@@ -70,6 +71,32 @@ async function requireClassForUpdate(
   return { workerId: id, uniqueKey: key.data }
 }
 
+/** A confirmed restore is destructive and not idempotent. Refuse a second
+ * one while an earlier confirmed restore for the same storage key can still
+ * be running; estimates and lists are read-only and may overlap. Delivered
+ * ops count even past expiry because a late ack can still land. */
+async function assertNoPendingConfirmedRestore(
+  client: PoolClient,
+  cell: string,
+  storageKey: string
+): Promise<void> {
+  const [pending] = await rows(
+    client,
+    `select id from plane_cell_ops
+      where cell_id=$1 and resource_key=$2 and kind=$3 and status='PENDING'
+        and payload @> '{"confirm":true}'::jsonb
+        and (delivered_at is not null or expires_at is null or expires_at > now())
+      limit 1`,
+    [cell, storageKey, DO_PRE_DEPLOY_RESTORE_OP_KIND]
+  )
+  if (pending) {
+    throw new OfControlError(
+      409,
+      'A confirmed pre-deploy restore is already pending for this Durable Object class'
+    )
+  }
+}
+
 export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
   app.post(`${BASE}/pre-deploy-snapshots`, async (c) => {
     const { cellId: cell, teamId: team, name, className } = c.req.param()
@@ -80,16 +107,21 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
 
     const opId = randomUUID()
     await withTransaction(deps, async (client) => {
-      // Serialize with class migrations, transfers and deletion before the
-      // op is accepted. Those paths hold the same hashtextextended lock
-      // through withAdvisoryLocks; without it a restore could be minted for a
-      // class whose storage ownership is being changed underneath it.
-      const lockKey = doClassLockKey(`${workerId(team, name)}:${className}`)
-      await acquireAdvisoryXactLocks(client, [lockKey], deps.advisoryLockTimeoutMs)
+      // Serialize with class migrations, transfers and deletion, worker
+      // deletion, and version admission before the op is accepted. Those
+      // paths hold the same hashtextextended class/worker locks. Acquire both
+      // before touching the class row: worker deletion holds only the worker
+      // lock, so locking the row while waiting for it could deadlock.
+      const id = workerId(team, name)
+      await acquireAdvisoryXactLocks(
+        client,
+        [doClassLockKey(`${id}:${className}`), doWorkerLockKey(id)],
+        deps.advisoryLockTimeoutMs
+      )
       const target = await requireClassForUpdate(client, cell, team, name, className)
       await client.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,$4,$5,$6,coalesce($7, now() + interval '1 hour'),$8,$9,$10,$11)`,
+         values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'),$8,$9,$10,$11)`,
         [
           opId,
           cell,
@@ -101,7 +133,7 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
             workerId: target.workerId,
             uniqueKey: target.uniqueKey,
           },
-          body.expiresAt ? new Date(body.expiresAt * 1000) : null,
+          body.expiresAt ?? null,
           team,
           ...opSubmitterValues(opSubmitter(c)),
         ]
@@ -120,16 +152,22 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
     const opId = randomUUID()
     const confirm = body.confirm === true
     await withTransaction(deps, async (client) => {
-      // Serialize with class migrations, transfers and deletion before the
-      // op is accepted. Those paths hold the same hashtextextended lock
-      // through withAdvisoryLocks; without it a restore could be minted for a
-      // class whose storage ownership is being changed underneath it.
-      const lockKey = doClassLockKey(`${workerId(team, name)}:${className}`)
-      await acquireAdvisoryXactLocks(client, [lockKey], deps.advisoryLockTimeoutMs)
+      // Serialize with class migrations, transfers and deletion, worker
+      // deletion, and version admission before the op is accepted. Those
+      // paths hold the same hashtextextended class/worker locks. Acquire both
+      // before touching the class row: worker deletion holds only the worker
+      // lock, so locking the row while waiting for it could deadlock.
+      const id = workerId(team, name)
+      await acquireAdvisoryXactLocks(
+        client,
+        [doClassLockKey(`${id}:${className}`), doWorkerLockKey(id)],
+        deps.advisoryLockTimeoutMs
+      )
       const target = await requireClassForUpdate(client, cell, team, name, className)
+      if (confirm) await assertNoPendingConfirmedRestore(client, cell, target.uniqueKey)
       await client.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,$4,$5,$6,coalesce($7, now() + interval '1 hour'),$8,$9,$10,$11)`,
+         values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'),$8,$9,$10,$11)`,
         [
           opId,
           cell,
@@ -144,7 +182,7 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
             seq: body.seq,
             confirm,
           },
-          body.expiresAt ? new Date(body.expiresAt * 1000) : null,
+          body.expiresAt ?? null,
           team,
           ...opSubmitterValues(opSubmitter(c)),
         ]

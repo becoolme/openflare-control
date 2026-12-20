@@ -2174,6 +2174,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.listMalformed': '单元报告成功，但未返回有效的快照列表。',
   'doPreDeploy.estimateMalformed': '单元报告成功，但未返回有效的写入丢失估算。',
   'doPreDeploy.restoreMalformed': '单元报告成功，但未返回有效的恢复回执。',
+  'doPreDeploy.checkRestoreStatus': '检查恢复状态',
+  'doPreDeploy.restoreStillPending': '确认的恢复仍在等待执行。请勿再次提交；请先检查其状态。',
+  'doPreDeploy.restoreOutcomeUnknown':
+    '确认的恢复已被接受，但结果未知（{error}）。请勿再次提交；请先检查其状态。',
 
   'audit.access': '访问',
   'audit.team': '团队',

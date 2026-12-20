@@ -84,6 +84,12 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     writesLostMs: 65_000,
     writesLostMsAtMs: 1_700_000_065_000,
   }
+  const unattributedSnapshot = {
+    ...snapshot,
+    seq: snapshot.seq + 1,
+    replacedVersion: '',
+    version: '',
+  }
   const confirmation = {
     confirmationRequired: true,
     writesLostMs: 65_000,
@@ -216,6 +222,11 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     })
     expect(row.payload).toEqual({ tenantId: team, workerId, uniqueKey })
 
+    const zeroExpiry = await call('POST', `${base}/pre-deploy-snapshots`, { expiresAt: 0 })
+    expect(zeroExpiry.status).toBe(202)
+    const zeroExpiryRow = await opRow(zeroExpiry.body.data.opId)
+    expect(new Date(zeroExpiryRow.expires_at).getTime()).toBe(0)
+
     const pulled = await pullOp(opId)
     expect(pulled).toMatchObject({
       id: opId,
@@ -229,12 +240,18 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     expect(malformed.body.data).toMatchObject({ acked: 0, malformed: 1 })
     expect((await opRow(opId)).status).toBe('PENDING')
 
-    const done = await ack([{ seq: pulled.seq, status: 'DONE', result: { snapshots: [snapshot] } }])
+    const done = await ack([
+      {
+        seq: pulled.seq,
+        status: 'DONE',
+        result: { snapshots: [snapshot, unattributedSnapshot] },
+      },
+    ])
     expect(done.body.data).toMatchObject({ acked: 1, malformed: 0 })
     const readback = await readOp(opId)
     expect(readback.status).toBe(200)
     expect(readback.body.data.op).toMatchObject({ status: 'DONE', kind: 'DO_PRE_DEPLOY_SNAPSHOTS' })
-    expect(readback.body.data.op.result.snapshots).toEqual([snapshot])
+    expect(readback.body.data.op.result.snapshots).toEqual([snapshot, unattributedSnapshot])
   })
 
   it('runs the restore estimate step and refuses a mismatched DONE shape', async () => {
@@ -294,6 +311,14 @@ maybe('durable object pre-deploy snapshots e2e', () => {
 
     const wrong = await ack([{ seq: pulled.seq, status: 'DONE', result: confirmation }])
     expect(wrong.body.data).toMatchObject({ acked: 0, malformed: 1 })
+    const wrongIdentity = await ack([
+      {
+        seq: pulled.seq,
+        status: 'DONE',
+        result: { ...restored, epoch: restored.epoch + 1 },
+      },
+    ])
+    expect(wrongIdentity.body.data).toMatchObject({ acked: 0, malformed: 1 })
     const done = await ack([{ seq: pulled.seq, status: 'DONE', result: restored }])
     expect(done.body.data).toMatchObject({ acked: 1, malformed: 0 })
     const readback = await readOp(opId)
@@ -306,6 +331,41 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     )
     expect(audit.rows).toHaveLength(1)
     expect(audit.rows[0].details.confirm).toBe(true)
+  })
+
+  it('refuses a second confirmed restore while one can still be running', async () => {
+    const submit = (epochOffset: number) =>
+      call('POST', `${base}/pre-deploy-restore`, {
+        epoch: snapshot.epoch + epochOffset,
+        seq: snapshot.seq + epochOffset,
+        confirm: true,
+      })
+    const [first, overlapping] = await Promise.all([submit(10), submit(11)])
+    expect([first.status, overlapping.status].sort()).toEqual([202, 409])
+    const conflict = first.status === 409 ? first : overlapping
+    expect(conflict.body.error.message).toContain('already pending')
+    const accepted = first.status === 202 ? first : overlapping
+
+    const estimate = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 10,
+      seq: snapshot.seq + 10,
+    })
+    expect(estimate.status).toBe(202)
+    const estimatePulled = await pullOp(estimate.body.data.opId)
+    await ack([{ seq: estimatePulled.seq, status: 'FAILED', error: 'estimate test cleanup' }])
+
+    const pulled = await pullOp(accepted.body.data.opId)
+    const failed = await ack([{ seq: pulled.seq, status: 'FAILED', error: 'restore precondition' }])
+    expect(failed.body.data).toMatchObject({ acked: 1, malformed: 0 })
+
+    const retry = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 11,
+      seq: snapshot.seq + 11,
+      confirm: true,
+    })
+    expect(retry.status).toBe(202)
+    const retryPulled = await pullOp(retry.body.data.opId)
+    await ack([{ seq: retryPulled.seq, status: 'FAILED', error: 'test cleanup' }])
   })
 
   it('keeps failed precondition reports truthful as FAILED ops', async () => {

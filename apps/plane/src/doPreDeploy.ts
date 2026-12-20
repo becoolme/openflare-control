@@ -18,7 +18,7 @@ export const DO_PRE_DEPLOY_RESTORE_OP_KIND = 'DO_PRE_DEPLOY_RESTORE'
 const unsigned64 = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const unsigned32 = z.number().int().min(0).max(4_294_967_295)
 const objectKey = z.string().min(1).max(1024)
-const versionId = z.string().min(1).max(256)
+const versionId = z.string().max(256)
 
 export const doPreDeployListInput = z
   .object({
@@ -100,10 +100,18 @@ export function parseDoPreDeployListDoneResult(value: unknown): DoPreDeployListD
  * restore may only report the completed restore. */
 export function parseDoPreDeployRestoreDoneResult(
   value: unknown,
-  confirm: boolean
+  confirm: boolean,
+  expected: { epoch: unknown; seq: unknown }
 ): DoPreDeployRestoreConfirmationResult | DoPreDeployRestoredResult | null {
   const parsed = confirm
     ? doPreDeployRestoredResult.safeParse(value)
     : doPreDeployRestoreConfirmationResult.safeParse(value)
-  return parsed.success ? parsed.data : null
+  if (!parsed.success) return null
+  if (
+    confirm &&
+    ((parsed.data as DoPreDeployRestoredResult).epoch !== expected.epoch ||
+      (parsed.data as DoPreDeployRestoredResult).seq !== expected.seq)
+  )
+    return null
+  return parsed.data
 }

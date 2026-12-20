@@ -1271,11 +1271,13 @@ optional `expiresAt` body field is the control-plane operation expiry in epoch
 seconds, not a snapshot-retention setting. Poll `statusUrl`; a DONE result has
 `{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,pinnedAtMs,expiresAtMs,
 replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. `writesLostMs` is the
-write-loss window if that snapshot is restored at `writesLostMsAtMs`. Because
-this POST mints a bounded operation result rather than reading an unbounded
-plane-side collection, the list-pagination rules for GET collections do not
-apply; the plane rejects a DONE list over 1024 entries as malformed, and the
-runtime's own pin retention is much smaller.
+write-loss window if that snapshot is restored at `writesLostMsAtMs`.
+`replacedVersion` and `version` are empty when the runtime cannot attribute
+the pin to a worker version. Because this POST mints a bounded operation
+result rather than reading an unbounded plane-side collection, the
+list-pagination rules for GET collections do not apply; the plane rejects a
+DONE list over 1024 entries as malformed, and the runtime's own pin retention
+is much smaller.
 
 `POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-restore`
 is the two-step destructive operation. First submit `{epoch,seq}` without
@@ -1288,7 +1290,10 @@ mismatch or fencing precondition is an honest FAILED operation rather than a
 successful empty restore. The confirmed restore rewrites the class storage to
 the snapshot and discards writes after `snapshotAtMs`; the replaced generation
 remains only as a host-local backup. Restore submissions are audited with the
-snapshot identity and confirmation bit.
+snapshot identity and confirmation bit. A confirmed restore is not idempotent,
+so the plane accepts at most one pending confirmed restore for a class; an
+overlapping confirmed submission fails with `409` until the earlier operation
+reaches a terminal state.
 
 Both endpoints fail closed with `409 OF_CELL_CAPABILITY_MISSING` before minting
 an operation unless the selected cell reports `doPreDeploySnapshots`. Listing

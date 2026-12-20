@@ -707,7 +707,10 @@ export function registerCellOpsAckRoutes(
         const isPreDeployRestore = pendingLifecycle?.kind === DO_PRE_DEPLOY_RESTORE_OP_KIND
         const preDeployRestoreDone =
           isPreDeployRestore && status === 'DONE'
-            ? parseDoPreDeployRestoreDoneResult(ack.result, lifecyclePayload?.confirm === true)
+            ? parseDoPreDeployRestoreDoneResult(ack.result, lifecyclePayload?.confirm === true, {
+                epoch: lifecyclePayload?.epoch,
+                seq: lifecyclePayload?.seq,
+              })
             : null
         if (isPreDeployRestore && status === 'DONE' && !preDeployRestoreDone) {
           malformed++
