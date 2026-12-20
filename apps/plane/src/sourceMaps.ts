@@ -14,6 +14,7 @@ export const MAX_VERSION_BODY_BYTES = MAX_SOURCE_MAP_BYTES + 4 * 1024 * 1024
 
 /** Upper bound on decoded mapping segments per map. */
 const MAX_DECODED_SEGMENTS = 1_000_000
+const MAX_VLQ_ENCODED_VALUE = 0xffffffff
 /** Stored log messages are bounded to this many characters at ingest. */
 const MAX_REMAP_MESSAGE_CHARS = 4096
 const MAX_SOURCE_NAME_CHARS = 512
@@ -119,9 +120,10 @@ function decodeVlqSegment(segment: string): number[] | null {
     value += (digit & 31) * 2 ** shift
     if (continued) {
       shift += 5
-      if (shift > 35) return null
+      if (shift > 30) return null
     } else {
-      const negative = (value & 1) === 1
+      if (value > MAX_VLQ_ENCODED_VALUE) return null
+      const negative = value % 2 === 1
       const magnitude = Math.floor(value / 2)
       values.push(negative ? -magnitude : magnitude)
       value = 0
