@@ -321,18 +321,25 @@ describe('observability logs URL state', () => {
         body: JSON.stringify({ user: 'amy' }),
       })
       expect(drawer.exists()).toBe(true)
-      const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
-      Object.defineProperty(window.navigator, 'clipboard', {
-        value: { writeText },
-        configurable: true,
-      })
-      await buttonByText(drawer, translate('zh-CN', 'logsExplorer.requestBody.copyBody'))!.trigger(
-        'click'
-      )
-      await flush()
-      expect(writeText).toHaveBeenCalled()
-      expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
-      expect(drawer.text()).not.toContain('Copy failed')
+      const clipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard')
+      try {
+        const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
+        Object.defineProperty(window.navigator, 'clipboard', {
+          value: { writeText },
+          configurable: true,
+        })
+        await buttonByText(
+          drawer,
+          translate('zh-CN', 'logsExplorer.requestBody.copyBody')
+        )!.trigger('click')
+        await flush()
+        expect(writeText).toHaveBeenCalled()
+        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
+        expect(drawer.text()).not.toContain('Copy failed')
+      } finally {
+        if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard)
+        else Reflect.deleteProperty(window.navigator, 'clipboard')
+      }
     } finally {
       useI18n().setLocale('en')
     }

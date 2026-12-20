@@ -6,6 +6,7 @@ import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { en } from '~/locales/en'
+import { useI18n } from '~/composables/useI18n'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -605,6 +606,7 @@ it('discards a stale failure message after the team context changes', async () =
 it('renders list entry counts through the edge.ip label and event times in the active locale', async () => {
   const original = en['edge.ip']
   ;(en as Record<string, string>)['edge.ip'] = 'IP / CIDR localized probe'
+  useI18n().setLocale('en')
   const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
   try {
     const view = securityView({
@@ -643,5 +645,6 @@ it('renders list entry counts through the edge.ip label and event times in the a
   } finally {
     ;(en as Record<string, string>)['edge.ip'] = original
     dateSpy.mockRestore()
+    useI18n().setLocale('en')
   }
 })
