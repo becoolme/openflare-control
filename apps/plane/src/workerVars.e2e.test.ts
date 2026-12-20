@@ -370,6 +370,30 @@ maybe('worker vars merge and revision', () => {
     expect(await textVars(workerPath)).toEqual({ REPLACED: 'new' })
   })
 
+  it('does not apply a staged precondition to a later identical deploy without one', async () => {
+    const workerPath = await createWorker(`staged-dedupe-${suffix}`)
+    expect((await deploy(workerPath, `sd1-${suffix}`, { KEEP: 'base' })).status).toBe(201)
+    const revision = (await call('GET', workerPath)).body.data.varsRevision as number
+
+    const staged = await call('POST', `${workerPath}/versions`, {
+      versionId: `sd2-${suffix}`,
+      bundleSha256: bundleDigest,
+      bundleBytes: bundle.byteLength,
+      vars: { REPLACED: 'new' },
+      expectedVarsRevision: revision,
+    })
+    expect(staged.status).toBe(201)
+    expect((await call('PUT', `${workerPath}/vars/LIVE`, { value: 'two' })).status).toBe(200)
+
+    // Identical content resolves to the staged version, but this request did
+    // not ask for a revision check.
+    const deployed = await deploy(workerPath, `sd3-${suffix}`, { REPLACED: 'new' })
+    expect(deployed.status).toBeLessThan(300)
+    const detail = await call('GET', workerPath)
+    expect(detail.body.data.worker.activeVersionId).toBe(`sd2-${suffix}`)
+    expect(await textVars(workerPath)).toEqual({ REPLACED: 'new' })
+  })
+
   it('does not pin expectedVarsRevision when keepVars is true', async () => {
     const workerPath = await createWorker(`staged-merge-${suffix}`)
     expect((await deploy(workerPath, `sm1-${suffix}`, { KEEP: 'base' })).status).toBe(201)

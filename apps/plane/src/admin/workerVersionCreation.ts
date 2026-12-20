@@ -740,14 +740,16 @@ export async function createVersionInTransaction(
     (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
   )
   const result = await store.createVersionWithBindings(input, client)
-  if (!body.keepVars && body.expectedVarsRevision !== undefined) {
+  if (!body.keepVars && (body.expectedVarsRevision !== undefined || !result.created)) {
     // A two-step deploy can create the version now and activate it later.
     // Pin the creation-time revision on keepVars=false versions so activation
-    // refuses to overwrite text variables written in between.
+    // refuses to overwrite text variables written in between. An identical
+    // version is reused, so a request without a revision must also clear the
+    // one an earlier request recorded.
     const marked = await client.query(
       `update plane_versions set expected_vars_revision=$3
         where worker_id=$1 and version_id=$2`,
-      [workerId, result.version.versionId, body.expectedVarsRevision]
+      [workerId, result.version.versionId, body.expectedVarsRevision ?? null]
     )
     if ((marked.rowCount ?? 0) !== 1) {
       throw new OfControlError(500, 'Version record was not persisted')

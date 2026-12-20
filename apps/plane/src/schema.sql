@@ -649,6 +649,7 @@ create index if not exists plane_versions_bundle_sha
 -- re-checks it before replacing the worker's text variables. Cleared once the
 -- version activates so later rollbacks are not permanently pinned to it.
 alter table plane_versions add column if not exists expected_vars_revision bigint;
+
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
 
