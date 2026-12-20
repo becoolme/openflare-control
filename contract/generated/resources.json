@@ -1226,6 +1226,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.doPreDeployRestore",
+          "source": "contract/definitions/runtime-ack-do-pre-deploy-restore-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.mtlsCertificates",
           "source": "contract/definitions/runtime-ack-mtls-certificates-capability.v1.json"
         },
@@ -4531,6 +4536,11 @@
           "repo": "control",
           "id": "worker-admin-typed",
           "source": "contract/definitions/worker-admin-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.doPreDeployRestore",
+          "source": "contract/definitions/runtime-ack-do-pre-deploy-restore-capability.v1.json"
         },
         {
           "repo": "runtime",

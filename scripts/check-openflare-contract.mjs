@@ -66,6 +66,13 @@ const FILES = [
   'volume-restore-ack-prepare-done.json',
   'volume-restore-ack-apply-done.json',
   'volume-restore-ack-failed.json',
+  // Durable Object pre-deploy snapshots: the op payloads and terminal DONE
+  // results the plane mints and parses through the cell-operation channel.
+  'do-pre-deploy-list-op-payload.json',
+  'do-pre-deploy-restore-op-payload.json',
+  'do-pre-deploy-ack-list-done.json',
+  'do-pre-deploy-ack-restore-confirmation.json',
+  'do-pre-deploy-ack-restore-done.json',
 ]
 
 const localDir = join(root, 'packages/control/test/fixtures')

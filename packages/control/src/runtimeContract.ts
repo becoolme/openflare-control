@@ -158,15 +158,6 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
-  {
-    // The host endpoints and cell-controller relay for becoolme/openflare#1317
-    // are merged upstream, but that runtime generation is newer than the
-    // pinned contract revision. Keep the bit pending until a pin bump first
-    // reports it; the plane still honors the bit dynamically when a newer
-    // cell advertises it.
-    name: 'doPreDeployRestore',
-    issue: 'becoolme/openflare#1317',
-  },
 ]
 
 /**

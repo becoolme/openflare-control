@@ -2308,8 +2308,10 @@ lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   structured `fields`, stores the batch in the plane-local observability
   store, and may return `fastDrain` worker ids for cells to drain quickly.
 
-Ops are returned `PENDING` + unexpired, each page sorted by `seq`. Both pull
-endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
+Ops are returned `PENDING` and normally unexpired, each page sorted by `seq`.
+The exception is a delivered confirmed Durable Object pre-deploy restore, which
+stays redeliverable after its dispatch deadline as described in the pre-deploy
+restore section. Both pull endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
 above 100 to the hard cap, and rejects non-integer or non-positive values
 with 400. On the generic cell-ops pull the plane also tracks delivery per
 op: never-delivered ops (first claims) reserve the majority of each page
