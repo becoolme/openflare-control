@@ -3185,16 +3185,16 @@ export const en = {
   'appsNew.validation.mountDuplicate': 'Another volume already mounts here.',
   'appsNew.validation.catalogHostnameDuplicate': 'This hostname is used for another port.',
   'appsNew.validation.settingRequired': 'This setting is required.',
-  'appsSettings.restartTitle': 'Restart {name}?',
-  'appsSettings.restartBody':
+  'appSettings.restartTitle': 'Restart {name}?',
+  'appSettings.restartBody':
     'Restarting replaces every replica with the current deployment. The app can be unavailable until the replacement replicas are ready.',
-  'appsSettings.restartConfirm': 'Restart app',
-  'appsSettings.restarting': 'Restarting…',
-  'appsSettings.stopTitle': 'Stop {name}?',
-  'appsSettings.stopBody':
+  'appSettings.restartConfirm': 'Restart app',
+  'appSettings.restarting': 'Restarting…',
+  'appSettings.stopTitle': 'Stop {name}?',
+  'appSettings.stopBody':
     'Stopping takes every replica offline immediately. Volumes, deployment history and routes are retained, but the app stays unavailable until you start it again.',
-  'appsSettings.stopConfirm': 'Stop app',
-  'appsSettings.stopping': 'Stopping…',
+  'appSettings.stopConfirm': 'Stop app',
+  'appSettings.stopping': 'Stopping…',
   'resourceHistory.noSamples': 'No samples in this period.',
   'resourceHistory.tryLongerPeriod': 'Try a longer period.',
   'resourceHistory.show7Days': 'Show 7 days',

@@ -243,24 +243,24 @@ async function submitDelete() {
       <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
     </section>
 
-    <UiDialog :open="restartOpen" :label="t('appsSettings.restartConfirm')" width="440px" alert :static="action.pending.value" @close="closeRestart">
-      <template #title>{{ t('appsSettings.restartTitle', { name: container.name }) }}</template>
+    <UiDialog :open="restartOpen" :label="t('appSettings.restartConfirm')" width="440px" alert :static="action.pending.value" @close="closeRestart">
+      <template #title>{{ t('appSettings.restartTitle', { name: container.name }) }}</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appsSettings.restartBody') }}</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.restartBody') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRestart">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appsSettings.restarting') : t('appsSettings.restartConfirm') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appSettings.restarting') : t('appSettings.restartConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
-    <UiDialog :open="stopOpen" :label="t('appsSettings.stopConfirm')" width="440px" alert :static="action.pending.value" @close="closeStop">
-      <template #title>{{ t('appsSettings.stopTitle', { name: container.name }) }}</template>
+    <UiDialog :open="stopOpen" :label="t('appSettings.stopConfirm')" width="440px" alert :static="action.pending.value" @close="closeStop">
+      <template #title>{{ t('appSettings.stopTitle', { name: container.name }) }}</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appsSettings.stopBody') }}</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.stopBody') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeStop">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appsSettings.stopping') : t('appsSettings.stopConfirm') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appSettings.stopping') : t('appSettings.stopConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
