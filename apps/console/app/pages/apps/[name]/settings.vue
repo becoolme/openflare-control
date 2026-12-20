@@ -2,6 +2,7 @@
 import { nextTick, useTemplateRef } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Apps',
@@ -13,6 +14,7 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { activeCell } = useCellSelection()
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
+const { t } = useI18n()
 const container = computed(() => detail.value?.container ?? null)
 
 const draft = ref<ContainerSpecDraft | null>(null)
@@ -99,15 +101,29 @@ function reset() {
   submitted.value = false
 }
 
+const restartOpen = ref(false)
+function closeRestart() {
+  if (!action.pending.value) restartOpen.value = false
+}
 async function restart() {
   const done = await action.run(() => consoleApi(`${apiPath.value}/restart`, { method: 'POST' }), { success: 'Restart requested' })
-  if (done !== undefined) await refresh()
+  if (done !== undefined) {
+    restartOpen.value = false
+    await refresh()
+  }
 }
 
 const stopped = computed(() => container.value?.status === 'STOPPED')
+const stopOpen = ref(false)
+function closeStop() {
+  if (!action.pending.value) stopOpen.value = false
+}
 async function stop() {
   const done = await action.run(() => consoleApi(`${apiPath.value}/stop`, { method: 'POST' }), { success: 'App stopped — volumes and deployment retained' })
-  if (done !== undefined) await refresh()
+  if (done !== undefined) {
+    stopOpen.value = false
+    await refresh()
+  }
 }
 async function start() {
   const done = await action.run(() => consoleApi(`${apiPath.value}/start`, { method: 'POST' }), { success: 'App started' })
@@ -208,7 +224,7 @@ async function submitDelete() {
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
       <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>
-      <UiButton variant="secondary" :disabled="action.pending.value || stopped" @click="restart"><UiIcon name="redo" :size="13" />Restart</UiButton>
+      <UiButton variant="secondary" :disabled="action.pending.value || stopped" @click="restartOpen = true"><UiIcon name="redo" :size="13" />Restart</UiButton>
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
@@ -219,13 +235,35 @@ async function submitDelete() {
         </div>
       </div>
       <UiButton v-if="stopped" variant="secondary" :disabled="action.pending.value" @click="start"><UiIcon name="play" :size="13" />Start</UiButton>
-      <UiButton v-else variant="secondary" :disabled="action.pending.value" @click="stop">Stop</UiButton>
+      <UiButton v-else variant="secondary" :disabled="action.pending.value" @click="stopOpen = true">Stop</UiButton>
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">
       <div><div class="sec-t" style="font-size: 14px">Delete app</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
       <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
     </section>
+
+    <UiDialog :open="restartOpen" :label="t('appsSettings.restartConfirm')" width="440px" alert :static="action.pending.value" @close="closeRestart">
+      <template #title>{{ t('appsSettings.restartTitle', { name: container.name }) }}</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appsSettings.restartBody') }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRestart">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appsSettings.restarting') : t('appsSettings.restartConfirm') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <UiDialog :open="stopOpen" :label="t('appsSettings.stopConfirm')" width="440px" alert :static="action.pending.value" @close="closeStop">
+      <template #title>{{ t('appsSettings.stopTitle', { name: container.name }) }}</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appsSettings.stopBody') }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeStop">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appsSettings.stopping') : t('appsSettings.stopConfirm') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <UiDialog :open="resetOpen" label="Reset settings" width="440px" alert @close="resetOpen = false">
       <template #title>Discard unsaved changes?</template>

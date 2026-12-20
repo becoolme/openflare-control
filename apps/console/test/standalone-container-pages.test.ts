@@ -1378,6 +1378,40 @@ describe('standalone container settings', () => {
     expect(section.attributes('data-team-id')).toBe('team-1')
   })
 
+  const appPath = '/api/v1/cells/cell-1/teams/team-1/containers/api'
+  async function mountSettings() {
+    api.mockImplementation(async (_path: string, opts?: { method?: string }) =>
+      opts?.method ? {} : { volumes: [] }
+    )
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    return w
+  }
+  const button = (w: ReturnType<typeof mount>, text: string) =>
+    w.findAll('button').find((b) => b.text() === text)!
+  const click = async (w: ReturnType<typeof mount>, text: string) => {
+    await button(w, text).trigger('click')
+    await flushPromises()
+  }
+  const postCalls = () => api.mock.calls.filter(([, o]) => o?.method === 'POST')
+
+  it.each([
+    ['Restart', 'Restart app', 'Restart api?', 'replacement replicas are ready', 'restart'],
+    ['Stop', 'Stop app', 'Stop api?', 'takes every replica offline immediately', 'stop'],
+  ])('confirms before %s', async (label, confirm, title, copy, operation) => {
+    const w = await mountSettings()
+    await click(w, label)
+    expect(postCalls()).toHaveLength(0)
+    expect(w.text()).toContain(title)
+    expect(w.text()).toContain(copy)
+    await click(w, 'Cancel')
+    expect(postCalls()).toHaveLength(0)
+    await click(w, label)
+    await click(w, confirm)
+    expect(api).toHaveBeenCalledWith(`${appPath}/${operation}`, { method: 'POST' })
+    expect(refresh).toHaveBeenCalled()
+  })
+
   async function openDelete() {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)
