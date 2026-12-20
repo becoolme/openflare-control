@@ -100,6 +100,7 @@ describe('capability bits', () => {
       containerStopTimeout: false,
       versionTrafficSplits: false,
       mtlsCertificates: false,
+      doPreDeploySnapshots: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

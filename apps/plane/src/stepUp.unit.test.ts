@@ -76,6 +76,7 @@ const RECOMMENDED_GRACE = [
   'workers.delete',
   'd1.database.delete',
   'd1.database.time_travel_restore',
+  'workers.do_class.pre_deploy_restore',
   'kv.namespace.delete',
   'r2.bucket.delete',
   'queues.delete',

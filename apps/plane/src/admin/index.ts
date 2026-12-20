@@ -44,6 +44,7 @@ import { registerAssets } from './assets.js'
 import { registerBindingSizes } from './bindingSizeRoutes.js'
 import { registerBundles } from './bundles.js'
 import { registerDoClasses } from './doClasses.js'
+import { registerDoPreDeployRoutes } from './doPreDeploy.js'
 import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
@@ -258,6 +259,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
+  registerDoPreDeployRoutes(app, normalizedDeps)
   registerFlagship(app, normalizedDeps)
   registerSecretsStore(app, normalizedDeps)
   registerPublications(app, normalizedDeps)

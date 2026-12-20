@@ -19,6 +19,12 @@ import {
   parseContainerExecDoneResult,
 } from '../containerExec.js'
 import {
+  DO_PRE_DEPLOY_LIST_OP_KIND,
+  DO_PRE_DEPLOY_RESTORE_OP_KIND,
+  parseDoPreDeployListDoneResult,
+  parseDoPreDeployRestoreDoneResult,
+} from '../doPreDeploy.js'
+import {
   applyVolumeBackupAck,
   auditVolumeBackupDone,
   finishFailedVolumeBackup,
@@ -685,6 +691,25 @@ export function registerCellOpsAckRoutes(
         const execDone =
           isContainerExec && status === 'DONE' ? parseContainerExecDoneResult(ack.result) : null
         if (isContainerExec && status === 'DONE' && !execDone) {
+          malformed++
+          continue
+        }
+        // Pre-deploy snapshot list/restore results are operator-visible data
+        // loss estimates and destructive-operation receipts. DONE is accepted
+        // only in the strict shape that matches the op's confirmation bit.
+        const isPreDeployList = pendingLifecycle?.kind === DO_PRE_DEPLOY_LIST_OP_KIND
+        const preDeployListDone =
+          isPreDeployList && status === 'DONE' ? parseDoPreDeployListDoneResult(ack.result) : null
+        if (isPreDeployList && status === 'DONE' && !preDeployListDone) {
+          malformed++
+          continue
+        }
+        const isPreDeployRestore = pendingLifecycle?.kind === DO_PRE_DEPLOY_RESTORE_OP_KIND
+        const preDeployRestoreDone =
+          isPreDeployRestore && status === 'DONE'
+            ? parseDoPreDeployRestoreDoneResult(ack.result, lifecyclePayload?.confirm === true)
+            : null
+        if (isPreDeployRestore && status === 'DONE' && !preDeployRestoreDone) {
           malformed++
           continue
         }

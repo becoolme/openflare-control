@@ -1253,6 +1253,55 @@ That active-dependent check is repeated inside the same cell transaction as the
 worker delete, so a concurrent activation cannot slip between the check and the
 catalog mutation.
 
+### Durable Object pre-deploy snapshots and restore
+
+When a deploy replaces a live Durable Object generation, the runtime can pin a
+pre-deploy snapshot of that class's storage. The snapshot is tied to the
+server-minted class storage key, not to the mutable class name. It is a
+pre-switch copy, not a quiesced backup: the old generation may keep writing
+while the switch is prepared. Writes after `snapshotAtMs` are therefore absent
+from the snapshot whether they happened immediately before the switch or after
+the new generation started. Pins are retention-bounded and expire; the active
+list is an operational recovery surface, not a long-term backup archive.
+
+`POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots`
+mints an asynchronous `DO_PRE_DEPLOY_SNAPSHOTS` cell operation and returns the
+normal `202` operation acknowledgement (`opId`, `channel` and `statusUrl`). The
+optional `expiresAt` body field is the control-plane operation expiry in epoch
+seconds, not a snapshot-retention setting. Poll `statusUrl`; a DONE result has
+`{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,pinnedAtMs,expiresAtMs,
+replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. `writesLostMs` is the
+write-loss window if that snapshot is restored at `writesLostMsAtMs`. Because
+this POST mints a bounded operation result rather than reading an unbounded
+plane-side collection, the list-pagination rules for GET collections do not
+apply; the plane rejects a DONE list over 1024 entries as malformed, and the
+runtime's own pin retention is much smaller.
+
+`POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-restore`
+is the two-step destructive operation. First submit `{epoch,seq}` without
+`confirm:true`: the cell only estimates the loss and the DONE result is
+`{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`.
+Then submit the same snapshot identity with `confirm:true`; that operation's
+DONE receipt is `{epoch,seq,manifest,writesLostMs,replacedVersion,version,
+fencedEpoch,resumedEpoch,backupKept}`. A missing or expired pin, generation
+mismatch or fencing precondition is an honest FAILED operation rather than a
+successful empty restore. The confirmed restore rewrites the class storage to
+the snapshot and discards writes after `snapshotAtMs`; the replaced generation
+remains only as a host-local backup. Restore submissions are audited with the
+snapshot identity and confirmation bit.
+
+Both endpoints fail closed with `409 OF_CELL_CAPABILITY_MISSING` before minting
+an operation unless the selected cell reports `doPreDeploySnapshots`. Listing
+uses the `durable-objects:read` API-key scope; restore uses
+`durable-objects:write` and is a critical step-up action.
+
+Rollback and restore are independent operations. Activating an older Worker
+version rolls back code and configuration only; it does not restore Durable
+Object data, and restoring data does not roll back the code. To recover from a
+bad deploy that corrupted data, activate the known-good version when needed and
+separately restore the intended pre-deploy snapshot, using its
+`replacedVersion`/`version` pair and `snapshotAtMs` to choose the boundary.
+
 ### Vars, secrets, hostnames
 
 | Method         | Path                                 | Purpose                                                                   |

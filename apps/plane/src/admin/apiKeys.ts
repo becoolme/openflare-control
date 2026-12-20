@@ -159,6 +159,10 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'workflows:write'
     case 'CRON_RUN':
       return 'workers:write'
+    case 'DO_PRE_DEPLOY_SNAPSHOTS':
+      return 'durable-objects:read'
+    case 'DO_PRE_DEPLOY_RESTORE':
+      return 'durable-objects:write'
     case 'K2_OP': {
       // Payload `op` discriminates: listing subscriptions / reading stream
       // config are reads; subscribe/unsubscribe/configure and the lease
@@ -229,6 +233,8 @@ const CELL_OP_LEDGER_SCOPES = [
   'workflows:write',
   'workers:read',
   'workers:write',
+  'durable-objects:read',
+  'durable-objects:write',
   'browser-run:read',
   'browser-run:write',
   'teams:write',
@@ -523,6 +529,22 @@ export function staticScopeRequirement(
     if (method === 'GET' || method === 'HEAD') {
       return anyOf(['workflows:read', 'workflows:write'])
     }
+  }
+
+  // Durable Object pre-deploy snapshot operations are asynchronous POSTs
+  // whose read/write boundary is the endpoint, not the HTTP method. They
+  // belong to the durable-objects resource even though they are nested under
+  // the declaring worker.
+  if (
+    cellPath &&
+    method === 'POST' &&
+    segments.length === 11 &&
+    segments[4] === 'teams' &&
+    segments[6] === 'workers' &&
+    segments[8] === 'durable-object-classes'
+  ) {
+    if (segments[10] === 'pre-deploy-snapshots') return anyOf(['durable-objects:read'])
+    if (segments[10] === 'pre-deploy-restore') return anyOf(['durable-objects:write'])
   }
 
   // Analytics SQL is a read-only operation even though submission is POST.

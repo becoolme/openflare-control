@@ -1,6 +1,7 @@
 import { browserBindingInput } from '../../admin/browserRun.js'
 import { cloudflareDnsStatus } from '../../admin/cloudflareDns.js'
 import { createDoClassInput, doMigrationInput } from '../../admin/doClasses.js'
+import { doPreDeployListInput, doPreDeployRestoreInput } from '../../doPreDeploy.js'
 import { putFlagshipAppInput } from '../../admin/flagship.js'
 import { d1OpsInput } from '../../admin/ops.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../../admin/r2Public.js'
@@ -552,6 +553,33 @@ export const storageContracts: Record<string, OperationContract> = {
       before: z.array(DoMigrationClass),
       after: z.array(DoMigrationClass),
     }),
+  },
+  [`POST ${W}/durable-object-classes/:className/pre-deploy-snapshots`]: {
+    summary: 'List active Durable Object pre-deploy snapshots',
+    description:
+      'Mints a DO_PRE_DEPLOY_SNAPSHOTS cell operation for this exact class. Asynchronous: poll ' +
+      '`statusUrl`; a DONE result is `{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,' +
+      'pinnedAtMs,expiresAtMs,replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. ' +
+      '`writesLostMs` is the write-loss window if that snapshot is restored now. Cells that do ' +
+      'not report `doPreDeploySnapshots` answer 409 before an op is minted.',
+    body: doPreDeployListInput,
+    bodyOptional: true,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  [`POST ${W}/durable-object-classes/:className/pre-deploy-restore`]: {
+    summary: 'Restore a Durable Object pre-deploy snapshot',
+    description:
+      'Two-step restore of the pinned snapshot named by `epoch` and `seq`. Submit without ' +
+      '`confirm:true` first: the DONE result is the estimate `{confirmationRequired:true,' +
+      'writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with ' +
+      '`confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,' +
+      'replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}`. The restore discards writes ' +
+      'after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Cells that ' +
+      'do not report `doPreDeploySnapshots` answer 409 before an op is minted.',
+    body: doPreDeployRestoreInput,
+    status: 202,
+    response: cellAsyncOp,
   },
   [`POST ${W}/browser-binding`]: {
     summary: 'Attach or remove the singleton Browser binding',

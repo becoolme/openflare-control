@@ -158,6 +158,15 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
+  {
+    // The host pre-deploy snapshot endpoints are implemented by
+    // becoolme/openflare#1307, but the cell-controller relay and its ACK bit
+    // are still tracked by becoolme/openflare#1317. Until that lands, every
+    // cell fails this gate closed rather than queueing an op no controller can
+    // execute.
+    name: 'doPreDeploySnapshots',
+    issue: 'becoolme/openflare#1317',
+  },
 ]
 
 /**

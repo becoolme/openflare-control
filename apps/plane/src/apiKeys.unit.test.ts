@@ -251,6 +251,42 @@ describe('K2 stream scope', () => {
   })
 })
 
+describe('Durable Object pre-deploy snapshot scope', () => {
+  const shape = (leaf: string) => [
+    'api',
+    'v1',
+    'cells',
+    ':',
+    'teams',
+    ':',
+    'workers',
+    ':',
+    'durable-object-classes',
+    ':',
+    leaf,
+  ]
+
+  it('scopes listing as a read and restore as a write despite both being POSTs', () => {
+    expect(staticScopeRequirement('POST', shape('pre-deploy-snapshots'))).toEqual({
+      type: 'anyOf',
+      scopes: ['durable-objects:read'],
+    })
+    expect(staticScopeRequirement('POST', shape('pre-deploy-restore'))).toEqual({
+      type: 'anyOf',
+      scopes: ['durable-objects:write'],
+    })
+  })
+
+  it('scopes their stored cell ops for unified polling', () => {
+    expect(opScope({ channel: 'cell', kind: 'DO_PRE_DEPLOY_SNAPSHOTS' })).toBe(
+      'durable-objects:read'
+    )
+    expect(opScope({ channel: 'cell', kind: 'DO_PRE_DEPLOY_RESTORE' })).toBe(
+      'durable-objects:write'
+    )
+  })
+})
+
 describe('vectorize scope', () => {
   const VX = ['api', 'v1', 'cells', ':', 'vectorize', 'indexes']
   const VX_ID = [...VX, ':']

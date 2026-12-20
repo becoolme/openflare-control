@@ -36,7 +36,8 @@ type ClassMeta = {
 
 const { t } = useI18n()
 const route = useRoute()
-const { activeCell, resolving: cellResolving } = useCellSelection()
+const { activeCell, cells, pending: cellsPending, loaded: cellsLoaded, resolving: cellResolving } =
+  useCellSelection()
 const className = computed(() => paramText(route.params.class))
 const queryOwner = computed(() =>
   typeof route.query.workerId === 'string' ? route.query.workerId : ''
@@ -106,6 +107,16 @@ const meta = computed(() => metaQ.data.value ?? null)
 const metaLoading = computed(
   () => !meta.value && (owner.value ? metaQ.pending.value : statsLoading.value)
 )
+const activeCellInfo = computed(() =>
+  cells.value.find((cell) => cell.cellId === activeCell.value)
+)
+/** null while the cell list is still loading: capability absence must never
+ * flash as unsupported before the cell's first answer. */
+const preDeploySupported = computed(() => {
+  const info = activeCellInfo.value
+  if (!info) return cellsPending.value || !cellsLoaded.value ? null : false
+  return info.capabilities?.doPreDeploySnapshots === true
+})
 
 /* Alarm entries are keyed by the class's storage unique key (cell report `class_key`). */
 const alarmsQ = useLazyAsyncData(
@@ -555,6 +566,16 @@ async function copy(text: string) {
       </template>
     </section>
 
+    <DoPreDeploySnapshots
+      v-if="activeCell && ownerRef && meta"
+      :key="`pre-deploy-${activeCell}:${owner}:${className}`"
+      :cell="activeCell"
+      :team="ownerRef.teamId"
+      :worker="ownerRef.name"
+      :class-name="className"
+      :supported="preDeploySupported"
+      @restored="refreshAll"
+    />
     <DoMigrations
       v-if="activeCell && ownerRef && meta"
       :key="`${activeCell}:${owner}:${className}`"

@@ -19,12 +19,22 @@
  */
 import type { Context } from 'hono'
 import { matchedRoutes } from 'hono/route'
+import {
+  STEP_UP_CELL_ROUTE as CELL,
+  STEP_UP_CONTAINER_ROUTE as CONTAINER,
+  STEP_UP_D1_ROUTE as D1,
+  STEP_UP_TEAM_ROUTE as TEAM,
+  STEP_UP_WORKER_ROUTE as WORKER,
+  type StepUpCatalogEntry,
+  type StepUpRisk,
+} from './catalogCommon.js'
+import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
+
+export { STEP_UP_RISKS } from './catalogCommon.js'
+export type { StepUpRisk } from './catalogCommon.js'
 
 export const STEP_UP_MODES = ['off', 'grace', 'always'] as const
 export type StepUpMode = (typeof STEP_UP_MODES)[number]
-
-export const STEP_UP_RISKS = ['low', 'medium', 'high', 'critical'] as const
-export type StepUpRisk = (typeof STEP_UP_RISKS)[number]
 
 /** Categories in display order. The first six are the groups of the
  * Recommended preset; the rest are routine operations, `off` by default. */
@@ -190,17 +200,9 @@ const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
   'sensitive_reads',
 ])
 
-type Entry = [id: string, risk: StepUpRisk, label: string, routes: readonly string[]]
-
-const CELL = '/api/v1/cells/:cellId'
-const TEAM = `${CELL}/teams/:teamId`
-const WORKER = `${TEAM}/workers/:name`
-const CONTAINER = `${TEAM}/containers/:name`
-const D1 = `${CELL}/d1/databases/:databaseId`
-
 /** Entries by category. The category decides the Recommended mode: the six
  * Recommended groups are `grace`, everything else `off`. */
-const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
+const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
   auth: [
     [
       'auth.policy.update',
@@ -361,6 +363,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Restore a D1 database to an earlier point in time',
       [`POST ${D1}/time-travel`],
     ],
+    ...DO_CLASS_DESTRUCTIVE_ENTRIES,
     [
       'kv.namespace.delete',
       'critical',
@@ -864,30 +867,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Attach a browser binding',
       [`POST ${WORKER}/browser-binding`],
     ],
-    [
-      'workers.do_class.create',
-      'low',
-      'Declare a Durable Object class',
-      [`POST ${WORKER}/durable-object-classes`],
-    ],
-    [
-      'workers.do_class.delete',
-      'high',
-      'Delete a Durable Object class',
-      [`DELETE ${WORKER}/durable-object-classes/:className`],
-    ],
-    [
-      'workers.do_class.migrations.apply',
-      'high',
-      'Apply Durable Object migrations',
-      [`POST ${WORKER}/durable-object-classes/migrations`],
-    ],
-    [
-      'workers.do_class.migrations.preview',
-      'low',
-      'Preview Durable Object migrations',
-      [`POST ${WORKER}/durable-object-classes/migrations/preview`],
-    ],
+    ...DO_CLASS_WORKER_ENTRIES,
     ['workers.workflow.create', 'low', 'Create a workflow', [`POST ${WORKER}/workflows`]],
     [
       'workers.workflow.delete',
@@ -1456,7 +1436,7 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
 const ALWAYS_PROTECTED: ReadonlySet<string> = new Set(ENTRIES.auth.map(([id]) => id))
 
 export const STEP_UP_ACTIONS: readonly StepUpAction[] = (
-  Object.entries(ENTRIES) as [StepUpCategory, readonly Entry[]][]
+  Object.entries(ENTRIES) as [StepUpCategory, readonly StepUpCatalogEntry[]][]
 ).flatMap(([category, entries]) =>
   entries.map(([id, risk, label, routes]) => ({
     id,
