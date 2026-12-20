@@ -988,7 +988,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await rows.count()).toBe(2)
     // last run = newest run-closing record of that expression
     await expect.poll(() => rows.nth(0).textContent()).toContain('exception')
-    expect(await rows.nth(1).textContent()).toContain('never')
+    // each row loads its last run independently, so this one may still be loading
+    await expect.poll(() => rows.nth(1).textContent()).toContain('never')
 
     const all = page.getByRole('link', { name: 'View cron events in Logs' })
     expect(await all.getAttribute('href')).toContain('kind=cron')
