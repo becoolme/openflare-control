@@ -1871,8 +1871,8 @@ preflight_build_secret_file() {
 preflight_builds_secret_files_or_die() {
   [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
 
-  preflight_build_secret_file 'build runner token'     "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
-  preflight_build_secret_file 'build registry credential secret'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+  preflight_build_secret_file 'build runner token' "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  preflight_build_secret_file 'build registry credential secret' "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
 }
 
 write_build_secret_file_or_die() {
@@ -1889,8 +1889,8 @@ write_build_secret_file_or_die() {
 write_builds_secret_files() {
   [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
 
-  write_build_secret_file_or_die 'build runner token'     "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"     "$SECRET_BUILD_RUNNER_TOKEN"
-  write_build_secret_file_or_die 'build registry credential secret'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"     "$SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET"
+  write_build_secret_file_or_die 'build runner token' "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" "$SECRET_BUILD_RUNNER_TOKEN"
+  write_build_secret_file_or_die 'build registry credential secret' "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret" "$SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET"
 }
 
 # The auth shim cannot start until TLS material exists. Fresh installs create
@@ -1917,8 +1917,8 @@ preflight_build_registry_tls_file_or_die() {
 preflight_build_registry_tls_files_or_die() {
   [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
 
-  preflight_build_registry_tls_file_or_die 'build registry TLS certificate'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
-  preflight_build_registry_tls_file_or_die 'build registry TLS key'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+  preflight_build_registry_tls_file_or_die 'build registry TLS certificate' "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  preflight_build_registry_tls_file_or_die 'build registry TLS key' "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
 }
 
 write_build_registry_tls_file_placeholders() {
@@ -1930,7 +1930,7 @@ write_build_registry_tls_file_placeholders() {
     return 0
   fi
 
-  for path in     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"; do
+  for path in "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"; do
     if [[ -e $path ]]; then
       continue
     fi

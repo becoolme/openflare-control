@@ -763,6 +763,14 @@ compose_build_registry_tls_bootstrap_or_die() {
   if [[ -s $cert_file && -s $key_file ]]; then
     return 0
   fi
+  # Exactly one non-empty file is a broken pair the exporter correctly
+  # refuses to touch (it reads as operator-owned material). Waiting the
+  # full deadline would only surface a misleading issuance timeout, so
+  # name the real state immediately.
+  if [[ -s $cert_file || -s $key_file ]]; then
+    die_input 'E_BUILDS_TLS' \
+      "the build registry TLS pair is half-populated: one of $cert_file / $key_file is empty while the other carries material. Restore a matching certificate/key pair (or empty both files so the edge-issued certificate can be exported), then re-run the installer"
+  fi
 
   host=$PLANE_BUILD_REGISTRY_HOST
   body_file="$INSTALLER_TMPDIR/build-registry-tls-body"

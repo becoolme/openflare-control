@@ -1817,6 +1817,38 @@ test_builds_secret_generation_and_preservation() {
   set_valid_inputs
 }
 
+test_build_registry_tls_bootstrap_early_exits() {
+  test_begin 'builds TLS bootstrap skips populated pairs and fails a half-populated pair fast'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  use_isolated_install_paths builds-tls-bootstrap
+  local cert_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  local key_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+
+  # Builds disabled: the probe loop never engages.
+  OPENFLARE_ENABLE_BUILDS=0
+  compose_build_registry_tls_bootstrap_or_die
+
+  # Both files populated (operator material or an already-exported pair):
+  # nothing to wait for.
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  printf '%s\n' 'cert-material' >"$cert_file"
+  printf '%s\n' 'key-material' >"$key_file"
+  compose_build_registry_tls_bootstrap_or_die
+
+  # Exactly one non-empty file is a broken pair the exporter refuses to
+  # overwrite; the bootstrap must name that state instead of waiting the
+  # full issuance deadline for a certificate that can never be exported.
+  : >"$key_file"
+  expect_failure_with 'half-populated' compose_build_registry_tls_bootstrap_or_die || return 1
+  : >"$cert_file"
+  printf '%s\n' 'key-material' >"$key_file"
+  expect_failure_with 'half-populated' compose_build_registry_tls_bootstrap_or_die || return 1
+  set_valid_inputs
+}
+
 test_build_registry_route_rendering_and_disable_cleanup() {
   test_begin 'build registry route is exact-host /v2-only with a verified TLS upstream and is removed when disabled'
   set_valid_inputs
@@ -2185,7 +2217,7 @@ test_standalone_containers_inputs_env_and_compose() {
     installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
     compose_remove_disabled_feature_services_or_die
   ) || { test_fail 'standalone removal errored'; return 1; }
-  assert_eq 'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
+  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
 
   # Preflight: an explicitly selected standalone runtime is an expert
   # override and must be registered even when the Containers dev runtime is
@@ -11790,6 +11822,7 @@ INSTALLER_TESTS=(
   test_traefik_renderer_fixture_parity
   test_github_webhook_route_rendering_and_disable_cleanup
   test_github_webhook_validation_failure_does_not_partially_publish_traefik
+  test_build_registry_tls_bootstrap_early_exits
   test_build_registry_route_rendering_and_disable_cleanup
   test_build_registry_validation_failure_does_not_partially_publish_traefik
   test_template_renderer_escaping_and_fail_closed

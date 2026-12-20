@@ -106,18 +106,14 @@ function usableExistingPair(
   }
 }
 
-function assertDistinctOutputFiles(certificatePath: string, privateKeyPath: string): void {
-  if (certificatePath === privateKeyPath) {
-    throw new Error('build registry TLS certificate and key output paths must be distinct')
-  }
+function outputFilesAreDistinct(certificatePath: string, privateKeyPath: string): boolean {
+  if (certificatePath === privateKeyPath) return false
   try {
     const certificate = statSync(certificatePath)
     const privateKey = statSync(privateKeyPath)
-    if (certificate.dev === privateKey.dev && certificate.ino === privateKey.ino) {
-      throw new Error('build registry TLS certificate and key outputs are the same file')
-    }
+    return certificate.dev !== privateKey.dev || certificate.ino !== privateKey.ino
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
   }
 }
@@ -174,7 +170,18 @@ export function exportBuildRegistryTls(
 ): BuildRegistryTlsExportResult {
   const hostname = normalizeHostname(config.hostname)
   if (hostname.includes(':')) throw new Error('build registry TLS hostname must not contain a port')
-  assertDistinctOutputFiles(config.certificatePath, config.privateKeyPath)
+  // Outputs backed by the same file are never provisioned for the export:
+  // the installer always creates two distinct placeholder files, so one
+  // shared inode means a hand-rolled env (or the compose default single
+  // empty-secret bind) where the export was never meant to run. Standing
+  // down instead of failing keeps the materializer's primary route and
+  // imported-certificate convergence healthy in those installations.
+  if (!outputFilesAreDistinct(config.certificatePath, config.privateKeyPath)) {
+    return {
+      status: 'pending',
+      reason: 'certificate and key outputs are not distinct provisioned files',
+    }
+  }
   const now = config.now ?? new Date()
 
   let raw: string

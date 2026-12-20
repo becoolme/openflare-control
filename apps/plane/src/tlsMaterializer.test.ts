@@ -473,10 +473,10 @@ http:
       const dir = tempDir()
       const marker = join(tempDir(), 'tls-materializer.failed')
       const exportConfig = registryTls(dir)
-      // Hard-linking the two outputs makes the export throw: certificate and
-      // key must never be the same file.
-      rmSync(exportConfig.privateKeyPath)
-      linkSync(exportConfig.certificatePath, exportConfig.privateKeyPath)
+      // A certificate target inside a missing directory makes the in-place
+      // write itself fail, which is a filesystem convergence failure rather
+      // than a bootstrap-pending state.
+      exportConfig.certificatePath = join(dir, 'missing-dir', 'cert.pem')
       const fetchMock = stubFetch(hostnamesResponse([]))
 
       await expect(

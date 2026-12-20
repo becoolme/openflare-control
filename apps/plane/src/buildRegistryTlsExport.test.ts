@@ -123,14 +123,20 @@ describe('buildRegistryTlsExport', () => {
     expect(readFileSync(config.privateKeyPath, 'utf8')).toBe(pair.privateKeyPem)
   })
 
-  it('refuses certificate and key outputs backed by the same file', () => {
+  it('stands down when certificate and key outputs are backed by the same file', () => {
     const dir = tempDir()
     const config = paths(dir)
     copyAcmeFixture(dir)
     writeFileSync(config.certificatePath, '')
     linkSync(config.certificatePath, config.privateKeyPath)
 
-    expect(() => exportBuildRegistryTls(config)).toThrow(/same file/)
+    // The compose default binds both targets to one shared empty-secret file
+    // whenever the installer did not provision the builds wiring; the export
+    // must never write there, and the shared file stays byte-identical.
+    expect(exportBuildRegistryTls(config)).toEqual({
+      status: 'pending',
+      reason: 'certificate and key outputs are not distinct provisioned files',
+    })
     expect(readFileSync(config.certificatePath, 'utf8')).toBe('')
   })
 })
