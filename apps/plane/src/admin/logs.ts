@@ -96,7 +96,7 @@ export async function listLogs(
   if (deps.logstore) {
     let page: LogPage
     try {
-      page = deps.logstore.query({
+      page = await deps.logstore.query({
         cellId: cell,
         workerIds: owner ? [owner] : undefined,
         level: q.level,

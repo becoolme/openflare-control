@@ -419,7 +419,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // because unlike those files these rows stay queryable through the API.
     if (deps.logstore) {
       try {
-        deps.logstore.deleteTeamRows(id)
+        await deps.logstore.deleteTeamRows(id)
       } catch (error) {
         console.error(
           `team ${id} deleted but its logstore rows survive: ` +

@@ -347,7 +347,7 @@ export async function processClaimedLogExport(
       return
     }
     const positions = await loadCursorPositions(deps.pool, row.export_id)
-    const scan = deps.logstore.scanForExport({
+    const scan = await deps.logstore.scanForExport({
       teamIds: [row.team_id],
       workerIds: row.worker_id ? [row.worker_id] : undefined,
       since: millis(row.start_ts_ms),

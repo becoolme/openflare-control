@@ -79,9 +79,9 @@ describe('embedded ingest writers', () => {
       blocker.close()
       await expect(first).resolves.toHaveLength(1)
       await expect(second).resolves.toHaveLength(1)
-      expect(store.query({ cellId: 'cell-a', since: nowMs - 1_000, limit: 10 }).logs).toHaveLength(
-        2
-      )
+      expect(
+        (await store.query({ cellId: 'cell-a', since: nowMs - 1_000, limit: 10 })).logs
+      ).toHaveLength(2)
     } finally {
       try {
         blocker.exec('rollback')
@@ -168,9 +168,9 @@ describe('embedded ingest writers', () => {
       await waitFor(() => store.ingestWriterStatus().state === 'running', 'log writer restart')
       const retried = await store.writeBatch('cell-a', 'boot-1', [logRecord(nowMs, 1)])
       expect(retried).toHaveLength(1)
-      expect(store.query({ cellId: 'cell-a', since: nowMs - DAY_MS, limit: 10 }).logs).toHaveLength(
-        1
-      )
+      expect(
+        (await store.query({ cellId: 'cell-a', since: nowMs - DAY_MS, limit: 10 })).logs
+      ).toHaveLength(1)
     } finally {
       try {
         blocker.exec('rollback')

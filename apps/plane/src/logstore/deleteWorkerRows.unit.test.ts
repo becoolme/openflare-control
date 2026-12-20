@@ -47,20 +47,20 @@ describe('logstore deleteWorkerRows', () => {
       record('cell-2', 'dead-team', 'dead-team:api', now),
     ])
 
-    const before = store.query({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
+    const before = store.queryInline({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
     expect(before).toHaveLength(4)
 
-    const removed = store.deleteWorkerRows('cell-1', 'dead-team:api')
+    const removed = store.deleteWorkerRowsInline('cell-1', 'dead-team:api')
     expect(removed).toBe(2)
 
-    const cellOne = store.query({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
+    const cellOne = store.queryInline({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
     expect(cellOne).toHaveLength(2)
     expect(cellOne.map((row) => row.workerId).sort()).toEqual(['alive-team:api', 'dead-team:web'])
-    const cellTwo = store.query({ cellId: 'cell-2', since: now - 3 * dayMs, limit: 100 }).logs
+    const cellTwo = store.queryInline({ cellId: 'cell-2', since: now - 3 * dayMs, limit: 100 }).logs
     expect(cellTwo).toHaveLength(1)
     expect(cellTwo[0]!.workerId).toBe('dead-team:api')
     // a repeat delete is a no-op, not an error
-    expect(store.deleteWorkerRows('cell-1', 'dead-team:api')).toBe(0)
+    expect(store.deleteWorkerRowsInline('cell-1', 'dead-team:api')).toBe(0)
     store.close()
   })
 })

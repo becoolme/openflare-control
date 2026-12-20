@@ -183,7 +183,7 @@ maybe('worker logs lifecycle purge e2e', () => {
     )
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const original = logstore.deleteWorkerRows.bind(logstore)
-    logstore.deleteWorkerRows = () => {
+    logstore.deleteWorkerRows = async () => {
       throw new Error('sqlite locked')
     }
     try {
@@ -244,12 +244,14 @@ maybe('worker logs lifecycle purge e2e', () => {
     )
     expect(legacy.rows[0]!.n).toBe(0)
     expect(
-      logstore.query({
-        cellId: cell,
-        workerIds: [workerId],
-        since: NOW - 60_000,
-        limit: 100,
-      }).logs
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
     ).toEqual([])
   })
 
@@ -291,12 +293,14 @@ maybe('worker logs lifecycle purge e2e', () => {
     )
     expect(legacy.rows[0]!.n).toBe(0)
     expect(
-      logstore.query({
-        cellId: cell,
-        workerIds: [workerId],
-        since: NOW - 60_000,
-        limit: 100,
-      }).logs
+      (
+        await logstore.query({
+          cellId: cell,
+          workerIds: [workerId],
+          since: NOW - 60_000,
+          limit: 100,
+        })
+      ).logs
     ).toEqual([])
   })
 
@@ -376,12 +380,14 @@ maybe('worker logs lifecycle purge e2e', () => {
       )
       expect(legacy.rows[0]!.n).toBe(0)
       expect(
-        logstore.query({
-          cellId: cell,
-          workerIds: [workerId],
-          since: NOW - 60_000,
-          limit: 100,
-        }).logs
+        (
+          await logstore.query({
+            cellId: cell,
+            workerIds: [workerId],
+            since: NOW - 60_000,
+            limit: 100,
+          })
+        ).logs
       ).toEqual([])
     }
   })

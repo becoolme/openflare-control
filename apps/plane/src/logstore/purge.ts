@@ -31,7 +31,7 @@ export async function purgeWorkerLogs(
   }
   if (targets.logstore) {
     try {
-      targets.logstore.deleteWorkerRows(cellId, workerId)
+      await targets.logstore.deleteWorkerRows(cellId, workerId)
     } catch (error) {
       // ignore: the first failure is rethrown after both stores are attempted
       failure ??= error
