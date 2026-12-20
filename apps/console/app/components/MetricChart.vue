@@ -324,7 +324,7 @@ const bucketText = computed(() => {
           role="tooltip"
           data-tooltip
           :class="{ flip: hover.flip }"
-          :style="{ left: `${hover.pct}%` }"
+          :style="{ '--mc-tip-x': `${hover.pct}%` }"
         >
           <div class="mc-tip-t mono">{{ when(hover.t) }}</div>
           <div v-for="r in hover.rows" :key="r.label" class="mc-tip-r">
@@ -401,6 +401,7 @@ const bucketText = computed(() => {
 .mc-tip {
   position: absolute;
   top: 0;
+  left: var(--mc-tip-x);
   z-index: 2;
   min-width: 140px;
   margin-left: 10px;
@@ -416,6 +417,26 @@ const bucketText = computed(() => {
 .mc-tip.flip {
   margin-left: 0;
   transform: translateX(calc(-100% - 10px));
+}
+@media (max-width: 520px) {
+  .mc-tip,
+  .mc-tip.flip {
+    min-width: 0;
+    max-width: 100%;
+    margin-left: 0;
+    transform: none;
+    white-space: normal;
+  }
+  .mc-tip {
+    left: 0;
+  }
+  .mc-tip.flip {
+    left: auto;
+    right: 0;
+  }
+  .mc-tip-r {
+    flex-wrap: wrap;
+  }
 }
 .mc-tip-t {
   margin-bottom: 4px;

@@ -801,9 +801,9 @@ const timelineMetaOf = (row: LogRow) => {
       <input v-model="form.until" type="datetime-local" :aria-label="t('ops.until')" />
       <input
         v-model="form.where"
+        class="logs-where"
         placeholder="where: fields.cacheStatus = HIT"
         :aria-label="t('logsExplorer.whereClause')"
-        style="grid-column: span 2"
       />
       <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
     </form>
@@ -1316,6 +1316,14 @@ const timelineMetaOf = (row: LogRow) => {
 }
 .logs-layout > * {
   min-width: 0;
+}
+.logs-where {
+  min-width: 0;
+}
+@media (min-width: 420px) {
+  .logs-where {
+    grid-column: span 2;
+  }
 }
 @media (max-width: 900px) {
   .logs-layout {

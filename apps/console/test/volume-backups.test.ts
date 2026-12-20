@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   computed,
@@ -408,6 +410,19 @@ async function closeHistory(w: ReturnType<typeof mountIt>) {
 }
 
 describe('Backups → Apps', () => {
+  it('scrolls the volumes table inside a wrapper instead of on the table', async () => {
+    api.mockResolvedValue(listing([volume()]))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const wrap = w
+      .findAll('div')
+      .find((el) => (el.element as HTMLElement).style.overflowX === 'auto')
+    expect(wrap).toBeDefined()
+    expect(wrap!.find('table.vb-tbl').exists()).toBe(true)
+    const source = readFileSync(join(process.cwd(), 'app/components/VolumeBackups.vue'), 'utf8')
+    expect(source).not.toMatch(/\.vb-tbl\s*\{[^}]*overflow-x/)
+  })
+
   it('lists volumes with policy, capability, deleted label and failure code', async () => {
     api.mockResolvedValue(
       listing([
