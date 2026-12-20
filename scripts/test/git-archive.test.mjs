@@ -72,11 +72,16 @@ test('extractGitArchive reports a missing commit without hanging the archive pip
 })
 
 test('cross-repo wire replay uses argv extraction rather than shell interpolation', () => {
-  const source = readFileSync(
+  const replaySource = readFileSync(
     new URL('../contract-matrix-cross-repo-replay.mjs', import.meta.url),
     'utf8'
   )
+  const helperSource = readFileSync(new URL('../lib/git-archive.mjs', import.meta.url), 'utf8')
 
-  assert.equal(source.includes('execSync'), false)
-  assert.match(source, /extractGitArchive/)
+  assert.equal(replaySource.includes('execSync'), false)
+  assert.equal(helperSource.includes('execSync'), false)
+  assert.equal(/\bshell\s*:/.test(helperSource), false)
+  assert.match(helperSource, /spawn\(\s*'git',\s*\['archive', revision\]/)
+  assert.match(helperSource, /spawn\(\s*'tar',\s*\['-x', '-C', destination\]/)
+  assert.match(replaySource, /extractGitArchive/)
 })
