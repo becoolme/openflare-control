@@ -4,7 +4,7 @@ export const releaseAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized key: "ai"',
+    message: 'Unrecognized keys: "ai", "queueMessageRetention", "versionTrafficSplits"',
   }),
 ])
 export const durableObjectUsageAddition = freezeIssue({
@@ -21,34 +21,26 @@ export const releaseCellReportAdditions = Object.freeze([
   durableObjectUsageAddition,
 ])
 
-// Runtime main advertises `capabilities.versionTrafficSplits` (runtime #1238).
-// The pinned runtime contract revision predates it, so only the main producer
-// carries this addition until OPENFLARE_CONTRACT_REV moves past that change.
-// Zod reports every unknown key of one object in a single issue, so the release
-// consumer sees it merged with the older `ai` addition.
-export const pinnedAckTrafficSplitsAddition = freezeIssue({
-  code: 'unrecognized_keys',
-  path: 'capabilities',
-  message: 'Unrecognized key: "versionTrafficSplits"',
-})
-export const mainReleaseAckAdditions = Object.freeze([
+// The runtime also advertises `capabilities.versionTrafficSplits` (runtime
+// #1238) and `capabilities.queueMessageRetention` (runtime #1222), which both
+// immutable control generations predate. Zod reports every unknown key of one
+// object in a single issue, so the release consumer sees them merged with the
+// older `ai` addition.
+export const pinnedAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized keys: "ai", "versionTrafficSplits"',
+    message: 'Unrecognized keys: "queueMessageRetention", "versionTrafficSplits"',
   }),
 ])
 
 export const expectedControlRejections = new Map()
 for (const producer of ['pinned', 'main']) {
-  expectedControlRejections.set(
-    `${producer}/release/ack`,
-    producer === 'main' ? mainReleaseAckAdditions : releaseAckAdditions
-  )
+  expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
+  expectedControlRejections.set(`${producer}/pinned/ack`, pinnedAckAdditions)
   expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
   expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
-expectedControlRejections.set('main/pinned/ack', [pinnedAckTrafficSplitsAddition])
 
 export function issueIdentity(issue) {
   return JSON.stringify([issue?.code, issue?.path, issue?.message])
