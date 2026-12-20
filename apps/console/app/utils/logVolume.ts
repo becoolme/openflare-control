@@ -79,7 +79,7 @@ export function logVolumeSlots(
 /** Round axis maximum (1, 2, 4, 6, 10, 20, …): even above 1, so the half-way
  *  gridline is a whole count. */
 export function logVolumeAxisMax(peak: number): number {
-  if (peak <= 1) return 1
+  if (!Number.isFinite(peak) || peak <= 1) return 1
   for (let scale = 1; ; scale *= 10) {
     const top = [2, 4, 6, 10].find((factor) => factor * scale >= peak)
     if (top) return top * scale

@@ -38,6 +38,11 @@ describe('log volume buckets', () => {
       1, 1, 2, 4, 10, 20, 60, 100, 200,
     ])
   })
+
+  it('falls back to one for a non-finite axis peak', () => {
+    expect(logVolumeAxisMax(Number.NaN)).toBe(1)
+    expect(logVolumeAxisMax(Number.POSITIVE_INFINITY)).toBe(1)
+  })
 })
 
 describe('log volume chart', () => {
