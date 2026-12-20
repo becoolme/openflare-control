@@ -16,6 +16,16 @@ const props = {
   environmentName: 'production',
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
 beforeEach(() => {
   api.mockReset()
   toastOk.mockReset()
@@ -127,13 +137,11 @@ describe('AppProjectMove', () => {
     await flushPromises()
     expect(panel.get('.dlg').find('[role="alert"]').exists()).toBe(false)
   })
+
   it('ignores a late project list response for a previous team', async () => {
-    let resolveFirst!: (value: unknown) => void
+    const first = deferred<unknown>()
     api.mockImplementation((path: string) => {
-      if (path === '/api/v1/teams/team/projects')
-        return new Promise((resolve) => {
-          resolveFirst = resolve
-        })
+      if (path === '/api/v1/teams/team/projects') return first.promise
       if (path === '/api/v1/teams/other/projects')
         return Promise.resolve({
           projects: [{ name: 'new-team-project', environments: [{ name: 'production' }] }],
@@ -156,11 +164,70 @@ describe('AppProjectMove', () => {
         .map((option) => option.attributes('value'))
     expect(projectValues()).toContain('new-team-project')
 
-    resolveFirst({
+    first.resolve({
       projects: [{ name: 'stale-team-project', environments: [{ name: 'production' }] }],
     })
     await flushPromises()
     expect(projectValues()).toContain('new-team-project')
     expect(projectValues()).not.toContain('stale-team-project')
+  })
+
+  it('ignores a late project list failure for a previous team', async () => {
+    const first = deferred<unknown>()
+    api.mockImplementation((path: string) => {
+      if (path === '/api/v1/teams/team/projects') return first.promise
+      if (path === '/api/v1/teams/other/projects')
+        return Promise.resolve({
+          projects: [{ name: 'new-team-project', environments: [{ name: 'production' }] }],
+        })
+      return Promise.resolve({})
+    })
+    const panel = mount(AppProjectMove, {
+      props,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    await panel.setProps({ teamId: 'other' })
+    await flushPromises()
+    expect(panel.text()).toContain('new-team-project')
+
+    first.reject(new Error('stale failure'))
+    await flushPromises()
+    expect(panel.text()).toContain('new-team-project')
+    expect(panel.text()).not.toContain('stale failure')
+  })
+
+  it('keeps the latest project list request pending when an older request settles', async () => {
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    api.mockImplementation((path: string) => {
+      if (path === '/api/v1/teams/team/projects') return first.promise
+      if (path === '/api/v1/teams/other/projects') return second.promise
+      return Promise.resolve({})
+    })
+    const panel = mount(AppProjectMove, {
+      props,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    await panel.setProps({ teamId: 'other' })
+    await flushPromises()
+    first.resolve({
+      projects: [{ name: 'stale-team-project', environments: [{ name: 'production' }] }],
+    })
+    await flushPromises()
+
+    expect(panel.find('[role="status"]').exists()).toBe(true)
+    expect(panel.text()).not.toContain('stale-team-project')
+
+    second.resolve({
+      projects: [{ name: 'new-team-project', environments: [{ name: 'production' }] }],
+    })
+    await flushPromises()
+    expect(panel.find('[role="status"]').exists()).toBe(false)
+    expect(panel.text()).toContain('new-team-project')
+    expect(panel.text()).not.toContain('stale-team-project')
   })
 })
