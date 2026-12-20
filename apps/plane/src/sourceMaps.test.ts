@@ -13,8 +13,11 @@ import {
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 function vlq(value: number): string {
-  if (!Number.isSafeInteger(value)) throw new Error('VLQ test value must be a safe integer')
-  let remaining = Math.abs(value) * 2 + (value < 0 ? 1 : 0)
+  const encoded = Math.abs(value) * 2 + (value < 0 ? 1 : 0)
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(encoded)) {
+    throw new Error('VLQ test value must encode as a safe integer')
+  }
+  let remaining = encoded
   let out = ''
   do {
     let digit = remaining % 32
