@@ -177,10 +177,12 @@ jobs:
         with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm check:input-schemas
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
-      - run: node scripts/check-console-i18n.mjs
+      - run: pnpm check:console-i18n
       - run: pnpm check:catch-audit
+      - run: pnpm check:file-size
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck
@@ -199,6 +201,8 @@ jobs:
         env:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-matrix
+      - name: Error code registry
+        run: pnpm check:error-codes
       - name: Preserve matrix pilot evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -413,6 +417,7 @@ jobs:
       # launches. Firefox and WebKit also cover entry-walk vs File fallbacks.
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
       - run: pnpm check:console-contract
+      - run: pnpm check:console-api-paths
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 

@@ -9,10 +9,10 @@
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/preview",
       "io": "body",
-      "fields": ["ttlSeconds", "accessMode"],
+      "fields": ["ttlSeconds", "accessMode", "confirmProductionExposure"],
       "owner": "workers",
       "basis": { "kind": "status-quo" },
-      "evidence": "Production schema versionPreviewCreateInput in apps/plane/src/admin/versionPreviews.ts is shared by the handler and OpenAPI registry; apps/plane/src/versionPreviews.e2e.test.ts creates previews with default and explicit TTL/access mode and rejects out-of-range TTLs."
+      "evidence": "Production schema versionPreviewCreateInput in apps/plane/src/admin/versionPreviews.ts is shared by the handler and OpenAPI registry; apps/plane/src/versionPreviews.e2e.test.ts creates previews with default and explicit TTL/access mode, rejects out-of-range TTLs, refuses PUBLIC without confirmProductionExposure and accepts it with the acknowledgement."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews",

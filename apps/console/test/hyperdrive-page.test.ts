@@ -19,6 +19,7 @@ import UiIconButton from '~/components/ui/IconButton.vue'
 import UiNoMatchesRow from '~/components/ui/NoMatchesRow.vue'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import {
   elideSslRootCert,
   parseHyperdriveOrigin,
@@ -112,7 +113,9 @@ describe('hyperdrive create form', () => {
     createHyperdrive.mockResolvedValue({ hyperdrive: {} })
     const panel = mountPage()
     const { form, name, origin } = await openCreateForm(panel)
+    expect(dirtyGuardActive.value).toBe(false)
     await name.setValue('pg-main')
+    expect(dirtyGuardActive.value).toBe(true)
     await origin.setValue('postgresql://alice:s3cret@db.example.com:5432/app')
     await form.trigger('submit')
     await flushPromises()
@@ -124,6 +127,7 @@ describe('hyperdrive create form', () => {
       { user: 'alice', password: 's3cret' }
     )
     expect(createHyperdrive).toHaveBeenCalledTimes(1)
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('shows the split result in the form when the create fails', async () => {

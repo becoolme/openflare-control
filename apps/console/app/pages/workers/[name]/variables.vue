@@ -88,6 +88,7 @@ async function jsonPublished(revision: number | null) {
     >
       {{ t('workerVariables.localBuildNote') }}
     </UiBanner>
+    <UiSkeleton v-else-if="worker && gitBindingState === 'loading'" height="40px" />
     <EnvVarsSecrets v-if="worker" ref="editor" :path="wpath()" :vars="varsList" :secret-keys="secretKeys" :title="t('workerVariables.runtimeTitle')" :vars-hint="t('workerVariables.runtimeDescription')" :vars-notice="t('workerVariables.deployOverwriteNotice')" @changed="refresh">
       <WorkerJsonVariables :path="wpath()" :supported="jsonSupported" :version="worker.activeVersionId" :values="detail?.jsonVars ?? null" @saved="jsonPublished" @reload="refresh" />
     </EnvVarsSecrets>

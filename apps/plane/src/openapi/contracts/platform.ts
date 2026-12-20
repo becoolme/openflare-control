@@ -7,6 +7,7 @@ import { importAcmeJsonQuery } from '../../admin/certificates.js'
 import { cloudflareTokenInput } from '../../admin/cloudflareDns.js'
 import { edgeInput, edgeView } from '../../admin/edgeSecurity.js'
 import { maintenancePruneInput } from '../../admin/logs.js'
+import { mtlsCertificateInput } from '../../admin/mtlsCertificates.js'
 import { createMemberInput, grantMemberRoleInput } from '../../admin/members.js'
 import { alertsQuery, hostQuery } from '../../admin/metrics.js'
 import {
@@ -22,6 +23,7 @@ import {
   patchRegistryCredentialInput,
 } from '../../admin/registryCredentials.js'
 import { createTeamInput, patchTeamInput } from '../../admin/teams.js'
+import { createLogExportInput, patchLogExportInput } from '../../logExport/config.js'
 import {
   backupSettingsInput,
   volumeBackupHistoryQuery,
@@ -43,6 +45,8 @@ import {
   BackupDestination,
   BackupSettings,
   ListedCertificate,
+  LogExport,
+  MtlsCertificate,
   RegistryCredential,
   RetentionReport,
   Team,
@@ -55,6 +59,9 @@ import {
 import { timestamp } from '../schemaSupport.js'
 import { cloudflareTokenView, deleted, OperationContract, T } from './shared.js'
 import { z } from 'zod'
+
+const installationUpdateAuthorized = z.looseObject({ authorized: z.literal(true) })
+const memberCredentialView = z.looseObject({ login: z.string(), credential: z.string() })
 
 export const platformContracts: Record<string, OperationContract> = {
   // ------------------------------------------------------- observability
@@ -146,6 +153,45 @@ export const platformContracts: Record<string, OperationContract> = {
       logRetentionDays: z.number().int(),
     }),
   },
+  // ---------------------------------------------------------- log exports
+  'GET /api/v1/teams/:teamId/log-exports': {
+    summary: 'List team worker-log exports',
+    description:
+      'Team-owned batched NDJSON log exports. Destination secrets are never returned; delivery state fields (`consecutiveFailures`, `lastError`, cursor and timestamps) are the primary failure observability surface.',
+    response: z.looseObject({ exports: z.array(LogExport) }),
+  },
+  'POST /api/v1/teams/:teamId/log-exports': {
+    summary: 'Create a team worker-log export',
+    description:
+      'Creates an at-least-once batched NDJSON export to a signed HTTPS webhook or S3-compatible object storage. Omit `workerName` for all current and future Workers in the team. If the webhook secret is omitted, the plane generates one and returns it once as `webhookSigningSecret`.',
+    body: createLogExportInput,
+    status: 201,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'GET /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Read a team worker-log export',
+    response: z.looseObject({ export: LogExport }),
+  },
+  'PATCH /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Update a team worker-log export',
+    description:
+      'Changes cadence, enablement or the complete destination. The delivery cursor is not reset. For a webhook destination, omitting `secret` preserves the existing webhook secret; when changing from S3 to webhook without a secret, a new secret is generated and returned once.',
+    body: patchLogExportInput,
+    response: z.looseObject({
+      export: LogExport,
+      webhookSigningSecret: z.string().optional(),
+    }),
+  },
+  'DELETE /api/v1/teams/:teamId/log-exports/:exportId': {
+    summary: 'Delete a team worker-log export',
+    description:
+      'Deletes the durable export row. Future sweeps cannot claim it; an already in-flight delivery can complete, after which no retry loop remains.',
+    response: deleted,
+  },
+
   // ------------------------------------------------------------- backups
   'POST /api/v1/backups': {
     summary: 'Enqueue a system backup',
@@ -217,9 +263,10 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
     description:
-      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.',
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.',
     response: z.looseObject({
       volumes: z.array(BackupableVolume),
+      truncated: z.boolean(),
       readiness: z.looseObject({
         encryption: z.boolean(),
         destinations: z.array(z.looseObject({ id: z.string(), name: z.string() })),
@@ -276,7 +323,9 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/backups/volumes/:volumeId/restores': {
     summary: 'List staged restores of a container volume',
-    response: z.looseObject({ restores: z.array(VolumeRestore) }),
+    description:
+      'Newest first, at most 100 rows. `truncated` is true when older staged restores exist.',
+    response: z.looseObject({ restores: z.array(VolumeRestore), truncated: z.boolean() }),
   },
   'GET /api/v1/backups/volumes/:volumeId/restores/:restoreId': {
     summary: 'Get one staged container volume restore',
@@ -352,7 +401,25 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'Authorize the start of an installation update',
     description:
       'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-start policy was satisfied; the actual update is performed by the console/updater path.',
-    response: z.looseObject({ authorized: z.literal(true) }),
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/channel': {
+    summary: 'Authorize switching the installation update channel',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the update-channel policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/edge-mode': {
+    summary: 'Authorize switching the installation edge DNS mode',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the edge-mode policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/scale-zero': {
+    summary: 'Authorize enabling or disabling tenant scale-to-zero',
+    description:
+      'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the scale-to-zero policy was satisfied; the actual update is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
   },
   'POST /api/v1/edge/tokens': {
     summary: 'Mint an edge-router token',
@@ -518,7 +585,13 @@ export const platformContracts: Record<string, OperationContract> = {
       'Creates the member account with an initial team grant. The plaintext `ofm_` credential is returned once by this call only; the plane stores only its hash. The login is shared with console users, so an existing or retired login is refused.',
     body: createMemberInput,
     status: 201,
-    response: z.looseObject({ login: z.string(), credential: z.string() }),
+    response: memberCredentialView,
+  },
+  'POST /api/v1/members/:login/rotate': {
+    summary: 'Rotate a member credential',
+    description:
+      'Replaces the credential of an active member and revokes its member API keys and console sessions. Returns the new plaintext `ofm_` credential once; the plane stores only its hash.',
+    response: memberCredentialView,
   },
   'PUT /api/v1/teams/:teamId/members/:login': {
     summary: 'Grant or change a team member role',
@@ -554,6 +627,35 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id': {
     summary: 'Disconnect a team Cloudflare DNS token',
+    response: deleted,
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'List team mTLS client certificates',
+    description:
+      'Master-only metadata for outbound client certificates. Private keys and certificate PEM bodies are write-only and never returned; expiry is visible in `notAfter` and `status`.',
+    response: z.looseObject({ certificates: z.array(MtlsCertificate) }),
+  },
+  'GET /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Get one team mTLS client certificate',
+    response: MtlsCertificate,
+  },
+  'POST /api/v1/teams/:teamId/mtls-certificates': {
+    summary: 'Upload a team mTLS client certificate',
+    description:
+      'Validates that the PEM chain is leaf-first, internally signed and matches the PEM private key, then seals the key at rest. The response is metadata only. Worker binding injection and outbound-fetch integration are part of the runtime follow-up.',
+    body: mtlsCertificateInput,
+    status: 201,
+    response: MtlsCertificate,
+  },
+  'PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Rotate a team mTLS client certificate',
+    description:
+      'Replaces the certificate chain and private key under the stable certificate id and bumps `revision`. The replacement is validated before anything is written; the private key remains write-only.',
+    body: mtlsCertificateInput,
+    response: MtlsCertificate,
+  },
+  'DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId': {
+    summary: 'Delete a team mTLS client certificate',
     response: deleted,
   },
   'GET /api/v1/teams/:teamId/registry-credentials': {

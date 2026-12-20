@@ -190,6 +190,82 @@ describe('renderPrometheus', () => {
     }
   })
 
+  it('renders ingest writer operational state', () => {
+    const out = renderPrometheus(store, { now: NOW }, [
+      {
+        writer: 'metrics',
+        state: 'running',
+        pending: 2,
+        active: 1,
+        maxPending: 16,
+        crashes: 3,
+        rejectedOverflow: 4,
+        lastCrashAtMs: NOW - 1_000,
+      },
+      {
+        writer: 'logs',
+        state: 'restarting',
+        pending: 0,
+        active: 0,
+        maxPending: 16,
+        crashes: 1,
+        rejectedOverflow: 0,
+        lastCrashAtMs: NOW - 2_000,
+      },
+    ])
+
+    expect(out).toContain('openflare_ingest_writer_pending{writer="metrics"} 2')
+    expect(out).toContain('openflare_ingest_writer_active{writer="metrics"} 1')
+    expect(out).toContain('openflare_ingest_writer_max_pending{writer="logs"} 16')
+    expect(out).toContain('openflare_ingest_writer_crashes{writer="metrics"} 3')
+    expect(out).toContain('openflare_ingest_writer_rejected_overflow{writer="metrics"} 4')
+    expect(out).toContain('openflare_ingest_writer_state{state="running",writer="metrics"} 1')
+    expect(out).toContain('openflare_ingest_writer_state{state="restarting",writer="logs"} 1')
+    expect(out).toContain('openflare_ingest_writer_state{state="running",writer="logs"} 0')
+  })
+
+  it('renders log reader operational state as separate series', () => {
+    const out = renderPrometheus(
+      store,
+      { now: NOW },
+      [
+        {
+          writer: 'logs',
+          state: 'running',
+          pending: 1,
+          active: 1,
+          maxPending: 16,
+          crashes: 0,
+          rejectedOverflow: 0,
+          lastCrashAtMs: null,
+        },
+      ],
+      [
+        {
+          reader: 'logs',
+          state: 'running',
+          pending: 2,
+          active: 1,
+          maxPending: 32,
+          crashes: 3,
+          rejectedOverflow: 4,
+          lastCrashAtMs: NOW - 1_000,
+        },
+      ]
+    )
+
+    expect(out).toContain('openflare_ingest_writer_pending{writer="logs"} 1')
+    expect(out).not.toContain('openflare_ingest_reader_pending{writer=')
+    expect(out).toContain('openflare_ingest_reader_pending{reader="logs"} 2')
+    expect(out).toContain('openflare_ingest_reader_active{reader="logs"} 1')
+    expect(out).toContain('openflare_ingest_reader_max_pending{reader="logs"} 32')
+    expect(out).toContain('openflare_ingest_reader_crashes{reader="logs"} 3')
+    expect(out).toContain('openflare_ingest_reader_rejected_overflow{reader="logs"} 4')
+    expect(out).toContain('openflare_ingest_reader_state{state="running",reader="logs"} 1')
+    expect(out).toContain('openflare_ingest_reader_state{state="restarting",reader="logs"} 0')
+    expect(out).not.toContain('openflare_ingest_writer_state{state="running",reader=')
+  })
+
   it('serves the endpoint only with the configured bearer token', async () => {
     // The route uses the wall clock, not the store's injected `now`, so seed a
     // sample relative to the real clock for this case.
@@ -202,7 +278,34 @@ describe('renderPrometheus', () => {
         value: 3,
       },
     ])
-    const app = createPrometheusApp(store, { token: 't'.repeat(32), windowMs: 5 * MIN })
+    const app = createPrometheusApp(
+      store,
+      { token: 't'.repeat(32), windowMs: 5 * MIN },
+      () => [
+        {
+          writer: 'metrics',
+          state: 'running',
+          pending: 1,
+          active: 1,
+          maxPending: 16,
+          crashes: 0,
+          rejectedOverflow: 0,
+          lastCrashAtMs: null,
+        },
+      ],
+      () => [
+        {
+          reader: 'logs',
+          state: 'restarting',
+          pending: 0,
+          active: 0,
+          maxPending: 32,
+          crashes: 2,
+          rejectedOverflow: 5,
+          lastCrashAtMs: Date.now() - 1_000,
+        },
+      ]
+    )
     const denied = await app.request('/metrics')
     expect(denied.status).toBe(401)
     expect(await denied.json()).toMatchObject({
@@ -214,6 +317,9 @@ describe('renderPrometheus', () => {
     })
     expect(ok.status).toBe(200)
     expect(ok.headers.get('content-type')).toContain('text/plain')
-    expect(await ok.text()).toContain('openflare_worker_requests_window_sum{worker="hello"} 3')
+    const body = await ok.text()
+    expect(body).toContain('openflare_worker_requests_window_sum{worker="hello"} 3')
+    expect(body).toContain('openflare_ingest_writer_pending{writer="metrics"} 1')
+    expect(body).toContain('openflare_ingest_reader_rejected_overflow{reader="logs"} 5')
   })
 })

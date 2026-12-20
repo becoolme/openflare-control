@@ -386,7 +386,8 @@ describe('WorkerApiTokens loading', () => {
 
 describe('WorkerEnvironments loading', () => {
   function mountEnv(data: ReturnType<typeof ref>) {
-    vi.stubGlobal('useAsyncData', () => ({ data, error: ref(null), refresh: vi.fn() }))
+    const pending = computed(() => data.value === null)
+    vi.stubGlobal('useAsyncData', () => ({ data, pending, error: ref(null), refresh: vi.fn() }))
     vi.stubGlobal('useCellSelection', () => ({ cellId: ref('cell-1') }))
     vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
     return mount(WorkerEnvironments, {

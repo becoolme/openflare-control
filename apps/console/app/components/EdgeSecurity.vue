@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{
   team: string
   resource?: string
@@ -74,7 +75,9 @@ const tabs = computed(() =>
   props.resource ? ['firewall', 'limits', 'events'] : ['firewall', 'limits', 'lists', 'events']
 )
 const edit = ref<Rule>()
+const editBaseline = ref('')
 const list = ref<List>()
+const listBaseline = ref('')
 const addresses = ref('')
 const removing = ref('')
 const failed = ref(false)
@@ -92,6 +95,12 @@ const events = computed(
 )
 const selectedPort = computed(
   () => props.domains?.find((d) => d.hostname === selectedHost.value)?.portName
+)
+const editsRawPath = computed(
+  () =>
+    edit.value?.groups.some((group) =>
+      group.some((m) => m.field === 'path' || m.field === 'query')
+    ) ?? false
 )
 const rules = computed(
   () =>
@@ -151,7 +160,9 @@ function newId() {
 function close(force = false) {
   if (action.pending.value && !force) return
   edit.value = undefined
+  editBaseline.value = ''
   list.value = undefined
+  listBaseline.value = ''
   removing.value = ''
   action.error.value = null
 }
@@ -209,6 +220,7 @@ function start(rule?: Rule) {
         burst: 10,
         groups: [],
       }
+  editBaseline.value = ruleDraft(edit.value)
 }
 function editList(item?: List) {
   if (action.pending.value) return
@@ -217,6 +229,7 @@ function editList(item?: List) {
     ? { id: item.id, name: item.name, entries: [...item.entries] }
     : { id: newId(), name: '', entries: [] }
   addresses.value = item?.entries.join('\n') ?? ''
+  listBaseline.value = listDraft(list.value)
 }
 function ruleDraft(rule: Rule | undefined) {
   return rule ? JSON.stringify(rule) : ''
@@ -224,6 +237,12 @@ function ruleDraft(rule: Rule | undefined) {
 function listDraft(item: List | undefined) {
   return item ? JSON.stringify({ item, addresses: addresses.value }) : ''
 }
+const dirty = computed(
+  () =>
+    (edit.value !== undefined && ruleDraft(edit.value) !== editBaseline.value) ||
+    (list.value !== undefined && listDraft(list.value) !== listBaseline.value)
+)
+useDirtyGuard(dirty)
 function condition(): Match {
   return { field: 'path', op: 'prefix', value: '', name: '' }
 }
@@ -331,7 +350,7 @@ function cancelRemove() {
         >
         <span class="grow" />
         <select
-          v-if="current?.hosts.length && !edit"
+          v-if="current?.hosts.length && !edit && !list"
           v-model="selectedHost"
           :aria-label="tr('host')"
           :disabled="action.pending.value"
@@ -362,18 +381,24 @@ function cancelRemove() {
         >
       </div>
       <p v-if="failed" role="alert">{{ tr('failed') }}</p>
-      <p v-else-if="loading" role="status">{{ tr('loading') }}</p>
+      <UiSkeleton v-else-if="loading" :lines="4" :label="tr('loading')" />
       <template v-else-if="data">
-        <div v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')" class="row">
-          <span class="muted">{{ tr('templates') }}</span>
-          <UiButton
-            v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
-            :key="key"
-            size="sm"
-            :disabled="action.pending.value"
-            @click="template(key)"
-            >{{ tr(key) }}</UiButton
-          >
+        <div
+          v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')"
+          class="path-templates"
+        >
+          <div class="row">
+            <span class="muted">{{ tr('templates') }}</span>
+            <UiButton
+              v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
+              :key="key"
+              size="sm"
+              :disabled="action.pending.value"
+              @click="template(key)"
+              >{{ tr(key) }}</UiButton
+            >
+          </div>
+          <p class="muted path-warning" role="note">{{ tr('pathWarning') }}</p>
         </div>
         <form v-if="edit" @submit.prevent="publish(edit)">
           <div class="row">
@@ -492,6 +517,9 @@ function cancelRemove() {
               >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
           >
+          <p v-if="editsRawPath" class="muted path-warning" role="note">
+            {{ tr('pathWarning') }}
+          </p>
           <div class="row">
             <template v-if="edit.action === 'limit'">
               <label
@@ -666,6 +694,13 @@ function cancelRemove() {
 }
 .grow {
   flex: 1;
+}
+.path-templates {
+  display: grid;
+  gap: 8px;
+}
+.path-warning {
+  margin: 0;
 }
 [aria-pressed='true'] {
   font-weight: 650;

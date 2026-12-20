@@ -42,10 +42,15 @@ const nextRun = ref<Record<string, string | null>>({})
 const nextRunError = ref<Record<string, string>>({})
 const lastRun = ref<Record<string, LastRun>>({})
 const loadError = ref('')
+/* Until a lookup answers, "never" and "—" would be claims we cannot make. */
+const nextRunPending = ref(false)
+const lastRunPending = ref(false)
 
 let nextRunSeq = 0
+let lastRunSeq = 0
 async function loadNext(list: Trigger[]) {
   const seq = ++nextRunSeq
+  nextRunPending.value = true
   const out: Record<string, string | null> = {}
   const errors: Record<string, string> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
@@ -60,15 +65,19 @@ async function loadNext(list: Trigger[]) {
   if (seq !== nextRunSeq) return
   nextRun.value = out
   nextRunError.value = errors
+  nextRunPending.value = false
 }
 
 async function loadLast() {
   const w = worker.value
   if (!w || !activeCell.value) return
+  const seq = ++lastRunSeq
+  lastRunPending.value = true
   try {
     const { logs } = await consoleApi<{ logs: { tsMs: number; message: string | null; outcome: string | null }[] }>(
       `/api/v1/cells/${encodeURIComponent(activeCell.value)}/logs?workerId=${encodeURIComponent(w.workerId)}&kind=cron&limit=500`
     )
+    if (seq !== lastRunSeq) return
     const out: Record<string, LastRun> = {}
     // Newest first: the first run-closing record per expression is its last run.
     for (const r of logs) {
@@ -79,7 +88,9 @@ async function loadLast() {
     lastRun.value = out
     loadError.value = ''
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : String(e)
+    if (seq === lastRunSeq) loadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === lastRunSeq) lastRunPending.value = false
   }
 }
 
@@ -118,6 +129,25 @@ const runBusy = (target: string) => {
   return phase === 'queued' || phase === 'pending'
 }
 
+/* Refresh the last-run column shortly after a manual run succeeds; the
+ * closing cron log lands asynchronously. Clear the one-shot timer on unmount
+ * so leaving the tab cancels the pending request. */
+let lastRunRefresh: ReturnType<typeof setTimeout> | null = null
+let unmounted = false
+function scheduleLastRunRefresh() {
+  if (unmounted) return
+  if (lastRunRefresh) clearTimeout(lastRunRefresh)
+  lastRunRefresh = setTimeout(() => {
+    lastRunRefresh = null
+    void loadLast()
+  }, 2_000)
+}
+onBeforeUnmount(() => {
+  unmounted = true
+  if (lastRunRefresh) clearTimeout(lastRunRefresh)
+  lastRunRefresh = null
+})
+
 async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
@@ -138,7 +168,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
         message: t('worker.cron.run.executed', { outcome: text }),
       })
       // the run-closing cron log lands asynchronously; refresh the column.
-      setTimeout(() => void loadLast(), 2_000)
+      scheduleLastRunRefresh()
     } else if (op.status === 'FAILED') {
       // 'unknown op kind' is what a cell whose runtime predates manual-trigger
       // support acks — say so plainly instead of echoing the wire error.
@@ -213,6 +243,7 @@ async function runAdhoc() {
             <td class="mono sm">{{ trig.expression }}</td>
             <td class="mono sm">
               <template v-if="nextRunError[trig.expression]"><span :title="nextRunError[trig.expression]">{{ t('worker.cron.nextRunUnknown') }}</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">{{ t('common.retry') }}</UiButton></template>
+              <UiSkeleton v-else-if="nextRunPending && !(trig.expression in nextRun)" width="120px" />
               <template v-else>{{ fmt(nextRun[trig.expression]) }}</template>
             </td>
             <td class="sm">
@@ -220,6 +251,8 @@ async function runAdhoc() {
                 <UiBadge :tone="lastRun[trig.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[trig.expression]!.outcome }}</UiBadge>
                 <span class="mono dim">{{ fmt(lastRun[trig.expression]!.at) }}</span>
               </span>
+              <UiSkeleton v-else-if="lastRunPending" width="120px" />
+              <span v-else-if="loadError" class="dim">{{ t('common.unavailable') }}</span>
               <span v-else class="dim">{{ t('worker.cron.never') }}</span>
             </td>
             <td><div class="tbl-acts">

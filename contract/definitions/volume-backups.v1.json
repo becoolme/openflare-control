@@ -388,7 +388,8 @@
         "volumes[].templateId",
         "volumes[].usedBytes",
         "volumes[].usedBytesAt",
-        "volumes[].volumeId"
+        "volumes[].volumeId",
+        "truncated"
       ],
       "owner": "backups",
       "basis": {
@@ -576,7 +577,8 @@
         "restores[].teamId",
         "restores[].validation",
         "restores[].volumeId",
-        "restores[].volumeName"
+        "restores[].volumeName",
+        "truncated"
       ],
       "owner": "backups",
       "basis": {

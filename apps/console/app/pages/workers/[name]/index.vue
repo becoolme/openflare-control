@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
+import { projectConsolePath } from '~/utils/projectConsolePath'
 import { useI18n } from '~/composables/useI18n'
 /** Real overview: live worker facts (versions, bindings, vars, hostnames)
  *  plus the worker's slice of the cell metrics. No demo charts — where a
@@ -81,9 +82,9 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('overview.thisWorker')} · ${metricsFreshness}` : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><template v-if="metricsUnavailable || metricsLoading">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('overview.thisWorker')} · ${metricsFreshness}` : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -93,6 +94,7 @@ const errRate = computed(() => {
         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
           <div class="kv-line"><span class="muted">{{ t('overview.entrypoint') }}</span><span class="mono">{{ worker.entrypoint }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ worker.compatibilityDate }}</span></div>
+          <div class="kv-line"><span class="muted">{{ t('workerEnvironments.project') }}</span><NuxtLink v-if="worker.projectName" :to="projectConsolePath(worker.projectName, worker.teamId, worker.environmentName)" class="mono">{{ worker.projectName }} / {{ worker.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.vars') }}</span><span class="num">{{ detail?.vars.length ?? 0 }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.secrets') }}</span><span class="num">{{ detail?.secretKeys.length ?? 0 }}</span></div>
           <div class="kv-line"><span class="muted">{{ t('overview.cache') }}</span><span>{{ detail?.cache?.enabled ? t('overview.enabled') : t('overview.off') }}</span></div>

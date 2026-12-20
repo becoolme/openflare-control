@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref, useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { formatEnvFile, parseEnvFile, type EnvFileError } from '~/utils/envFile'
 import {
   focusControlById,
@@ -150,12 +151,14 @@ async function removeVar(key: string) {
 // One row at a time is in edit mode; Save PUTs the same key (the endpoint upserts).
 const editingVar = ref<string | null>(null)
 const editVarValue = ref('')
+const editVarOriginal = ref('')
 function startEditVar(v: { key: string; value: string }) {
   confirmVarRemove.value = null
   confirmSecretRemove.value = null
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
+  editVarOriginal.value = v.value
   fieldErrors.editVarValue = ''
 }
 async function saveVar(key: string) {
@@ -300,11 +303,19 @@ const pasteText = ref('')
 const pasteError = ref<string | null>(null)
 const pasteTarget = ref<'vars' | 'secrets'>('vars')
 const pasteBusy = ref(false)
+const confirmDiscardPasteOpen = ref(false)
 function closePaste() {
   // Closing mid-save would strand the loop's failure report on a hidden
   // dialog while the remaining entries keep submitting.
   if (pasteBusy.value) return
-  if (pasteText.value && !window.confirm(t('envVars.confirmDiscardPaste'))) return
+  if (pasteText.value) {
+    confirmDiscardPasteOpen.value = true
+    return
+  }
+  pasteOpen.value = false
+}
+function discardPasteAndClose() {
+  confirmDiscardPasteOpen.value = false
   pasteOpen.value = false
 }
 
@@ -315,6 +326,18 @@ function openPaste(target: 'vars' | 'secrets') {
   pasteOpen.value = true
 }
 
+const pasteDirty = computed(() => pasteOpen.value && !!pasteText.value && !pasteBusy.value)
+const envDirty = computed(
+  () =>
+    newVarKey.value !== '' ||
+    newVarValue.value !== '' ||
+    newSecretKey.value !== '' ||
+    newSecretValue.value !== '' ||
+    (editingVar.value !== null && editVarValue.value !== editVarOriginal.value) ||
+    (editingSecret.value !== null && editSecretValue.value !== '') ||
+    pasteDirty.value
+)
+useDirtyGuard(envDirty)
 const parsedFile = computed(() => parseEnvFile(pasteText.value))
 const pasteTargetLabel = computed(() =>
   pasteTarget.value === 'vars' ? t('envVars.targetVars') : t('envVars.targetSecrets')
@@ -722,6 +745,36 @@ async function copyEnv() {
           >{{
             pasteBusy || action.pending.value ? t('common.saving') : t('envVars.saveEntries')
           }}</UiButton
+        >
+      </div>
+    </div>
+  </UiDialog>
+
+  <UiDialog
+    :open="confirmDiscardPasteOpen"
+    :title="t('common.discardUnsavedTitle')"
+    width="420px"
+    alert
+    :static="pasteBusy"
+    @close="confirmDiscardPasteOpen = false"
+  >
+    <div class="dlg-body">
+      <p class="muted" style="font-size: 13px; margin: 0">{{
+        t('envVars.confirmDiscardPasteBody')
+      }}</p>
+      <div class="dlg-acts">
+        <UiButton
+          variant="secondary"
+          :disabled="pasteBusy"
+          @click="confirmDiscardPasteOpen = false"
+          >{{ t('common.cancel') }}</UiButton
+        >
+        <UiButton
+          variant="primary"
+          style="background: var(--err)"
+          :disabled="pasteBusy"
+          @click="discardPasteAndClose"
+          >{{ t('envVars.discardPaste') }}</UiButton
         >
       </div>
     </div>

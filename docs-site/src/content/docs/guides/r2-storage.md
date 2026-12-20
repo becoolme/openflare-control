@@ -130,12 +130,14 @@ First remove the bucket from every worker that binds it and deploy again — whi
 `DELETE /api/v1/cells/{cell}/r2/buckets/{name}`:
 
 - Returns `409` while an active version of any worker in the team still references the bucket. Remove the binding and deploy first.
+- For a local bucket, returns `202` with `status: "PURGE_PENDING"`, an `opId` and the channel `cell`. Follow `statusUrl` with `GET .../ops/{opId}`. The bucket row remains visible but readonly while the cell deletes the objects in bounded passes, and disappears after the final successful acknowledgement.
 - For a connected proxy bucket, returns `202` with an `opId` and the channel `cell`. Follow it with `GET .../ops/{opId}`.
-- For a bucket that was never connected, the record is deleted immediately.
+- For a proxy bucket that was never connected, the record is deleted immediately.
+- Returns `409` and leaves the bucket intact when the cell does not advertise both storage-purge support and a wired R2 backend.
 
 In the console the action is labelled **Detach** for proxy buckets and **Delete** for the others.
 
-Detaching removes OpenFlare's mapping only. It does not delete the objects in the remote bucket.
+Detaching a proxy removes OpenFlare's mapping only. It does not delete the objects in the remote bucket.
 
 ## Choosing a backend
 
@@ -146,6 +148,10 @@ Detaching removes OpenFlare's mapping only. It does not delete the objects in th
 | Conditional requests (`onlyIf`) | Depend on the storage backend | Depend on the provider's `s3.conditionalWrites` support; test with your provider |
 | SSE-C | Not available | S3 backend only |
 | Build requirement | Public release images | A build that includes proxy backends |
+
+## S3-compatible HTTP API
+
+The plane also exposes a path-style S3-compatible endpoint at `https://<plane>/s3` (or the plane origin directly) with SigV4 verification, ListBuckets, HeadBucket, ListObjectsV2, GET/HEAD/PUT/DELETE object, DeleteObjects and presigned URLs. Mint a team-wide or bucket-scoped credential with the master-token-only `POST /api/v1/teams/{teamId}/r2/tokens` route and point standard S3 tooling at the endpoint with the returned access key ID and secret access key. Tokens are revocable and S3 requests are audited. The endpoint currently caps objects at the 4 MiB inline cell-op limit and does not implement multipart uploads or bucket create/delete; see the management API guide for the exact supported operations and error behavior.
 
 ## Limits that apply to both
 

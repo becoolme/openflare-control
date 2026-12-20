@@ -67,8 +67,10 @@ const consoleOnlyTypes = {
     'GitBuildVariable',
   ],
   // R2 mount target is published inline inside R2Bucket rather than as a
-  // separate component schema.
-  resources: ['R2MountTarget'],
+  // separate component schema. KV/R2 deletion answers either the synchronous
+  // `{ deleted }` body or the 202 purge-op body inline; the Console reads both
+  // through one optional-field view rather than a published component.
+  resources: ['R2MountTarget', 'ResourceDeleteResponse'],
   // Console server features with no Plane OpenAPI route.
   browserRun: [
     'BrowserRunBindingInfo',

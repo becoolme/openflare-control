@@ -8,6 +8,7 @@ import {
 } from '../browserRunArtifacts.js'
 import { browserRunPayloadForCell } from '../browserRunPayload.js'
 import { secretContexts } from '../secretContexts.js'
+import { normalizeQueueDropAck } from './queueDropAck.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
@@ -36,7 +37,7 @@ type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
 
 /**
- * A Vectorize purge ack that reports leftover keys is retried, but not
+ * A storage purge ack that reports leftover keys is retried, but not
  * forever: a cell bug or a permission problem that makes every ack return
  * `complete:false` used to re-insert an immediately deliverable op on every
  * poll, so the op table grew without bound and the index could never be
@@ -44,33 +45,38 @@ type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
  * and the chain stops after this many attempts, leaving the index in place
  * for an operator to retry.
  */
-export const MAX_VECTORIZE_PURGE_ATTEMPTS = 6
-const VECTORIZE_PURGE_BASE_DELAY_MS = 60_000
-const VECTORIZE_PURGE_MAX_DELAY_MS = 30 * 60_000
-const VECTORIZE_PURGE_OP_TTL_MS = 60 * 60_000
+export const MAX_STORAGE_PURGE_ATTEMPTS = 6
+const STORAGE_PURGE_BASE_DELAY_MS = 60_000
+const STORAGE_PURGE_MAX_DELAY_MS = 30 * 60_000
+const STORAGE_PURGE_OP_TTL_MS = 60 * 60_000
 
 /**
- * Next retry for an incomplete vectorize purge, or null when the attempt cap
+ * Next retry for an incomplete storage purge, or null when the attempt cap
  * is reached. The delay doubles per attempt (1, 2, 4, 8, 16, then 30 minutes
  * at the cap); `expiresAt` stays an hour past delivery so the retry is not
  * born expired.
  */
-export function nextVectorizePurgeOp(
+export function nextStoragePurgeOp(
   payload: Record<string, unknown>,
   nowMs: number
 ): { payload: Record<string, unknown>; notBefore: Date; expiresAt: Date } | null {
   const raw = Number(payload.purgeAttempt ?? 0)
   const attempt = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0
-  if (attempt >= MAX_VECTORIZE_PURGE_ATTEMPTS) return null
-  const delayMs = Math.min(
-    VECTORIZE_PURGE_BASE_DELAY_MS * 2 ** attempt,
-    VECTORIZE_PURGE_MAX_DELAY_MS
-  )
+  if (attempt >= MAX_STORAGE_PURGE_ATTEMPTS) return null
+  const delayMs = Math.min(STORAGE_PURGE_BASE_DELAY_MS * 2 ** attempt, STORAGE_PURGE_MAX_DELAY_MS)
   return {
     payload: { ...payload, purgeAttempt: attempt + 1 },
     notBefore: new Date(nowMs + delayMs),
-    expiresAt: new Date(nowMs + delayMs + VECTORIZE_PURGE_OP_TTL_MS),
+    expiresAt: new Date(nowMs + delayMs + STORAGE_PURGE_OP_TTL_MS),
   }
+}
+
+export function storagePurgePayloadForCell(kind: string, payload: unknown): unknown {
+  if (kind !== 'STORAGE_PURGE' || !payload || typeof payload !== 'object' || Array.isArray(payload))
+    return payload
+  const wire = { ...(payload as Record<string, unknown>) }
+  delete wire.purgeAttempt
+  return wire
 }
 
 /** A FAILED volume backup ack carries `error: "<CODE>: <message>"` and
@@ -93,6 +99,13 @@ function volumeAckError(error: unknown, result: unknown): string | null {
  */
 export const CELL_OPS_PULL_DEFAULT_LIMIT = 64
 export const CELL_OPS_PULL_MAX_LIMIT = 100
+
+/** Queue data-plane ops that prove the queue's storage was opened or is
+ * about to be used, and therefore that a later `dropped:false` is not an
+ * untouched empty queue. FAILED ops may have failed before touching storage,
+ * and PENDING ops that already expired never reached the cell, so neither is
+ * evidence. */
+const QUEUE_STATE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG']
 
 export function parseCellOpsPullLimit(raw: string | null | undefined): number {
   if (raw === null || raw === undefined) return CELL_OPS_PULL_DEFAULT_LIMIT
@@ -524,7 +537,10 @@ export function registerCellOpsReadRoutes(
             // Control-plane-attested tenant. D1 transfer ops require it for
             // signed of-sql quota attribution; a missing value fails the op.
             tenantId: r.team_id ?? null,
-            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id),
+            payload: storagePurgePayloadForCell(
+              r.kind,
+              browserRunPayloadForCell(deps.secrets, r.kind, r.payload, r.id)
+            ),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },
@@ -564,11 +580,17 @@ export function registerCellOpsAckRoutes(
         }
         const [pendingLifecycle] = (
           await deps.pool.query(
-            `select id, kind, payload, resource_key from plane_cell_ops
+            `select id, kind, payload, resource_key, team_id from plane_cell_ops
               where cell_id=$1 and seq=$2 and status='PENDING'`,
             [cellId, seq]
           )
-        ).rows as { id: string; kind: string; payload: unknown; resource_key: string }[]
+        ).rows as {
+          id: string
+          kind: string
+          payload: unknown
+          resource_key: string
+          team_id: string | null
+        }[]
         const lifecyclePayload = (pendingLifecycle?.payload ?? null) as Record<
           string,
           unknown
@@ -582,11 +604,27 @@ export function registerCellOpsAckRoutes(
           if (lifecyclePayload.kind === 'queue')
             lifecycleKeys.push(`queue:${pendingLifecycle.resource_key}`)
         }
-        if (
-          pendingLifecycle?.kind === 'STORAGE_PURGE' &&
-          lifecyclePayload?.storage === 'vectorize'
-        ) {
-          lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
+        if (pendingLifecycle?.kind === 'STORAGE_PURGE') {
+          if (lifecyclePayload?.storage === 'vectorize') {
+            lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
+          } else if (lifecyclePayload?.storage === 'kv') {
+            const [namespace] = (
+              await deps.pool.query(
+                'select namespace_id from plane_kv_namespaces where physical_id=$1 and cluster_id=$2',
+                [pendingLifecycle.resource_key, cellId]
+              )
+            ).rows as { namespace_id?: string }[]
+            if (namespace?.namespace_id) lifecycleKeys.push(`kv:${namespace.namespace_id}`)
+          } else if (lifecyclePayload?.storage === 'r2') {
+            const [bucket] = (
+              await deps.pool.query(
+                'select bucket_name from plane_r2_buckets where bucket_id=$1 and cluster_id=$2',
+                [pendingLifecycle.resource_key, cellId]
+              )
+            ).rows as { bucket_name?: string }[]
+            if (bucket?.bucket_name) lifecycleKeys.push(`r2:${bucket.bucket_name}`)
+            lifecycleKeys.push(`r2:${pendingLifecycle.resource_key}`)
+          }
         }
         const artifactMaxBytes =
           deps.browserRunArtifactMaxBytes ?? DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES
@@ -698,19 +736,53 @@ export function registerCellOpsAckRoutes(
               await tx.query('rollback')
               return -1
             }
+            const isQueueDrop =
+              pendingLifecycle?.kind === 'DROP' && lifecyclePayload?.kind === 'queue'
+            let queueStateObserved = false
+            if (status === 'DONE' && isQueueDrop) {
+              const [observed] = (
+                await tx.query(
+                  `select exists(
+                     select 1 from plane_cell_ops
+                      where cell_id=$1 and resource_key=$2
+                        and (
+                          status='DONE'
+                          or (
+                            status='PENDING'
+                            and (expires_at is null or expires_at > now())
+                          )
+                        )
+                        and kind = any($3::text[])
+                        -- A send racing the DELETE gets a later seq and must
+                        -- not turn a real DROP into a contradiction.
+                        and seq < $4
+                   ) or exists(
+                     select 1 from plane_resource_history
+                      where cell_id=$1 and kind='queue' and resource_id=$2
+                   ) as observed`,
+                  [cellId, pendingLifecycle.resource_key, QUEUE_STATE_OP_KINDS, seq]
+                )
+              ).rows as { observed?: boolean }[]
+              queueStateObserved = observed?.observed === true
+            }
+            const normalizedAck =
+              status === 'DONE' && isQueueDrop
+                ? normalizeQueueDropAck(status, ack.result, ack.error, queueStateObserved)
+                : {
+                    status,
+                    result: ack.result ?? null,
+                    error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                  }
+            const opStatus = normalizedAck.status
+            const opResult = normalizedAck.result ?? null
+            const opError = normalizedAck.error
             const r = await tx.query(
               `update plane_cell_ops
                  set status=$1, result=$2, error=$3, finished_at=clock_timestamp(),
                    payload=case when kind='BROWSER_RUN' then payload-'token' else payload end
               where cell_id=$4 and seq=$5 and status='PENDING'
               returning id, kind, payload, resource_key`,
-              [
-                status,
-                ack.result ?? null,
-                typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
-                cellId,
-                seq,
-              ]
+              [opStatus, opResult, opError, cellId, seq]
             )
             const done = r.rows[0] as
               { id: string; kind: string; payload: unknown; resource_key: string } | undefined
@@ -718,7 +790,7 @@ export function registerCellOpsAckRoutes(
               volumeFailure = await applyVolumeBackupAck(
                 tx,
                 done.id,
-                status,
+                opStatus,
                 volumeRef,
                 volumeAckError(ack.error, ack.result)
               )
@@ -728,7 +800,7 @@ export function registerCellOpsAckRoutes(
                 tx,
                 cellId,
                 done.id,
-                status,
+                opStatus,
                 restoreRef,
                 volumeAckError(ack.error, ack.result)
               )
@@ -744,8 +816,8 @@ export function registerCellOpsAckRoutes(
                   where op_id=$1 and status in ('PENDING','RUNNING')`,
                 [
                   done.id,
-                  status,
-                  status === 'DONE' ? JSON.stringify(execDone) : null,
+                  opStatus,
+                  opStatus === 'DONE' ? JSON.stringify(execDone) : null,
                   typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
                 ]
               )
@@ -763,7 +835,7 @@ export function registerCellOpsAckRoutes(
               )
               if (
                 m &&
-                status === 'DONE' &&
+                opStatus === 'DONE' &&
                 (ack.result as { emptyUploads?: boolean })?.emptyUploads === true
               ) {
                 await tx.query(
@@ -779,7 +851,7 @@ export function registerCellOpsAckRoutes(
               } else if (m) {
                 await tx.query(
                   'update plane_r2_mounts set detach_op=null,probe_key=null,last_probe=$2,checked_at=now() where bucket_id=$1',
-                  [m.bucket_id, status === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
+                  [m.bucket_id, opStatus === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
                 )
               }
             }
@@ -788,7 +860,7 @@ export function registerCellOpsAckRoutes(
                 { reachable?: boolean; empty?: boolean; readWrite?: boolean } | undefined
               const requiresWrite = (done.payload as { writeTest?: boolean })?.writeTest === true
               const ok =
-                status === 'DONE' &&
+                opStatus === 'DONE' &&
                 result?.reachable === true &&
                 (!requiresWrite || result.readWrite === true)
               const {
@@ -834,7 +906,28 @@ export function registerCellOpsAckRoutes(
                 'delete from plane_r2_mounts where probe_id=$1 and temporary_until is not null',
                 [done.id]
               )
-            if (done && status === 'DONE' && done.kind === 'DROP') {
+            if (done?.kind === 'R2_STATS') {
+              // Periodic bucket scans are health telemetry, not an audit
+              // ledger. Keep the newest failure only, and let a successful
+              // scan clear the failure once the bucket is readable again.
+              if (opStatus === 'DONE') {
+                await tx.query(
+                  `delete from plane_cell_ops
+                    where cell_id=$1 and resource_key=$2 and kind='R2_STATS'
+                      and status in ('FAILED','EXPIRED')`,
+                  [cellId, done.resource_key]
+                )
+              } else {
+                await tx.query(
+                  `delete from plane_cell_ops
+                    where cell_id=$1 and resource_key=$2 and kind='R2_STATS'
+                      and status in ('FAILED','EXPIRED') and id<>$3
+                      and seq < (select seq from plane_cell_ops where id=$3)`,
+                  [cellId, done.resource_key, done.id]
+                )
+              }
+            }
+            if (done && opStatus === 'DONE' && done.kind === 'DROP') {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>
               // DONE is a cell claim, not proof of storage deletion. Only a
@@ -899,32 +992,65 @@ export function registerCellOpsAckRoutes(
                 }
               }
             }
-            if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
+            if (done && opStatus === 'DONE' && done.kind === 'STORAGE_PURGE') {
               const p = done.payload as Record<string, unknown> | null
+              const storage = p?.storage
               if (
                 p &&
-                p.storage === 'vectorize' &&
+                (storage === 'vectorize' || storage === 'kv' || storage === 'r2') &&
                 typeof p.storageId === 'string' &&
+                p.storageId === done.resource_key &&
                 typeof p.tenantId === 'string'
               ) {
                 const result = (ack.result ?? {}) as Record<string, unknown>
                 if (result.complete === true) {
-                  await tx.query(
-                    `delete from plane_vectorize_indexes
-                    where index_id=$1 and team_id=$2 and cluster_id=$3`,
-                    [p.storageId, p.tenantId, cellId]
-                  )
-                } else if (result.complete === false) {
-                  const retry = nextVectorizePurgeOp(p, Date.now())
-                  if (!retry) {
-                    console.warn(
-                      `[openflare-plane] vectorize purge for ${p.storageId} still incomplete after ${MAX_VECTORIZE_PURGE_ATTEMPTS} attempts; leaving the index in place`
+                  if (storage === 'vectorize') {
+                    await tx.query(
+                      `delete from plane_vectorize_indexes
+                      where index_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                  } else if (storage === 'kv') {
+                    await tx.query(
+                      `insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id)
+                       select namespace_id,cluster_id,team_id from plane_kv_namespaces
+                        where physical_id=$1 and team_id=$2 and cluster_id=$3
+                       on conflict (namespace_id) do nothing`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                    await tx.query(
+                      `delete from plane_kv_namespaces
+                      where physical_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
                     )
                   } else {
                     await tx.query(
+                      `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+                       select bucket_id,bucket_name,cluster_id,team_id from plane_r2_buckets
+                        where bucket_id=$1 and team_id=$2 and cluster_id=$3
+                       on conflict (bucket_id) do nothing`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                    await tx.query(
+                      `delete from plane_r2_buckets
+                      where bucket_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [p.storageId, p.tenantId, cellId]
+                    )
+                  }
+                } else if (result.complete === false) {
+                  const retry = nextStoragePurgeOp(p, Date.now())
+                  if (!retry) {
+                    console.warn(
+                      `[openflare-plane] ${storage} purge for ${p.storageId} still incomplete after ${MAX_STORAGE_PURGE_ATTEMPTS} attempts; leaving the resource in place`
+                    )
+                  } else {
+                    // The retry continues the tenant's original purge, so it
+                    // keeps the row's team attribution; the submitter columns
+                    // stay null because this pass is system-generated.
+                    await tx.query(
                       `insert into plane_cell_ops
-                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before)
-                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6)`,
+                       (id, cell_id, worker_id, resource_key, kind, payload, expires_at, not_before, team_id)
+                     values ($1,$2,'',$3,'STORAGE_PURGE',$4,$5,$6,$7)`,
                       [
                         randomUUID(),
                         cellId,
@@ -932,6 +1058,7 @@ export function registerCellOpsAckRoutes(
                         retry.payload,
                         retry.expiresAt,
                         retry.notBefore,
+                        pendingLifecycle!.team_id,
                       ]
                     )
                   }

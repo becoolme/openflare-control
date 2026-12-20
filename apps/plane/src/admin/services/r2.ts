@@ -28,6 +28,7 @@ import {
   mountCredentials,
 } from '../../r2Mounts.js'
 import { deleteR2PublicWorkerInTransaction } from '../r2Public.js'
+import { enqueueStoragePurge } from './storagePurge.js'
 
 const R2_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
 
@@ -198,6 +199,15 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       } = await db.query('select * from plane_r2_buckets where bucket_name=$1', [body.bucketName])
       if (bucket.team_id !== body.teamId || bucket.cluster_id !== cell)
         throw new OfControlError(409, 'Bucket name already in use')
+      const {
+        rows: [purging],
+      } = await db.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+            and resource_key=$2 and payload->>'storage'='r2' limit 1`,
+        [cell, bucket.bucket_id]
+      )
+      if (purging) throw new OfControlError(409, 'R2 bucket deletion is pending')
       const target = body.backend ? mountTarget(body.backend, bucket.bucket_id) : null
       if (body.backend && inserted.rowCount) {
         const ns = mountNamespace(body.backend)
@@ -348,30 +358,53 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const name = parse(serviceName, c.req.param('bucketName'))
     const client = await deps.pool.connect()
     try {
-      await client.query('begin')
-      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
-      await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
-      const {
-        rows: [bucket],
-      } = await client.query(
-        'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
-        [name, cell]
-      )
-      if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
-      // The public-access system worker is owned by the bucket, not the user:
-      // it never blocks deletion. Removing it first keeps the serving-version
-      // reference check honest about genuinely user-owned references.
-      await deleteR2PublicWorkerInTransaction(client, bucket)
-      if (bucket.shared_storage) {
-        const serving = await client.query(
-          `select 1 from plane_workers w join plane_versions v
+      // Version admission locks `r2:<resourceId>` in whichever spelling the
+      // deployer used, so deletion must hold both the bucket-name and the
+      // physical-id key before its check-then-act. The id is knowable only
+      // from the catalog row, and a concurrent create can commit between a
+      // lockless pre-read and the lock acquisition (creation holds the same
+      // `r2:<name>` key through commit, so the name lock alone cannot prove
+      // the id). Re-verify inside the critical section and retry once with
+      // the complete key set: the second pre-read necessarily observes the
+      // committed row, so a repeated mismatch means the row is being churned
+      // by something outside this lifecycle and failing closed is correct.
+      for (let attempt = 0; ; attempt++) {
+        await client.query('begin')
+        const preliminary = await client.query(
+          'select bucket_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+          [name, cell]
+        )
+        const lockKeys = new Set(['r2:' + name])
+        if (preliminary.rows[0]?.bucket_id)
+          lockKeys.add('r2:' + String(preliminary.rows[0].bucket_id))
+        for (const key of [...lockKeys].sort()) {
+          await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [key])
+        }
+        await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+        const {
+          rows: [bucket],
+        } = await client.query(
+          'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
+          [name, cell]
+        )
+        if (bucket && !lockKeys.has('r2:' + String(bucket.bucket_id))) {
+          await client.query('rollback')
+          if (attempt === 0) continue
+          throw new OfControlError(409, 'R2 bucket is being recreated; retry the delete')
+        }
+        if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
+        await deleteR2PublicWorkerInTransaction(client, bucket)
+        if (bucket.shared_storage) {
+          const serving = await client.query(
+            `select 1 from plane_workers w join plane_versions v
            on v.worker_id=w.id and v.version_id=w.active_version_id
            where w.cluster_id=$1 and w.team_id=$2 and exists (
              select 1 from jsonb_each_text(v.r2_binding_routes) r where r.value=$3) limit 1`,
-          [cell, bucket.team_id, bucket.bucket_id]
-        )
-        if (serving.rowCount)
-          throw new OfControlError(409, 'A selected Worker version references this R2 bucket')
+            [cell, bucket.team_id, bucket.bucket_id]
+          )
+          if (serving.rowCount)
+            throw new OfControlError(409, 'A selected Worker version references this R2 bucket')
+        }
         const {
           rows: [mount],
         } = await client.query(
@@ -397,22 +430,67 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
             202
           )
         }
-        await client.query(
-          'insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id) values($1,$2,$3,$4)',
-          [bucket.bucket_id, name, cell, bucket.team_id]
+        if (mount) {
+          if (bucket.shared_storage) {
+            await client.query(
+              `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+             values($1,$2,$3,$4) on conflict (bucket_id) do nothing`,
+              [bucket.bucket_id, name, cell, bucket.team_id]
+            )
+          }
+          await client.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
+            cell,
+            bucket.bucket_id,
+          ])
+          await client.query(
+            "update plane_r2_mounts set state='detached',credentials=null,next_credentials=null,probe_key=null,probe_id=null where bucket_id=$1",
+            [bucket.bucket_id]
+          )
+          await client.query('delete from plane_r2_buckets where bucket_id=$1', [bucket.bucket_id])
+          await client.query('commit')
+          return c.json({ data: { deleted: true } })
+        }
+        if (!bucket.shared_storage) {
+          throw new OfControlError(
+            409,
+            'R2 bucket uses legacy split storage and cannot be purged safely'
+          )
+        }
+        const op = await enqueueStoragePurge(
+          cell,
+          {
+            kind: 'r2',
+            id: String(bucket.bucket_id),
+            tenantId: String(bucket.team_id),
+          },
+          client,
+          async () => {
+            await client.query(
+              `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+             values($1,$2,$3,$4) on conflict (bucket_id) do nothing`,
+              [bucket.bucket_id, name, cell, bucket.team_id]
+            )
+            await client.query(
+              "delete from plane_cell_ops where cell_id=$1 and resource_key=$2 and kind<>'STORAGE_PURGE'",
+              [cell, bucket.bucket_id]
+            )
+          },
+          opSubmitter(c)
+        )
+        await client.query('commit')
+        return c.json(
+          {
+            data: {
+              opId: op.opId,
+              seq: op.seq,
+              channel: 'cell',
+              status: 'PURGE_PENDING',
+              statusUrl: opStatusUrl(cell, op.opId),
+            },
+          },
+          202
         )
       }
-      await client.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
-        cell,
-        bucket.bucket_id,
-      ])
-      await client.query(
-        "update plane_r2_mounts set state='detached',credentials=null,next_credentials=null,probe_key=null,probe_id=null where bucket_id=$1",
-        [bucket.bucket_id]
-      )
-      await client.query('delete from plane_r2_buckets where bucket_id=$1', [bucket.bucket_id])
-      await client.query('commit')
-      return c.json({ data: { deleted: true } })
     } catch (error) {
       await client.query('rollback')
       throw error
@@ -431,29 +509,51 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
       throw new OfControlError(400, 'Scope fields are server-injected')
     }
+    // Validate the cell payload before taking a connection so malformed
+    // input fails with a 400 without touching the database.
+    const cellPayload = r2CellPayload(body.kind, body.payload)
     const opId = randomUUID()
     const submitter = opSubmitter(c)
-    const inserted = await deps.pool.query(
-      `with bucket as (select b.team_id,b.bucket_id from plane_r2_buckets b where bucket_name=$1 and cluster_id=$2 and not exists(select 1 from plane_r2_mounts m where m.bucket_id=b.bucket_id and (not initialized or detach_op is not null)) for share)
-       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
-       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),bucket.team_id,$7,$8,$9 from bucket`,
-      [
-        name,
-        cell,
-        opId,
-        body.kind,
-        r2CellPayload(body.kind, body.payload),
-        body.expiresAt ?? null,
-        ...opSubmitterValues(submitter),
-      ]
-    )
-    if (!inserted.rowCount) {
-      const found = await deps.pool.query(
-        'select 1 from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
-        [name, cell]
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      // Serialize with bucket deletion before evaluating the purge/mount
+      // predicates; the lifecycle route holds the same bucket-name lock while
+      // it clears pending work and enqueues STORAGE_PURGE.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
+      const inserted = await client.query(
+        `with bucket as (select b.team_id,b.bucket_id from plane_r2_buckets b where bucket_name=$1 and cluster_id=$2 and not exists(select 1 from plane_r2_mounts m where m.bucket_id=b.bucket_id and (not initialized or detach_op is not null)) and not exists(select 1 from plane_cell_ops purge where purge.cell_id=$2 and purge.kind='STORAGE_PURGE' and purge.status='PENDING' and purge.resource_key=b.bucket_id and purge.payload->>'storage'='r2') for share)
+         insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at,team_id,submitter_kind,submitter_id,submitter_label)
+         select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),coalesce(to_timestamp($6::double precision), now() + interval '1 hour'),bucket.team_id,$7,$8,$9 from bucket`,
+        [
+          name,
+          cell,
+          opId,
+          body.kind,
+          cellPayload,
+          body.expiresAt ?? null,
+          ...opSubmitterValues(submitter),
+        ]
       )
-      if (found.rowCount) throw new OfControlError(409, 'R2 proxy backend is not ready')
-      throw new OfControlError(404, 'R2 bucket not found')
+      if (!inserted.rowCount) {
+        const found = await client.query(
+          `select exists (
+             select 1 from plane_cell_ops purge where purge.cell_id=$2 and purge.kind='STORAGE_PURGE'
+               and purge.status='PENDING' and purge.resource_key=b.bucket_id and purge.payload->>'storage'='r2'
+           ) as purging
+           from plane_r2_buckets b where b.bucket_name=$1 and b.cluster_id=$2`,
+          [name, cell]
+        )
+        if (found.rows[0]?.purging) throw new OfControlError(409, 'R2 bucket deletion is pending')
+        if (found.rowCount) throw new OfControlError(409, 'R2 proxy backend is not ready')
+        throw new OfControlError(404, 'R2 bucket not found')
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
     }
     return c.json({ data: { opId, channel: 'cell', statusUrl: opStatusUrl(cell, opId) } }, 202)
   })
@@ -470,9 +570,11 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
          from plane_cell_ops
         where cell_id=$1 and resource_key=$2 and kind like 'R2\\_%'
-        order by seq desc limit 100`,
+        order by seq desc limit 101`,
       [c.req.param('cellId'), bucket.bucket_id]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated } })
   })
 }

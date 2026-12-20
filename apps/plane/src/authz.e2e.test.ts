@@ -62,7 +62,6 @@ class NoBundles implements BundleStore {
 }
 
 type Headers = Record<string, string>
-
 maybe('authorization negative matrix e2e', () => {
   let app: ReturnType<typeof createApp>
   let pool: Pool
@@ -116,6 +115,7 @@ maybe('authorization negative matrix e2e', () => {
       consolePassword: PASSWORD,
       signing: resolvePlaneSigningKey('authz-signing-secret-test-0000000001'),
       secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
+      activationAckTimeoutMs: 0,
       hyperdriveDnsLookup: async () => [{ address: '93.184.215.14', family: 4 }],
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
@@ -314,6 +314,25 @@ maybe('authorization negative matrix e2e', () => {
       }
     })
 
+    it('team mTLS certificates are master-only before the handler, not teams:read/write', async () => {
+      const base = '/api/v1/teams/authz-a/mtls-certificates'
+      const routes: [string, string, unknown?][] = [
+        ['GET', base],
+        ['GET', `${base}/missing`],
+        ['POST', base, {}],
+        ['PUT', `${base}/missing`, {}],
+        ['DELETE', `${base}/missing`],
+      ]
+      for (const scopes of [['teams:read'], ['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(res.body.error.code).toBe('OF_API_KEY_SCOPE')
+        }
+      }
+    })
+
     it('the team secrets store is master-only, not teams:read/write', async () => {
       await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
         CELL,
@@ -472,6 +491,110 @@ maybe('authorization negative matrix e2e', () => {
       // No denied attempt changed anything.
       expect((await ok('GET', `${base}/policy`)).data).toEqual(before)
       expect((await call('GET', `${base}/actions`, admin)).status).toBe(200)
+    })
+  })
+
+  describe('API keys: classified fallout uses resource scopes', () => {
+    it('backup destinations use backups:read and backups:write', async () => {
+      const path = '/api/v1/backup-destinations'
+      const destination = {
+        name: 'authz-destination',
+        endpoint: 'https://backup.example.test',
+        bucket: 'authz-backups',
+        accessKey: 'access',
+        secretKey: 'write-only-secret',
+      }
+      const read = await key(['backups:read'])
+      const write = await key(['backups:write'])
+      const other = await key(['workers:read'])
+      expect((await call('GET', path, other)).status).toBe(403)
+      expect((await call('POST', path, read, destination)).status).toBe(403)
+      expect((await call('POST', path, other, destination)).status).toBe(403)
+
+      const created = await call('POST', path, write, destination)
+      expect(created.status).toBe(201)
+      const id = created.body.data.destination.id as string
+      try {
+        const listed = await call('GET', path, read)
+        expect(listed.status).toBe(200)
+        expect(listed.body.data.destinations.map((d: any) => d.id)).toContain(id)
+        expect(JSON.stringify(listed.body)).not.toContain(destination.secretKey)
+        // Write does not imply read.
+        expect((await call('GET', path, write)).status).toBe(403)
+        expect((await call('PATCH', `${path}/${id}`, read, { enabled: false })).status).toBe(403)
+        expect((await call('PATCH', `${path}/${id}`, write, { enabled: false })).status).toBe(200)
+        expect((await call('DELETE', `${path}/${id}`, read)).status).toBe(403)
+      } finally {
+        await call('DELETE', `${path}/${id}`, admin)
+      }
+      expect((await call('DELETE', `${path}/${id}`, write)).status).toBe(404)
+    })
+
+    it('worker helpers need workers:read, host metrics need observability:read', async () => {
+      const workersRead = await key(['workers:read'])
+      const workersWrite = await key(['workers:write'])
+      for (const path of [
+        '/api/v1/cron/preview?expression=*/5%20*%20*%20*%20*',
+        '/api/v1/worker-compatibility',
+      ]) {
+        expect((await call('GET', path, workersRead)).status, path).toBe(200)
+        expect((await call('GET', path, workersWrite)).status, path).toBe(403)
+        expect((await call('GET', path, viewerA)).status, path).toBe(403)
+      }
+
+      const host = '/api/v1/metrics/host'
+      const observabilityRead = await key(['observability:read'])
+      const observabilityWrite = await key(['observability:write'])
+      expect((await call('GET', host, observabilityRead)).status).toBe(200)
+      expect((await call('GET', host, observabilityWrite)).status).toBe(403)
+      expect((await call('GET', host, workersRead)).status).toBe(403)
+      expect((await call('GET', host, viewerA)).status).toBe(403)
+    })
+
+    it('system administration needs system:read / system:write and keeps system hooks master-only', async () => {
+      const read = await key(['system:read'])
+      const write = await key(['system:write'])
+      const wildcard = await key(['*'])
+      const other = await key(['teams:read'])
+
+      expect((await call('GET', '/api/v1/enrollment-info', other)).status).toBe(403)
+      expect((await call('GET', '/api/v1/enrollment-info', read)).status).toBe(200)
+      expect((await call('GET', '/api/v1/enrollment-info', write)).status).toBe(403)
+
+      // Invalid prune input still proves admission: validation runs only after authz.
+      const badPrune = { keepPerCell: -1 }
+      expect((await call('POST', '/api/v1/maintenance/prune', read, badPrune)).status).toBe(403)
+      expect((await call('POST', '/api/v1/maintenance/prune', other, badPrune)).status).toBe(403)
+      expect((await call('POST', '/api/v1/maintenance/prune', write, badPrune)).status).toBe(400)
+
+      // System updater hooks stay master-only even for a wildcard key.
+      for (const suffix of ['start', 'channel', 'edge-mode', 'scale-zero']) {
+        for (const auth of [wildcard, write]) {
+          expect(
+            (await call('POST', `/api/v1/system/update/${suffix}`, auth, {})).status,
+            suffix
+          ).toBe(403)
+        }
+      }
+      // Release advisories are member-allow-listed console state, not a key surface.
+      expect((await call('GET', '/api/v1/system/advisories', wildcard)).status).toBe(403)
+      // Members and worker tokens are not admitted to system administration.
+      expect((await call('GET', '/api/v1/system/settings', viewerA)).status).toBe(403)
+      expect(
+        (await call('PUT', '/api/v1/system/settings', viewerA, { group: 'alerts' })).status
+      ).toBe(403)
+      const workerToken = bearer(
+        (
+          await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+            label: 'fallout-worker',
+            scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          })
+        ).data.token
+      )
+      expect((await call('GET', '/api/v1/system/settings', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/metrics/host', workerToken)).status).toBe(403)
+      expect((await call('GET', '/api/v1/cron/preview', workerToken)).status).toBe(403)
     })
   })
 
@@ -2204,6 +2327,45 @@ maybe('authorization negative matrix e2e', () => {
 
     afterAll(async () => {
       await setAllowA(false)
+    })
+
+    it('team members are isolated on worker-log exports and only deployers write them', async () => {
+      const collectionA = '/api/v1/teams/authz-a/log-exports'
+      const destination = {
+        type: 's3',
+        endpoint: 'https://minio.example.com',
+        bucket: 'authz-logs',
+        accessKeyId: 'authz-access',
+        secretAccessKey: 'authz-secret',
+        region: 'auto',
+      }
+      const deployerMutation = { ...deployerSession, 'x-openflare-console-request': '1' }
+      const viewerMutation = { ...viewerSession, 'x-openflare-console-request': '1' }
+      const created = await call('POST', collectionA, deployerMutation, {
+        name: 'authz-log-export',
+        workerName: 'app',
+        destination,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      const exportId = created.body.data.export.exportId as string
+      const detailA = `${collectionA}/${exportId}`
+      try {
+        expect((await call('GET', collectionA, viewerSession)).status).toBe(200)
+        expect((await call('PATCH', detailA, viewerMutation, { enabled: false })).status).toBe(403)
+        expect((await call('GET', '/api/v1/teams/authz-b/log-exports', viewerSession)).status).toBe(
+          403
+        )
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, viewerSession)).status
+        ).toBe(403)
+        // Even a master caller cannot use the id through the wrong team URL:
+        // ownership is part of the lookup, so existence does not leak across teams.
+        expect(
+          (await call('GET', `/api/v1/teams/authz-b/log-exports/${exportId}`, admin)).status
+        ).toBe(404)
+      } finally {
+        expect((await call('DELETE', detailA, deployerMutation)).status).toBe(200)
+      }
     })
 
     it('the API refuses a path that percent-encodes an unreserved character', async () => {

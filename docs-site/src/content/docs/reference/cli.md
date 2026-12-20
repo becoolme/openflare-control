@@ -3,7 +3,13 @@ title: "`of` CLI reference"
 description: Every command, subcommand, flag and environment variable of the of command-line tool that is relevant to deploying and operating workers on a self-hosted OpenFlare.
 ---
 
-`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project, bundles it, and deploys it to an OpenFlare control plane. `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others). A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error.
+`of` is the OpenFlare command-line tool. It reads a Cloudflare-style worker project (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, or `cloudflare.config.ts`/`.js`), bundles it, and deploys it to an OpenFlare control plane. It also manages the data resources that workers bind to (KV, R2, D1, Queues, and others).
+
+On OpenFlare main, `of` selects the first existing configuration in this order: `cloudflare.config.ts`, `cloudflare.config.js`, `wrangler.config.ts`, `wrangler.config.js`, `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml`; the legacy `of.toml` is read only when none of those exist. A KV binding that omits `id`, an R2 binding that omits `bucket_name`, or a D1 binding that omits `database_id` is auto-provisioned at deploy time under a deterministic name derived from the worker and binding, and a missing queue is created under its configured name. An explicitly declared identifier that does not exist is still an error.
+
+:::caution[Features not yet in a numbered CLI release]
+This page tracks the CLI implementation on OpenFlare main. Items marked **unreleased CLI** are merged there but are absent from numbered release `of-v0.1.21`. In particular, `of-v0.1.21` rejects `wrangler.config.ts`/`.js`, requires every KV/R2/D1 binding to name an existing resource, does not create missing queues, and offers only `of k2 list|create|get|delete`. Run `of --version` and `of <command> --help`; with `of-v0.1.21`, use `wrangler.toml`/JSON/JSONC or `cloudflare.config.*`, create resources explicitly before deploying, and use the management API for K2 consumption.
+:::
 
 :::note
 `of-v0.1.21` and earlier predate deploy-time resource provisioning: those releases require pre-created explicit resources. `of-v0.1.21` and earlier predate the embedded `wrangler.config.*` loader: those releases reject `wrangler.config.*`. Check your binary with `of --version` and read the CLI release notes for the behavior of newer releases.
@@ -285,7 +291,7 @@ of kv bulk put|delete [json-file|-] (--namespace-id <id> | --namespace <title|id
 ```
 
 - `--namespace` resolves a unique title or id and fails when it is ambiguous. `--namespace-id` uses the id directly.
-- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. Values must be UTF-8 and at most 1 MiB through the control plane. `--expiration-ttl` must be at least 60 seconds and cannot be combined with `--expiration`.
+- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. Values must be UTF-8 and at most 1 MiB through the control plane. `--expiration-ttl` must be at least 60 seconds, `--expiration` must be at least 60 seconds in the future, and they cannot be combined.
 - `get` returns a UTF-8 `value` view and a lossless `valueBase64`.
 - `bulk put` reads a JSON array of 1-1000 objects with string `key` and `value` (plus optional expiration and metadata); `bulk delete` reads 1-1000 keys. Each value is at most 1 MiB and decoded values total at most 8 MiB. Duplicate keys are rejected up front. Batches are validated as a whole, but they are not atomic once writes start.
 - Every command also accepts `--wait-ms` and `--profile`.
@@ -354,10 +360,10 @@ These commands exist in the usage text and manage control-plane rows. They follo
 | `of hyperdrive list\|create\|get\|delete\|credential` | Hyperdrive configurations. `--origin` must be a credential-less `postgres://host[:port]/db` URL; the password is read from stdin. Delete is refused while a version references the resource. |
 | `of pg list\|create\|get\|update\|delete\|credential` | Postgres tenants. |
 | `of k2 list\|create\|get\|delete` | K2 event-log streams (`--wait-ms` supported). |
-| `of k2 subscribe\|subscriptions\|unsubscribe` | Manage consumption subscriptions (`--start-at earliest\|latest` on subscribe). |
-| `of k2 consume` | Lease a batch: `consume <stream> <subscription-id> --worker <id> [--max-records <n>]`. |
-| `of k2 ack\|nack\|extend` | Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
-| `of k2 config\|configure` | Read retention, or set it with `--retention-seconds <n>`. |
+| `of k2 subscribe\|subscriptions\|unsubscribe` | **Unreleased CLI.** Manage consumption subscriptions (`--start-at earliest\|latest` on subscribe). |
+| `of k2 consume` | **Unreleased CLI.** Lease a batch: `consume <stream> <subscription-id> --worker <id> [--max-records <n>]`. |
+| `of k2 ack\|nack\|extend` | **Unreleased CLI.** Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
+| `of k2 config\|configure` | **Unreleased CLI.** Read retention, or set it with `--retention-seconds <n>`. |
 | `of vectorize list\|create\|delete` | Vectorize indexes. |
 | `of flagship list\|get\|put\|delete\|publish` | Feature-flag apps. Successful writes are published; `publish` is the manual recovery step. |
 | `of secrets-store list\|put\|delete\|publish` | Secrets Store secrets (values on stdin). |

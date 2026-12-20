@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
@@ -143,18 +143,20 @@ const dirty = computed(
 const anyDirty = computed(() =>
   moduleFiles.value.some((f) => !f.readOnly && f.text !== originalText(f.name))
 )
+const filesDirty = computed(() => dirty.value || anyDirty.value)
+useDirtyGuard(filesDirty)
 watch(dirty, (d) => {
   if (d && (deployPhase.value === 'live' || deployPhase.value === 'stale')) deployPhase.value = 'idle'
 })
-const originals = new Map<string, string>()
+const originals = ref(new Map<string, string>())
 function originalText(n: string): string {
-  return originals.get(n) ?? ''
+  return originals.value.get(n) ?? ''
 }
 watch(
   moduleFiles,
   (fs) => {
-    originals.clear()
-    for (const f of fs) originals.set(f.name, f.text)
+    originals.value.clear()
+    for (const f of fs) originals.value.set(f.name, f.text)
   },
   { immediate: true }
 )
@@ -277,6 +279,10 @@ async function save() {
     deployPhase.value = 'idle'
     return
   }
+  // The plane accepted exactly these module bytes. Mark them clean at once;
+  // the later detail refresh only confirms normalization/convergence and may
+  // lag behind the successful write.
+  for (const f of moduleFiles.value) originals.value.set(f.name, f.text)
   loadedVersionId.value = null
   await refresh()
   if (filesDisposed) return
@@ -294,11 +300,6 @@ async function save() {
   deployPhase.value = applied ? 'live' : 'stale'
   if (applied) useToasts().ok(t('worker.files.liveOnEdge'))
 }
-onBeforeRouteLeave(() => {
-  if ((dirty.value || anyDirty.value) && !window.confirm(t('worker.files.discardConfirm')))
-    return false
-})
-
 const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
     return t('worker.files.deploying')
@@ -328,7 +329,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
           <span v-if="!f.readOnly && f.text !== originalText(f.name)" class="wf-dirty">●</span>
           <span class="wf-size">{{ fmtSize(f) }}</span>
         </button>
-        <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">{{ t('worker.files.noFiles') }}</div>
+        <div v-if="files.length === 0 && !bundleLoading && !bundleError" class="muted" style="font-size: 12.5px; padding: 8px">{{ t('worker.files.noFiles') }}</div>
         <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
       </section>
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
@@ -356,7 +357,9 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             >{{ saveButtonLabel }}</UiButton>
           </span>
         </div>
+        <div v-if="bundleLoading && !files.length" style="padding: 14px"><UiSkeleton :lines="8" /></div>
         <UiCodeEditor
+          v-else
           :key="selectedName"
           v-model="draft"
           :readonly="selected?.readOnly ?? false"

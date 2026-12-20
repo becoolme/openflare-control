@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
 definePageMeta({
@@ -8,7 +11,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => {
@@ -22,7 +25,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
       ? consoleApi<{ buckets: R2BucketInfo[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/r2/buckets`
         )
-      : Promise.resolve({ buckets: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.buckets ?? [])
@@ -51,12 +54,36 @@ const remote = reactive({
   secretAccessKey: '',
 })
 const rotate = ref<R2BucketInfo | null>(null)
+const writeTest = ref(false)
+function createSnapshot() {
+  return {
+    createName: createName.value,
+    backendType: backendType.value,
+    writeTest: writeTest.value,
+    remote: JSON.parse(JSON.stringify(remote)) as typeof remote,
+  }
+}
+const createBaseline = ref(createSnapshot())
+const r2FormDirty = computed(
+  () =>
+    (createOpen.value && !sameVersionValue(createSnapshot(), createBaseline.value)) ||
+    (rotate.value !== null && (remote.accessKeyId !== '' || remote.secretAccessKey !== ''))
+)
+useDirtyGuard(r2FormDirty)
 const clearCredentials = () => {
   remote.accessKeyId = ''
   remote.secretAccessKey = ''
 }
+function openCreate() {
+  createBaseline.value = createSnapshot()
+  createError.value = null
+  createOpen.value = true
+}
 watch(createOpen, (open) => {
-  if (!open) clearCredentials()
+  if (open) return
+  clearCredentials()
+  // Never let the comparison snapshot retain a secret after the dialog closes.
+  createBaseline.value = createSnapshot()
 })
 watch(rotate, (item) => {
   if (!item) clearCredentials()
@@ -71,7 +98,15 @@ const backendPending = computed(() =>
       (b.backend && !b.checked_at)
   )
 )
-useVisiblePolling(() => refresh(), 3000, backendPending)
+const purges = usePendingPurges('r2')
+const purgePending = computed(() =>
+  purges.anyListed(items.value.filter((b) => !b.backend).map((b) => b.bucket_name))
+)
+useVisiblePolling(
+  () => refresh(),
+  3000,
+  computed(() => backendPending.value || purgePending.value)
+)
 async function probe(it: R2BucketInfo, update = false) {
   const result = await action.run(
     () =>
@@ -97,7 +132,6 @@ async function probe(it: R2BucketInfo, update = false) {
   }
 }
 
-const writeTest = ref(false)
 const probeMessage = ref('')
 const testing = ref(false)
 function closeCreate() {
@@ -175,8 +209,8 @@ async function submitCreate() {
     { success: t('r2.bucketCreated') }
   )
   if (done !== undefined) {
-    createOpen.value = false
     createName.value = ''
+    createOpen.value = false
 
     await refresh()
   } else createError.value = action.error.value ?? t('r2.createFailed')
@@ -229,10 +263,16 @@ async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
   const done = await action.run(() => apiDeleteR2(activeCell.value, rowMenu.item!.bucket_name), {
-    success: it.backend ? t('r2.detachRequested') : t('r2.bucketDeleted'),
+    success: (result) =>
+      it.backend
+        ? t('r2.detachRequested')
+        : result.opId
+          ? t('r2.deleteStarted')
+          : t('r2.bucketDeleted'),
   })
   if (done !== undefined) {
     confirmDelete.value = false
+    if (!it.backend && done.opId) purges.mark(it.bucket_name)
     await refresh()
   }
 }
@@ -254,7 +294,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('r2.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('r2.subtitle') }}</p>
       </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('r2.create') }}</UiButton>
+      <UiButton variant="primary" @click="openCreate"><UiIcon name="plus" />{{ t('r2.create') }}</UiButton>
     </div>
 
     <section class="card" style="padding: 0">
@@ -264,12 +304,12 @@ function syncPublicAccess(updated: R2BucketInfo) {
           <input v-model="query" type="search" :placeholder="t('r2.filterPlaceholder')" :aria-label="t('r2.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="4" />
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />

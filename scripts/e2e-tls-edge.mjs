@@ -122,7 +122,9 @@ function curlEdge(
   try {
     output = execFileSync('curl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   } catch (error) {
-    throw new Error(`curl https://${host}${path} failed: ${error.stderr || error.message}`)
+    throw new Error(`curl https://${host}${path} failed: ${error.stderr || error.message}`, {
+      cause: error,
+    })
   }
   const index = output.lastIndexOf(`\n${marker}`)
   if (index < 0) throw new Error(`curl status marker missing for ${host}${path}`)

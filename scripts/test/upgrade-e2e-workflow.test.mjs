@@ -68,6 +68,26 @@ test('upgrade e2e exercises postgres_password migration and verifies backups', (
   assert.match(drill, /docker', \['inspect', '--format', '\{\{json \.Config\.Env\}\}'/)
 })
 
+test('upgrade e2e runs a rollback leg from the closest previous release (#2062)', () => {
+  const workflow = load('.github/workflows/upgrade-e2e.yml')
+  const resolve = commands(workflow.jobs.resolve)
+  assert.match(
+    resolve,
+    /include\.push\(\{ baseline: baselines\[0\], candidate, rollback: true \}\)/,
+    'rollback leg uses the closest previous release'
+  )
+  const upgrade = commands(workflow.jobs.upgrade)
+  assert.match(upgrade, /ROLLBACK_E2E/)
+  assert.match(upgrade, /--rollback/)
+  const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  assert.match(script, /--rollback/)
+  assert.match(script, /requesting updater rollback/)
+  assert.match(script, /restored legacy config permissions/)
+  assert.match(script, /ROLLBACK_REQUIRES_BACKUP/)
+  assert.match(script, /assertLegacyConfigModes/)
+  assert.match(script, /legacy rollback config mode/)
+})
+
 test('stable and rc release notes point manual-compose upgrades at --upgrade-env', () => {
   const workflow = load('.github/workflows/release-images.yml')
   const steps = workflow.jobs['release-assets'].steps ?? []

@@ -286,7 +286,7 @@ const fmtTime = (iso: string | null | undefined) =>
           variant="secondary"
           size="sm"
           class="d1s-del"
-          :disabled="!!workers?.length"
+          :disabled="!!workers?.length || (!workers && !workersError)"
           @click="openDelete"
           >Delete database</UiButton
         >

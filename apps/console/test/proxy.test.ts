@@ -3,7 +3,7 @@ import { createServer, request } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — plain .mjs modules, no types
 import { createProxy } from '../server/proxy.mjs'
 
@@ -201,9 +201,43 @@ describe('createProxy', () => {
     up.srv.close()
 
     const dead = createProxy({ planeUrl: 'http://127.0.0.1:1', adminToken: 'adm' })
-    const res2 = await callProxy(dead, { method: 'GET' })
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let res2
+    try {
+      res2 = await callProxy(dead, { method: 'GET' })
+      expect(logSpy).toHaveBeenCalledWith(
+        '[openflare-console] proxied upstream request failed:',
+        expect.any(Error)
+      )
+    } finally {
+      logSpy.mockRestore()
+    }
     expect(res2.status).toBe(502)
-    expect(JSON.parse(res2.body.toString()).error.code).toBe('PLANE_UNAVAILABLE')
+    expect(JSON.parse(res2.body.toString())).toEqual({
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  })
+
+  it('keeps an explicit unavailable message while omitting exception details', async () => {
+    const dead = createProxy({
+      planeUrl: 'http://127.0.0.1:1',
+      adminToken: 'adm',
+      unavailableCode: 'UPDATER_UNAVAILABLE',
+      unavailableMessage: 'updater service is unavailable',
+    })
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let res
+    try {
+      res = await callProxy(dead, { method: 'GET' })
+    } finally {
+      logSpy.mockRestore()
+    }
+    expect(res.status).toBe(502)
+    expect(JSON.parse(res.body.toString()).error).toEqual({
+      code: 'UPDATER_UNAVAILABLE',
+      message: 'updater service is unavailable',
+    })
   })
 
   it('never relays upstream hop-by-hop headers', async () => {
@@ -240,6 +274,24 @@ describe('createProxy', () => {
     expect(up.seen.body.length).toBe(0)
     expect(up.seen.headers['content-length']).toBeUndefined()
     up.srv.close()
+  })
+
+  it('drops upstream Set-Cookie headers instead of collapsing multiple values', async () => {
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'set-cookie': ['first=one; Path=/', 'second=two; Path=/'],
+      })
+      res.end('ok')
+    })
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+    const { port } = srv.address() as { port: number }
+    const proxy = createProxy({ planeUrl: `http://127.0.0.1:${port}`, adminToken: 'adm' })
+    const res = await callProxy(proxy, { method: 'GET' })
+    expect(res.status).toBe(200)
+    expect(res.headers['set-cookie']).toBeUndefined()
+    expect(res.body.toString()).toBe('ok')
+    srv.close()
   })
 
   it('asks upstream for identity and drops stale length/encoding headers', async () => {

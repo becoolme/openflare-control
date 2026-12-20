@@ -12,6 +12,7 @@ import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
 import ApiKeysPage from '~/pages/api-keys.vue'
 import BackupsPage from '~/pages/backups.vue'
 import BrowserRunPage from '~/pages/browser-run.vue'
+import AppSettingsPage from '~/pages/apps/[name]/settings.vue'
 import WorkflowPage from '~/pages/workflows/[name].vue'
 import KvPage from '~/pages/kv/[namespace].vue'
 import IconButton from '~/components/ui/IconButton.vue'
@@ -73,6 +74,59 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('destructive confirmations', () => {
+  it.each([
+    ['Restart', 'Restart app', 'Restart api?', 'replacement replicas are ready', 'restart'],
+    ['Stop', 'Stop app', 'Stop api?', 'takes every replica offline immediately', 'stop'],
+  ])('app settings confirms before %s', async (label, confirm, title, interruption, operation) => {
+    const refresh = vi.fn()
+    const appPath = '/api/v1/cells/cell-1/teams/team-1/containers/api'
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ params: { name: 'api' }, query: { team: 'team-1' } }))
+    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
+    vi.stubGlobal('useStandaloneContainer', () => ({
+      detail: ref({
+        container: {
+          name: 'api',
+          teamId: 'team-1',
+          image: 'ghcr.io/acme/api:1',
+          ports: [{ name: 'http', containerPort: 8080 }],
+          instance: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 },
+          replicas: 1,
+          restartPolicy: 'always',
+          readonlyRootfs: true,
+        },
+      }),
+      apiPath: ref(appPath),
+      refresh,
+    }))
+    api.mockImplementation(async (_path: string, opts?: { method?: string }) =>
+      opts?.method ? {} : { volumes: [] }
+    )
+    const wrapper = mount(AppSettingsPage, {
+      global: {
+        components: { ...global.components, UiDialog: Dialog },
+        stubs: { teleport: true },
+      },
+    })
+    await flushPromises()
+    const click = async (text: string) => {
+      await button(wrapper, text).trigger('click')
+      await flushPromises()
+    }
+    const postCalls = () => api.mock.calls.filter(([, o]) => o?.method === 'POST')
+
+    await click(label)
+    expect(postCalls()).toHaveLength(0)
+    expect(wrapper.text()).toContain(title)
+    expect(wrapper.text()).toContain(interruption)
+    await click('Cancel')
+    expect(postCalls()).toHaveLength(0)
+    await click(label)
+    await click(confirm)
+    expect(api).toHaveBeenCalledWith(`${appPath}/${operation}`, { method: 'POST' })
+    expect(refresh).toHaveBeenCalled()
+  })
+
   it('JsonVariableEditor removes a variable only after an inline confirmation', async () => {
     const wrapper = mount(JsonVariableEditor, {
       props: { values: { CONFIG: { nested: true } } },
@@ -950,7 +1004,7 @@ describe('destructive confirmations', () => {
     vi.stubGlobal('apiSetBrowserBinding', setBinding)
     vi.stubGlobal('apiListBrowserRuns', async () => ({ runs: [] }))
     const support = { status: 'unavailable', note: 'n/a' }
-    vi.stubGlobal('useAsyncData', async () => ({
+    vi.stubGlobal('useLazyAsyncData', () => ({
       data: ref({
         capability: true,
         capabilitiesKnown: true,

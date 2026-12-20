@@ -34,7 +34,18 @@ export const versionPreviewCreateInput = z
       .min(MIN_VERSION_PREVIEW_TTL_SECONDS)
       .max(MAX_VERSION_PREVIEW_TTL_SECONDS)
       .optional(),
-    accessMode: z.enum(['TOKEN', 'PUBLIC']).optional(),
+    accessMode: z
+      .enum(['TOKEN', 'PUBLIC'])
+      .optional()
+      .describe(
+        'TOKEN is the default and keeps the preview behind the preview token gate. PUBLIC makes the preview URL unauthenticated; because the preview runs with copied production secrets and shared bindings, PUBLIC requires confirmProductionExposure: true.'
+      ),
+    confirmProductionExposure: z
+      .boolean()
+      .optional()
+      .describe(
+        'Acknowledges that a PUBLIC saved-version preview is unauthenticated and runs with copied production secrets and shared bindings.'
+      ),
   })
   .strict()
 
@@ -109,6 +120,7 @@ export function registerVersionPreviews(app: Hono, deps: AdminDeps): void {
         versionIdentifier,
         ttlSeconds,
         accessMode,
+        confirmProductionExposure: body.confirmProductionExposure,
         previewDomain,
         ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
         actorId: actorOf(c),

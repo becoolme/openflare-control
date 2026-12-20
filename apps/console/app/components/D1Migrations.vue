@@ -4,7 +4,7 @@ const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.database)}/migrations`
 )
-const { data, error, refresh } = useLazyAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => base.value,
   () =>
     consoleApi<{
@@ -106,6 +106,7 @@ async function apply() {
       ></p
     >
     <UiBanner v-if="error" tone="err" icon="warn" role="alert">{{ error.message }}</UiBanner>
+    <UiSkeleton v-else-if="pending && !data" :lines="3" />
     <table
       v-if="data && (data.applied.length || data.pending.length || data.failed?.length)"
       class="tbl"

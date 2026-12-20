@@ -165,7 +165,7 @@ export class GitHubAppClient {
       throw transportError(cause)
     }
 
-    let payload = null
+    let payload
     try {
       payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'GitHub response')
     } catch (cause) {

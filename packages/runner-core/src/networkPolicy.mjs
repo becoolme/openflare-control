@@ -775,7 +775,7 @@ export function parseNetworkGatewayAddresses(stdout) {
     // address of the subnet, so derive it rather than leave the gateway
     // undenied. A present but malformed value is not ignored: this parser is
     // part of the egress boundary and cannot prove which host address to deny.
-    let gateway = null
+    let gateway
     if (record.Gateway !== undefined && record.Gateway !== null && record.Gateway !== '') {
       if (typeof record.Gateway !== 'string' || !parseIpAddress(record.Gateway)) {
         policyFailure('build-network inspect output has an invalid gateway address')

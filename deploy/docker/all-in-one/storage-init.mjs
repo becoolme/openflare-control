@@ -256,10 +256,12 @@ function normalizeConfigRoot() {
 
 function normalizeUpdaterState() {
   if (!existsSync(UPDATER_STATE_DIR)) return
+  // Never widen state beyond owner/group: drop any other bits an old layout
+  // left behind before adding the updater's required owner bits.
   const plan = (bits) => (info) => ({
     uid: UPDATER_UID,
     gid: STATE_GID,
-    mode: (info.mode & 0o7777) | bits,
+    mode: (info.mode & 0o7777 & ~0o007) | bits,
   })
   walkTree(UPDATER_STATE_DIR, { directory: plan(0o700), file: plan(0o600) })
 }
@@ -280,8 +282,11 @@ function normalizePlaneStore(root) {
   // The plane runs as uid 1000 and writes these stores; a volume first
   // created by this helper must still be writable by that user.
   walkTree(root, {
-    // Setgid lets the plane's future subdirectories/files inherit the state
-    // group; group read+traverse makes them archivable by backup-runner.
+    // The intended setgid lets future plane subdirectories/files inherit the
+    // state group, but storage-init lacks CAP_FSETID, so the kernel may clear
+    // S_ISGID on fchmod; backup-runner still reads new files through the
+    // plane's primary gid 1000 (granted by its group_add). Existing entries
+    // receive gid STATE_GID and group read/traverse for archiving.
     directory: (info) => {
       const mode = info.mode & 0o7777
       return {
@@ -368,7 +373,7 @@ function normalizeCheckout() {
     walkTree(dotGit, { directory: gitPlan(0o010), file: gitPlan(0) })
   }
 
-  let tracked = ''
+  let tracked
   try {
     tracked = execFileSync(
       'git',
@@ -379,7 +384,8 @@ function normalizeCheckout() {
     // An installation checkout is always a git tree; fail the init rather
     // than silently leaving the updater unable to switch releases.
     throw new Error(
-      `unable to enumerate tracked checkout files: ${error instanceof Error ? error.message : String(error)}`
+      `unable to enumerate tracked checkout files: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     )
   }
   const seenDirs = new Set()

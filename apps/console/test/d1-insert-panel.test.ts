@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import D1InsertPanel from '~/components/D1InsertPanel.vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import UiButton from '~/components/ui/Button.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import type { D1Column } from '~/utils/d1Insert'
@@ -59,8 +60,14 @@ describe('D1InsertPanel busy state', () => {
       },
       global: { components: { UiButton, UiIconButton } },
     })
+    expect(dirtyGuardActive.value).toBe(false)
     const nameInput = wrapper.get<HTMLInputElement>('#d1i-1')
     await nameInput.setValue('ada')
+    expect(dirtyGuardActive.value).toBe(true)
+    await nameInput.setValue('')
+    expect(dirtyGuardActive.value).toBe(false)
+    await nameInput.setValue('ada')
+    expect(dirtyGuardActive.value).toBe(true)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -81,5 +88,6 @@ describe('D1InsertPanel busy state', () => {
     expect((wrapper.get('#d1i-1').element as HTMLInputElement).disabled).toBe(false)
     expect((wrapper.get('#d1i-1').element as HTMLInputElement).value).toBe('')
     expect(wrapper.text()).toContain('1 row inserted')
+    expect(dirtyGuardActive.value).toBe(false)
   })
 })

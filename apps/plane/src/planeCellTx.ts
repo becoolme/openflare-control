@@ -23,7 +23,8 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
-import { bumpWorkerVarsRevision } from './workerVarsRevision.js'
+import { enqueueWorkerLogPurge } from './logstore/purge.js'
+import { assertVersionVarsRevision, bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
   createPlaneCellPublication,
   type CreatePlaneCellPublicationInput,
@@ -157,9 +158,10 @@ class PlaneCellTx {
     return planeCellActivateVersion(this.client, workerId, versionId)
   }
 
-  /** Reference-plane-only: revalidate queue/tail references against the
-   * current rows while holding share locks, so a concurrent delete/suspend
-   * cannot race activation. Kept off OfCellTx (reference-only hardening). */
+  /** Reference-plane-only: revalidate catalog-backed binding targets plus
+   * queue/tail references against the current rows while holding share locks,
+   * so a concurrent delete/suspend cannot race activation. Kept off OfCellTx
+   * (reference-only hardening). */
   async assertVersionReferences(
     teamId: string,
     workerIdToActivate: string,
@@ -184,6 +186,10 @@ class PlaneCellTx {
 
   async bumpVarsRevision(workerId: string): Promise<number> {
     return bumpWorkerVarsRevision(this.client, workerId)
+  }
+
+  async assertVersionVarsRevision(workerId: string, versionId: string): Promise<void> {
+    return assertVersionVarsRevision(this.client, workerId, versionId)
   }
 
   /** Reference-plane-only: replace the worker's render-input vars with the
@@ -486,7 +492,20 @@ class PlaneCellTx {
       [workerId, this.clusterId]
     )
     if (deleted.rowCount === 0) throw new OfControlError(404, 'Worker not found')
+    // Deploy-hook URLs are bearer credentials scoped to this exact worker
+    // incarnation. Worker ids are deterministic (`team:name`), so a hook that
+    // survived the delete would silently become valid again for a recreated
+    // namesake. Revoke after the delete statement has taken the row lock: hook
+    // minting locks the same row, so a concurrent mint is either included in
+    // this update or can no longer resolve the deleted incarnation. Keep the
+    // row for audit history, but revoke it in the same transaction.
+    await this.client.query(
+      `update plane_deploy_hooks set revoked_at=now()
+        where target_kind='worker' and target_id=$1 and revoked_at is null`,
+      [workerId]
+    )
     await this.client.query('delete from plane_cell_ops where worker_id=$1', [workerId])
+    await enqueueWorkerLogPurge(this.client, this.clusterId, workerId)
   }
 
   async pendingDoTombstones(

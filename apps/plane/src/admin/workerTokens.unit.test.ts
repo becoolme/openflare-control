@@ -3,7 +3,7 @@ import { OfControlError } from 'openflare-control'
 import { describe, expect, it } from 'vitest'
 import { type AdminDeps } from './context.js'
 import { registerLogs } from './logs.js'
-import { authorizeWorkerToken } from './workerTokens.js'
+import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 
 const CELL = 'cell-1'
 const TEAM = 'team-a'
@@ -114,5 +114,38 @@ describe('worker token log scopes', () => {
     const res = await app.request(workerBase)
     expect(res.status).toBe(403)
     expect(JSON.stringify(await res.json())).toContain('no worker-token scope grants this route')
+  })
+})
+
+describe('worker token inventory route', () => {
+  it('bounds the list query explicitly', async () => {
+    const queries: Array<{ sql: string; values: unknown[] }> = []
+    const deps = {
+      adminToken: 'worker-tokens-admin',
+      pool: {
+        query: async (sql: string, values: unknown[] = []) => {
+          queries.push({ sql, values })
+          if (sql.includes('from plane_workers'))
+            return { rows: [{ active_version_id: 'v1' }], rowCount: 1 }
+          if (sql.includes('from plane_worker_tokens')) return { rows: [], rowCount: 0 }
+          return { rows: [], rowCount: 0 }
+        },
+      },
+    } as unknown as AdminDeps
+    const app = new Hono()
+    app.onError((err, c) =>
+      c.json(
+        { error: { message: err.message } },
+        (err instanceof OfControlError ? err.status : 500) as 400
+      )
+    )
+    registerWorkerTokens(app, deps)
+    const res = await app.request(`${workerBase}/api-tokens`, {
+      headers: { authorization: 'Bearer worker-tokens-admin' },
+    })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ tokens: [] })
+    const list = queries.find((q) => q.sql.includes('from plane_worker_tokens'))
+    expect(list?.sql).toMatch(/order by created_at desc,id limit \d+/)
   })
 })

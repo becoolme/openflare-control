@@ -2,8 +2,8 @@
 // from the vendored compatibility-date.capnp — do not edit by hand.
 // CI runs `gen_compat_flags.py --check`; any drift fails the build.
 //
-// Provenance (RV-R83): vendored capnp sha256 d57805b521720436eb28797e55968e7a9a3dfda8558bc3247494b0e5ae91a785;
-// snapshot from workerd v1.20261123.1; pinned runtime is workerd 1.20261123.1
+// Provenance (RV-R83): vendored capnp sha256 4c7b45a07855e3ebaf7863d38fefcbb8ec9374a4990f2877910d1450ada62068;
+// snapshot from workerd v1.20261214.1; pinned runtime is workerd 1.20261214.1
 // (deploy/docker/workerd.lock).
 //
 // Tenant `compatibilityFlags[]` must be a KNOWN STABLE flag. Experimental
@@ -42,6 +42,7 @@ const stable: ReadonlySet<string> = new Set([
   'delete_all_deletes_alarm',
   'delete_all_preserves_alarm',
   'diagnostics_channel_has_subscribers_getter',
+  'disable_abortsignal_rpc',
   'disable_ctx_exports',
   'disable_email_sending_queuing',
   'disable_fast_jsg_struct',
@@ -99,6 +100,7 @@ const stable: ReadonlySet<string> = new Set([
   'durable_object_io_tasks_prevent_eviction',
   'dynamic_dispatch_treat_exceptions_as_500',
   'dynamic_dispatch_tunnel_exceptions',
+  'enable_abortsignal_rpc',
   'enable_ctx_exports',
   'enable_email_sending_queuing',
   'enable_fast_jsg_struct',
@@ -146,6 +148,7 @@ const stable: ReadonlySet<string> = new Set([
   'fetch_iterable_type_support',
   'fetch_iterable_type_support_override_adjustment',
   'fetch_legacy_url',
+  'fetch_redirect_error',
   'fetch_refuses_unknown_protocols',
   'fetch_standard_url',
   'fetch_treats_unknown_protocols_as_http',
@@ -186,6 +189,7 @@ const stable: ReadonlySet<string> = new Set([
   'no_expose_global_message_channel',
   'no_fetch_iterable_type_support',
   'no_fetch_iterable_type_support_override_adjustment',
+  'no_fetch_redirect_error',
   'no_global_importscripts',
   'no_global_navigator',
   'no_handle_cross_request_promise_resolution',
@@ -209,18 +213,21 @@ const stable: ReadonlySet<string> = new Set([
   'no_request_signal_passthrough',
   'no_resizable_array_buffer_in_blob',
   'no_rpc',
+  'no_rpc_dispose_cancels_call',
   'no_set_event_target_this',
   'no_spec_compliant_dispatch_exceptions',
   'no_strict_compression_checks',
   'no_strict_crypto_checks',
   'no_temporal',
   'no_throw_on_not_implemented_tls_options',
+  'no_udp_ingress',
   'no_unhandled_rejection_after_microtask_checkpoint',
   'no_unwrap_custom_thenables',
   'no_upper_case_all_http_methods',
   'no_urlsearchparams_delete_has_value_arg',
   'no_wasm_source_url_support',
   'no_web_socket_compression',
+  'no_webcrypto_ed25519_spec_verify',
   'no_websocket_close_reason_byte_limit',
   'no_websocket_standard_binary_type',
   'no_writable_stream_spec_compliant_writer',
@@ -271,6 +278,7 @@ const stable: ReadonlySet<string> = new Set([
   'response_redirect_url_standard',
   'retain_authorization_on_cross_origin_redirect',
   'rpc',
+  'rpc_dispose_cancels_call',
   'rpc_params_dup_stubs',
   'rpc_params_transfer_stubs',
   'set_event_target_this',
@@ -295,6 +303,7 @@ const stable: ReadonlySet<string> = new Set([
   'throw_on_unrecognized_import_assertion',
   'transformstream_disable_standard_constructor',
   'transformstream_enable_standard_constructor',
+  'udp_ingress',
   'unhandled_rejection_after_microtask_checkpoint',
   'unique_ctx_per_invocation',
   'unwrap_custom_thenables',
@@ -311,6 +320,7 @@ const stable: ReadonlySet<string> = new Set([
   'web_socket_auto_reply_to_close',
   'web_socket_compression',
   'web_socket_manual_reply_to_close',
+  'webcrypto_ed25519_spec_verify',
   'webcrypto_modern_algorithms',
   'websocket_close_reason_byte_limit',
   'websocket_legacy_url_and_extensions',
@@ -337,7 +347,6 @@ const experimental: ReadonlySet<string> = new Set([
   'durable_object_get_existing',
   'durable_object_rename',
   'durable_object_snapshots',
-  'enable_abortsignal_rpc',
   'enable_ctx_version_metadata',
   'enable_d1_with_sessions_api',
   'enable_nodejs_inspector_local_dev',
@@ -346,7 +355,9 @@ const experimental: ReadonlySet<string> = new Set([
   'experimental',
   'expose_draining_reader',
   'expose_serialization_test_class',
+  'import_defer',
   'increase_websocket_message_size',
+  'internal_new_http_client',
   'js_rpc',
   'kv_direct_binding',
   'memory_cache_delete',
@@ -360,7 +371,6 @@ const experimental: ReadonlySet<string> = new Set([
   'python_zstd_snapshot',
   'r2_binding_jsrpc',
   'replica_routing',
-  'rpc_dispose_cancels_call',
   'rtti_api',
   'service_binding_extra_handlers',
   'spec_compliant_property_attributes',
@@ -409,6 +419,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['durable_object_fetch_requires_full_url', 'durable_object_fetch_allows_relative_url'],
   ['durable_object_io_tasks_prevent_eviction', 'durable_object_io_tasks_do_not_prevent_eviction'],
   ['dynamic_dispatch_tunnel_exceptions', 'dynamic_dispatch_treat_exceptions_as_500'],
+  ['enable_abortsignal_rpc', 'disable_abortsignal_rpc'],
   ['enable_ctx_exports', 'disable_ctx_exports'],
   ['enable_email_sending_queuing', 'disable_email_sending_queuing'],
   ['enable_fast_jsg_struct', 'disable_fast_jsg_struct'],
@@ -455,6 +466,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
     'fetch_iterable_type_support_override_adjustment',
     'no_fetch_iterable_type_support_override_adjustment',
   ],
+  ['fetch_redirect_error', 'no_fetch_redirect_error'],
   ['fetch_refuses_unknown_protocols', 'fetch_treats_unknown_protocols_as_http'],
   ['fetch_standard_url', 'fetch_legacy_url'],
   ['fetcher_no_get_put_delete', 'fetcher_has_get_put_delete'],
@@ -512,6 +524,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['require_returns_default_export', 'require_returns_namespace'],
   ['response_redirect_url_standard', 'response_redirect_url_original'],
   ['rpc', 'no_rpc'],
+  ['rpc_dispose_cancels_call', 'no_rpc_dispose_cancels_call'],
   ['rpc_params_dup_stubs', 'rpc_params_transfer_stubs'],
   ['set_event_target_this', 'no_set_event_target_this'],
   ['set_forwardable_email_full_headers', 'set_forwardable_email_single_headers'],
@@ -531,6 +544,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['throw_on_not_implemented_tls_options', 'no_throw_on_not_implemented_tls_options'],
   ['throw_on_unrecognized_import_assertion', 'ignore_unrecognized_import_assertion'],
   ['transformstream_enable_standard_constructor', 'transformstream_disable_standard_constructor'],
+  ['udp_ingress', 'no_udp_ingress'],
   [
     'unhandled_rejection_after_microtask_checkpoint',
     'no_unhandled_rejection_after_microtask_checkpoint',
@@ -544,6 +558,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['wasm_source_url_support', 'no_wasm_source_url_support'],
   ['web_socket_auto_reply_to_close', 'web_socket_manual_reply_to_close'],
   ['web_socket_compression', 'no_web_socket_compression'],
+  ['webcrypto_ed25519_spec_verify', 'no_webcrypto_ed25519_spec_verify'],
   ['websocket_close_reason_byte_limit', 'no_websocket_close_reason_byte_limit'],
   ['websocket_standard_binary_type', 'no_websocket_standard_binary_type'],
   ['websocket_standard_url_and_extensions', 'websocket_legacy_url_and_extensions'],
@@ -557,14 +572,14 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
 ]
 
 /** workerd release pinned by deploy/docker/workerd.lock. */
-export const PINNED_WORKERD_VERSION = '1.20261123.1'
+export const PINNED_WORKERD_VERSION = '1.20261214.1'
 
 /** Date of the workerd release tag the vendored capnp snapshot was taken from. */
-export const SNAPSHOT_WORKERD_DATE = '2026-11-23'
+export const SNAPSHOT_WORKERD_DATE = '2026-12-14'
 
 /** Latest compatibility_date the pinned workerd implements; later dates are
  * rejected at the control plane (the Rust twin is WORKERD_MAX_COMPAT_DATE). */
-export const WORKERD_MAX_COMPAT_DATE = '2026-11-23'
+export const WORKERD_MAX_COMPAT_DATE = '2026-12-14'
 
 export function isTenantAllowedCompatFlag(name: string): boolean {
   return stable.has(name)

@@ -24,6 +24,8 @@ export const secretContexts = {
     context('plane_secrets', key({ key: secretKey, worker_id: workerId }), 'value'),
   certificatePrivateKey: (fingerprint: string) =>
     context('plane_certificates', key({ fingerprint }), 'private_key_enc'),
+  mtlsCertificatePrivateKey: (certificateId: string) =>
+    context('plane_mtls_certificates', key({ certificate_id: certificateId }), 'private_key_enc'),
   gitRepositoryBuildEnvironment: (bindingId: string) =>
     context('plane_git_repositories', key({ binding_id: bindingId }), 'build_environment'),
   gitDeploymentBuildEnvironment: (deploymentId: string) =>
@@ -42,6 +44,7 @@ export const secretContexts = {
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'credentials'),
   r2MountNextCredentials: (bucketId: string) =>
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'next_credentials'),
+  r2S3TokenSecret: (id: string) => context('plane_r2_s3_tokens', key({ id }), 'secret_enc'),
   containerEnvSnapshot: (snapshotId: string) =>
     context('plane_container_env_snapshots', key({ snapshot_id: snapshotId }), 'ciphertext'),
   containerBuildEnvironment: (containerId: string) =>
@@ -68,6 +71,8 @@ export const secretContexts = {
     context('plane_notification_channels', key({ channel_id: channelId }), 'url_sealed'),
   notificationChannelSecret: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'secret_sealed'),
+  logExportDestination: (exportId: string) =>
+    context('plane_log_exports', key({ export_id: exportId }), 'destination_sealed'),
   githubAppPrivateKey: (appId: string) =>
     context('plane_github_apps', key({ app_id: appId }), 'private_key_enc'),
   githubAppWebhookSecret: (appId: string) =>

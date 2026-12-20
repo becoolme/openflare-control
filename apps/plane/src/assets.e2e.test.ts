@@ -82,6 +82,7 @@ maybe('assets', () => {
       signing: resolvePlaneSigningKey('assets-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('assets-secrets-key'),
       assetStore: assets,
+      activationAckTimeoutMs: 0,
     }
     app = createApp(deps)
     await provisionCellToken(cell)
@@ -294,7 +295,7 @@ maybe('assets', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect((await call('POST', `${base}/publish`, { cause: 'ASSETS' })).status).toBe(201)
     const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,

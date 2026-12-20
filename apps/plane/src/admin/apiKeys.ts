@@ -66,9 +66,11 @@ export const API_KEY_RESOURCES = [
   'containers',
   'browser-run',
   'notifications',
+  'log-exports',
   'observability',
   'vectorize',
   'flagship',
+  'system',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -200,6 +202,8 @@ export function opScope(input: OpAuthorizationInput): string | null {
           ? (input.payload as Record<string, unknown>).storage
           : undefined
       if (storage === 'vectorize') return 'vectorize:write'
+      if (storage === 'kv') return 'kv:write'
+      if (storage === 'r2') return 'r2:write'
       return null
     }
     default:
@@ -297,8 +301,9 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
  * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
  * plus imported TLS certificates, whose cell endpoint returns decrypted
- * private keys to the materializer, and the team secrets store, whose values
- * are consumed by that team's workers.
+ * private keys to the materializer, team mTLS client certificates, whose
+ * private keys are sealed for outbound use, and the team secrets store,
+ * whose values are consumed by that team's workers.
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
@@ -313,6 +318,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'deploy-hooks',
   'member-api-keys',
   'certificates',
+  'mtls-certificates',
   'edge-security',
   'cloudflare-tokens',
   'secrets-store',
@@ -333,10 +339,14 @@ function pathScope(method: string, shape: readonly string[]): string | null {
   if (shape.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return null
   // Stack operations mutate the member containers and are owned by the
   // containers resource even though `container-stacks` is a path prefix of
-  // its own rather than a literal resource segment.
+  // its own rather than a literal resource segment. Backup destinations
+  // configure the same backup feature as `/backups*`; the hyphenated name is
+  // not a second resource.
   const resource = shape.includes('container-stacks')
     ? 'containers'
-    : [...shape].reverse().find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
+    : shape.includes('backup-destinations')
+      ? 'backups'
+      : [...shape].reverse().find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`
@@ -421,8 +431,70 @@ export function staticScopeRequirement(
   // route nested under one of them (containers, ops, …) cannot reopen a
   // credential or secret surface to keys.
   if (segments.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return none
+  // Deliberately master-only `/system` families stay denied before the
+  // generic `system` resource lookup:
+  // - `system/update/*` are step-up hooks for the console updater proxy,
+  //   called for an interactive admin session; they are not management API
+  //   operations for API keys, even with `system:write`.
+  // - `system/advisories*` are per-actor console acknowledgements already
+  //   open through the member allow-list; operator keys stay out.
+  if (
+    segments.length >= 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'system' &&
+    (segments[3] === 'update' || segments[3] === 'advisories')
+  ) {
+    return none
+  }
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
+
+  // Read-only worker utilities carry no tenant state and follow the workers
+  // resource: cron expression preview and the static compatibility policy.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    ((segments.length === 4 && segments[2] === 'cron' && segments[3] === 'preview') ||
+      (segments.length === 3 && segments[2] === 'worker-compatibility'))
+  ) {
+    return anyOf(['workers:read'])
+  }
+
+  // Host metrics are operator observability data, read-only for scoped keys.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'metrics' &&
+    segments[3] === 'host'
+  ) {
+    return anyOf(['observability:read'])
+  }
+
+  // Plane-wide system administration: runtime settings inherit the `system`
+  // resource through pathScope; the on-demand retention prune and the
+  // public node-enrollment verification key are explicit system mappings.
+  if (
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'maintenance' &&
+    segments[3] === 'prune'
+  ) {
+    return anyOf([method === 'GET' || method === 'HEAD' ? 'system:read' : 'system:write'])
+  }
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'enrollment-info'
+  ) {
+    return anyOf(['system:read'])
+  }
 
   if (
     cellPath &&

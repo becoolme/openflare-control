@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   parseRuntimeCapabilities,
   parseRuntimeNumericConstants,
   validateHyperdrivePinnedTcpEgressSource,
+  validateEdgeSecurityHostOperatorsSource,
   validateEndpointHostGuardSource,
   validateHyperdriveTcpCallersSource,
   validatePostgresHttpPinnedEgressSource,
@@ -362,6 +368,145 @@ describe('runtime contract source parser', () => {
           )
         ),
       /wraps SystemResolver/
+    )
+  })
+
+  it('the pinned contract gate wires compatibility flags and edge host operators', () => {
+    const gate = readFileSync(new URL('../check-openflare-contract.mjs', import.meta.url), 'utf8')
+    assert.match(gate, /readEdgeSecurityHostOperators\(upstream\)/)
+    assert.match(gate, /of-config\/compat\/gen_compat_flags\.py/)
+    // The generator runs with cwd set to the runtime checkout, so a relative
+    // OPENFLARE_DIR (as CI passes it) must not be joined a second time.
+    assert.match(gate, /resolve\(upstream, 'of-config\/compat\/gen_compat_flags\.py'\)/)
+    assert.match(gate, /pinnedCheckoutMismatch/)
+    assert.match(gate, /canRunCompatGenerator/)
+    assert.match(gate, /if \(!report && canRunCompatGenerator\) \{/)
+    assert.match(gate, /--check/)
+    assert.match(gate, /--ts-only/)
+  })
+
+  it('does not execute the compatibility generator before proving the pinned checkout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openflare-contract-pin-'))
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir })
+      mkdirSync(join(dir, 'of-config', 'compat'), { recursive: true })
+      writeFileSync(
+        join(dir, 'of-config', 'compat', 'gen_compat_flags.py'),
+        "import pathlib\npathlib.Path('generator-ran').write_text('ran')\n"
+      )
+      writeFileSync(join(dir, 'README'), 'fixture\n')
+      execFileSync('git', ['add', '.'], { cwd: dir })
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=Contract Test',
+          '-c',
+          'user.email=contract-test@example.com',
+          'commit',
+          '-q',
+          '-m',
+          'fixture',
+        ],
+        { cwd: dir }
+      )
+
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL('../check-openflare-contract.mjs', import.meta.url))],
+        {
+          cwd: fileURLToPath(new URL('..', import.meta.url)),
+          env: { ...process.env, OPENFLARE_DIR: dir },
+          encoding: 'utf8',
+        }
+      )
+
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /does not match OPENFLARE_CONTRACT_REV/)
+      assert.equal(
+        existsSync(join(dir, 'generator-ran')),
+        false,
+        'a checkout that does not match the pin must never execute its generator'
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('requires wildcard host equality only for is/not and literal prefix/contains', () => {
+    const edgeSecurity = `
+      fn host_equals(host: &str, value: &str) -> bool {
+        if let Some(suffix) = value.strip_prefix("*.") {
+          return host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'));
+        }
+        host == value
+      }
+      impl Visitor<'_> {
+        fn matches(&self, c: &Condition, policy: &Compiled) -> bool {
+          let value = c.value.as_str();
+          let text = |s: &str| match c.op {
+            Op::Prefix => s.starts_with(value),
+            Op::Contains => s.contains(value),
+            _ => s == value,
+          };
+          let found = match c.field {
+            Field::Host => Some(if matches!(c.op, Op::Is | Op::Not) {
+              host_equals(self.host, value)
+            } else {
+              text(self.host)
+            }),
+            Field::Method => Some(text(self.req.method().as_str())),
+          };
+          found == Some(true)
+        }
+      }
+      fn edge_security_host_operators_are_explicit_for_wildcards_and_literals() {}
+    `
+
+    validateEdgeSecurityHostOperatorsSource(edgeSecurity)
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('if matches!(c.op, Op::Is | Op::Not) ', 'if true ')
+        ),
+      /is\/not operators/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('text(self.host)', 'host_equals(self.host, value)')
+        ),
+      /literal string matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('s.starts_with(value)', 'host_equals(s, value)')
+        ),
+      /prefix matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('s.contains(value)', 'host_equals(s, value)')
+        ),
+      /contains matching/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace(".is_some_and(|prefix| prefix.ends_with('.'))", '.is_some()')
+        ),
+      /subdomain boundary/
+    )
+    assert.throws(
+      () =>
+        validateEdgeSecurityHostOperatorsSource(
+          edgeSecurity.replace('host == value', 'host.contains(value)')
+        ),
+      /exact/
     )
   })
 

@@ -29,6 +29,9 @@ The gate verifies:
   legacy route/variant/schema field must either be in pilot contract coverage or be named
   there, and newly added surface items cannot be added to that baseline;
 - the public metric inventory in `contract/metrics.v1.json`, including exact runtime gaps;
+- the error code registry in `contract/error-codes.v1.json`: every `OF_*` literal in
+  `apps/**` and `packages/**` must be registered, new entries need a non-empty meaning,
+  and `*_UNKNOWN` / `*_NOT_FOUND` stem collisions warn;
 - regression-anchor registrations and pinned-runtime revision consistency evidence.
 
 The legacy baseline is not an allow-list for future drift. Removing or migrating an item is

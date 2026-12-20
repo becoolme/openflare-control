@@ -1,10 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   checkTeamStorageQuota,
   declaredBlobsFromManifest,
+  invalidateTeamStorageUsageCache,
   teamStorageUsage,
   teamUploadAllowance,
 } from './buildRegistryQuota.js'
@@ -96,22 +98,22 @@ describe('declaredBlobsFromManifest', () => {
 })
 
 describe('team storage quota', () => {
-  it('counts only blobs linked from the team repositories', () => {
+  it('counts only blobs linked from the team repositories', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
     linkBlob(storage, 'team-a', 'web', digest('b'), 200)
     linkBlob(storage, 'team-a', 'web', digest('a'), 100)
     linkBlob(storage, 'team-b', 'api', digest('c'), 999)
-    const usage = teamStorageUsage(storage, 'team-a')
+    const usage = await teamStorageUsage(storage, 'team-a')
     expect(usage.bytes).toBe(300)
     expect(usage.digests).toEqual(new Set([digest('a'), digest('b')]))
-    expect(teamStorageUsage(storage, 'team-missing').bytes).toBe(0)
+    expect((await teamStorageUsage(storage, 'team-missing')).bytes).toBe(0)
   })
 
-  it('charges only digests the team does not already reference', () => {
+  it('charges only digests the team does not already reference', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
-    const decision = checkTeamStorageQuota({
+    const decision = await checkTeamStorageQuota({
       storageDir: storage,
       teamId: 'team-a',
       quotaBytes: 250,
@@ -123,10 +125,10 @@ describe('team storage quota', () => {
     expect(decision).toEqual({ allowed: true, usageBytes: 100, newBytes: 100, quotaBytes: 250 })
   })
 
-  it('refuses a push that would exceed the quota', () => {
+  it('refuses a push that would exceed the quota', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
-    const decision = checkTeamStorageQuota({
+    const decision = await checkTeamStorageQuota({
       storageDir: storage,
       teamId: 'team-a',
       quotaBytes: 250,
@@ -139,15 +141,42 @@ describe('team storage quota', () => {
     expect(decision.usageBytes + decision.newBytes).toBe(251)
   })
 
-  it('treats a zero quota as disabled', () => {
+  it('treats a zero quota as disabled', async () => {
     const storage = storageFixture()
-    const decision = checkTeamStorageQuota({
+    const decision = await checkTeamStorageQuota({
       storageDir: storage,
       teamId: 'team-a',
       quotaBytes: 0,
       declared: [{ digest: digest('a'), size: 1_000_000 }],
     })
     expect(decision.allowed).toBe(true)
+  })
+
+  it('caches usage briefly and invalidates it on demand', async () => {
+    vi.useFakeTimers()
+    try {
+      const storage = storageFixture()
+      linkBlob(storage, 'team-a', 'api', digest('a'), 100)
+      expect((await teamStorageUsage(storage, 'team-a')).bytes).toBe(100)
+
+      linkBlob(storage, 'team-a', 'api', digest('b'), 200)
+      expect((await teamStorageUsage(storage, 'team-a')).bytes).toBe(100)
+
+      vi.advanceTimersByTime(1_001)
+      expect((await teamStorageUsage(storage, 'team-a')).bytes).toBe(300)
+
+      linkBlob(storage, 'team-a', 'api', digest('c'), 300)
+      expect((await teamStorageUsage(storage, 'team-a')).bytes).toBe(300)
+      invalidateTeamStorageUsageCache(storage, 'team-a')
+      expect((await teamStorageUsage(storage, 'team-a')).bytes).toBe(600)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps synchronous filesystem calls out of the quota scanner', async () => {
+    const source = await readFile(new URL('./buildRegistryQuota.ts', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/\b(?:readdirSync|readFileSync|statSync)\b/)
   })
 })
 
@@ -169,31 +198,31 @@ describe('team upload allowance', () => {
     writeFileSync(join(dir, 'startedat'), '2026-01-01T00:00:00Z')
   }
 
-  it('counts in-progress uploads against the remaining quota', () => {
+  it('counts in-progress uploads against the remaining quota', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
     startUpload(storage, 'team-a', 'api', 40)
     startUpload(storage, 'team-b', 'api', 500)
-    expect(teamStorageUsage(storage, 'team-a').uploadBytes).toBe(40)
-    expect(teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })).toEqual(
-      { allowed: true, remainingBytes: 60, usageBytes: 140, quotaBytes: 200 }
-    )
+    expect((await teamStorageUsage(storage, 'team-a')).uploadBytes).toBe(40)
+    expect(
+      await teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })
+    ).toEqual({ allowed: true, remainingBytes: 60, usageBytes: 140, quotaBytes: 200 })
   })
 
-  it('lets a team exactly at its quota finish but not grow', () => {
+  it('lets a team exactly at its quota finish but not grow', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
     startUpload(storage, 'team-a', 'web', 100)
-    expect(teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })).toEqual(
-      { allowed: true, remainingBytes: 0, usageBytes: 200, quotaBytes: 200 }
-    )
+    expect(
+      await teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 200 })
+    ).toEqual({ allowed: true, remainingBytes: 0, usageBytes: 200, quotaBytes: 200 })
   })
 
-  it('refuses uploads once the team is over its quota', () => {
+  it('refuses uploads once the team is over its quota', async () => {
     const storage = storageFixture()
     linkBlob(storage, 'team-a', 'api', digest('a'), 100)
     startUpload(storage, 'team-a', 'web', 101)
-    const allowance = teamUploadAllowance({
+    const allowance = await teamUploadAllowance({
       storageDir: storage,
       teamId: 'team-a',
       quotaBytes: 200,
@@ -202,10 +231,14 @@ describe('team upload allowance', () => {
     expect(allowance.remainingBytes).toBe(0)
   })
 
-  it('treats a zero quota as disabled', () => {
+  it('treats a zero quota as disabled', async () => {
     const storage = storageFixture()
     startUpload(storage, 'team-a', 'api', 1_000)
-    const allowance = teamUploadAllowance({ storageDir: storage, teamId: 'team-a', quotaBytes: 0 })
+    const allowance = await teamUploadAllowance({
+      storageDir: storage,
+      teamId: 'team-a',
+      quotaBytes: 0,
+    })
     expect(allowance.allowed).toBe(true)
     expect(allowance.remainingBytes).toBe(Number.POSITIVE_INFINITY)
   })

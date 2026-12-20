@@ -19,6 +19,7 @@ import {
   rotateContainerStackSharedValueInput,
   updatePublicPortInput,
 } from '../../admin/standaloneContainers.js'
+import { moveContainerInput } from '../../admin/containerMove.js'
 import { createFromCatalogTemplateInput } from '../../appCatalog.js'
 import { containerExecInput } from '../../containerExec.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../../containerRollbackPlanner.js'
@@ -61,6 +62,7 @@ import {
   ContainerRollbackEnvDiff,
   ContainerRollbackPlan,
   ContainerSecretReveal,
+  ContainerStackMembership,
   ContainerStackSharedValueRotation,
   ContainerWarning,
   DomainConnectOffer,
@@ -252,6 +254,23 @@ export const containersContracts: Record<string, OperationContract> = {
   [`GET ${C}/:name`]: {
     summary: 'Get a standalone container',
     response: z.looseObject({ container: Container }),
+  },
+
+  [`POST ${C}/:name/move`]: {
+    summary: 'Move a standalone container to an existing project environment',
+    description:
+      'Changes project/environment membership without deleting or recreating the container. The target ' +
+      'must already exist (404 `OF_ENVIRONMENT_NOT_FOUND`); moving never creates a project or environment. ' +
+      'The container does not have to be stopped: the same active deployment is republished with the new ' +
+      'environment as its network identity, so internal environment-scoped service discovery is registered ' +
+      'in the target network when the cell converges. A name already used by a Worker or container in the ' +
+      'target environment answers 409 `OF_ENVIRONMENT_NAME_TAKEN`. A container actively consumed through a ' +
+      'service binding cannot change environment because that binding is environment-scoped; remove the ' +
+      'binding first (409 `OF_CONTAINER_REFERENCED`). A member of a multi-service stack cannot be moved ' +
+      'individually; a single-service stack row follows its container. Moving within the same environment ' +
+      'is accepted as a no-op membership rewrite.',
+    body: moveContainerInput,
+    response: z.looseObject({ container: Container, revision }),
   },
 
   [`POST ${C}/:name/restart`]: {
@@ -598,8 +617,9 @@ export const containersContracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/exec`]: {
     summary: 'List recent mediated exec operations of a container',
     description:
-      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
-    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output. ' +
+      '`truncated` is true when older rows exist.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary), truncated: z.boolean() }),
   },
   [`GET ${C}/:name/exec/:execId`]: {
     summary: 'Get a mediated exec operation and bounded output',
@@ -787,14 +807,16 @@ export const containersContracts: Record<string, OperationContract> = {
   'GET /api/v1/cells/:cellId/d1-ops': {
     summary: 'List D1 channel operations of a cell',
     query: z.object({ status: opStatusQuery }),
-    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/cell-ops': {
     summary: 'List cell channel operations of a cell',
     query: z.object({ status: opStatusQuery }),
-    description: '`status` filters to one operation status; at most 200 rows, oldest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/do-alarms': {
     summary: 'Read the durable-object alarm snapshot a cell pushed',
@@ -839,6 +861,14 @@ export const containersContracts: Record<string, OperationContract> = {
           ),
           projectName: z.string().nullable(),
           environmentName: z.string().nullable(),
+          stack: ContainerStackMembership.pick({
+            id: true,
+            source: true,
+            serviceKey: true,
+            primary: true,
+          })
+            .nullable()
+            .optional(),
           containerId: z.string().optional(),
           teamId: z.string(),
           workerId: z.string().optional(),
@@ -1107,9 +1137,11 @@ export const containersContracts: Record<string, OperationContract> = {
     summary: 'List control-plane Browser Run quick-action operations of a team',
     description:
       'Summaries only: captured content stays in the operation result or its artifact. ' +
-      'Tenant Workers opening CDP sessions themselves are not inventoried.',
+      'Tenant Workers opening CDP sessions themselves are not inventoried. At most 50 rows; ' +
+      '`truncated` is true when older runs exist.',
     response: z.looseObject({
       scope: z.string(),
+      truncated: z.boolean(),
       runs: z.array(
         z.looseObject({
           id: z.string(),

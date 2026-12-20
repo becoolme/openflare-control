@@ -8,7 +8,7 @@ definePageMeta({
   nav: 'Metrics',
   crumbs: () => [{ label: 'observability' }, { label: 'metrics' }],
 })
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
 const windows = [
@@ -81,17 +81,17 @@ function errorRate(w: UsageWorker): string {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="data || !pending" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="data || !pending" :value="totals.errors" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Egress"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="data || !pending" :value="totals.responseBytes" kind="bytes" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Cron invocations"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="data || !pending" :value="totals.cronInvocations" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Requests"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.errors" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Egress"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.responseBytes" kind="bytes" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Cron invocations"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.cronInvocations" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
     </div>
 
 
     <div class="card">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; align-items: baseline; gap: 10px">
         <span class="sec-t" style="font-size: 14px">Workers</span>
-        <span v-if="!error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
+        <span v-if="data && !error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
         <span v-if="data" class="muted" style="font-size: 12px; margin-left: auto">
           {{ data.batches }} meter batches · {{ data.entries }} entries<span v-if="data.newestWindow"> · latest {{ new Date(data.newestWindow).toLocaleTimeString() }}</span>
         </span>
@@ -101,7 +101,7 @@ function errorRate(w: UsageWorker): string {
           <tr><th style="text-align: left">Worker</th><th style="text-align: right">Requests</th><th style="text-align: right">Errors</th><th style="text-align: right">Error rate</th><th style="text-align: right">Req bytes</th><th style="text-align: right">Resp bytes</th><th style="text-align: right">Cron</th><th style="width: 30%"></th></tr>
         </thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="8" :rows="3" />
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="8" :rows="3" />
           <tr v-else-if="error">
             <td colspan="8" style="padding: 18px 16px; color: var(--err)"><span role="alert">Could not load usage: {{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">Retry</UiButton></td>
           </tr>

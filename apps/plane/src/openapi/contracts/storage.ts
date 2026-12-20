@@ -4,6 +4,7 @@ import { createDoClassInput, doMigrationInput } from '../../admin/doClasses.js'
 import { putFlagshipAppInput } from '../../admin/flagship.js'
 import { d1OpsInput } from '../../admin/ops.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../../admin/r2Public.js'
+import { createR2S3TokenInput, createdR2S3Token, R2S3Token } from '../../admin/r2S3Tokens.js'
 import { putSecretsStoreSecretInput } from '../../admin/secretsStore.js'
 import {
   createD1DatabaseInput,
@@ -96,7 +97,10 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'DELETE /api/v1/cells/:cellId/kv/namespaces/:namespaceId': {
     summary: 'Delete a KV namespace',
-    response: deleted,
+    description:
+      'Asynchronous storage purge. The catalog row is retired after the cell acknowledges that the physical namespace is empty; a referenced namespace or a cell without KV purge support answers 409.',
+    status: 202,
+    response: purgePendingOp,
   },
   'POST /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
     summary: 'Run a KV data operation',
@@ -137,10 +141,31 @@ export const storageContracts: Record<string, OperationContract> = {
   'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName': {
     summary: 'Delete an R2 bucket',
     description:
-      'A bucket with an initialized remote proxy backend first queues `R2_PROXY_DETACH` and returns 202; otherwise the catalog row is removed immediately and returns 200.',
-    status: 200,
-    alsoStatus: [202],
-    response: z.union([deleted, cellAsyncOp]),
+      'A cell-local bucket queues a bounded storage purge and returns 202; the catalog row is retired after the cell acknowledges completion. A bucket with an initialized remote proxy backend instead queues `R2_PROXY_DETACH` (remote objects are not deleted), while a proxy mount that never initialized is removed synchronously with 200.',
+    status: 202,
+    alsoStatus: [200],
+    response: z.union([purgePendingOp, cellAsyncOp, deleted]),
+  },
+  'GET /api/v1/teams/:teamId/r2/tokens': {
+    summary: 'List R2 S3 API tokens of a team',
+    description:
+      'Newest first, at most 200 rows. `truncated` is true when older tokens exist. ' +
+      'Secret access keys are never returned after creation.',
+    response: z.looseObject({ tokens: z.array(R2S3Token), truncated: z.boolean() }),
+  },
+  'POST /api/v1/teams/:teamId/r2/tokens': {
+    summary: 'Create an R2 S3 API token',
+    description:
+      'Master-token only. Returns the secret access key once; only its sealed form is stored. ' +
+      'Omit `bucketName` for a team-wide token or set it to scope the credential to one bucket.',
+    body: createR2S3TokenInput,
+    status: 201,
+    response: z.looseObject({ token: createdR2S3Token }),
+  },
+  'DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId': {
+    summary: 'Revoke an R2 S3 API token',
+    description: 'Idempotently revokes the token; revocation takes effect on the next S3 request.',
+    response: z.looseObject({ token: R2S3Token }),
   },
   'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access': {
     summary: 'Enable or disable public access to an R2 bucket',
@@ -588,11 +613,13 @@ export const storageContracts: Record<string, OperationContract> = {
   // ---------------------------------------------------- resource reads
   'GET /api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops': {
     summary: 'List operations of one KV namespace',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/r2/buckets/:bucketName/ops': {
     summary: 'List operations of one R2 bucket',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/ops': {
     summary: 'List operations of one D1 database',
@@ -600,6 +627,7 @@ export const storageContracts: Record<string, OperationContract> = {
       'TIME_TRAVEL rows additionally carry their server-validated restore target as `payload`; ' +
       'EXECUTE and MIGRATIONS_APPLY payloads hold user SQL and stay server-side.',
     response: z.looseObject({
+      truncated: z.boolean(),
       ops: z.array(
         z.looseObject({
           id: z.string(),
@@ -650,6 +678,7 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/promotions': {
     summary: 'List writer promotions of one D1 database',
+    description: 'Newest first, at most 50 rows. `truncated` is true when older rows exist.',
     response: z.looseObject({
       writer: z.looseObject({
         epoch: z.number().int(),
@@ -658,6 +687,7 @@ export const storageContracts: Record<string, OperationContract> = {
         updatedAt: timestamp,
       }),
       promotions: z.array(OperationRecord),
+      truncated: z.boolean(),
     }),
   },
   'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers': {
@@ -826,11 +856,22 @@ export const storageContracts: Record<string, OperationContract> = {
       }),
     }),
   },
+  'GET /api/v1/cells/:cellId/analytics/datasets': {
+    summary: 'List declared Analytics Engine datasets of a team',
+    description:
+      'Datasets the team declares through `ANALYTICS_ENGINE` bindings on its active Worker ' +
+      'versions in one cell, with the Workers that bind each dataset. Inactive versions and ' +
+      'other teams are excluded; a declared dataset may hold no data yet.',
+    response: z.looseObject({
+      datasets: z.array(z.looseObject({ dataset: z.string(), workers: z.array(z.string()) })),
+    }),
+  },
   'GET /api/v1/cells/:cellId/analytics/ops': {
     summary: 'List Analytics Engine query operations of a cell',
     query: z.object({ teamId: teamQuery.shape.teamId }),
-    description: '`teamId` filters to one team; at most 100 rows, newest first.',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description:
+      '`teamId` filters to one team; at most 100 rows, newest first. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/analytics/ops/:opId': {
     summary: 'Poll one Analytics Engine query operation',
@@ -847,8 +888,9 @@ export const storageContracts: Record<string, OperationContract> = {
     }),
     description:
       '`workerName` filters to purges targeting one Worker. `target` is the validated purge ' +
-      'payload the operation was enqueued with.',
+      'payload the operation was enqueued with. At most 20 rows; `truncated` is true when older rows exist.',
     response: z.looseObject({
+      truncated: z.boolean(),
       purges: z.array(
         z.looseObject({
           id: z.string(),

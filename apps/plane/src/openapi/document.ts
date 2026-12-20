@@ -3,6 +3,11 @@ import { z } from 'zod'
 import { staticScopeRequirement } from '../admin/apiKeys.js'
 import { operationId, summaryFor, tagsFor } from '../mcp/catalog.js'
 import { OPENAPI_EXCLUDED_EXTENSION, mcpOperationDecision } from '../mcp/access.js'
+import {
+  GET_PAGINATION_DECISIONS,
+  paginationDecisionErrors,
+  type PaginationDecision,
+} from './pagination.js'
 import { components, contracts, type OperationContract } from './registry.js'
 
 /**
@@ -167,8 +172,14 @@ function scopeExtensions(method: string, path: string): Json {
   }
 }
 
+function paginationExtension(decision: PaginationDecision): Json {
+  if (decision.kind !== 'capped') return { kind: decision.kind }
+  return { kind: decision.kind, cap: decision.cap, signal: decision.signal }
+}
+
 function operation(method: string, path: string, defs: Record<string, Json>): Json {
   const contract = contracts[`${method} ${path}`]
+  const pagination = method === 'GET' ? GET_PAGINATION_DECISIONS[`${method} ${path}`] : undefined
   const mcpDecision = mcpOperationDecision(method, path)
   const scope = scopeExtensions(method, path) as { check: string; scopes: string[] }
   const isPublic = contract?.public === true
@@ -252,6 +263,7 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
     'x-openflare-scope-check': scope.check,
     ...(masterOnly ? { 'x-openflare-master-only': true } : {}),
     'x-openflare-typed': Boolean(contract),
+    ...(pagination ? { 'x-openflare-pagination': paginationExtension(pagination) } : {}),
     ...(mcpDecision ? { 'x-mcp': mcpDecision.available } : {}),
   }
 }
@@ -272,7 +284,10 @@ export function buildOpenApiDocument(
   const defs: Record<string, Json> = {}
   const paths: Record<string, Record<string, Json>> = {}
   const tags = new Set<string>()
-  const routes = managementRoutes(app)
+  const allRoutes = managementRoutes(app)
+  const paginationErrors = paginationDecisionErrors(allRoutes)
+  if (paginationErrors.length) throw new Error(paginationErrors.join('\n'))
+  const routes = allRoutes
     .filter((r) => options.includeExcluded === true || !isExcluded(r.method, r.path))
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
   for (const { method, path } of routes) {
@@ -319,6 +334,10 @@ export function buildOpenApiDocument(
         '`POST /api/v1/auth/verify` (`purpose: "step_up"`) and retry, sending the returned',
         'token as `x-openflare-step-up` in `always` mode. The master token, API keys and',
         'worker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions).',
+        '',
+        'Every GET operation in this document carries `x-openflare-pagination` (`kind`: single,',
+        'complete, cursor, page, stream or capped; capped operations also report `cap` and',
+        '`signal`). See the Pagination section of docs/management-api.md for the collection contract.',
       ].join('\n'),
     },
     tags: [...tags].sort().map((name) => ({ name })),

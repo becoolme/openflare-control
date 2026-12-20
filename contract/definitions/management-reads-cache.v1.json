@@ -19,7 +19,8 @@
         "purges[].result",
         "purges[].seq",
         "purges[].status",
-        "purges[].workerId"
+        "purges[].workerId",
+        "truncated"
       ],
       "owner": "cache",
       "basis": {

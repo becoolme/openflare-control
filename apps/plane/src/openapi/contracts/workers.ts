@@ -127,10 +127,11 @@ export const workersContracts: Record<string, OperationContract> = {
   [`GET ${W}`]: {
     summary: 'Get a worker with its versions and configuration',
     description:
-      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.',
+      'Every version row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The embedded version list is capped at 50 newest rows (plus the active version when outside that window); `versionsTruncated` is true when the cap hid rows. `varsRevision` changes when a direct text-variable write or a version activation changes the worker-visible variable state; secret writes do not change it.',
     response: z.looseObject({
       worker: Worker,
       versions: z.array(WorkerVersionState),
+      versionsTruncated: z.boolean(),
       vars: z.array(z.looseObject({ key: z.string(), value: z.string() })),
       varsRevision: z.number().int().nonnegative(),
       secretKeys: z.array(z.string()),
@@ -191,13 +192,13 @@ export const workersContracts: Record<string, OperationContract> = {
   [`GET ${W}/versions`]: {
     summary: 'List worker versions',
     description:
-      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving.',
-    response: z.looseObject({ versions: z.array(WorkerVersionState) }),
+      'Every row carries the immutable `rowId` UUID, the user-visible `versionId`, and `isActive` when that row is currently serving. The list is capped at the 100 newest versions (plus the active version when it falls outside that window); `truncated` is true when the cap hid older versions.',
+    response: z.looseObject({ versions: z.array(WorkerVersionState), truncated: z.boolean() }),
   },
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
     description:
-      'Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.',
+      'Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale; for `keepVars: false` versions it is also enforced when the version is activated.',
     body: versionBody,
     status: 201,
     alsoStatus: [200],
@@ -228,7 +229,7 @@ export const workersContracts: Record<string, OperationContract> = {
       'is given; `baseVersionId` may be the `versionId` or its immutable `rowId` UUID. `jsonVars` (non-string JSON values only, validated by the handler) requires `baseVersionId` ' +
       'and cannot be combined with `vars`. `keepVars` and `expectedVarsRevision` have the same merge and optimistic-concurrency semantics as `deploy`. Member and worker-token ' +
       'callers must send `baseVersionId` and may only send source fields (`mainModule`, `modules`, ' +
-      '`changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
+      '`sourceMap`, `changeNote`, `activate`, `publish`); their `version` object carries only the new `versionId`. ' +
       'When `deploymentState` is present, poll its `path` to learn when the managed hostname has converged.',
     body: deploySourceInput,
     status: 201,
@@ -310,12 +311,37 @@ export const workersContracts: Record<string, OperationContract> = {
   [`POST ${W}/versions/:versionId/activate`]: {
     summary: 'Activate (roll back to) an existing version',
     description:
-      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId.',
+      'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. ' +
+      'The request waits up to a bounded window for the cell controller to acknowledge the publication. ' +
+      '200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. ' +
+      '202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. ' +
+      '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message. ' +
+      '409 `OF_WORKER_VARS_REVISION_CONFLICT` means the worker variables changed after a `keepVars: false` version recorded its creation-time `expectedVarsRevision`; nothing was activated or overwritten.',
+    alsoStatus: [202],
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
-      activated: z.literal(true),
+      activated: z
+        .boolean()
+        .describe(
+          'True only when the cell confirmed that every pod loaded the publication without a failure targeting this Worker.'
+        ),
       revision,
+      publication: z
+        .looseObject({
+          revision: z.number().int(),
+          ackStatus: z.string(),
+          ackReason: z.string().nullable(),
+          ackTenantFailures: z.array(
+            z.looseObject({
+              tenant: z.string(),
+              code: z.string(),
+              detail: z.string().nullable(),
+            })
+          ),
+        })
+        .optional()
+        .describe('Current ACK state of the activation publication when a revision was published.'),
       deploymentState: DeploymentStatePointer.optional().describe(
         'Present when activation published that cell revision.'
       ),
@@ -344,7 +370,8 @@ export const workersContracts: Record<string, OperationContract> = {
     summary: 'Create a preview of a saved Worker version',
     description:
       'The path identifier may be the `versionId` or the immutable `rowId` UUID. An existing live preview of the same version is returned with 200. ' +
-      'The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days).',
+      'The preview Worker never changes production traffic; its URL is token-gated by default and expires after `ttlSeconds` (default 24 hours, maximum 30 days). ' +
+      '`accessMode: PUBLIC` makes the URL unauthenticated while the preview runs with copied production secrets and shared bindings, so it is refused unless the request also sends `confirmProductionExposure: true`.',
     body: versionPreviewCreateInput,
     status: 201,
     response: z.looseObject({ preview: VersionPreview }),
@@ -731,6 +758,16 @@ export const workersContracts: Record<string, OperationContract> = {
           revision: z.number().int(),
           ackStatus: z.string(),
           publishedById: z.string().nullable(),
+          ackReason: z.string().nullable().optional(),
+          ackTenantFailures: z
+            .array(
+              z.looseObject({
+                tenant: z.string(),
+                code: z.string(),
+                detail: z.string().nullable(),
+              })
+            )
+            .optional(),
         })
         .nullable(),
       readiness: z.looseObject({
@@ -890,8 +927,9 @@ export const workersContracts: Record<string, OperationContract> = {
     }),
     description:
       'Logical instance ids observed in successful operations, newest first (at most 100); ' +
-      '`status` filters to one instance status.',
+      '`status` filters to one instance status; `truncated` is true when older instances exist.',
     response: z.looseObject({
+      truncated: z.boolean(),
       instances: z.array(
         z.looseObject({
           id: z.string(),
@@ -903,7 +941,8 @@ export const workersContracts: Record<string, OperationContract> = {
   },
   [`GET ${W}/workflows/:workflowName/ops`]: {
     summary: 'List operations of one workflow',
-    response: z.looseObject({ ops: z.array(OperationRecord) }),
+    description: 'Newest first, at most 100 rows. `truncated` is true when older rows exist.',
+    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/workflows/:name/instances': {
     summary: 'List workflow instances reported on a cell',

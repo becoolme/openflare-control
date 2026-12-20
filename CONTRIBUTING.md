@@ -19,6 +19,10 @@ Requirements for a change:
   semantics get a case in `packages/control/src/storeConformance.ts` so both
   the Prisma and the Postgres implementations are held to the same contract.
   The reference plane's HTTP surface gets a route test in `apps/plane/src`.
+  New console mutation surfaces ship with a real-backend browser test in
+  `apps/console/test/e2e.*.browser.test.ts` that drives the primary mutation
+  through the UI and asserts the user-visible effect; mock-only UI tests do
+  not substitute for that coverage.
 - **Formatting and lint.** `pnpm lint` and `pnpm format:check` must pass.
   `pnpm install` sets up a husky pre-commit hook that runs eslint `--fix` and
   Prettier on staged files (lint-staged), so most of this is fixed before CI.

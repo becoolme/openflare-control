@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 type Value = string | boolean | number
 interface Field {
@@ -50,6 +51,7 @@ const changes = computed(() => {
   return result
 })
 const dirty = computed(() => Object.keys(changes.value).length > 0)
+useDirtyGuard(dirty, { contextSensitive: false })
 const path = '/api/v1/system/settings'
 async function load() {
   const result = await action.run(() => consoleApi<{ groups: Group[] }>(path))
@@ -102,6 +104,7 @@ async function save() {
       </select>
       <span v-if="dirty" class="muted" role="status">Save or discard changes first</span>
     </div>
+    <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
     <div v-if="action.error.value" role="alert"
       >{{ action.error.value }}
       <UiButton variant="secondary" size="sm" @click="load">{{

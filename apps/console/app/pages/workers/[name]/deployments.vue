@@ -39,6 +39,7 @@ const versions = computed(() =>
 /* Compare dialog: what activating `compareWith` would change relative to
  * the active version (or the newest other version when none is active). */
 const compareWith = ref<VersionInfo | null>(null)
+const activateTarget = ref<VersionInfo | null>(null)
 const previewVersion = ref<string | null>(null)
 const compareFrom = computed(() => {
   const target = compareWith.value?.versionId
@@ -46,24 +47,41 @@ const compareFrom = computed(() => {
   if (activeId.value && activeId.value !== target) return activeId.value
   return versions.value.find((v) => v.versionId !== target)?.versionId ?? null
 })
-async function activateFromCompare() {
+function activateFromCompare() {
   const v = compareWith.value
   compareWith.value = null
-  if (v) await activate(v)
+  if (!v) return
+  action.error.value = null
+  activateTarget.value = v
 }
 
-async function activate(v: VersionInfo) {
+function cancelActivate() {
+  if (action.pending.value) return
+  activateTarget.value = null
+}
+
+async function confirmActivate() {
+  const v = activateTarget.value
   const w = detail.value?.worker
-  if (!w) return
+  if (!v || !w || action.pending.value) return
   const done = await action.run(
     () =>
-      consoleApi(
+      consoleApi<{ activated?: boolean }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(v.versionId)}/activate`,
         { method: 'POST' }
       ),
-    { success: t('deployments.activated', { version: v.versionId, name: w.name }) }
+    {
+      // 202: the cell has not confirmed the switch yet, so do not claim it.
+      success: (result) =>
+        t(
+          result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
+          { version: v.versionId, name: w.name }
+        ),
+    }
   )
-  if (done !== undefined) await Promise.all([refresh(), refreshPublications()])
+  if (done === undefined) return
+  activateTarget.value = null
+  await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString() : '—'
@@ -209,7 +227,7 @@ useVisiblePolling(
               {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
-            <span v-else-if="publicationsPending" class="muted">{{ t('deployments.loading') }}</span>
+            <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />
             <span v-else class="muted">—</span>
           </td>
           <td>
@@ -253,6 +271,50 @@ useVisiblePolling(
             :disabled="action.pending.value"
             @click="activateFromCompare"
           >{{ t('deployments.activateVersion') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+    <UiDialog
+      :open="!!activateTarget"
+      :title="activateTarget ? t('deployments.activateTitle', { version: activateTarget.versionId }) : ''"
+      width="440px"
+      alert
+      :static="action.pending.value"
+      @close="cancelActivate"
+    >
+      <div v-if="activateTarget" class="dlg-body">
+        <p style="font-size: 13px; margin: 0">
+          {{
+            activeId
+              ? t('deployments.activateReplaces', {
+                  version: activateTarget.versionId,
+                  current: activeId,
+                })
+              : t('deployments.activateNoCurrent', { version: activateTarget.versionId })
+          }}
+        </p>
+        <p
+          v-if="action.error.value"
+          role="alert"
+          style="color: var(--err); font-size: 12.5px; margin: 0"
+        >
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="cancelActivate"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            :disabled="action.pending.value"
+            @click="confirmActivate"
+            >{{
+              action.pending.value ? t('deployments.activating') : t('deployments.activate')
+            }}</UiButton
+          >
         </div>
       </div>
     </UiDialog>

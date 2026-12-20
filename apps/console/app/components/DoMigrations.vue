@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
+const { t } = useI18n()
 const props = defineProps<{
   cell: string
   team: string
@@ -237,7 +239,9 @@ async function submit(apply: boolean) {
         <label v-if="needSource && !focusClass" class="control-field"
           >Source class
           <UiSelect v-model="source"
-            ><option value="" disabled>Select a class</option
+            ><option value="" disabled>{{
+              loading && !choices.length ? t('common.loading') : 'Select a class'
+            }}</option
             ><option
               v-for="c in choices"
               :key="c.workerId + ':' + c.className"
@@ -285,7 +289,8 @@ async function submit(apply: boolean) {
           ></div
         >
       </div>
-      <p v-if="!shownHistory.length && !loading && !error" class="pnl-empty"
+      <UiSkeleton v-if="loading && !shownHistory.length" :lines="3" />
+      <p v-else-if="!shownHistory.length && !error" class="pnl-empty"
         >No recorded migrations{{ focusClass && history.length ? ' for this class' : '' }}.</p
       >
       <ul v-if="shownHistory.length" class="dm-list"
@@ -302,7 +307,7 @@ async function submit(apply: boolean) {
         </li></ul
       >
       <div v-if="cursor" class="dm-more"
-        ><UiButton size="sm" :disabled="busy || loading" @click="refresh(true)"
+        ><UiButton size="sm" :disabled="busy" :loading="loading" @click="refresh(true)"
           >Older migrations</UiButton
         ></div
       >

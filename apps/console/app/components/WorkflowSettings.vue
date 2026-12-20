@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { ConsoleApiError, type ServiceCatalog, type WorkerInfo } from '~/composables/useConsoleApi'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{ cell: string; workflow: ServiceCatalog['workflows'][number] | null }>()
 const emit = defineEmits<{ close: []; saved: [number | null] }>()
 const existing = props.workflow
@@ -33,6 +35,31 @@ const concurrency = ref(existing?.concurrencyLimit?.toString() ?? '')
 const duration = (value: number | null | undefined) => (value == null ? '' : value + 'ms')
 const success = ref(duration(existing?.successRetentionMs))
 const failure = ref(duration(existing?.errorRetentionMs))
+const initialWorkflowDraft = {
+  name: name.value,
+  className: className.value,
+  owner: owner.value,
+  target: target.value,
+  bindingEdit: bindingEdit.value,
+  steps: steps.value,
+  concurrency: concurrency.value,
+  success: success.value,
+  failure: failure.value,
+}
+const workflowDirty = computed(
+  () =>
+    name.value !== initialWorkflowDraft.name ||
+    className.value !== initialWorkflowDraft.className ||
+    owner.value !== initialWorkflowDraft.owner ||
+    target.value !== initialWorkflowDraft.target ||
+    bindingEdit.value !== initialWorkflowDraft.bindingEdit ||
+    steps.value !== initialWorkflowDraft.steps ||
+    concurrency.value !== initialWorkflowDraft.concurrency ||
+    success.value !== initialWorkflowDraft.success ||
+    failure.value !== initialWorkflowDraft.failure
+)
+useDirtyGuard(workflowDirty)
+const { t } = useI18n()
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
@@ -175,7 +202,9 @@ async function save() {
           >Worker
           <input v-if="editingExisting" aria-label="Worker" :value="owner" readonly />
           <UiSelect v-else aria-label="Worker" v-model="owner" required
-            ><option disabled value="">Select a worker</option
+            ><option disabled value="">{{
+              loading && !workers.length ? t('common.loading') : 'Select a worker'
+            }}</option
             ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
               >{{ w.teamId }} / {{ w.name }}</option
             ></UiSelect

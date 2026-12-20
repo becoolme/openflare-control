@@ -31,16 +31,46 @@ export function workerDeploymentInEnvelope(
   return null
 }
 
+export interface WorkerAckFailure {
+  tenant: string
+  code: string
+  detail: string | null
+}
+
+/** Tenant failures from a cell ACK that target one Worker. A tenant-wide
+ * failure (no `workerIds`) targets every Worker of that tenant; malformed
+ * worker lists fail closed and target the Worker rather than silently
+ * reporting success. */
+export function ackFailuresTargetingWorker(
+  failures: unknown,
+  teamId: string,
+  workerId: string
+): WorkerAckFailure[] {
+  if (!Array.isArray(failures)) return []
+  const targeting: WorkerAckFailure[] = []
+  for (const failure of failures) {
+    if (!failure || typeof failure !== 'object') continue
+    const entry = failure as {
+      tenant?: unknown
+      workerIds?: unknown
+      code?: unknown
+      detail?: unknown
+    }
+    if (entry.tenant !== teamId) continue
+    if (Array.isArray(entry.workerIds) && !entry.workerIds.includes(workerId)) continue
+    targeting.push({
+      tenant: teamId,
+      code: typeof entry.code === 'string' ? entry.code : 'unknown',
+      detail: typeof entry.detail === 'string' ? entry.detail : null,
+    })
+  }
+  return targeting
+}
+
 export function ackFailureTargetsWorker(
   failures: unknown,
   teamId: string,
   workerId: string
 ): boolean {
-  if (!Array.isArray(failures)) return false
-  return failures.some((failure) => {
-    if (!failure || typeof failure !== 'object') return false
-    const entry = failure as { tenant?: unknown; workerIds?: unknown }
-    if (entry.tenant !== teamId) return false
-    return !Array.isArray(entry.workerIds) || entry.workerIds.includes(workerId)
-  })
+  return ackFailuresTargetingWorker(failures, teamId, workerId).length > 0
 }

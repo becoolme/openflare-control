@@ -730,7 +730,8 @@ const secretLabel = computed(
         <UiButton
           variant="primary"
           type="button"
-          :disabled="submitting || disabled || detecting || !plan"
+          :loading="submitting"
+          :disabled="disabled || detecting || !plan"
           data-upload-submit
           @click="submit"
         >
