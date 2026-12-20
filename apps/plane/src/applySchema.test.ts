@@ -65,6 +65,32 @@ maybe('applySchema', () => {
     ])
   })
 
+  it('creates indexes for R2 bucket scoping and auth expiry retention scans', async () => {
+    await applySchema(pool)
+    const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
+      `select indexname, indexdef from pg_indexes
+        where schemaname=current_schema()
+          and indexname = any($1::text[])`,
+      [
+        [
+          'plane_r2_buckets_cluster_team',
+          'plane_r2_buckets_team',
+          'plane_mfa_challenges_expiry',
+          'idx_plane_oauth_codes_expires_at',
+          'plane_cli_auth_codes_expiry',
+        ],
+      ]
+    )
+    const definitions = Object.fromEntries(
+      rows.map((row) => [row.indexname, row.indexdef.replace(/\s+/g, ' ')])
+    )
+    expect(definitions.plane_r2_buckets_cluster_team).toContain('(cluster_id, team_id)')
+    expect(definitions.plane_r2_buckets_team).toContain('(team_id)')
+    expect(definitions.plane_mfa_challenges_expiry).toContain('(expires_at)')
+    expect(definitions.idx_plane_oauth_codes_expires_at).toContain('(expires_at)')
+    expect(definitions.plane_cli_auth_codes_expiry).toContain('(expires_at)')
+  })
+
   it('serves TLS sweep selection from the partial hostname index', async () => {
     // enable_seqscan=off proves the index shape is usable without depending on
     // the small shared test database making a sequential scan look cheaper.
