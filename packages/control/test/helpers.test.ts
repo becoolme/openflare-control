@@ -46,6 +46,7 @@ describe('capability bits', () => {
       cron: true,
       assets: false,
       edgeSecurity: false,
+      edgeSecurityV2: false,
       d1: false,
       queue: false,
       workflows: false,

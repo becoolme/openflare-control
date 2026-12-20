@@ -21,12 +21,14 @@
   "d1CellOps",
   "d1Transfer",
   "edgeSecurity",
+  "edgeSecurityV2",
   "email",
   "flagship",
   "images",
   "jsonBindings",
   "k2",
   "kv",
+  "mtlsCertificates",
   "observability",
   "queue",
   "queueDeliveryDelay",
@@ -52,5 +54,6 @@
   "workerLoader",
   "workflows",
   "workflowsCrossWorker",
-  "workflowsOps"
+  "workflowsOps",
+  "workflowsQueueAdmission"
 ]
