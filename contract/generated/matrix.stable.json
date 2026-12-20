@@ -22969,7 +22969,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape",
+          "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape; apps/plane/src/queueRetention.e2e.test.ts asserts the configOp envelope and payload on creates that request retention",
           "fields": [
             "queue.http_pull",
             "queue.http_max_retries",
@@ -22989,7 +22989,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches",
+          "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches; apps/plane/src/queueRetention.e2e.test.ts asserts the configOp envelope and payload on patches that request retention",
           "fields": [
             "queue.http_pull",
             "queue.http_max_retries",

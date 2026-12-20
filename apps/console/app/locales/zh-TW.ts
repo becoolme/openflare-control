@@ -3525,11 +3525,11 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queueDetail.retention.effective': '生效值',
   'queueDetail.retention.range': '整數秒，60–1,209,600',
   'queueDetail.retention.unsupported':
-    '此單元格未報告 queueMessageRetention 能力，因此無法更改保留時間。',
+    '此單元未報告 queueMessageRetention 能力，因此無法更改保留時間。',
   'queueDetail.retention.opMissing': '控制平面沒有返回可輪詢的保留時間操作。',
   'queueDetail.retention.failed': '保留時間更新失敗：{error}（操作 {op}）',
   'queueDetail.retention.saved': '訊息保留時間已設定為 {seconds} 秒',
-  'queueDetail.retention.pending': '訊息保留時間更新已在單元格排隊',
+  'queueDetail.retention.pending': '訊息保留時間更新已在單元排隊',
   'queueDetail.seconds': '秒',
   'queueDetail.time.second': '秒',
   'queueDetail.time.minute': '分鐘',

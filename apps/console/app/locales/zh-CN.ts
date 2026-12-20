@@ -3547,11 +3547,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queueDetail.retention.effective': '生效值',
   'queueDetail.retention.range': '整数秒，60–1,209,600',
   'queueDetail.retention.unsupported':
-    '此单元格未报告 queueMessageRetention 能力，因此无法更改保留时间。',
+    '此单元未报告 queueMessageRetention 能力，因此无法更改保留时间。',
   'queueDetail.retention.opMissing': '控制平面没有返回可轮询的保留时间操作。',
   'queueDetail.retention.failed': '保留时间更新失败：{error}（操作 {op}）',
   'queueDetail.retention.saved': '消息保留时间已设置为 {seconds} 秒',
-  'queueDetail.retention.pending': '消息保留时间更新已在单元格排队',
+  'queueDetail.retention.pending': '消息保留时间更新已在单元排队',
   'queueDetail.seconds': '秒',
   'queueDetail.time.second': '秒',
   'queueDetail.time.minute': '分钟',
