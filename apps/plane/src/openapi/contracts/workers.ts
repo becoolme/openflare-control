@@ -198,7 +198,7 @@ export const workersContracts: Record<string, OperationContract> = {
   [`POST ${W}/versions`]: {
     summary: 'Create a version from an uploaded bundle',
     description:
-      'Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale.',
+      'Idempotent on `versionId`: an existing identical version returns 200. `keepVars` makes activation keep remote-only text variables while same-name deploy values win; remote JSON variables not named in the deploy are carried into the new version at creation. `expectedVarsRevision` is an optimistic-concurrency check against the worker detail `varsRevision` and fails with 409 `OF_WORKER_VARS_REVISION_CONFLICT` when stale; for `keepVars: false` versions it is also enforced when the version is activated.',
     body: versionBody,
     status: 201,
     alsoStatus: [200],
@@ -315,7 +315,8 @@ export const workersContracts: Record<string, OperationContract> = {
       'The request waits up to a bounded window for the cell controller to acknowledge the publication. ' +
       '200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. ' +
       '202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. ' +
-      '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message.',
+      '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message. ' +
+      '409 `OF_WORKER_VARS_REVISION_CONFLICT` means the worker variables changed after a `keepVars: false` version recorded its creation-time `expectedVarsRevision`; nothing was activated or overwritten.',
     alsoStatus: [202],
     response: z.looseObject({
       workerId: z.string(),

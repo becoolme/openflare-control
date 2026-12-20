@@ -130,6 +130,7 @@ type ReferenceActivationTx = {
     workflowBindings: readonly string[]
   }>
   bumpVarsRevision?: (workerId: string) => Promise<number>
+  assertVersionVarsRevision?: (workerId: string, versionId: string) => Promise<void>
 }
 
 async function assertVersionActivationReferences(
@@ -236,10 +237,12 @@ export async function activateVersionInTransaction(
   if (
     typeof referenceTx.applyVersionVars !== 'function' ||
     typeof referenceTx.workerEnvState !== 'function' ||
-    typeof referenceTx.bumpVarsRevision !== 'function'
+    typeof referenceTx.bumpVarsRevision !== 'function' ||
+    typeof referenceTx.assertVersionVarsRevision !== 'function'
   ) {
     throw new OfControlError(501, 'store does not support version vars')
   }
+  await referenceTx.assertVersionVarsRevision(workerIdToActivate, version.versionId)
   const envState = await referenceTx.workerEnvState(workerIdToActivate)
   const varValues = mergedActivationVarValues(envState.vars, version)
   // Secrets can be created after a candidate version was saved, and legacy
