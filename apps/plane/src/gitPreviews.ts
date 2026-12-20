@@ -2020,118 +2020,13 @@ export async function previewForWorker(
   }
 }
 
-/**
- * Binding types a preview Worker may always carry: configuration that comes
- * from the preview itself (vars, preview secrets, its own assets and Durable
- * Objects) or that touches no shared state. Everything else (KV, R2, D1,
- * queues, service bindings, email, ...) could reach production data and needs
- * the project's explicit `allowResourceBindings` opt-in.
- */
-export const PREVIEW_SAFE_BINDING_TYPES: ReadonlySet<string> = new Set([
-  'VAR',
-  'SECRET',
-  'ASSETS',
-  'DO',
-  'RATELIMIT',
-  'WORKER_LOADER',
-  'UNSAFE_EVAL',
-])
-
-/** Artifact binding families the resolver may translate for a preview. */
-export const PREVIEW_SAFE_RESOLVE_FAMILIES: ReadonlySet<string> = new Set([
-  'ratelimit',
-  'workerLoaders',
-  'unsafeEvals',
-  'versionMetadata',
-])
-
-export interface PreviewDeployPolicy {
-  live: boolean
-  allowResourceBindings: boolean
-}
-
-function previewDenied(message: string): never {
-  throw new OfControlError(409, message, 'OF_PREVIEW_BINDING_DENIED')
-}
-
-const nonEmpty = (value: unknown): boolean =>
-  Array.isArray(value)
-    ? value.length > 0
-    : value !== null && typeof value === 'object' && Object.keys(value).length > 0
-
-/**
- * Deploy-time gate for a preview Worker version. Crons, queue/tail consumers
- * and containers are refused outright (a preview must not consume production
- * work or schedule jobs); resource bindings need the project opt-in; a Durable
- * Object binding may only point at the preview's own classes.
- */
-export function assertPreviewVersionAllowed(
-  policy: PreviewDeployPolicy | null,
-  workerId: string,
-  version: {
-    bindings: readonly { type: string; name: string; resourceId?: unknown }[]
-    crons?: readonly unknown[]
-    queueConsumers?: readonly unknown[]
-    tailConsumers?: readonly unknown[]
-    streamingTailConsumers?: readonly unknown[]
-    containers?: readonly unknown[]
-  }
-): void {
-  if (!policy) return
-  if (!policy.live) previewDenied('preview has been closed; refusing to deploy')
-  if (nonEmpty(version.crons)) previewDenied('preview deployments cannot declare cron triggers')
-  if (nonEmpty(version.queueConsumers) || nonEmpty(version.tailConsumers)) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (nonEmpty(version.streamingTailConsumers)) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (nonEmpty(version.containers)) previewDenied('preview deployments cannot run containers')
-  for (const binding of version.bindings) {
-    if (binding.type === 'DO') {
-      const target = typeof binding.resourceId === 'string' ? binding.resourceId : ''
-      const sep = target.lastIndexOf(':')
-      if (sep <= 0 || target.slice(0, sep) !== workerId) {
-        previewDenied(
-          `preview Durable Object binding ${binding.name} must reference the preview's own classes`
-        )
-      }
-      continue
-    }
-    if (PREVIEW_SAFE_BINDING_TYPES.has(binding.type) || policy.allowResourceBindings) continue
-    previewDenied(
-      `preview deployments cannot bind ${binding.type} resources (${binding.name}); enable allowResourceBindings in the project's preview settings to opt in`
-    )
-  }
-}
-
-/** Resolve-time gate: refuse before any named resource is looked up or created. */
-export function assertPreviewResolveAllowed(
-  policy: PreviewDeployPolicy | null,
-  body: {
-    bindings: Record<string, unknown>
-    queueConsumers: readonly unknown[]
-    tailConsumers: readonly unknown[]
-    streamingTailConsumers: readonly unknown[]
-  }
-): void {
-  if (!policy) return
-  if (!policy.live) previewDenied('preview has been closed; refusing to resolve resources')
-  if (
-    nonEmpty(body.queueConsumers) ||
-    nonEmpty(body.tailConsumers) ||
-    nonEmpty(body.streamingTailConsumers)
-  ) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (policy.allowResourceBindings) return
-  for (const [family, value] of Object.entries(body.bindings)) {
-    if (PREVIEW_SAFE_RESOLVE_FAMILIES.has(family) || !nonEmpty(value)) continue
-    previewDenied(
-      `preview deployments cannot bind '${family}' resources; enable allowResourceBindings in the project's preview settings to opt in`
-    )
-  }
-}
+export {
+  PREVIEW_SAFE_BINDING_TYPES,
+  PREVIEW_SAFE_RESOLVE_FAMILIES,
+  assertPreviewResolveAllowed,
+  assertPreviewVersionAllowed,
+  type PreviewDeployPolicy,
+} from './previewArtifactPolicy.js'
 
 /** Binding row joined with its preview settings, as `upsertPreview` expects. */
 export const PREVIEW_BINDING_SELECT = `select b.*, ${PREVIEW_SETTINGS_COLUMNS}
