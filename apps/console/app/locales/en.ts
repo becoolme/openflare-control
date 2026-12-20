@@ -306,6 +306,8 @@ export const en = {
   'signIn.error.consoleUnreachable':
     'The console is unreachable. Check your connection and try again.',
   'signIn.passkey.unavailable': 'Passkeys are not configured on this control plane.',
+  'signIn.passkey.setup':
+    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the server's .env file and recreate the plane container.",
   'signIn.passkey.insecure':
     'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',

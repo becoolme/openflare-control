@@ -261,13 +261,17 @@ changing a role or disabling/resetting the member takes effect immediately.
 
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 
-A passkey is bound to one site. Set `CONSOLE_PUBLIC_ORIGIN` on the control
-plane to the console's origin exactly as the browser's address bar shows it,
-for example `https://console.example.com` (no path). Its
+A passkey is bound to one site: `CONSOLE_PUBLIC_ORIGIN` on the control plane,
+the console's origin exactly as the browser's address bar shows it, for
+example `https://console.example.com` (no path). The all-in-one deployment
+defaults it to `https://<OPENFLARE_CONSOLE_HOST>`; set it yourself when
+browsers open the console at another address. It is never taken from the
+request, which a forged host header could steer. Its
 host is the WebAuthn relying party ID, and the plane accepts passkey
 responses only from that origin. It must be `https://`, or `http://localhost`
 (and `*.localhost`) for development; IP addresses cannot hold passkeys. When
-it is unset, Settings and the sign-in screen hide passkeys and say why; when
+it is unset, Settings and the sign-in screen hide passkeys and say why, and
+Settings shows the line to add for the address the page is open at; when
 it is set but invalid, the plane refuses to start. The console also hides
 passkeys, with a reason, on a page that is not a secure context, in a browser
 without WebAuthn, or when it is opened at another address than

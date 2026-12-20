@@ -301,6 +301,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.error.expired': '登录已过期，请重新登录。',
   'signIn.error.consoleUnreachable': '无法连接控制台，请检查网络连接后重试。',
   'signIn.passkey.unavailable': '此控制面尚未配置通行密钥。',
+  'signIn.passkey.setup':
+    '通行密钥未启用，因为控制面不知道控制台的访问地址。如果大家都通过下面的地址打开控制台，请将这一行加入服务器的 .env 文件，然后重新创建 plane 容器。',
   'signIn.passkey.insecure':
     '通行密钥需要安全页面。请通过 https:// 打开控制台，或在开发环境使用 localhost。',
   'signIn.passkey.unsupported': '此浏览器不支持通行密钥。',

@@ -60,6 +60,30 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
     await page.waitForURL((url) => url.pathname === '/sign-in')
   }
 
+  it('offers the missing console origin as a line to copy', async () => {
+    const local = origin.replace('127.0.0.1', 'localhost')
+    const ctx = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
+    const page = await ctx.newPage()
+    try {
+      await page.goto(local + '/sign-in', { waitUntil: 'domcontentloaded' })
+      await page.getByLabel('Login').fill('admin')
+      await page.getByLabel('Password').fill(PASSWORD)
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.waitForURL((url) => url.pathname !== '/sign-in')
+      await page.goto(local + '/settings', { waitUntil: 'domcontentloaded' })
+      const panel = page.locator('[data-test="security-two-factor"]')
+      const line = `CONSOLE_PUBLIC_ORIGIN=${local}`
+      await expect
+        .poll(() => panel.locator('[data-test="passkey-setup-line"]').textContent(), POLL)
+        .toBe(line)
+      if (process.env.MFA_SHOT) await panel.screenshot({ path: process.env.MFA_SHOT })
+      await panel.locator('[data-test="passkey-setup-copy"]').click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), POLL).toBe(line)
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('enrolls TOTP, then signs in with a TOTP code and with a recovery code', async () => {
     const ctx = await signedInContext(browser, h.consolePort)
     const page = await ctx.newPage()
@@ -70,10 +94,12 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
       await expect
         .poll(() => panel.locator('[data-test="mfa-status"]').textContent(), POLL)
         .toContain('Off')
-      // No CONSOLE_PUBLIC_ORIGIN on this plane: passkeys are off, and Settings says why.
+      // No CONSOLE_PUBLIC_ORIGIN on this plane: passkeys are off, and Settings
+      // says why. An IP address cannot hold passkeys, so there is no line to copy.
       await expect
         .poll(() => panel.locator('[data-test="passkey-unavailable"]').textContent(), POLL)
         .toContain('CONSOLE_PUBLIC_ORIGIN')
+      expect(await panel.locator('[data-test="passkey-setup-line"]').count()).toBe(0)
       expect(await panel.getByRole('button', { name: 'Add passkey' }).count()).toBe(0)
       await panel.getByRole('button', { name: 'Set up authenticator app' }).click()
       // Setting up asks for the sign-in password again.
