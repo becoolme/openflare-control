@@ -113,12 +113,16 @@ export function renderPrometheus(
 
   const addIngestWorkerFamilies = (
     kind: 'writer' | 'reader',
-    roleNoun: string,
-    roleTitle: string,
+    titles: {
+      kindTitle: string
+      roleTitle: string
+      item: string
+      maxPendingSubject: string
+    },
     entries: Array<{ name: string; status: IngestWriterStatus }>
   ): void => {
     if (entries.length === 0) return
-    const kindTitle = kind === 'writer' ? 'Writer' : 'Reader'
+    const { kindTitle, roleTitle, item, maxPendingSubject } = titles
     const prefix = `openflare_ingest_${kind}`
     const gauge = (
       suffix: string,
@@ -136,7 +140,7 @@ export function renderPrometheus(
     }
     gauge(
       'pending',
-      `${roleTitle} waiting in the ${kind} queue, including the active ${roleNoun}.`,
+      `${roleTitle} waiting in the ${kind} queue, including the active ${item}.`,
       (status) => status.pending
     )
     gauge(
@@ -146,7 +150,7 @@ export function renderPrometheus(
     )
     gauge(
       'max_pending',
-      `Maximum pending ${roleNoun === 'write' ? 'ingest writes' : 'log reads'} accepted before overload is rejected.`,
+      `Maximum pending ${maxPendingSubject} accepted before overload is rejected.`,
       (status) => status.maxPending
     )
     gauge(
@@ -182,14 +186,22 @@ export function renderPrometheus(
   }
   addIngestWorkerFamilies(
     'writer',
-    'write',
-    'Ingest writes',
+    {
+      kindTitle: 'Writer',
+      roleTitle: 'Ingest writes',
+      item: 'write',
+      maxPendingSubject: 'ingest writes',
+    },
     ingestWriters.map(({ writer, ...status }) => ({ name: writer, status }))
   )
   addIngestWorkerFamilies(
     'reader',
-    'read',
-    'Log reads',
+    {
+      kindTitle: 'Reader',
+      roleTitle: 'Log reads',
+      item: 'read',
+      maxPendingSubject: 'log reads',
+    },
     ingestReaders.map(({ reader, ...status }) => ({ name: reader, status }))
   )
 
