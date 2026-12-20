@@ -308,10 +308,10 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
 | `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
-| `python:3.11-slim`                        | `sha256:92367a2e4d19c31689d6260cb90e903ae39a5fa8ffceae7d825a4dbbf505d7cc` |
-| `python:3.12-slim`                        | `sha256:83a3d520b9b3bb2e3e81f8fec33f263e4f51c64f08673e16aba0830a2d4a5a4b` |
-| `python:3.13-slim`                        | `sha256:cf20bb3fefbf62d66eeab943c46dedc1f9258a34420d874a52e6316667b50d2d` |
-| `python:3.14-slim`                        | `sha256:ad4308641c214dd1e98c87ff6cc8e1454c4510d75a2ca9ad6669ae86e5dd558a` |
+| `python:3.11-slim`                        | `sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf` |
+| `python:3.12-slim`                        | `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` |
+| `python:3.13-slim`                        | `sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534` |
+| `python:3.14-slim`                        | `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76` |
 | `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
 
 ## Updating a third-party image pin
