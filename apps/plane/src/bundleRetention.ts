@@ -64,6 +64,17 @@ function bundleDigestReferencePredicate(digestExpression: string): string {
                   end
                 ) as worker
                where worker -> 'activeVersion' ->> 'artifactDigest' = ${digestExpression}
+                  or exists (
+                    select 1
+                      from jsonb_array_elements(
+                        case
+                          when jsonb_typeof(worker -> 'trafficSplit') = 'array'
+                            then worker -> 'trafficSplit'
+                          else '[]'::jsonb
+                        end
+                      ) as split_member
+                     where split_member ->> 'artifactDigest' = ${digestExpression}
+                  )
             )
          )
       )

@@ -569,22 +569,33 @@ export class PlaneClient {
    *
    * @param {string} jobId
    * @param {string} runnerId
-   * @param {{ bindings: Record<string, unknown>, queueConsumers: unknown[], tailConsumers: unknown[], streamingTailConsumers: unknown[] }} logical exact artifact logical fields
+   * @param {{ bindings: Record<string, unknown>, queueConsumers: unknown[], tailConsumers: unknown[], streamingTailConsumers: unknown[], workflows?: unknown[], durableObjectBindings?: unknown[], durableObjectMigrations?: unknown[], hostnames?: Record<string, unknown>, flagshipApps?: unknown[] }} logical exact artifact logical fields
    * @param {AbortSignal} [signal]
    * @returns {Promise<Record<string, unknown>>} decoded data object
    */
   async resolveJobResources(jobId, runnerId, logical, signal) {
+    /** @type {Record<string, unknown>} */
+    const body = {
+      runnerId,
+      bindings: logical.bindings,
+      queueConsumers: logical.queueConsumers,
+      tailConsumers: logical.tailConsumers,
+      streamingTailConsumers: logical.streamingTailConsumers,
+    }
+    if (logical.workflows !== undefined) body.workflows = logical.workflows
+    if (logical.durableObjectBindings !== undefined) {
+      body.durableObjectBindings = logical.durableObjectBindings
+    }
+    if (logical.durableObjectMigrations !== undefined) {
+      body.durableObjectMigrations = logical.durableObjectMigrations
+    }
+    if (logical.hostnames !== undefined) body.hostnames = logical.hostnames
+    if (logical.flagshipApps !== undefined) body.flagshipApps = logical.flagshipApps
     const payload = await this.requestRaw(
       'POST',
       `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/resources/resolve`,
       {
-        json: {
-          runnerId,
-          bindings: logical.bindings,
-          queueConsumers: logical.queueConsumers,
-          tailConsumers: logical.tailConsumers,
-          streamingTailConsumers: logical.streamingTailConsumers,
-        },
+        json: body,
         ...(signal ? { signal } : {}),
       },
       'resolve'

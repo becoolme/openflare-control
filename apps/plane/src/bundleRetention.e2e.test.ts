@@ -160,7 +160,23 @@ maybe('bundle retention failure handling', () => {
       ).rows[0].n
     )
 
-  async function insertPublicationReference(cellId: string, teamId: string, digest: string) {
+  async function insertPublicationReference(
+    cellId: string,
+    teamId: string,
+    digest: string,
+    reference: 'active' | 'trafficSplit' = 'active'
+  ) {
+    const primaryDigest = sha256(`primary-${cellId}-${digest}`)
+    const worker =
+      reference === 'trafficSplit'
+        ? {
+            activeVersion: { versionId: 'v-primary', artifactDigest: primaryDigest },
+            trafficSplit: [
+              { versionId: 'v-primary', artifactDigest: primaryDigest, percentage: 95 },
+              { versionId: 'v-live', artifactDigest: digest, percentage: 5 },
+            ],
+          }
+        : { activeVersion: { versionId: 'v-live', artifactDigest: digest } }
     await pool.query(
       `insert into plane_publications
          (cell_id,revision,envelope,payload_digest,envelope_digest,cause,issued_at,expires_at)
@@ -172,7 +188,7 @@ maybe('bundle retention failure handling', () => {
             tenants: [
               {
                 tenantId: teamId,
-                workers: [{ activeVersion: { versionId: 'v-live', artifactDigest: digest } }],
+                workers: [worker],
               },
             ],
           },
@@ -510,6 +526,28 @@ maybe('bundle retention failure handling', () => {
 
     // Once the last live reference is gone, the same reconciliation path can
     // release the claim and collect the unreachable bytes.
+    await pool.query('delete from plane_publications where cell_id=$1', [cell])
+    await pruneBundleObjects(pool, bundles, 7)
+    expect(await claimRows(team, digest)).toBe(0)
+    expect(await deletionRows(digest)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(false)
+  })
+
+  it('keeps orphan claims and bytes protected while a publication traffic split references the digest', async () => {
+    const cell = `br-split-live-${suffix}`
+    const team = `br-split-live-team-${suffix}`
+    await provision(cell, team)
+    const raw = new TextEncoder().encode(`orphan-split-live-${suffix}`)
+    const digest = sha256(raw)
+    await bundles.put(bundleKeyFor(digest), raw)
+    await insertClaims([team], digest, raw.byteLength)
+    await insertPublicationReference(cell, team, digest, 'trafficSplit')
+
+    await pruneBundleObjects(pool, bundles, 7)
+    expect(await claimRows(team, digest)).toBe(1)
+    expect(await deletionRows(digest)).toBe(0)
+    expect(bundles.objects.has(bundleKeyFor(digest))).toBe(true)
+
     await pool.query('delete from plane_publications where cell_id=$1', [cell])
     await pruneBundleObjects(pool, bundles, 7)
     expect(await claimRows(team, digest)).toBe(0)

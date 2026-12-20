@@ -299,6 +299,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'signIn.error.expired': '登入已過期，請重新登入。',
   'signIn.error.consoleUnreachable': '無法連線控制台，請檢查網路連線後重試。',
   'signIn.passkey.unavailable': '此控制平面尚未設定通行密鑰。',
+  'signIn.passkey.setup':
+    '通行密鑰未啟用，因為控制平面不知道控制台的存取位址。如果大家都透過下面的位址開啟控制台，請將這一行加入伺服器的 .env 檔案，然後重新建立 plane 容器。',
   'signIn.passkey.insecure':
     '通行密鑰需要安全頁面。請透過 https:// 開啟控制台，或在開發環境使用 localhost。',
   'signIn.passkey.unsupported': '此瀏覽器不支援通行密鑰。',

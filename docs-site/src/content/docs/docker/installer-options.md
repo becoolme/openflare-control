@@ -181,6 +181,7 @@ These have no flags.
 | `OF_PORT` | integer | `8080` | Loopback `of-host` port. |
 | `WORKERS_DNS_PORT` | integer | `15353` | Loopback `worker-dns` port. |
 | `OF_TLS_BIND` | IPv4 address | auto-detected with Standalone containers | Traefik 80/443 bind address; with Standalone containers this must be a specific local IPv4. |
+| `CONSOLE_PUBLIC_ORIGIN` | `https://` origin | `https://<console host>` | Console origin for passkeys and emailed links; set it only when browsers open the console at another address. |
 | `OPENFLARE_SCALE_TO_ZERO` | `0` or `1` | `1` | Hibernate idle tenants (scale-to-zero). |
 | `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` | integer | `600000` | Idle milliseconds before hibernation. |
 | `OPENFLARE_BACKUP_ALLOW_PLAINTEXT` | `0` or `1` | `0` | Explicitly accept unencrypted backup artifacts. Only `1` is accepted; leave unset for encrypted backups. |
