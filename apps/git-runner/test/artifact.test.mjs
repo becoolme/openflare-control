@@ -389,6 +389,170 @@ test('cross-binding enforces assets presence and totals exactly', () => {
   )
 })
 
+test('manifest parses optional deployment fields with exact validation', () => {
+  const manifest = validManifest()
+  const deployment = /** @type {Record<string, any>} */ (manifest.deployment)
+  deployment.hostnames = {
+    hostnames: ['app.example.com'],
+    routeHostnames: ['api.example.com'],
+    customDomains: ['www.example.com'],
+  }
+  deployment.durableObjectBindings = [
+    { name: 'COUNTER', className: 'Counter' },
+    { name: 'PROVIDED', className: 'ProvidedDO', scriptName: 'do-provider' },
+  ]
+  deployment.durableObjectMigrations = [
+    { tag: 'v1', newSqliteClasses: ['Counter'] },
+    { tag: 'v2', newClasses: ['KvCounter'] },
+  ]
+  deployment.workflows = [
+    {
+      name: 'order-flow',
+      binding: 'ORDER_FLOW',
+      className: 'OrderFlow',
+      scriptName: 'worker-b',
+      limitsSteps: 10,
+    },
+  ]
+  deployment.flagshipApps = [
+    { appId: 'checkout', config: JSON.stringify({ appId: 'checkout', flags: {} }) },
+  ]
+  const parsed = parseArtifactManifest(manifest)
+  assert.deepEqual(parsed.deployment.hostnames, deployment.hostnames)
+  assert.deepEqual(parsed.deployment.durableObjectBindings, deployment.durableObjectBindings)
+  assert.deepEqual(parsed.deployment.durableObjectMigrations, deployment.durableObjectMigrations)
+  assert.deepEqual(parsed.deployment.workflows, deployment.workflows)
+  assert.deepEqual(parsed.deployment.flagshipApps, deployment.flagshipApps)
+
+  // Omitted optional fields normalize to empty defaults.
+  const base = parseArtifactManifest(validManifest())
+  assert.deepEqual(base.deployment.hostnames, {
+    hostnames: [],
+    routeHostnames: [],
+    customDomains: [],
+  })
+  assert.deepEqual(base.deployment.durableObjectBindings, [])
+  assert.deepEqual(base.deployment.durableObjectMigrations, [])
+  assert.deepEqual(base.deployment.workflows, [])
+  assert.deepEqual(base.deployment.flagshipApps, [])
+
+  const summary = validVerifySummary()
+  summary.deployment.resourceBindingCount = 3
+  assertVerifySummaryMatchesManifest(parseArtifactVerifySummary(JSON.stringify(summary)), parsed)
+  const drifted = validVerifySummary()
+  assert.throws(
+    () =>
+      assertVerifySummaryMatchesManifest(
+        parseArtifactVerifySummary(JSON.stringify(drifted)),
+        parsed
+      ),
+    /resourceBindingCount/
+  )
+  // The summary cross-check also rejects drift on optional fields.
+  summary.deployment.resourceBindingCount = 2
+  assert.throws(
+    () =>
+      assertVerifySummaryMatchesManifest(
+        parseArtifactVerifySummary(JSON.stringify(summary)),
+        parsed
+      ),
+    /resourceBindingCount/
+  )
+})
+
+test('manifest rejects malformed optional deployment fields and names them', () => {
+  const mutate = (/** @type {(deployment: Record<string, any>) => void} */ fn) => {
+    const manifest = validManifest()
+    fn(/** @type {Record<string, any>} */ (manifest.deployment))
+    return manifest
+  }
+  assertManifestInvalid(
+    mutate((d) => {
+      d.hostnames = { hostnames: ['Bad.Example.com'], routeHostnames: [], customDomains: [] }
+    }),
+    'hostnames'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.hostnames = { hostnames: ['app.example.com'], routeHostnames: 'nope', customDomains: [] }
+    }),
+    'hostnames.routeHostnames'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.durableObjectBindings = [{ name: 'COUNTER', className: 'Counter', extra: 1 }]
+    }),
+    'durableObjectBindings\\[0\\].*extra'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.durableObjectBindings = [
+        { name: 'COUNTER', className: 'Counter' },
+        { name: 'COUNTER', className: 'Other' },
+      ]
+    }),
+    'declared more than once'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.durableObjectBindings = [{ name: 'COUNTER', className: 'Counter', scriptName: 'Bad_Name' }]
+    }),
+    'durableObjectBindings\\[0\\].scriptName'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.durableObjectMigrations = [{ renamedClasses: [{ from: 'A', to: 'B' }] }]
+    }),
+    'durableObjectMigrations\\[0\\]\\.renamedClasses'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.durableObjectMigrations = [{ newClasses: ['Counter'] }, { newSqliteClasses: ['Counter'] }]
+    }),
+    'declared more than once'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.workflows = [{ name: 'bad name', binding: 'WF', className: 'OrderFlow' }]
+    }),
+    'workflows\\[0\\].name'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.workflows = [{ name: 'wf', binding: 'WF', className: 'OrderFlow', limitsSteps: 0 }]
+    }),
+    'workflows\\[0\\].limitsSteps'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.workflows = [{ name: 'wf', binding: 'WF', className: 'OrderFlow', extra: true }]
+    }),
+    "workflows\\[0\\].*'extra'"
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.flagshipApps = [{ appId: 'checkout', config: 'not json' }]
+    }),
+    'flagshipApps\\[0\\].config'
+  )
+  assertManifestInvalid(
+    mutate((d) => {
+      d.flagshipApps = [
+        { appId: 'b', config: JSON.stringify({ appId: 'b', flags: {} }) },
+        { appId: 'a', config: JSON.stringify({ appId: 'a', flags: {} }) },
+      ]
+    }),
+    'flagshipApps.*canonically ordered'
+  )
+})
+
+test('manifest names an unsupported deployment field instead of a generic key error', () => {
+  const manifest = validManifest()
+  const deployment = /** @type {Record<string, unknown>} */ (manifest.deployment)
+  deployment.assetsBasePath = '/assets'
+  assertManifestInvalid(validManifest({ deployment }), "unsupported field 'assetsBasePath'")
+})
+
 test('logical binding entry counting mirrors the verifier exactly', () => {
   assert.equal(
     countLogicalBindingEntries({
@@ -409,6 +573,7 @@ test('logical binding entry counting mirrors the verifier exactly', () => {
   )
   // secretsStore/versionMetadata are not resource bindings.
   assert.equal(countLogicalBindingEntries({ secretsStore: { X: {} } }), 0)
+  assert.equal(countLogicalBindingEntries({ flagship: { FLAGS: 'app' } }), 1)
   // Absent families count zero; malformed shapes count zero (the verifier owns semantics).
   assert.equal(countLogicalBindingEntries({}), 0)
 })
