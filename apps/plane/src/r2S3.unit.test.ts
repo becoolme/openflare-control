@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
 import { presignUrl, signRequest } from './s3Client.js'
 import type { AppDeps } from './routes.js'
+import { parseDeleteObjectsXml } from './r2S3DeleteXml.js'
 import {
   canonicalS3Query,
   canonicalS3Uri,
@@ -343,5 +344,87 @@ describe('S3 authentication before request-body buffering', () => {
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('<Code>SignatureDoesNotMatch</Code>')
     expect(queries.some((query) => query.includes('update plane_r2_s3_tokens'))).toBe(false)
+  })
+})
+
+describe('DeleteObjects XML parsing', () => {
+  it('extracts keys and quiet mode from the Delete body', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>false</Quiet><Object><Key>one.txt</Key></Object><Object><Key>two&amp;three.txt</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['one.txt', 'two&three.txt'], quiet: false })
+    expect(
+      parseDeleteObjectsXml(
+        `<Delete><Object><Key>one.txt</Key></Object><Quiet> true </Quiet></Delete>`
+      )
+    ).toEqual({ keys: ['one.txt'], quiet: true })
+  })
+
+  it('does not treat a key named with escaped Quiet markup as quiet mode', () => {
+    expect(
+      parseDeleteObjectsXml(
+        `<Delete><Object><Key>&lt;Quiet&gt;true&lt;/Quiet&gt;</Key></Object></Delete>`
+      )
+    ).toEqual({ keys: ['<Quiet>true</Quiet>'], quiet: false })
+  })
+
+  it('does not read Quiet markup embedded in a Key value as quiet mode', () => {
+    expect(
+      parseDeleteObjectsXml(`<Delete><Object><Key><Quiet>true</Quiet></Key></Object></Delete>`)
+    ).toEqual({ keys: ['<Quiet>true</Quiet>'], quiet: false })
+  })
+
+  it('rejects Key elements outside the Delete body', () => {
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Key>outside.txt</Key><Delete><Object><Key>inside.txt</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Delete><Object><Key>inside.txt</Key></Object></Delete><Key>outside.txt</Key>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<Delete><Object><Key>inside.txt</Key></Object></Delete><Delete><Object><Key>other.txt</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('rejects DOCTYPE and ENTITY declarations', () => {
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml(
+          '<!DOCTYPE Delete [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><Delete><Object><Key>&xxe;</Key></Object></Delete>'
+        ),
+      'MalformedXML',
+      400
+    )
+    expectS3Error(
+      () =>
+        parseDeleteObjectsXml('<!ENTITY xxe "boom"><Delete><Object><Key>a</Key></Object></Delete>'),
+      'MalformedXML',
+      400
+    )
+  })
+
+  it('rejects missing or unclosed Delete elements', () => {
+    expectS3Error(() => parseDeleteObjectsXml('<Object><Key>a</Key></Object>'), 'MalformedXML', 400)
+    expectS3Error(
+      () => parseDeleteObjectsXml('<Delete><Object><Key>a</Key></Object>'),
+      'MalformedXML',
+      400
+    )
   })
 })
