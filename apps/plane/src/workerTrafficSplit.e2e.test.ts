@@ -258,6 +258,27 @@ maybe('traffic split e2e', () => {
     // The primary pointer stays meaningful and member of the set.
     expect([v1, v2]).toContain(projected.activeVersion.versionId)
 
+    // The cell can fetch every artifact named by the signed split, including
+    // the non-primary member whose digest differs from activeVersion.
+    for (const artifact of [
+      { digest: stable.digest, marker: 'stable' },
+      { digest: canary.digest, marker: 'canary' },
+    ]) {
+      const bundle = await app.request(
+        `/api/internal/clusters/${cell}/of/bundles/${artifact.digest}`,
+        { headers: auth }
+      )
+      expect(bundle.status).toBe(200)
+      expect(Buffer.from(await bundle.arrayBuffer()).toString()).toContain(artifact.marker)
+    }
+    // A stored but unpublished version artifact remains outside the cell's
+    // publication allowlist and is indistinguishable from a missing object.
+    const unpublished = await app.request(
+      `/api/internal/clusters/${cell}/of/bundles/${third.digest}`,
+      { headers: auth }
+    )
+    expect(unpublished.status).toBe(404)
+
     // Readback: worker detail carries the split; both versions are active.
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.body.data.worker.trafficSplit).toEqual([

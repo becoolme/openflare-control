@@ -585,11 +585,13 @@ maybe('reference plane routes', () => {
   it('treats malformed publication envelopes as unreferenced', async () => {
     // Use high revisions on the provisioned cell so the row exercises the
     // real auth path, then remove them before later tests read "latest".
-    const revisions = [9_000_001, 9_000_002, 9_000_003]
+    const revisions = [9_000_001, 9_000_002, 9_000_003, 9_000_004, 9_000_005]
     const envelopes = [
       { payload: { tenants: null } },
       { payload: { tenants: [{ workers: null }] } },
       { payload: { tenants: [{ workers: [{ activeVersion: null }] }] } },
+      { payload: { tenants: [{ workers: [{ trafficSplit: null }] }] } },
+      { payload: { tenants: [{ workers: [{ trafficSplit: 'not-an-array' }] }] } },
     ]
     const now = new Date()
     const expires = new Date(now.getTime() + 3_600_000)
