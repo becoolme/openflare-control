@@ -596,6 +596,44 @@ maybe('mTLS certificate worker bindings', () => {
     expect(inputs.tenants[team]?.mtls?.[certificateId]).toBeUndefined()
   })
 
+  it('fails activation closed when the certificate of an inactive version no longer exists', async () => {
+    await pool.query('update plane_cells set capabilities=$1 where cluster_id=$2', [
+      JSON.stringify({ mtlsCertificates: true }),
+      cell,
+    ])
+    const { certificateId } = await uploadCert('binding-reactivation')
+    const withBinding = await deploySource([mtlsBinding(certificateId)])
+    expect(withBinding.status).toBe(201)
+    const inactiveVersionId = withBinding.body.data.version.versionId as string
+    expect(inactiveVersionId).toBeTruthy()
+
+    // Replacing the serving version releases the certificate, so the
+    // delete succeeds — the inactive version keeps its reference but is
+    // no obstacle by design. (201 mints a fresh version, 200 reuses the
+    // content-addressed one an earlier test already deployed.)
+    expect([200, 201]).toContain((await deploySource([])).status)
+    const allowed = await call('DELETE', `/api/v1/teams/${team}/mtls-certificates/${certificateId}`)
+    expect(allowed.status).toBe(200)
+
+    // Rolling back to the version that still references the deleted
+    // certificate must fail closed instead of re-signing a stranded
+    // reference into the snapshot.
+    const rollback = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions/${inactiveVersionId}/activate`,
+      {}
+    )
+    expect(rollback.status).toBe(409)
+    expect(rollback.text).toContain('no longer exists')
+
+    // The failed activation changed nothing: the replacement version is
+    // still the one signed into the cell's publication.
+    const publication = await latestEnvelope()
+    const tenant = publication!.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const serving = tenant.workers.find((row: any) => row.workerId === `${team}:${worker}`)
+    expect(serving.bindings.some((row: any) => row.type === 'mtlsCertificate')).toBe(false)
+  })
+
   it('keeps certificate material out of every management read on the binding path', async () => {
     const { certificateId, input } = await uploadCert('binding-reads')
     expect((await deploySource([mtlsBinding(certificateId)])).status).toBe(201)

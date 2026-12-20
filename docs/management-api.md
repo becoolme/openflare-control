@@ -1352,8 +1352,11 @@ private key travel solely through the internal render-inputs channel. Rotation
 republishes every serving worker that references the certificate with the new
 revision — no redeploy — and deletion is refused with
 `OF_MTLS_CERTIFICATE_IN_USE` while an active version still references the
-certificate. The runtime egress facade that presents the certificate on the
-upstream handshake is tracked separately (becoolme/openflare#1292).
+certificate. Cells report support through the `mtlsCertificates` ACK
+capability, which the runtime does not emit yet (becoolme/openflare#1292);
+until a pinned runtime reports it, every admission of the binding fails
+closed, and the pinned runtime itself gains the binding implementation
+through the runtime pin bump (#2238).
 
 ### Bundles
 
