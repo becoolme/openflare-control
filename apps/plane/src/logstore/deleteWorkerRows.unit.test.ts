@@ -66,6 +66,20 @@ describe('logstore deleteWorkerRows', () => {
     store.close()
   })
 
+  it('keeps rows logged after the cutoff', () => {
+    const store = testLogStore()
+    const now = Date.now()
+    store.writeBatchInline('cell-1', 'boot-1', [
+      record('cell-1', 'dead-team', 'dead-team:api', now - 1),
+      { ...record('cell-1', 'dead-team', 'dead-team:api', now), seq: 2 },
+      { ...record('cell-1', 'dead-team', 'dead-team:api', now + 1), seq: 3 },
+    ])
+    expect(store.deleteWorkerRowsInline('cell-1', 'dead-team:api', now)).toBe(2)
+    const kept = store.queryInline({ cellId: 'cell-1', since: now - 60_000, limit: 100 }).logs
+    expect(kept.map((row) => row.tsMs)).toEqual([now + 1])
+    store.close()
+  })
+
   it('keeps deleting later day files when one day file fails and rethrows the first error', () => {
     const store = testLogStore()
     const dayMs = 24 * 60 * 60 * 1000

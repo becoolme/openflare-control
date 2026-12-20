@@ -107,14 +107,11 @@ describe('purgeWorkerLogs', () => {
           pool: {
             query: async (sql: string, params: unknown[]) => {
               queries.push(sql)
-              if (
-                sql.includes('select cell_id, worker_id from plane_worker_log_deletions') &&
-                sql.includes('limit $1')
-              ) {
+              if (sql.includes('from plane_worker_log_deletions d') && sql.includes('limit $1')) {
                 return {
                   rows: [
-                    { cell_id: 'cell-1', worker_id: 'bad:api' },
-                    { cell_id: 'cell-1', worker_id: 'good:api' },
+                    { cell_id: 'cell-1', worker_id: 'bad:api', queued_at: 't1', through_ms: 1 },
+                    { cell_id: 'cell-1', worker_id: 'good:api', queued_at: 't2', through_ms: 2 },
                   ],
                 }
               }

@@ -1693,6 +1693,8 @@ create index if not exists plane_logs_created on plane_logs (created_at);
 -- is deliberately no foreign key. Retention retries both stores and removes
 -- the row only after every store succeeds, so a crash or transient failure
 -- leaves a replayable idempotent delete instead of silently losing it.
+-- created_at is the latest deletion: when the worker was recreated meanwhile,
+-- a retry removes only rows logged up to that instant.
 create table if not exists plane_worker_log_deletions (
   cell_id text not null,
   worker_id text not null,

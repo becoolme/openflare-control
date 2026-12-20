@@ -833,18 +833,23 @@ async function pruneRetentionPass(
   if (buildImages.truncated) truncatedTables.push('plane_image_builds')
   // Queued worker-log purges are repair work, not retention-policy decisions:
   // they run even when log retention is disabled and always use both stores.
-  if (options.logstore) {
-    const queuedPurges = await retryQueuedWorkerLogPurges(
-      { pool, logstore: options.logstore },
-      batched
+  // A purge that keeps failing fails the pass, but not before the metrics of
+  // the steps that already finished are emitted.
+  try {
+    if (options.logstore) {
+      const queuedPurges = await retryQueuedWorkerLogPurges(
+        { pool, logstore: options.logstore },
+        batched
+      )
+      if (queuedPurges.truncated) truncatedTables.push('plane_worker_log_deletions')
+    }
+  } finally {
+    emitImageBuildMetrics(
+      options.metrics,
+      imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
     )
-    if (queuedPurges.truncated) truncatedTables.push('plane_worker_log_deletions')
+    emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
   }
-  emitImageBuildMetrics(
-    options.metrics,
-    imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
-  )
-  emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
   return {
     logsDeleted,
     gitStageLogsDeleted,

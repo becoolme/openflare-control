@@ -14,8 +14,9 @@ const WORKER_LOG_PURGE_BATCH = 100
 
 /**
  * Record the log purge inside the worker deletion transaction. The worker row
- * is already gone by the time this commits, and an idempotent conflict means a
- * retried deletion or preview teardown leaves the same single retry record.
+ * is already gone by the time this commits. A conflict means an earlier purge
+ * is still queued; the record then moves to this later deletion, so the retry
+ * also covers the rows of the worker deleted last.
  */
 export async function enqueueWorkerLogPurge(
   client: Pick<Pool, 'query'>,
@@ -23,8 +24,9 @@ export async function enqueueWorkerLogPurge(
   workerId: string
 ): Promise<void> {
   await client.query(
-    `insert into plane_worker_log_deletions (cell_id, worker_id) values ($1,$2)
-     on conflict (cell_id, worker_id) do nothing`,
+    `insert into plane_worker_log_deletions (cell_id, worker_id, created_at)
+     values ($1,$2,clock_timestamp())
+     on conflict (cell_id, worker_id) do update set created_at=excluded.created_at`,
     [cellId, workerId]
   )
 }
@@ -35,26 +37,26 @@ export async function enqueueWorkerLogPurge(
  * worker recreated in the same cell. Neither store is transactional with the
  * worker delete, so this runs after commit; both purges are attempted even
  * when one fails, and the first failure is rethrown for the caller to log
- * without failing the delete.
+ * without failing the delete. `throughMs` keeps rows logged after that instant.
  */
 export async function purgeWorkerLogs(
   targets: WorkerLogPurgeTargets,
   cellId: string,
-  workerId: string
+  workerId: string,
+  throughMs?: number
 ): Promise<void> {
   let failure: unknown
   try {
-    await targets.pool.query('delete from plane_logs where cell_id=$1 and worker_id=$2', [
-      cellId,
-      workerId,
-    ])
+    const sql = 'delete from plane_logs where cell_id=$1 and worker_id=$2'
+    if (throughMs === undefined) await targets.pool.query(sql, [cellId, workerId])
+    else await targets.pool.query(`${sql} and ts_ms<=$3`, [cellId, workerId, throughMs])
   } catch (error) {
     // ignore: the first failure is rethrown after the logstore purge is attempted
     failure ??= error
   }
   if (targets.logstore) {
     try {
-      await targets.logstore.deleteWorkerRows(cellId, workerId)
+      await targets.logstore.deleteWorkerRows(cellId, workerId, throughMs)
     } catch (error) {
       // ignore: the first failure is rethrown after both stores are attempted
       failure ??= error
@@ -87,10 +89,28 @@ export async function purgeQueuedWorkerLogs(
 interface QueuedWorkerLogDeletionRow {
   cell_id: string
   worker_id: string
+  /** Text keeps the microseconds a JS Date would drop. */
+  queued_at: string
+  through_ms: number
 }
 
 interface WorkerLogPurgeFailures {
   first: unknown
+}
+
+/** Purge one queue row read by the sweep. The record is removed only if it
+ * still names the deletion that was read: a newer deletion of the same worker
+ * id moves `created_at`, and its purge must not be dropped. */
+async function purgeQueuedRow(
+  targets: WorkerLogPurgeTargets,
+  row: QueuedWorkerLogDeletionRow
+): Promise<void> {
+  await purgeWorkerLogs(targets, row.cell_id, row.worker_id, row.through_ms)
+  await targets.pool.query(
+    `delete from plane_worker_log_deletions
+     where cell_id=$1 and worker_id=$2 and created_at=$3::timestamptz`,
+    [row.cell_id, row.worker_id, row.queued_at]
+  )
 }
 
 async function sweepQueuedWorkerLogPurges(
@@ -109,12 +129,20 @@ async function sweepQueuedWorkerLogPurges(
     let cursor = ''
     if (after) {
       values.push(after.cellId, after.workerId)
-      cursor = 'where (cell_id, worker_id) > ($2, $3)'
+      cursor = 'where (d.cell_id, d.worker_id) > ($2, $3)'
     }
+    // A same-named worker may have been recreated since the failed purge. Its
+    // logs share the id, so only rows up to the deletion go; without one, every
+    // row up to now belongs to the deleted worker.
     const result = await targets.pool.query<QueuedWorkerLogDeletionRow>(
-      `select cell_id, worker_id from plane_worker_log_deletions
+      `select d.cell_id, d.worker_id, d.created_at::text as queued_at,
+              floor(extract(epoch from case
+                when exists (select 1 from plane_workers w
+                              where w.id=d.worker_id and w.cluster_id=d.cell_id)
+                then d.created_at else clock_timestamp() end) * 1000)::float8 as through_ms
+       from plane_worker_log_deletions d
        ${cursor}
-       order by cell_id, worker_id
+       order by d.cell_id, d.worker_id
        limit $1`,
       values
     )
@@ -123,7 +151,7 @@ async function sweepQueuedWorkerLogPurges(
     for (const row of rows) {
       after = { cellId: row.cell_id, workerId: row.worker_id }
       try {
-        await purgeQueuedWorkerLogs(targets, row.cell_id, row.worker_id)
+        await purgeQueuedRow(targets, row)
         purged++
       } catch (error) {
         // The failing row keeps its queue record and never stops later
