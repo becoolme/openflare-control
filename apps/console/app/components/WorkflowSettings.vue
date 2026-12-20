@@ -32,6 +32,8 @@ const binding = computed({
 })
 const steps = ref(existing?.limitsSteps?.toString() ?? '')
 const concurrency = ref(existing?.concurrencyLimit?.toString() ?? '')
+const admissionMode = ref<'reject' | 'queue' | ''>(existing?.admissionMode ?? '')
+const queueDepth = ref(existing?.queueDepthLimit?.toString() ?? '')
 const duration = (value: number | null | undefined) => (value == null ? '' : value + 'ms')
 const success = ref(duration(existing?.successRetentionMs))
 const failure = ref(duration(existing?.errorRetentionMs))
@@ -43,6 +45,8 @@ const initialWorkflowDraft = {
   bindingEdit: bindingEdit.value,
   steps: steps.value,
   concurrency: concurrency.value,
+  admissionMode: admissionMode.value,
+  queueDepth: queueDepth.value,
   success: success.value,
   failure: failure.value,
 }
@@ -55,6 +59,8 @@ const workflowDirty = computed(
     bindingEdit.value !== initialWorkflowDraft.bindingEdit ||
     steps.value !== initialWorkflowDraft.steps ||
     concurrency.value !== initialWorkflowDraft.concurrency ||
+    admissionMode.value !== initialWorkflowDraft.admissionMode ||
+    queueDepth.value !== initialWorkflowDraft.queueDepth ||
     success.value !== initialWorkflowDraft.success ||
     failure.value !== initialWorkflowDraft.failure
 )
@@ -174,6 +180,10 @@ async function save() {
           binding: binding.value,
           ...(steps.value !== '' ? { limitsSteps: Number(steps.value) } : {}),
           ...(concurrency.value !== '' ? { concurrencyLimit: Number(concurrency.value) } : {}),
+          ...(admissionMode.value !== '' ? { admissionMode: admissionMode.value } : {}),
+          ...(admissionMode.value === 'queue' && queueDepth.value !== ''
+            ? { queueDepthLimit: Number(queueDepth.value) }
+            : {}),
           ...(target.value ? { scriptName: target.value.split(':')[1] } : {}),
           ...(retention ? { defaultRetention: retention } : {}),
         },
@@ -251,6 +261,24 @@ async function save() {
             /></label>
             <label class="control-field"
               >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
+            /></label>
+            <label class="control-field"
+              >{{ t('workflows.admissionModeLabel') }}
+              <UiSelect :aria-label="t('workflows.admissionModeLabel')" v-model="admissionMode"
+                ><option value="">{{ t('workflows.admissionDefault') }}</option
+                ><option value="reject">{{ t('workflows.admissionReject') }}</option
+                ><option value="queue">{{ t('workflows.admissionQueue') }}</option></UiSelect
+              >
+            </label>
+            <label class="control-field"
+              >{{ t('workflows.queueDepthLabel') }}
+              <input
+                v-model="queueDepth"
+                type="number"
+                min="1"
+                max="100000"
+                :aria-label="t('workflows.queueDepthLabel')"
+                :disabled="admissionMode !== 'queue'"
             /></label>
             <label class="control-field"
               >Successful run retention

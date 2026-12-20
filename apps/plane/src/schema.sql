@@ -1634,6 +1634,8 @@ create table if not exists plane_workflows (
   success_retention_ms bigint,
   error_retention_ms bigint,
   concurrency_limit integer,
+  admission_mode text,
+  queue_depth_limit integer,
   created_at timestamptz not null default now(),
   unique (worker_id, name)
 );
@@ -1647,6 +1649,8 @@ alter table plane_workflows add column if not exists service_worker_id text;
 alter table plane_workflows add column if not exists success_retention_ms bigint;
 alter table plane_workflows add column if not exists error_retention_ms bigint;
 alter table plane_workflows add column if not exists concurrency_limit integer;
+alter table plane_workflows add column if not exists admission_mode text;
+alter table plane_workflows add column if not exists queue_depth_limit integer;
 create unique index if not exists plane_workflows_worker_binding
   on plane_workflows (worker_id, binding) where binding is not null;
 create unique index if not exists plane_workflows_target_name

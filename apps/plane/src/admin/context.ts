@@ -840,8 +840,27 @@ export const opWireStatus = (r: Row): string => {
   return Number.isFinite(expiresMs) && expiresMs <= Date.now() ? 'EXPIRED' : status
 }
 
+/** Extract a typed engine/facade error code (for example
+ * `workflow.queue_full` or `instance.create_unconfirmed`) from a cell-op
+ * error string. Unknown prose errors stay null so no arbitrary text is
+ * promoted into a machine-readable code. */
+export function opErrorCode(error: string | null): string | null {
+  if (!error) return null
+  const normalized = error.replace(/^engine:\s*/, '')
+  const match =
+    /^\(([a-z][a-z0-9_.-]{0,63})\)/.exec(normalized) ??
+    /^([a-z][a-z0-9_.-]{0,63})(?::|$)/.exec(normalized)
+  const code = match?.[1]
+  if (!code || !/[._]/.test(code)) return null
+  return code
+}
+
 export const mapOp = (r: Row) => {
   const status = opWireStatus(r)
+  const error =
+    status === 'EXPIRED' && s(r.status) === 'PENDING'
+      ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
+      : nullableString(r.error)
   return {
     id: s(r.id),
     seq: n(r.seq),
@@ -852,10 +871,8 @@ export const mapOp = (r: Row) => {
     status,
     result: decodeKvResult(s(r.kind), r.result),
     ...('bookmark' in r ? { bookmark: nullableString(r.bookmark) } : {}),
-    error:
-      status === 'EXPIRED' && s(r.status) === 'PENDING'
-        ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
-        : nullableString(r.error),
+    error,
+    errorCode: opErrorCode(error),
     expiresAt: iso(r.expires_at),
     createdAt: iso(r.created_at),
   }

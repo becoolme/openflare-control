@@ -7,6 +7,8 @@
  * Origin modules re-export them so existing imports keep working.
  */
 
+import type { OfWorkflowAdmissionMode } from './workflowConstants.js'
+
 /** Binding row shape shared by the control store implementations. */
 export interface OfBindingRecord {
   readonly name: string
@@ -188,6 +190,8 @@ export interface OfWorkflowView {
   readonly successRetentionMs?: number | null
   readonly errorRetentionMs?: number | null
   readonly concurrencyLimit?: number | null
+  readonly admissionMode?: OfWorkflowAdmissionMode | null
+  readonly queueDepthLimit?: number | null
   /** Emitted only when the workflow is defined by another worker —
    * `WorkerDesired.serviceWorkerId` (absent ⇒ same-worker, keeps
    * pre-W7 snapshots byte-identical). */
@@ -271,6 +275,8 @@ export interface OfWorkflowInput {
   readonly successRetentionMs?: number
   readonly errorRetentionMs?: number
   readonly concurrencyLimit?: number
+  readonly admissionMode?: OfWorkflowAdmissionMode
+  readonly queueDepthLimit?: number
   /** W7 wrangler `script_name` — a worker NAME resolved server-side
    * (never a client-supplied id). */
   readonly scriptName?: string
@@ -286,6 +292,8 @@ export interface OfWorkflowRow {
   readonly successRetentionMs: number | null
   readonly errorRetentionMs: number | null
   readonly concurrencyLimit: number | null
+  readonly admissionMode?: OfWorkflowAdmissionMode | null
+  readonly queueDepthLimit?: number | null
   /** Resolved defining-worker id (`script_name`); null = own worker. */
   readonly serviceWorkerId: string | null
 }

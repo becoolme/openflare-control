@@ -58,6 +58,7 @@ describe('capability requirements', () => {
     expect(OF_CELL_CAPABILITY_KEYS).toContain('workerLoader')
     expect(OF_CELL_CAPABILITY_KEYS).toContain('quotas')
     expect(OF_CELL_CAPABILITY_KEYS).toContain('quotasOutboundConnections')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('workflowsQueueAdmission')
     // Newer runtime bits are accepted so an older control plane never
     // rejects a healthy cell's ACK.
     for (const key of [
@@ -125,6 +126,14 @@ describe('capability requirements', () => {
         },
       }).success
     ).toBe(false)
+  })
+
+  it('gates workflow queue admission fields on the admission capability bit', () => {
+    const required = requiredCapabilities(needs({ workflowQueueAdmissionDeclared: true }))
+    expect(required).toEqual(['workflowsQueueAdmission'])
+    expect(requiredCapabilities(needs())).toEqual([])
+    expect(missingCapabilities(required, { workflows: true })).toEqual(['workflowsQueueAdmission'])
+    expect(missingCapabilities(required, { workflowsQueueAdmission: true })).toEqual([])
   })
 
   it('gates cache-enabled versions on the cache serving bit', () => {

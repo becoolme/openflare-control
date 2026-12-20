@@ -937,6 +937,8 @@ export const workersContracts: Record<string, OperationContract> = {
           success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
           error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
           concurrency_limit: z.number().int().nullable(),
+          admission_mode: z.enum(['reject', 'queue']).nullable(),
+          queue_depth_limit: z.number().int().nullable(),
           created_at: z.string(),
         })
       ),
@@ -949,13 +951,19 @@ export const workersContracts: Record<string, OperationContract> = {
     }),
     description:
       'Logical instance ids observed in successful operations, newest first (at most 100); ' +
-      '`status` filters to one instance status; `truncated` is true when older instances exist.',
+      '`status` filters to one instance status (including `queued` for instances waiting on a concurrency slot); ' +
+      '`truncated` is true when older instances exist.',
     response: z.looseObject({
       truncated: z.boolean(),
       instances: z.array(
         z.looseObject({
           id: z.string(),
-          status: z.string().nullable(),
+          status: z
+            .string()
+            .nullable()
+            .describe(
+              'Engine status, including `queued` when admissionMode is queue and the instance waits for a slot.'
+            ),
           lastSeen: z.string(),
         })
       ),

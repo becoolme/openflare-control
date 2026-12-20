@@ -20,6 +20,11 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'workflows',
   'workflowsOps',
   'workflowsCrossWorker',
+  /** `WorkflowDesired.admissionMode` and `queue_depth_limit` are understood.
+   * Older cells reject the unknown workflow fields and refuse the whole
+   * snapshot, so declarations that set either field are admitted and
+   * published only onto cells that claim this bit (fail closed). */
+  'workflowsQueueAdmission',
   'd1CellOps',
   /** D1 EXPORT/IMPORT transfer executor wired end-to-end on the cell:
    * of-sql transfer endpoints plus the control-plane artifact channel.
@@ -249,6 +254,8 @@ export interface OfCapabilityNeeds {
   readonly workflowCount: number
   /** Workflow declarations that point at another worker (`script_name`). */
   readonly crossWorkerWorkflowCount: number
+  /** At least one workflow declares `admissionMode` or `queueDepthLimit`. */
+  readonly workflowQueueAdmissionDeclared?: boolean
   /** SERVICE bindings that name a non-default entrypoint. A cell that does
    * not understand the wire field would reject the WHOLE snapshot. */
   readonly serviceEntrypointCount: number
@@ -334,6 +341,7 @@ export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapability
   }
   if (needs.workflowCount > 0) out.add('workflows')
   if (needs.crossWorkerWorkflowCount > 0) out.add('workflowsCrossWorker')
+  if (needs.workflowQueueAdmissionDeclared) out.add('workflowsQueueAdmission')
   if (needs.serviceEntrypointCount > 0) out.add('serviceEntrypoint')
   if ((needs.servicePropsCount ?? 0) > 0) out.add('serviceProps')
   if ((needs.queueDeliveryDelayCount ?? 0) > 0) out.add('queueDeliveryDelay')

@@ -519,6 +519,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/gitDeploymentMtlsResolution.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/gitDeploymentTargets.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -823,6 +829,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/workflowAdmission.e2e.test.ts",
+      "owner": "workflows",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because workflow declaration storage, capability-gated publication and op ack/readback semantics are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/runtimeSettings.e2e.test.ts",

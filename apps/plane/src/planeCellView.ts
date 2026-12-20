@@ -166,7 +166,8 @@ export async function buildPlaneCellView(
     }
     for (const row of await queryRows(
       `select worker_id, name, binding, class_name, unique_key, limits_steps, service_worker_id,
-              success_retention_ms, error_retention_ms, concurrency_limit
+              success_retention_ms, error_retention_ms, concurrency_limit,
+              admission_mode, queue_depth_limit
          from plane_workflows
         where worker_id = any($1::text[]) and binding is not null and unique_key is not null
         order by worker_id, name`,
@@ -270,6 +271,18 @@ export async function buildPlaneCellView(
       )
     const hostnames = hostnamesByWorker.get(String(r.id)) ?? []
     const workflows = workflowsByWorker.get(String(r.id)) ?? []
+    if (
+      workflows.some(
+        (workflow) => workflow.admission_mode != null || workflow.queue_depth_limit != null
+      ) &&
+      (r.capabilities as OfCellCapabilities | null)?.workflowsQueueAdmission !== true
+    ) {
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability workflowsQueueAdmission`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    }
     const doClasses = doClassesByWorker.get(String(r.id)) ?? []
     const declared = new Set(
       (version.bindings ?? []).map((b) => b.name).filter((n): n is string => typeof n === 'string')
@@ -325,6 +338,8 @@ export async function buildPlaneCellView(
         successRetentionMs: w.success_retention_ms == null ? null : Number(w.success_retention_ms),
         errorRetentionMs: w.error_retention_ms == null ? null : Number(w.error_retention_ms),
         concurrencyLimit: w.concurrency_limit == null ? null : Number(w.concurrency_limit),
+        admissionMode: w.admission_mode == null ? null : String(w.admission_mode),
+        queueDepthLimit: w.queue_depth_limit == null ? null : Number(w.queue_depth_limit),
         serviceWorkerId: (w.service_worker_id as string | null) ?? null,
       })),
       durableObjectClasses: doClasses.map((c) => ({

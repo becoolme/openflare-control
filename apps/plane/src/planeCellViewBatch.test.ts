@@ -17,7 +17,11 @@ const versionRow = (jsonVars: Record<string, unknown> | null = null): Row =>
     quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
   }) as unknown as Row
 
-const workerRow = (id: string, jsonVars: Record<string, unknown> | null = null): Row => ({
+const workerRow = (
+  id: string,
+  jsonVars: Record<string, unknown> | null = null,
+  capabilities: Record<string, unknown> = {}
+): Row => ({
   id,
   team_id: 'team',
   name: id.split(':')[1],
@@ -25,7 +29,7 @@ const workerRow = (id: string, jsonVars: Record<string, unknown> | null = null):
   environment_id: null,
   kv_binding_routes: {},
   r2_binding_routes: {},
-  capabilities: {},
+  capabilities,
   version_created_at: new Date('2025-01-01T00:00:00Z'),
   version_row: versionRow(jsonVars),
 })
@@ -77,6 +81,8 @@ const workflowRow = (workerId: string, name: string): Row => ({
   success_retention_ms: null,
   error_retention_ms: null,
   concurrency_limit: null,
+  admission_mode: null,
+  queue_depth_limit: null,
 })
 
 describe('buildPlaneCellView batched lookups', () => {
@@ -171,6 +177,35 @@ describe('buildPlaneCellView batched lookups', () => {
     expect(calls.some((call) => /plane_(hostnames|workflows|do_classes)/.test(call.sql))).toBe(
       false
     )
+  })
+
+  it('fails closed on queued workflow admission fields without the cell capability', async () => {
+    const workflow = {
+      ...workflowRow('team:w1', 'alpha'),
+      admission_mode: 'queue',
+      queue_depth_limit: 250,
+    }
+    const { client } = fakeClient({
+      workers: [workerRow('team:w1')],
+      workflows: [workflow],
+    })
+    const error = await buildPlaneCellView(client, 'cell-1').catch((caught: unknown) => caught)
+    expect(error).toMatchObject({
+      status: 409,
+      errorCode: 'OF_CELL_CAPABILITY_MISSING',
+    })
+    expect((error as Error).message).toContain('workflowsQueueAdmission')
+
+    const supported = fakeClient({
+      workers: [workerRow('team:w1', null, { workflowsQueueAdmission: true })],
+      workflows: [workflow],
+    })
+    const view = await buildPlaneCellView(supported.client, 'cell-1')
+    expect(view[0]?.workflows?.[0]).toMatchObject({
+      name: 'alpha',
+      admissionMode: 'queue',
+      queueDepthLimit: 250,
+    })
   })
 
   it('still rejects a worker that requires the jsonBindings cell capability', async () => {

@@ -25,6 +25,7 @@ const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
 const consoleApiSource = [
   read('app/composables/useConsoleApi.ts'),
   read('app/composables/queueApiTypes.ts'),
+  read('app/composables/workflowApiTypes.ts'),
 ].join('\n')
 const generatedSource = read('app/types/generated/plane-openapi.v1.ts')
 

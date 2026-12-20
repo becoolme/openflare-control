@@ -9,6 +9,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
       "fields": [
+        "workflows[].admission_mode",
         "workflows[].binding",
         "workflows[].class_name",
         "workflows[].cluster_id",
@@ -17,6 +18,7 @@
         "workflows[].error_retention_ms",
         "workflows[].limits_steps",
         "workflows[].name",
+        "workflows[].queue_depth_limit",
         "workflows[].service_worker_id",
         "workflows[].success_retention_ms",
         "workflows[].team_id",
@@ -49,6 +51,7 @@
         "ops[].createdAt",
         "ops[].databaseId",
         "ops[].error",
+        "ops[].errorCode",
         "ops[].expiresAt",
         "ops[].id",
         "ops[].kind",

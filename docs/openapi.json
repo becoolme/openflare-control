@@ -19528,6 +19528,26 @@
                                   "number",
                                   "null"
                                 ]
+                              },
+                              "admissionMode": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "reject",
+                                      "queue"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "queueDepthLimit": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
                               }
                             },
                             "required": [
@@ -19542,7 +19562,9 @@
                               "teamId",
                               "successRetentionMs",
                               "errorRetentionMs",
-                              "concurrencyLimit"
+                              "concurrencyLimit",
+                              "admissionMode",
+                              "queueDepthLimit"
                             ]
                           }
                         },
@@ -44222,6 +44244,32 @@
                                   }
                                 ]
                               },
+                              "admission_mode": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "reject",
+                                      "queue"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "queue_depth_limit": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "created_at": {
                                 "type": "string"
                               }
@@ -44240,6 +44288,8 @@
                               "success_retention_ms",
                               "error_retention_ms",
                               "concurrency_limit",
+                              "admission_mode",
+                              "queue_depth_limit",
                               "created_at"
                             ]
                           }
@@ -44283,7 +44333,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_workflows",
         "summary": "Declare a Workflow for a Worker",
-        "description": "Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker definition) cannot be combined with `defaultRetention`. The response carries the stored row and an `ETag` header with its `config_etag`.",
+        "description": "Creates or updates the workflow declaration and publishes the cell. `scriptName` (a cross-Worker definition) cannot be combined with `defaultRetention`. `admissionMode` selects reject (default) or queue admission at the concurrency limit; `queueDepthLimit` bounds queued instances (1-100,000). A cell must report the `workflowsQueueAdmission` capability to accept either field. The response carries the stored row and an `ETag` header with its `config_etag`.",
         "tags": [
           "cells",
           "teams",
@@ -44373,6 +44423,18 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 4500
+                  },
+                  "admissionMode": {
+                    "type": "string",
+                    "enum": [
+                      "reject",
+                      "queue"
+                    ]
+                  },
+                  "queueDepthLimit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
                   }
                 },
                 "required": [
@@ -44556,7 +44618,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_workflows_by_workflowName_instances",
         "summary": "List observed instances of one workflow",
-        "description": "Logical instance ids observed in successful operations, newest first (at most 100); `status` filters to one instance status; `truncated` is true when older instances exist.",
+        "description": "Logical instance ids observed in successful operations, newest first (at most 100); `status` filters to one instance status (including `queued` for instances waiting on a concurrency slot); `truncated` is true when older instances exist.",
         "tags": [
           "cells",
           "teams",
@@ -71512,6 +71574,12 @@
               "null"
             ]
           },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expiresAt": {
             "type": [
               "string",
@@ -71541,6 +71609,7 @@
           "status",
           "result",
           "error",
+          "errorCode",
           "expiresAt",
           "createdAt"
         ],
@@ -75829,6 +75898,32 @@
               }
             ]
           },
+          "admission_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "reject",
+                  "queue"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue_depth_limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string"
           },
@@ -75850,6 +75945,8 @@
           "success_retention_ms",
           "error_retention_ms",
           "concurrency_limit",
+          "admission_mode",
+          "queue_depth_limit",
           "created_at",
           "config_etag"
         ],
