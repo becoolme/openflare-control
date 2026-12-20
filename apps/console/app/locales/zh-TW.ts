@@ -3802,7 +3802,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'projects.noEnvironments': '此專案還沒有環境。',
   'projects.teamsFailed': '無法載入團隊：{error}',
   'edge.pathWarning':
-    '僅比對原始路徑：條件值會與 of-host 收到的原始請求路徑和查詢字串比較，不做 URL 解碼或點段正規化。不涵蓋 /%2eenv、/%2egit/config 或 /admin/../admin 等經編碼或正規化後的變體，因此這些範本只是示例，無法完整保護敏感檔案。強制執行前請核對上游實際提供的路徑。',
+    '標準化比對：條件值可以寫成解碼後或百分號編碼形式。請求路徑與查詢字串各做一次百分號解碼。路徑會以最多三種標準化形式比對，合併重複斜線並解析點段；編碼格式錯誤時會比對該欄位的每個條件。這些範本是可編輯範例，無法完整保護敏感檔案：比對區分大小寫，且不考慮上游重寫。強制執行前請核對上游實際提供的路徑。',
   'workers.emptyCellOtherOne': '其他單元上有 {count} 個 Worker。',
   'workers.emptyCellOtherMany': '其他單元上有 {count} 個 Worker。',
   'deployments.activationPending': '{version} 已為 {name} 發佈，單元尚未確認生效',

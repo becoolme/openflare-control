@@ -96,7 +96,7 @@ const events = computed(
 const selectedPort = computed(
   () => props.domains?.find((d) => d.hostname === selectedHost.value)?.portName
 )
-const editsRawPath = computed(
+const editsPathOrQuery = computed(
   () =>
     edit.value?.groups.some((group) =>
       group.some((m) => m.field === 'path' || m.field === 'query')
@@ -517,7 +517,7 @@ function cancelRemove() {
               >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
           >
-          <p v-if="editsRawPath" class="muted path-warning" role="note">
+          <p v-if="editsPathOrQuery" class="muted path-warning" role="note">
             {{ tr('pathWarning') }}
           </p>
           <div class="row">
