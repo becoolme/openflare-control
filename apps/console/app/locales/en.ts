@@ -1278,6 +1278,10 @@ export const en = {
   'resourceHistory.partialSuffix': ' · partial',
   'resourceHistory.lastSample': 'Last sample · {time}',
   'resourceHistory.chartAria': '{metric} history',
+  'resourceHistory.interactiveAria': '{metric} history. Interactive chart values.',
+  'resourceHistory.keyboardInstructions':
+    'Use the arrow keys to inspect values; Home and End move to the ends.',
+  'resourceHistory.keyboardReadout': '{time} — {value}',
   'resourceHistory.samples': 'Samples',
   'resourceHistory.intervalStart': 'Interval start (UTC)',
   'resourceHistory.observed': 'Observed (UTC)',

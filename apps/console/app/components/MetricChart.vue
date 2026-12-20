@@ -254,6 +254,7 @@ const bucketText = computed(() => {
       @pointermove="onMove"
       @pointerdown="onMove"
       @pointerleave="onLeave"
+      @blur="onLeave"
       @keydown="onKeydown"
     >
       <span :id="instructionsId" class="sr-only"

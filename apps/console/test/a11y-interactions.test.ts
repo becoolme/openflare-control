@@ -15,6 +15,7 @@ import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
 import D1TableExplorer from '~/components/D1TableExplorer.vue'
 import MetricChart from '~/components/MetricChart.vue'
 import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
+import ResourceMetricHistory from '~/components/ResourceMetricHistory.vue'
 import RowMenu from '~/components/RowMenu.vue'
 import TopBar from '~/components/shell/TopBar.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
@@ -336,6 +337,108 @@ describe('MetricChart keyboard inspection', () => {
     await nextTick()
     expect(w.find('[data-tooltip]').exists()).toBe(true)
     expect(live.textContent).toBe('')
+
+    // Tabbing away clears both keyboard and pointer tooltips.
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(true)
+    expect(live.textContent).toContain('30%')
+    plot.element.dispatchEvent(new FocusEvent('blur'))
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(false)
+    expect(live.textContent).toBe('')
+    w.unmount()
+  })
+})
+
+describe('ResourceMetricHistory keyboard inspection', () => {
+  it('inspects buckets with arrows, Home, End, Escape and blur and announces values', async () => {
+    stubVueAutoImports()
+    const base = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const points = [10, 20, 30].map((v, i) => ({
+      startMs: base + i * 60_000,
+      sampledAtMs: base + i * 60_000 + 1_000,
+      values: { sizeBytes: v },
+      partial: false,
+    }))
+    const data = ref({ points })
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data,
+      status: ref('success'),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    const w = mount(ResourceMetricHistory, {
+      attachTo: document.body,
+      props: { kind: 'd1', path: '/api/v1/d1/db/stats' },
+    })
+    await flushPromises()
+    const plot = w.get('.rh-plot')
+    expect(plot.attributes('tabindex')).toBe('0')
+    expect(plot.attributes('role')).toBe('group')
+    expect(plot.attributes('aria-label')).toContain('Size')
+    const describedBy = plot.attributes('aria-describedby')!.split(/\s+/)
+    expect(describedBy).toHaveLength(2)
+    expect(document.getElementById(describedBy[0]!)?.textContent).toContain('arrow keys')
+    const live = w.get('[aria-live="polite"]')
+    expect(document.getElementById(describedBy[1]!)).toBe(live.element)
+    expect(live.text()).toBe('')
+
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+    expect(live.text()).toContain('2026-01-01 00:02:00 UTC')
+    expect(live.text()).toContain('30 B')
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('20 B')
+    keydown(plot.element, 'ArrowRight')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+    keydown(plot.element, 'Home')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('10 B')
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+
+    // Pointer hover stays visual-only: it does not announce in the live region.
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 600 }) as DOMRect
+    plot.element.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: 0 })
+    )
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(true)
+    expect(live.text()).toBe('')
+
+    // Keyboard readout then Escape clears it and keeps the key from the parent.
+    keydown(plot.element, 'End')
+    await nextTick()
+    let escapedToParent = false
+    plot.element.parentElement!.addEventListener('keydown', () => (escapedToParent = true))
+    keydown(plot.element, 'Escape')
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(false)
+    expect(live.text()).toBe('')
+    expect(escapedToParent).toBe(false)
+
+    // Blur hides the tooltip and clears the readout.
+    keydown(plot.element, 'Home')
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(true)
+    plot.element.dispatchEvent(new FocusEvent('blur'))
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(false)
+    expect(live.text()).toBe('')
+
+    // A shorter series (for example after a period change) clamps navigation.
+    keydown(plot.element, 'End')
+    await nextTick()
+    data.value = { points: points.slice(0, 2) }
+    await nextTick()
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('10 B')
     w.unmount()
   })
 })
