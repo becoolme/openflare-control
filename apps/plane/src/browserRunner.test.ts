@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { browserRunRunnerSource } from './admin/browserRunner.js'
 
 const runnerEntry = `data:text/javascript;base64,${Buffer.from(browserRunRunnerSource).toString(
@@ -113,7 +113,12 @@ class FakeCdpSocket {
       url: string
       resourceType?: string
     },
-    private readonly output: { html?: string; screenshot?: string; pdf?: string } = {}
+    private readonly output: {
+      html?: string
+      screenshot?: string
+      pdf?: string
+      cdpError?: { method: string; message: string }
+    } = {}
   ) {}
 
   addEventListener(type: string, listener: (event: { data: string }) => void) {
@@ -133,7 +138,12 @@ class FakeCdpSocket {
     const message = JSON.parse(raw) as FakeCdpMessage
     this.sent.push(message)
     queueMicrotask(() => {
-      this.emit({ id: message.id, result: this.resultFor(message) })
+      const cdpError = this.output.cdpError
+      if (cdpError && cdpError.method === message.method) {
+        this.emit({ id: message.id, error: { message: cdpError.message } })
+      } else {
+        this.emit({ id: message.id, result: this.resultFor(message) })
+      }
       if (message.method === 'Fetch.enable' && this.paused) {
         this.emit({
           method: 'Fetch.requestPaused',
@@ -181,7 +191,12 @@ async function runEmbeddedQuickAction(
   input: Record<string, unknown>,
   paused?: { url: string; resourceType?: string },
   action: 'content' | 'screenshot' | 'pdf' = 'content',
-  output: { html?: string; screenshot?: string; pdf?: string } = {}
+  output: {
+    html?: string
+    screenshot?: string
+    pdf?: string
+    cdpError?: { method: string; message: string }
+  } = {}
 ) {
   const token = 'browser-run-token-0123456789abcdef'
   const socket = new FakeCdpSocket(paused, output)
@@ -284,6 +299,33 @@ describe('browser-run runner egress guard', () => {
     expect(result.response.status).toBe(200)
     expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(true)
     expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+})
+
+describe('browser-run runner error boundary', () => {
+  it('returns generic text for unexpected browser errors and logs the cause', async () => {
+    const sensitive = 'browser backend dial 10.23.4.5:9222 refused'
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let result
+    try {
+      result = await runEmbeddedQuickAction(
+        { url: 'https://public.example/' },
+        undefined,
+        'content',
+        {
+          cdpError: { method: 'Target.createTarget', message: sensitive },
+        }
+      )
+      const logLine = String(logSpy.mock.calls[0]?.[0])
+      expect(logLine).toContain('browser-run action failed')
+      expect(logLine).toContain(sensitive)
+    } finally {
+      logSpy.mockRestore()
+    }
+
+    expect(result.response.status).toBe(502)
+    expect(result.payload).toEqual({ error: 'browser run failed' })
+    expect(JSON.stringify(result.payload)).not.toContain('10.23.4.5')
   })
 })
 
