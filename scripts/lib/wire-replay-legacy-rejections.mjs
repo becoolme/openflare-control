@@ -42,6 +42,36 @@ for (const producer of ['pinned', 'main']) {
   expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
 
+/**
+ * Capability bits the runtime main fixture advertises that the pinned one does
+ * not. Runtime main may gain such a bit at any time, and the immutable control
+ * generations reject every bit they predate, so those rejections follow from
+ * the two fixtures and need no entry above. The bit has to be classified when a
+ * pin bump brings it into the pinned fixture.
+ */
+export function addedCapabilities(mainAck, pinnedAck) {
+  const pinned = new Set(Object.keys(pinnedAck?.capabilities ?? {}))
+  return Object.keys(mainAck?.capabilities ?? {}).filter((key) => !pinned.has(key))
+}
+
+/**
+ * Drop the given bits from the unknown-capability issue of an ACK rejection.
+ * Every other issue, and every other key of that issue, stays as reported.
+ */
+export function withoutCapabilities(issues, capabilities) {
+  if (!Array.isArray(issues)) return issues
+  const ignored = new Set(capabilities)
+  return issues.flatMap((issue) => {
+    if (issue?.code !== 'unrecognized_keys' || issue.path !== 'capabilities') return [issue]
+    const reported = [...String(issue.message).matchAll(/"([^"]+)"/g)].map((match) => match[1])
+    const kept = reported.filter((key) => !ignored.has(key))
+    if (kept.length === reported.length) return [issue]
+    if (kept.length === 0) return []
+    const label = kept.length === 1 ? 'Unrecognized key' : 'Unrecognized keys'
+    return [{ ...issue, message: `${label}: ${kept.map((key) => `"${key}"`).join(', ')}` }]
+  })
+}
+
 export function issueIdentity(issue) {
   return JSON.stringify([issue?.code, issue?.path, issue?.message])
 }

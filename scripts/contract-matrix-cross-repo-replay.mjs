@@ -26,7 +26,12 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 import { extractGitArchive } from './lib/git-archive.mjs'
-import { expectedControlRejections, sameIssues } from './lib/wire-replay-legacy-rejections.mjs'
+import {
+  addedCapabilities,
+  expectedControlRejections,
+  sameIssues,
+  withoutCapabilities,
+} from './lib/wire-replay-legacy-rejections.mjs'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const runtimeHarness = requireRuntimeRoot(process.cwd())
@@ -201,7 +206,15 @@ for (const name of fixtureNames) {
 // v0.10.2 and the fixed pinned control generation are immutable, so their strict
 // schemas cannot retroactively accept the later additive fields below. Keep the
 // exact rejection inventory explicit: any additional or missing incompatibility
-// fails the replay.
+// fails the replay. Only capability bits that runtime main added after the pin
+// are derived instead of listed: both immutable generations reject them by
+// construction, while the current control main still has to accept them.
+const ackFixtureOf = (producer) => {
+  const dir = fixtureDir(path.join(scratch, 'runtime', producer))
+  const file = dir ? path.join(dir, 'desired-ack-partial.json') : ''
+  return existsSync(file) ? loadJson(file) : null
+}
+const unpinnedCapabilities = addedCapabilities(ackFixtureOf('main'), ackFixtureOf('pinned'))
 const controlVersioned = []
 for (const producer of Object.keys(RUNTIME_REVISIONS)) {
   const producerDir = fixtureDir(path.join(scratch, 'runtime', producer))
@@ -240,6 +253,11 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
       } catch {
         parsedOutput = null
       }
+      const reportedIssues = parsedOutput?.schemaParse?.issues
+      const comparedIssues =
+        producer === 'main' && schema === 'ack'
+          ? withoutCapabilities(reportedIssues, unpinnedCapabilities)
+          : reportedIssues
       const entry = {
         producer,
         consumer,
@@ -255,11 +273,7 @@ for (const producer of Object.keys(RUNTIME_REVISIONS)) {
           `control ${consumer}/${schema} consuming ${producer}: expected ok=${expectedOk}, got ${probe.ok}`
         )
       }
-      if (
-        !expectedOk &&
-        !probe.ok &&
-        !sameIssues(parsedOutput?.schemaParse?.issues, expectedIssues)
-      ) {
+      if (!expectedOk && !probe.ok && !sameIssues(comparedIssues, expectedIssues)) {
         failures.push(
           `control ${consumer}/${schema} consuming ${producer}: rejection issues differ from the reviewed legacy inventory`
         )
@@ -452,6 +466,7 @@ const report = {
     : 'caller-managed OPENFLARE_WIRE_REPLAY_SCRATCH',
   cargoTarget,
   comparisons,
+  unpinnedCapabilities,
   controlVersioned,
   runtimeVersioned,
   corpus,
