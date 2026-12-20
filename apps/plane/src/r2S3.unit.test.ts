@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { presignUrl, signRequest } from './s3Client.js'
 import type { AppDeps } from './routes.js'
@@ -461,5 +461,138 @@ describe('DeleteObjects XML parsing', () => {
           `<Delete><!-- <Quiet>true</Quiet> --><Object><!-- note --><Key>real</Key></Object></Delete>`
       )
     ).toEqual({ keys: ['real'], quiet: false })
+  })
+})
+
+describe('S3 ListObjectsV2 cell paging bounds', () => {
+  const TOKEN = {
+    id: 'token-id',
+    team_id: 'team-a',
+    label: 'test token',
+    access_key_id: ACCESS,
+    bucket_id: null,
+    bucket_name: null,
+    secret_enc: 'sealed-secret',
+  }
+  const BUCKET = {
+    bucket_name: 'bucket',
+    bucket_id: 'bucket-id',
+    team_id: 'team-a',
+    cluster_id: 'cell-a',
+    created_at: NOW,
+  }
+
+  function listTestApp(listResult: (index: number) => unknown): {
+    app: Hono
+    opCount: () => number
+  } {
+    let ops = 0
+    const query = async (text: string) => {
+      if (text.includes('from plane_r2_s3_tokens')) return { rows: [TOKEN], rowCount: 1 }
+      if (text.includes('from plane_r2_buckets')) return { rows: [BUCKET], rowCount: 1 }
+      if (text.includes("kind='STORAGE_PURGE'")) return { rows: [], rowCount: 0 }
+      if (text.includes('from plane_r2_mounts')) return { rows: [], rowCount: 0 }
+      if (text.includes('select status,result,error')) {
+        return {
+          rows: [{ status: 'DONE', result: listResult(ops - 1), error: null, expired: false }],
+          rowCount: 1,
+        }
+      }
+      return { rows: [], rowCount: 0 }
+    }
+    const app = new Hono()
+    registerR2S3(app, {
+      pool: {
+        query,
+        connect: async () => ({
+          query: async (text: string) => {
+            if (text.includes('insert into plane_cell_ops')) {
+              ops++
+              return { rows: [], rowCount: 1 }
+            }
+            return { rows: [], rowCount: text.includes('pg_advisory_xact_lock') ? 1 : 0 }
+          },
+          release: () => undefined,
+        }),
+      },
+      secrets: { decrypt: () => SECRET },
+    } as unknown as AppDeps)
+    return { app, opCount: () => ops }
+  }
+
+  async function list(app: Hono, path = '/s3/bucket?list-type=2'): Promise<Response> {
+    const signed = signRequest({
+      method: 'GET',
+      url: `http://s3.test${path}`,
+      region: 'auto',
+      accessKey: ACCESS,
+      secretKey: SECRET,
+      now: new Date(),
+    })
+    return app.request(signed.url, {
+      method: 'GET',
+      headers: { ...signed.headers, host: 's3.test' },
+    })
+  }
+
+  it('stops after a small budget of consecutive empty continuation pages', async () => {
+    const { app, opCount } = listTestApp(() => ({
+      objects: [],
+      prefixes: [],
+      truncated: true,
+      cursor: 'next',
+    }))
+    const response = await list(app)
+    expect(response.status).toBe(500)
+    const text = await response.text()
+    expect(text).toContain('<Code>InternalError</Code>')
+    expect(text).toContain('Too many empty pages')
+    expect(opCount()).toBe(5)
+  })
+
+  it('resets the empty-page counter after a page with entries', async () => {
+    const { app, opCount } = listTestApp((index) =>
+      index === 4
+        ? { objects: [{ key: 'a.txt' }], prefixes: [], truncated: true, cursor: 'after-a' }
+        : { objects: [], prefixes: [], truncated: true, cursor: `cursor-${index}` }
+    )
+    const response = await list(app)
+    expect(response.status).toBe(500)
+    expect(await response.text()).toContain('Too many empty pages')
+    expect(opCount()).toBe(10)
+  })
+
+  it('returns a truncated page with a continuation cursor when the time budget runs out', async () => {
+    const realNow = Date.now.bind(Date)
+    let offset = 0
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    try {
+      const { app, opCount } = listTestApp((index) => {
+        if (index === 0) {
+          offset = 31_000
+          return {
+            objects: [{ key: 'a.txt' }],
+            prefixes: [],
+            truncated: true,
+            cursor: 'next-cursor',
+          }
+        }
+        return { objects: [{ key: 'b.txt' }], prefixes: [], truncated: false, cursor: null }
+      })
+      const response = await list(app)
+      expect(response.status).toBe(200)
+      const text = await response.text()
+      expect(text).toContain('<Key>a.txt</Key>')
+      expect(text).not.toContain('<Key>b.txt</Key>')
+      expect(text).toContain('<IsTruncated>true</IsTruncated>')
+      const token = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(text)?.[1]
+      expect(token).toBeTruthy()
+      expect(JSON.parse(Buffer.from(token!, 'base64url').toString('utf8'))).toEqual({
+        c: 'next-cursor',
+      })
+      expect(opCount()).toBe(1)
+    } finally {
+      nowSpy.mockRestore()
+    }
   })
 })

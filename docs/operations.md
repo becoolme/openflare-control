@@ -3,13 +3,17 @@
 ## Health
 
 `GET /healthz` is unauthenticated. Alongside `ok`, it exposes the embedded
-log and metrics ingest writer state, pending/active queue depth, crash count
-and rejected-overflow count so a stuck or restarting writer is visible without
-access to plane internals. When the optional Prometheus exporter is enabled,
-the same writer state is exported as `openflare_ingest_writer_*` gauges. Each
-writer keeps at most 16 ingest write requests in flight or queued; overload
-fails the ingest with a retryable `OF_RESOURCE_BUSY` 503 rather than buffering
-unbounded report payloads. Everything under
+log and metrics ingest writer state under `ingestWriters` and the log
+read/delete worker state under `ingestReaders.logs`, with pending/active
+queue depth, crash count and rejected-overflow count so a stuck, restarting or
+overloaded worker is visible without access to plane internals. When the
+optional Prometheus exporter is enabled, the same writer state is exported as
+`openflare_ingest_writer_*` gauges and the reader state as separate
+`openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
+requests in flight or queued; overload fails the ingest with a retryable
+`OF_RESOURCE_BUSY` 503 rather than buffering unbounded report payloads. The log
+reader keeps at most 32 reads or deletes queued; overflow fails the request
+with the same retryable `OF_RESOURCE_BUSY` 503. Everything under
 `/api/internal/clusters/<cellId>/*` requires `Authorization: Bearer
 <cell-token>` — a per-cell credential issued (and rotated) by the admin-only
 `POST /api/v1/cells/:cellId/token` endpoint; only the sha256 is stored.

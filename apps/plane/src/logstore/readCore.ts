@@ -941,32 +941,49 @@ export function deleteTeamRowsLogs(access: LogReadAccess, teamId: string): numbe
 
 /** Delete every stored row of one worker in one cell across all day files.
  * Worker ids are deterministic (`team:name`), so a deleted worker's logs
- * would otherwise reattach to a same-named recreation. Returns the number
- * of rows removed. */
+ * would otherwise reattach to a same-named recreation. `throughMs` keeps rows
+ * logged after that instant, so a late retry never touches the logs of a
+ * worker recreated since. Returns the number of rows removed. */
 export function deleteWorkerRowsLogs(
   access: LogReadAccess,
   cellId: string,
-  workerId: string
+  workerId: string,
+  throughMs: number = Number.MAX_SAFE_INTEGER
 ): number {
   let removed = 0
+  let firstError: unknown
   for (const file of access.dayFiles()) {
-    const db = access.existing(file.day)
-    if (!db) continue
-    db.exec('begin immediate')
     try {
-      db.prepare(
-        `delete from log_export_order
-          where log_id in (select id from logs where cell_id = ? and worker_id = ?)`
-      ).run(cellId, workerId)
-      const result = db
-        .prepare('delete from logs where cell_id = ? and worker_id = ?')
-        .run(cellId, workerId)
-      removed += Number(result.changes)
-      db.exec('commit')
+      const db = access.existing(file.day)
+      if (!db) continue
+      db.exec('begin immediate')
+      try {
+        db.prepare(
+          `delete from log_export_order
+            where log_id in (
+              select id from logs where cell_id = ? and worker_id = ? and ts_ms <= ?)`
+        ).run(cellId, workerId, throughMs)
+        const result = db
+          .prepare('delete from logs where cell_id = ? and worker_id = ? and ts_ms <= ?')
+          .run(cellId, workerId, throughMs)
+        removed += Number(result.changes)
+        db.exec('commit')
+      } catch (error) {
+        try {
+          db.exec('rollback')
+        } catch {
+          // ignore: the original delete error is the one reported below
+        }
+        throw error
+      }
     } catch (error) {
-      db.exec('rollback')
-      throw error
+      // One locked or corrupt day file must not leave the dead worker's rows
+      // in every later day file; keep attempting the remaining files and
+      // rethrow the first failure once every day has been tried.
+      // ignore: rethrown after the loop
+      firstError ??= error
     }
   }
+  if (firstError !== undefined) throw firstError
   return removed
 }

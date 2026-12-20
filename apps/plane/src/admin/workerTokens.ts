@@ -172,7 +172,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     const { id } = await target(c)
     const tokens = await rows(
       deps,
-      `select ${publicColumns} from plane_worker_tokens where worker_id=$1 order by created_at desc,id`,
+      `select ${publicColumns} from plane_worker_tokens where worker_id=$1 order by created_at desc,id limit 2000`,
       [id]
     )
     return c.json({ data: { tokens } })

@@ -1,24 +1,8 @@
 import { S3Error } from './r2S3Error.js'
+import { xmlUnescape } from './r2S3Xml.js'
 
 const MALFORMED_DELETE_XML =
   'The XML you provided was not well-formed or did not validate against our published schema.'
-
-function xmlCodePoint(value: number): string {
-  return Number.isInteger(value) && value >= 0 && value <= 0x10ffff
-    ? String.fromCodePoint(value)
-    : '\uFFFD'
-}
-
-function xmlUnescape(value: string): string {
-  return value
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => xmlCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec: string) => xmlCodePoint(Number(dec)))
-    .replaceAll('&amp;', '&')
-}
 
 function malformed(): S3Error {
   return new S3Error(400, 'MalformedXML', MALFORMED_DELETE_XML)

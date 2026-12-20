@@ -9,6 +9,7 @@ import { r2CellPayload } from './admin/services/r2.js'
 import { rfc3986 } from './s3Client.js'
 import { parseDeleteObjectsXml } from './r2S3DeleteXml.js'
 import { S3Error } from './r2S3Error.js'
+import { xmlEscape } from './r2S3Xml.js'
 
 export { S3Error }
 
@@ -31,6 +32,9 @@ const MAX_XML_BYTES = 1024 * 1024
 const MAX_SKEW_MS = 15 * 60_000
 const MAX_PRESIGN_EXPIRES_SEC = 7 * 24 * 60 * 60
 const OP_WAIT_MS = 25_000
+const MAX_LIST_PAGES = 1000
+const MAX_LIST_EMPTY_PAGES = 5
+const LIST_BUDGET_MS = 30_000
 const RESERVED_TOP_LEVEL = new Set([
   'api',
   'healthz',
@@ -577,7 +581,8 @@ async function callR2Op(
   token: R2S3Token,
   bucket: R2S3Bucket,
   kind: 'R2_GET' | 'R2_HEAD' | 'R2_PUT' | 'R2_DELETE' | 'R2_LIST',
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  deadlineAt?: number
 ): Promise<unknown> {
   const cellPayload = r2CellPayload(kind, payload)
   const opId = randomUUID()
@@ -632,7 +637,10 @@ async function callR2Op(
     await loadBucket(deps, token, bucket.bucket_name)
     throw new S3Error(503, 'ServiceUnavailable', 'The bucket backend is not ready; retry shortly.')
   }
-  const deadline = Date.now() + OP_WAIT_MS
+  const deadline =
+    deadlineAt === undefined
+      ? Date.now() + OP_WAIT_MS
+      : Math.min(Date.now() + OP_WAIT_MS, deadlineAt)
   const signal = c.req.raw.signal
   let delayMs = 25
   for (;;) {
@@ -672,15 +680,6 @@ async function callR2Op(
     await sleepUnlessAborted(delayMs, signal)
     delayMs = Math.min(delayMs * 2, 250)
   }
-}
-
-function xmlEscape(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
 }
 
 function safeHeaderValue(value: unknown): string | null {
@@ -1064,11 +1063,22 @@ async function listObjectsV2(
   const prefixes: string[] = []
   let lastEntryKey: string | null = null
   let pages = 0
+  let emptyPages = 0
+  const listDeadline = Date.now() + LIST_BUDGET_MS
 
   while (objects.length + prefixes.length < maxKeys) {
-    if (pages++ > 1000) {
+    if (pages >= MAX_LIST_PAGES) {
       throw new S3Error(500, 'InternalError', 'Too many pages while listing objects.')
     }
+    if (Date.now() >= listDeadline) {
+      if (cellCursor !== undefined) {
+        isTruncated = true
+        nextToken = encodeContinuation({ c: cellCursor })
+        break
+      }
+      throw new S3Error(503, 'SlowDown', 'Timed out listing objects; retry.')
+    }
+    pages++
     const remaining = maxKeys - objects.length - prefixes.length
     const payload: Record<string, unknown> = {
       limit: Math.min(1000, Math.max(remaining, 1)),
@@ -1076,7 +1086,7 @@ async function listObjectsV2(
     if (prefix) payload.prefix = prefix
     if (delimiter) payload.delimiter = delimiter
     if (cellCursor !== undefined) payload.cursor = cellCursor
-    const result = await callR2Op(c, deps, token, bucket, 'R2_LIST', payload)
+    const result = await callR2Op(c, deps, token, bucket, 'R2_LIST', payload, listDeadline)
     const page =
       result && typeof result === 'object' && !Array.isArray(result)
         ? (result as Record<string, unknown>)
@@ -1140,9 +1150,15 @@ async function listObjectsV2(
     }
     cellCursor = page.cursor
     if (entries.length === 0) {
-      // The cell made progress but returned no entries; continue only while
-      // it still has a cursor, preventing an infinite empty-page loop.
-      if (!page.cursor) break
+      // The cell made progress but returned no entries. Allow only a few
+      // consecutive empty pages so a stuck cursor cannot enqueue hundreds of
+      // sequential cell ops in one request.
+      emptyPages++
+      if (emptyPages >= MAX_LIST_EMPTY_PAGES) {
+        throw new S3Error(500, 'InternalError', 'Too many empty pages while listing objects.')
+      }
+    } else {
+      emptyPages = 0
     }
   }
 

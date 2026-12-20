@@ -47,7 +47,7 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
-import { purgeWorkerLogs } from './logstore/purge.js'
+import { purgeQueuedWorkerLogs } from './logstore/purge.js'
 import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
@@ -1557,9 +1557,9 @@ export async function teardownPreview(
     }
     // Purge even when the worker row is already gone: a retried teardown
     // after a crash between worker deletion and this step must still remove
-    // leftover log rows for the deterministic preview worker id.
+    // leftover log rows; ensureQueued covers an older row already gone.
     try {
-      await purgeWorkerLogs(deps, cellId, workerId)
+      await purgeQueuedWorkerLogs(deps, cellId, workerId, { ensureQueued: true })
     } catch (error) {
       console.warn('preview worker logs cleanup failed', {
         cell: cellId,

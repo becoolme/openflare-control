@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   MAX_SOURCE_MAP_BYTES,
   cachedSourceMap,
@@ -13,12 +13,16 @@ import {
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 function vlq(value: number): string {
-  let remaining = value < 0 ? (-value << 1) | 1 : value << 1
+  const encoded = Math.abs(value) * 2 + (value < 0 ? 1 : 0)
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(encoded)) {
+    throw new Error('VLQ test value must encode as a safe integer')
+  }
+  let remaining = encoded
   let out = ''
   do {
-    let digit = remaining & 31
-    remaining >>>= 5
-    if (remaining > 0) digit |= 32
+    let digit = remaining % 32
+    remaining = Math.floor(remaining / 32)
+    if (remaining > 0) digit += 32
     out += BASE64[digit]!
   } while (remaining > 0)
   return out
@@ -94,6 +98,17 @@ describe('source map validation and decoding', () => {
     expect(sourceMapTextError(' '.repeat(MAX_SOURCE_MAP_BYTES + 1))).toContain('exceeds')
   })
 
+  it('parses the map text once when validating an upload', () => {
+    const valid = mapText()
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    try {
+      expect(sourceMapUploadError(valid)).toBeNull()
+      expect(parseSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      parseSpy.mockRestore()
+    }
+  })
+
   it('rejects uploads whose mappings do not decode', () => {
     expect(sourceMapUploadError(mapText())).toBeNull()
     expect(
@@ -121,6 +136,22 @@ describe('source map validation and decoding', () => {
     expect(
       decodeSourceMap(JSON.stringify({ version: 3, sources: ['a.ts'], mappings: 'ACAA' }))
     ).toBeNull()
+  })
+
+  it('decodes large VLQ deltas with exact parity', () => {
+    const maxDelta = 2_147_483_647
+    const decoded = decodeSourceMap(mapText({ lines: [[[maxDelta], [0]]] }))
+    expect(decoded?.lines[0]?.map((segment) => segment.genCol)).toEqual([maxDelta, 0])
+  })
+
+  it('rejects VLQ values beyond 32 bits and excessive continuation shifts', () => {
+    const textFor = (mappings: string) =>
+      JSON.stringify({ version: 3, sources: ['a.ts'], mappings })
+    expect(decodeSourceMap(textFor(vlq(2_147_483_648)))).toBeNull()
+    expect(decodeSourceMap(textFor(`${'g'.repeat(7)}A`))).toBeNull()
+    expect(sourceMapUploadError(textFor(`${'g'.repeat(7)}A`))).toContain(
+      'source map mappings must be valid VLQ'
+    )
   })
 
   it('caches decoded maps by digest and does not cache corrupt maps', () => {

@@ -107,6 +107,14 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.logsExplorer).toMatch(
       /@media \(max-width: 900px\) \{\s*\.logs-layout \{\s*grid-template-columns: minmax\(0, 1fr\);/
     )
+    // The invocation path ellipsizes within the drawer instead of forcing a
+    // fixed 380px track, and form rows stack on narrow viewports.
+    expect(read.logsExplorer).toMatch(
+      /\.inv-path \{\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 100%;\s*min-width: 0;/
+    )
+    expect(read.logsExplorer).toMatch(
+      /@media \(max-width: 520px\) \{\s*\.rb-row \{\s*grid-template-columns: minmax\(0, 1fr\);/
+    )
   })
 
   it('keeps the localized resource detail actions wrapped or scrollable on narrow screens', () => {
@@ -171,6 +179,11 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.doClassPage).toContain(':title="meta.uniqueKey"')
     expect(read.doClassPage).toContain("t('doClass.copyUniqueKey', { id: meta.uniqueKey })")
     expect(read.doClassPage).toContain('@click="copy(meta.uniqueKey)"')
+  })
+
+  it('hides the edge-security host filter while editing an IP list', () => {
+    const edge = src('app/components/EdgeSecurity.vue')
+    expect(edge).toMatch(/v-if="current\?\.hosts\.length && !edit && !list"/)
   })
 
   it('wraps the Cron ad hoc hint and scrolls the schedule table locally', () => {

@@ -64,7 +64,7 @@ type Request =
   | {
       id: number
       type: 'deleteWorkerRows'
-      payload: { cellId: string; workerId: string }
+      payload: { cellId: string; workerId: string; throughMs?: number }
     }
   | { id: number; type: 'closeDays'; payload: { days: readonly string[] } }
 
@@ -142,7 +142,12 @@ function run(message: Request): unknown {
     case 'deleteTeamRows':
       return deleteTeamRowsLogs(access, message.payload.teamId)
     case 'deleteWorkerRows':
-      return deleteWorkerRowsLogs(access, message.payload.cellId, message.payload.workerId)
+      return deleteWorkerRowsLogs(
+        access,
+        message.payload.cellId,
+        message.payload.workerId,
+        message.payload.throughMs
+      )
     case 'closeDays':
       closeDays(message.payload.days)
       return null
