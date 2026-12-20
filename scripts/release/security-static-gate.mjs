@@ -41,6 +41,21 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/restore-volume.sh',
+    why: 'container volume archives validate to ordinary files/directories before extraction, extract without archive ownership or raw permission control, and keep the fallback decryption identity out of the networked package-install container',
+    tokens: [
+      'validate_volume_archive',
+      '--no-same-owner',
+      '--no-same-permissions',
+      'member path traversal',
+      'not a regular file or directory',
+      'MAX_EXTENDED_HEADER_BYTES',
+      'sparse archive member',
+      'the identity key is not mounted in this networked step',
+      '-v "$identity_abs":/identity:ro "$TOOL_IMAGE"',
+    ],
+  },
+  {
     file: 'scripts/install/lib/restorearchive.sh',
     why: 'backup archives extract as bounded ordinary files/directories inside the backup contract without archive ownership, permission, link, traversal or expansion control',
     tokens: [

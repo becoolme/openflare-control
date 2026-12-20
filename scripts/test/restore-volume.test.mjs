@@ -23,6 +23,105 @@ import { spawnSync } from 'node:child_process'
 const root = new URL('../..', import.meta.url).pathname
 const script = join(root, 'scripts/restore-volume.sh')
 
+function writeOctal(header, value, offset, length) {
+  const text = value.toString(8).padStart(length - 1, '0')
+  header.write(text, offset, length - 1, 'ascii')
+  header[offset + length - 1] = 0
+}
+
+function tarEntry({ name, type = '0', content = '', linkname = '', mode, size }) {
+  const data = Buffer.isBuffer(content) ? content : Buffer.from(content)
+  const carriesData = type === '0' || type === 'x' || type === 'L'
+  const header = Buffer.alloc(512)
+  if (Buffer.byteLength(name) > 100) throw new Error(`test tar name is too long: ${name}`)
+  header.write(name, 0, 100, 'utf8')
+  writeOctal(header, mode ?? (type === '5' ? 0o755 : 0o644), 100, 8)
+  writeOctal(header, 0, 108, 8)
+  writeOctal(header, 0, 116, 8)
+  writeOctal(header, carriesData ? (size ?? data.length) : 0, 124, 12)
+  writeOctal(header, 1_700_000_000, 136, 12)
+  header.write(type, 156, 1, 'ascii')
+  if (linkname) header.write(linkname, 157, 100, 'utf8')
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  header.write('root', 265, 32, 'utf8')
+  header.write('root', 297, 32, 'utf8')
+  writeOctal(header, 0, 329, 8)
+  writeOctal(header, 0, 337, 8)
+  header.fill(32, 148, 156)
+  const checksum = header.reduce((sum, byte) => sum + byte, 0)
+  header.write(checksum.toString(8).padStart(6, '0'), 148, 6, 'ascii')
+  header[154] = 0
+  header[155] = 32
+  const padding = Buffer.alloc((512 - (data.length % 512)) % 512)
+  return Buffer.concat([header, carriesData ? data : Buffer.alloc(0), padding])
+}
+
+function tarArchive(entries) {
+  return Buffer.concat([
+    ...entries.map((entry) => (Buffer.isBuffer(entry) ? entry : tarEntry(entry))),
+    Buffer.alloc(1024),
+  ])
+}
+
+function paxRecord(key, value) {
+  let length = key.length + Buffer.byteLength(value) + 3
+  for (;;) {
+    const record = `${length} ${key}=${value}\n`
+    const actual = Buffer.byteLength(record)
+    if (actual === length) return Buffer.from(record)
+    length = actual
+  }
+}
+
+function paxLongFileEntry(name, content) {
+  const record = paxRecord('path', name)
+  return Buffer.concat([
+    tarEntry({ name: 'PaxHeader', type: 'x', content: record }),
+    tarEntry({ name: name.slice(-99), content }),
+  ])
+}
+
+function gnuLongFileEntry(name, content) {
+  const encodedName = Buffer.concat([Buffer.from(name), Buffer.alloc(1)])
+  return Buffer.concat([
+    tarEntry({ name: '././@LongLink', type: 'L', content: encodedName }),
+    tarEntry({ name: name.slice(-99), content }),
+  ])
+}
+
+function paxSparseFileEntry(name, content) {
+  const record = Buffer.concat([
+    paxRecord('GNU.sparse.major', '1'),
+    paxRecord('GNU.sparse.minor', '0'),
+    paxRecord('GNU.sparse.realsize', String(Buffer.byteLength(content))),
+  ])
+  const sparseMap = Buffer.from(`1\n0\n${Buffer.byteLength(content)}\n`)
+  return Buffer.concat([
+    tarEntry({ name: 'PaxHeader', type: 'x', content: record }),
+    tarEntry({ name, content: Buffer.concat([sparseMap, Buffer.from(content)]) }),
+  ])
+}
+
+function volumeTar(files) {
+  const entries = [{ name: 'volume/', type: '5' }]
+  const directories = new Set()
+  for (const [name, content] of Object.entries(files)) {
+    const parts = name.split('/')
+    for (let index = 1; index < parts.length; index += 1) {
+      const directory = parts.slice(0, index).join('/')
+      if (!directories.has(directory)) {
+        directories.add(directory)
+        entries.push({ name: `volume/${directory}/`, type: '5' })
+      }
+    }
+    entries.push({ name: `volume/${name}`, content })
+  }
+  return tarArchive(entries)
+}
+
+const benignTarEntry = { name: 'volume/payload.txt', content: 'payload' }
+
 function fixture({ volumes = 'ofv-t-vol_1', inUse = '', targetData = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'restore-volume-test-'))
   const bin = join(dir, 'bin')
@@ -30,6 +129,13 @@ function fixture({ volumes = 'ofv-t-vol_1', inUse = '', targetData = true } = {}
   const state = join(dir, 'volumes')
   const plan = join(dir, 'plan.json')
   const lockDir = join(dir, 'locks')
+  const payloadTar = join(dir, 'payload.tar')
+  const postgresTar = join(dir, 'postgres.tar')
+  writeFileSync(payloadTar, volumeTar({ 'payload.txt': 'payload' }))
+  writeFileSync(
+    postgresTar,
+    volumeTar({ PG_VERSION: '16\n', 'global/pg_control': 'control', 'base/16384/2608': 'row' })
+  )
   const targetName = volumes || 'ofv-t-vol_1'
   spawnSync('mkdir', ['-p', bin, state, join(state, targetName)])
   if (targetData) writeFileSync(join(state, targetName, 'previous.txt'), 'old data')
@@ -119,14 +225,21 @@ case "$1 $2" in
     vol_dst="$(mount_for /dst "\${mounts[@]}")"
     vol_check="$(mount_for /check "\${mounts[@]}")"
     case "$script" in
-      *"tar -x"*)
-        cat >/dev/null
+      *"tar --no-same-owner"*)
         mkdir -p "$(map_vol "$vol_restore")"
-        if [ "\${FIXTURE_PAYLOAD:-volume}" = postgres ]; then
-          printf '16\\n' >"$(map_vol "$vol_restore")/PG_VERSION"
-          mkdir -p "$(map_vol "$vol_restore")/global"
+        tar -x -f - -C "$(map_vol "$vol_restore")" || exit 1
+        if [ "\${FIXTURE_PLANT_SYMLINK:-0}" = 1 ]; then
+          ln -s /etc/passwd "$(map_vol "$vol_restore")/planted-link"
+        fi ;;
+      *"find /restore -mindepth 1 ! -type f"*)
+        find "$(map_vol "$vol_restore")" -mindepth 1 ! -type f ! -type d -print -quit ;;
+      *"age --decrypt"*)
+        if [ -n "\${FIXTURE_TAR:-}" ]; then
+          cat "$FIXTURE_TAR"
+        elif [ "\${FIXTURE_PAYLOAD:-volume}" = postgres ]; then
+          cat ${JSON.stringify(postgresTar)}
         else
-          printf 'payload' >"$(map_vol "$vol_restore")/payload.txt"
+          cat ${JSON.stringify(payloadTar)}
         fi ;;
       *"cp -a /src"*)
         if [ "\${FAIL_COPY:-0}" = 1 ] && [ "$(map_vol "$vol_dst")" = "$(map_vol "$TARGET")" ] && [ ! -e "$VOLROOT/.copy-failed" ]; then
@@ -157,7 +270,17 @@ case "$1 $2" in
 esac
 exit 0`
   )
-  exe('age', `echo "age $*" >> ${JSON.stringify(log)}; cat "\${@: -1}"`)
+  exe(
+    'age',
+    `echo "age $*" >> ${JSON.stringify(log)}
+if [ -n "\${FIXTURE_TAR:-}" ]; then
+  cat "$FIXTURE_TAR"
+elif [ "\${FIXTURE_PAYLOAD:-volume}" = postgres ]; then
+  cat ${JSON.stringify(postgresTar)}
+else
+  cat ${JSON.stringify(payloadTar)}
+fi`
+  )
   exe('zstd', `echo "zstd $*" >> ${JSON.stringify(log)}; cat`)
   const archive = join(dir, 'vbk.tar.zst.age')
   const body = Buffer.from('age-encryption.org/v1\n-> X25519 fake\npayload')
@@ -193,6 +316,7 @@ exit 0`
   ]
   return {
     dir,
+    bin,
     archive,
     identity,
     sha,
@@ -281,6 +405,7 @@ test('prepare stages and validates the payload without touching the target', () 
     assert.match(r.stderr, /prepared/)
     assert.match(r.calls, /docker volume create .*openflare\.restore\.of=ofv-t-vol_1/)
     assert.doesNotMatch(r.calls, new RegExp(`-v ${f.target}:/dst`))
+    assert.match(r.calls, /tar --no-same-owner --no-same-permissions/)
     const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
     assert.equal(plan.version, 1)
     assert.equal(plan.dockerVolume, f.target)
@@ -335,6 +460,161 @@ test('prepare recognises a PostgreSQL data directory', () => {
   }
 })
 
+const maliciousMemberCases = [
+  {
+    label: 'a symlink',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      { name: 'volume/link', type: '2', linkname: '../../etc/passwd' },
+    ],
+    expected: /not a regular file or directory/,
+  },
+  {
+    label: 'a hard link',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      { name: 'volume/hardlink', type: '1', linkname: 'volume/payload.txt' },
+    ],
+    expected: /not a regular file or directory/,
+  },
+  {
+    label: 'an absolute path entry',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      { name: '/volume/evil', content: 'evil' },
+    ],
+    expected: /absolute member path/,
+  },
+  {
+    label: 'a path traversal entry',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      { name: 'volume/../evil', content: 'evil' },
+    ],
+    expected: /member path traversal/,
+  },
+  {
+    label: 'a device node',
+    entries: [{ name: 'volume/', type: '5' }, benignTarEntry, { name: 'volume/device', type: '3' }],
+    expected: /not a regular file or directory/,
+  },
+  {
+    label: 'oversized pax metadata',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      { name: 'PaxHeader', type: 'x', size: 1024 * 1024 + 1 },
+    ],
+    expected: /pax extended header metadata is 1048577 bytes/,
+  },
+  {
+    label: 'sparse member metadata',
+    entries: [
+      { name: 'volume/', type: '5' },
+      benignTarEntry,
+      paxSparseFileEntry('volume/sparse-file', 'x'),
+    ],
+    expected: /sparse archive member .* is not restorable/,
+  },
+]
+
+for (const { label, entries, expected } of maliciousMemberCases) {
+  test(`prepare rejects a backup containing ${label} before creating a staging volume`, () => {
+    const f = fixture()
+    try {
+      const maliciousTar = join(f.dir, 'malicious.tar')
+      writeFileSync(maliciousTar, tarArchive(entries))
+      const r = f.run(f.prepareArgs(), { FIXTURE_TAR: maliciousTar })
+      assert.notEqual(r.status, 0)
+      assert.match(r.stderr, /unsafe volume archive/)
+      assert.match(r.stderr, expected)
+      assert.match(r.stderr, /target volume was not modified/)
+      assert.doesNotMatch(r.calls, /docker volume create/)
+      assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+for (const [format, longFileEntry] of [
+  ['pax', paxLongFileEntry],
+  ['GNU', gnuLongFileEntry],
+]) {
+  test(`prepare restores a regular file with a ${format} long name`, () => {
+    const f = fixture()
+    try {
+      const relative = `${'nested-directory/'.repeat(8)}payload.txt`
+      const longTar = join(f.dir, `${format.replaceAll(' ', '-')}.tar`)
+      writeFileSync(
+        longTar,
+        tarArchive([{ name: 'volume/', type: '5' }, longFileEntry(`volume/${relative}`, 'payload')])
+      )
+      const r = f.run(f.prepareArgs(), { FIXTURE_TAR: longTar })
+      assert.equal(r.status, 0, r.stderr)
+      const plan = JSON.parse(readFileSync(f.plan, 'utf8'))
+      assert.equal(readFileSync(join(f.state, plan.stageVolume, relative), 'utf8'), 'payload')
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+test('prepare rejects a non-regular entry produced at extraction time', () => {
+  const f = fixture()
+  try {
+    const r = f.run(f.prepareArgs(), { FIXTURE_PLANT_SYMLINK: '1' })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /non-regular entry/)
+    assert.match(r.stderr, /target volume was not modified/)
+    assert.equal(existsSync(join(f.state, f.target, 'previous.txt')), true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('the container tool fallback installs packages without the identity and decrypts without network or the restore mount', () => {
+  const f = fixture()
+  try {
+    rmSync(join(f.bin, 'age'))
+    rmSync(join(f.bin, 'zstd'))
+    const r = f.run(f.prepareArgs())
+    assert.equal(r.status, 0, r.stderr)
+    const lines = r.calls.trim().split('\n')
+    const builds = lines.filter((line) =>
+      line.includes('docker run --name openflare-restore-toolbuild-')
+    )
+    assert.equal(builds.length, 1, r.calls)
+    const build = builds[0]
+    assert.match(build, /--network bridge/)
+    assert.doesNotMatch(build, /identity/)
+    assert.doesNotMatch(build, /:\/restore/)
+
+    const decrypts = lines.filter((line) => line.includes('age --decrypt'))
+    assert.equal(decrypts.length, 2, r.calls)
+    for (const line of decrypts) {
+      assert.match(line, /--network none/)
+      assert.match(line, /:\/identity:ro/)
+      assert.doesNotMatch(line, /:\/restore/)
+      assert.doesNotMatch(line, /apk add/)
+    }
+
+    const extracts = lines.filter((line) => line.includes('tar --no-same-owner'))
+    assert.equal(extracts.length, 1, r.calls)
+    assert.match(extracts[0], /--network none/)
+    assert.match(extracts[0], /--no-same-permissions/)
+    assert.match(extracts[0], /:\/restore/)
+    assert.doesNotMatch(extracts[0], /identity/)
+    assert.match(r.calls, /docker image rm -f openflare-restore-tools:/)
+  } finally {
+    f.cleanup()
+  }
+})
+
 test('apply snapshots the target, swaps the staged payload and keeps the old copy', () => {
   const f = fixture()
   try {
@@ -358,7 +638,8 @@ test('apply snapshots the target, swaps the staged payload and keeps the old cop
 test('apply requires confirmation and a free volume', () => {
   const f = fixture({ inUse: 'abc123' })
   try {
-    assert.equal(f.run(f.prepareArgs()).status, 0)
+    const prepared = f.run(f.prepareArgs())
+    assert.equal(prepared.status, 0, prepared.stderr)
     let r = f.run(['--apply', '--plan', f.plan])
     assert.notEqual(r.status, 0)
     assert.match(r.stderr, /--confirm/)
