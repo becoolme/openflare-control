@@ -6,6 +6,7 @@ import {
   blockedEgressHost,
   globallyRoutableIp,
   internalHostname,
+  loopbackOrMetadataHostname,
   normalizeHostname,
   resolvesGloballyRoutable,
 } from './outboundUrl.js'
@@ -109,6 +110,7 @@ describe('outbound address policy', () => {
   it('normalizes trailing root dots before rejecting loopback names', () => {
     for (const hostname of ['localhost.', 'localhost..']) {
       expect(normalizeHostname(hostname), hostname).toBe('localhost')
+      expect(loopbackOrMetadataHostname(hostname), hostname).toBe(true)
       expect(blockedEgressHost(hostname, 'public'), hostname).toBe(true)
       expect(blockedEgressHost(hostname, 'private-network'), hostname).toBe(true)
     }

@@ -21,9 +21,9 @@ import { isIP } from 'node:net'
  * multipart part. See apps/plane/src/outboundUrl.ts for the source policy.
  */
 
-/** Lower-case, drop one trailing root dot and IPv6 brackets. */
+/** Lower-case, drop trailing root dots and IPv6 brackets. */
 export function normalizeHostname(hostname) {
-  return unbracketIpLiteral(hostname.toLowerCase().replace(/\.$/, ''))
+  return unbracketIpLiteral(hostname.toLowerCase().replace(/\.+$/, ''))
 }
 
 export function unbracketIpLiteral(hostname) {
