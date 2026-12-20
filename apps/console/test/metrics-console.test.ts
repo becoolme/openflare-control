@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -219,11 +221,29 @@ describe('MetricChart', () => {
     const w = mount(MetricChart, {
       props: { title: 'CPU', series: [{ label: 'a', points: lone }] },
     })
-    expect(w.findAll('circle[data-dot]')).toHaveLength(1)
+    // A <circle> inside the stretched SVG turns into an ellipse; single-point
+    // dots are positioned HTML elements instead.
+    expect(w.find('svg [data-dot]').exists()).toBe(false)
+    const dots = w.findAll('[data-dot]')
+    expect(dots).toHaveLength(1)
+    expect(dots[0]!.element.tagName).toBe('I')
     const empty = mount(MetricChart, {
       props: { title: 'CPU', series: [{ label: 'a', points: [{ t: 0, v: null }] }] },
     })
     expect(empty.text()).toContain('No samples')
+  })
+
+  it('centers a single-bucket dot and derives inspection ids deterministically', () => {
+    const series = [{ label: 'a', points: [{ t: 0, v: 5 }] }]
+    const first = mount(MetricChart, { props: { title: 'CPU', series } })
+    const second = mount(MetricChart, { props: { title: 'CPU', series } })
+    const dot = first.get('[data-dot]')
+    expect((dot.element as HTMLElement).style.left).toBe('50%')
+    expect((dot.element as HTMLElement).style.top).toBe('5%')
+    // Fixed ids keep SSR and client hydration markup identical.
+    expect(first.get('[data-plot]').attributes('aria-describedby')).toBe(
+      second.get('[data-plot]').attributes('aria-describedby')
+    )
   })
 
   it('draws a dashed reference series', () => {
@@ -249,6 +269,17 @@ describe('MetricChart', () => {
     expect(Math.min(...xs)).toBeLessThan(10)
     expect(Math.max(...xs)).toBeGreaterThan(590)
     expect(w.get('[data-since]').text()).toMatch(/^since /)
+  })
+
+  it('clamps the tooltip inside the plot and lets it wrap on narrow screens', () => {
+    const source = readFileSync(join(process.cwd(), 'app/components/MetricChart.vue'), 'utf8')
+    expect(source).toMatch(
+      /@media \(max-width: 520px\) \{[\s\S]*?\.mc-tip,\s*\.mc-tip\.flip \{[\s\S]*?min-width: 0;[\s\S]*?max-width: 100%;[\s\S]*?white-space: normal;/
+    )
+    expect(source).toMatch(/\.mc-tip\.flip \{\s*left: auto;\s*right: 0;/)
+    expect(source).toContain("'--mc-tip-x': `${hover.pct}%`")
+    expect(source).toContain('left: var(--mc-tip-x);')
+    expect(source).not.toContain(':style="{ left: `${hover.pct}%` }"')
   })
 
   it('shows a crosshair and every series value at the hovered bucket', async () => {

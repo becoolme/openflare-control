@@ -526,6 +526,7 @@ maybe('standalone app pull request preview lifecycle', () => {
   afterAll(async () => {
     if (!pool) return
     await pool.query('delete from plane_git_commit_statuses where team_id=$1', [team])
+    await pool.query('delete from plane_deploy_hooks where team_id=$1', [team])
     await pool.query('delete from plane_git_previews where team_id=$1', [team])
     await pool.query('delete from plane_git_preview_settings where binding_id=$1', [bindingId])
     await pool.query('delete from plane_git_deployments where team_id=$1', [team])
@@ -689,6 +690,16 @@ maybe('standalone app pull request preview lifecycle', () => {
     )
     expect(deploymentsAfterSecond.rows[0].n).toBe(2)
 
+    // A deploy hook minted while the preview was live is a credential for
+    // exactly this container incarnation, so teardown must revoke it too.
+    const previewHook = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/containers/pr-${prNumber}--${containerName}/deploy-hooks`,
+      { label: 'preview ci' }
+    )
+    expect(previewHook.status, JSON.stringify(previewHook.body)).toBe(201)
+    const previewHookId = String(previewHook.body.data.hook.id)
+
     // Close: record the terminal state and remove every preview-owned runtime
     // resource, leaving production untouched.
     const closed = await dispatch(prEvent(prNumber, COMMIT_2, 'close'))
@@ -707,6 +718,10 @@ maybe('standalone app pull request preview lifecycle', () => {
     )
     expect(container.rows[0].deleted_at).not.toBeNull()
     expect(container.rows[0].status).toBe('DELETED')
+    const hook = await pool.query('select revoked_at from plane_deploy_hooks where id=$1', [
+      previewHookId,
+    ])
+    expect(hook.rows[0].revoked_at).not.toBeNull()
     const tombstones = await pool.query(
       'select count(*)::int as n from plane_container_deletions where container_id=$1',
       [previewContainerId]

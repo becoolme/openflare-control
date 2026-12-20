@@ -30,6 +30,11 @@ services:
     build: { context: ., dockerfile: apps/updater/Dockerfile }
     pull_policy: never
 
+  storage-init:
+    image: openflare-updater:local
+    build: { context: ., dockerfile: apps/updater/Dockerfile }
+    pull_policy: never
+
   cell-router:
     image: openflare-cell-router:local
     build: { context: ., dockerfile: apps/cell-router/Dockerfile }
@@ -149,6 +154,9 @@ services:
   hyperdrive-pg:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
+    cap_drop: ['ALL']
+    cap_add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID']
+    security_opt: ['no-new-privileges:true']
     entrypoint: ['/bin/sh', '-ec']
     command:
       - |

@@ -9,12 +9,12 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/metrics",
       "io": "query",
-      "fields": ["windowMs", "workerId"],
+      "fields": ["teamId", "windowMs", "workerId"],
       "owner": "metrics",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+      "evidence": "Production query handling in apps/plane/src/admin/stats.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document. apps/plane/src/stats.e2e.test.ts exercises teamId filtering and recycled-team lower bounds."
     },
     {
       "operation": "GET /api/v1/metrics/alerts",

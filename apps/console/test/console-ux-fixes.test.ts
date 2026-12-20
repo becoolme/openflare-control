@@ -53,6 +53,10 @@ const read = {
   containerClass: src('app/components/WorkerContainerClass.vue'),
   logsExplorer: src('app/components/observability/LogsExplorer.vue'),
   browserRunPage: src('app/pages/browser-run.vue'),
+  kvDetailPage: src('app/pages/kv/[namespace].vue'),
+  queueDetailPage: src('app/pages/queues/[name].vue'),
+  r2ObjectsPage: src('app/pages/r2/[bucket]/objects/[[...path]].vue'),
+  tailPage: src('app/pages/observability/tail.vue'),
   usersPage: src('app/pages/users.vue'),
   doClassPage: src('app/pages/durable-objects/[class].vue'),
   doCss: src('app/assets/css/pages/durable-objects.css'),
@@ -103,6 +107,30 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.logsExplorer).toMatch(
       /@media \(max-width: 900px\) \{\s*\.logs-layout \{\s*grid-template-columns: minmax\(0, 1fr\);/
     )
+    // The invocation path ellipsizes within the drawer instead of forcing a
+    // fixed 380px track, and form rows stack on narrow viewports.
+    expect(read.logsExplorer).toMatch(
+      /\.inv-path \{\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 100%;\s*min-width: 0;/
+    )
+    expect(read.logsExplorer).toMatch(
+      /@media \(max-width: 520px\) \{\s*\.rb-row \{\s*grid-template-columns: minmax\(0, 1fr\);/
+    )
+  })
+
+  it('keeps the localized resource detail actions wrapped or scrollable on narrow screens', () => {
+    expect(read.kvDetailPage).toContain('flex-wrap: wrap')
+    expect(read.kvDetailPage).toMatch(
+      /\.kv-key-cell \{\s*max-width: 420px;\s*overflow-wrap: anywhere;/
+    )
+    expect(read.r2ObjectsPage).toContain('class="r2o-scroll"')
+    expect(read.r2ObjectsPage).toMatch(/\.r2o-scroll \{\s*overflow-x: auto;/)
+    expect(read.r2ObjectsPage).toMatch(/\.r2o-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    expect(read.queueDetailPage).toMatch(
+      /\.q-metrics \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\);/
+    )
+    expect(read.queueDetailPage).toMatch(/\.q-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    expect(read.tailPage).toContain('flex-wrap:wrap')
+    expect(read.tailPage).toContain('max-height:680px;overflow:auto')
   })
 
   it('stacks the browser-run page grids and widens the search field on narrow screens', () => {
@@ -151,6 +179,11 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.doClassPage).toContain(':title="meta.uniqueKey"')
     expect(read.doClassPage).toContain("t('doClass.copyUniqueKey', { id: meta.uniqueKey })")
     expect(read.doClassPage).toContain('@click="copy(meta.uniqueKey)"')
+  })
+
+  it('hides the edge-security host filter while editing an IP list', () => {
+    const edge = src('app/components/EdgeSecurity.vue')
+    expect(edge).toMatch(/v-if="current\?\.hosts\.length && !edit && !list"/)
   })
 
   it('wraps the Cron ad hoc hint and scrolls the schedule table locally', () => {
@@ -255,6 +288,103 @@ describe('one-time secrets survive collapsing their panel', () => {
     expect(done).toBeTruthy()
     await done!.trigger('click')
     expect(secretInput()).toBeFalsy()
+  })
+
+  it('TeamMembers confirms remove, rotate and revoke in alert dialogs before mutating', async () => {
+    let grants: Record<string, string> = { 'team-1': 'deployer' }
+    let revokedAt: string | null = null
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === '/api/v1/teams') return { teams: [{ teamId: 'team-1' }] }
+      if (path === '/api/v1/members' && !options?.method)
+        return { members: [{ login: 'alice', grants, revokedAt }] }
+      if (path === '/api/v1/members/alice/rotate' && options?.method === 'POST')
+        return { credential: 'member-secret-2' }
+      if (path === '/api/v1/teams/team-1/members/alice' && options?.method === 'DELETE') {
+        grants = {}
+        return {}
+      }
+      if (path === '/api/v1/members/alice' && options?.method === 'DELETE') {
+        revokedAt = '2026-01-02T00:00:00Z'
+        return {}
+      }
+      throw new Error('unexpected ' + path + ' ' + (options?.method ?? 'GET'))
+    })
+    const wrapper = mount(TeamMembers, {
+      attachTo: document.body,
+      global: {
+        components: { UiButton, UiBadge, UiIcon },
+        stubs: { teleport: true },
+      },
+    })
+    await setDetailsOpen(wrapper, true)
+    await wrapper.get('.tm-who').trigger('click')
+    await flushPromises()
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((candidate) => candidate.text() === text)!
+    const calls = (method: string, suffix: string) =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          String(path).endsWith(suffix) &&
+          (options as { method?: string } | undefined)?.method === method
+      ).length
+    const accountDeletes = () =>
+      api.mock.calls.filter(
+        ([path, options]) =>
+          path === '/api/v1/members/alice' &&
+          (options as { method?: string } | undefined)?.method === 'DELETE'
+      ).length
+    const trigger = (text: string) =>
+      wrapper.findAll('button').find((candidate) => candidate.text().trim() === text)!
+
+    await trigger('Remove from team').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Remove alice from team-1?')
+    expect(alertDialog().text()).toContain('immediately loses access to this team')
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(0)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(0)
+
+    await trigger('Remove from team').trigger('click')
+    await flushPromises()
+    await dialogButton('Remove from team').trigger('click')
+    await flushPromises()
+    expect(calls('DELETE', '/teams/team-1/members/alice')).toBe(1)
+
+    await trigger('Rotate credential').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Replace the login credential for alice?')
+    expect(alertDialog().text()).toContain('current credential stops working immediately')
+    expect(calls('POST', '/members/alice/rotate')).toBe(0)
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+
+    await trigger('Rotate credential').trigger('click')
+    await flushPromises()
+    await dialogButton('Replace credential').trigger('click')
+    await flushPromises()
+    expect(calls('POST', '/members/alice/rotate')).toBe(1)
+    expect(
+      wrapper
+        .findAll('input')
+        .some((input) => (input.element as HTMLInputElement).value === 'member-secret-2')
+    ).toBe(true)
+    await trigger('Done').trigger('click')
+
+    await trigger('Revoke all access').trigger('click')
+    await flushPromises()
+    expect(alertDialog().text()).toContain('Revoke all access for alice?')
+    expect(alertDialog().text()).toContain(
+      'credential and existing sessions stop working immediately'
+    )
+    expect(accountDeletes()).toBe(0)
+    await dialogButton('Revoke all access').trigger('click')
+    await flushPromises()
+    expect(accountDeletes()).toBe(1)
   })
 
   it('WorkerApiTokens keeps a newly issued token until Done is clicked', async () => {

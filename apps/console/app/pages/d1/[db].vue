@@ -4,6 +4,8 @@
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { formatCount } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import type { D1BoundWorker } from '~/components/D1Settings.vue'
@@ -21,6 +23,7 @@ import {
   unwrapD1Statements,
   type D1Statement,
 } from '~/utils/d1'
+import { d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
 
 definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
@@ -31,7 +34,7 @@ definePageMeta({
 const { t } = useI18n()
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { principal, legacyBasicAuth } = useConsoleAuth()
 /** D1 management pages are admin-only; a member session (or a future
  *  read-only credential) must not get the insert form. While the principal
@@ -92,12 +95,14 @@ interface D1Row {
 const db = ref<D1Row | null>(null)
 const notFound = ref(false)
 const loadError = ref<string | null>(null)
+const resolving = ref(false)
 let lookup = 0
 async function resolveDb() {
   const request = ++lookup
   db.value = null
   loadError.value = null
   notFound.value = false
+  resolving.value = Boolean(activeCell.value)
   if (!activeCell.value) return
   try {
     const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
@@ -110,6 +115,8 @@ async function resolveDb() {
     db.value = null
     notFound.value = false
     loadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (request === lookup) resolving.value = false
   }
 }
 watch(activeCell, () => void resolveDb(), { immediate: true })
@@ -145,6 +152,8 @@ const errorTotal = (q: D1Stats['queries24h']) =>
   q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
 const statsError = ref<string | null>(null)
+/** First snapshot still on its way: cards show a placeholder, not "not reported". */
+const statsLoading = computed(() => !stats.value && !statsError.value)
 let statsSeq = 0
 async function loadStats() {
   const path = dbPath.value
@@ -162,17 +171,17 @@ async function loadStats() {
   }
 }
 const statsSampledFoot = computed(() =>
-  statsError.value
+  statsLoading.value ? t('common.loading') : statsError.value
     ? t('d1db.statsUnavailable')
     : stats.value?.sampledAt
       ? t('d1db.sampledAgo', { time: ago(stats.value.sampledAt) })
       : t('d1db.notReported')
 )
 const statsReportFoot = computed(() =>
-  statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
+  statsLoading.value ? t('common.loading') : statsError.value ? t('d1db.statsUnavailable') : t('d1db.notReported')
 )
 const statsLastOpFoot = computed(() =>
-  statsError.value
+  statsLoading.value ? t('common.loading') : statsError.value
     ? t('d1db.statsUnavailable')
     : t('d1db.lastOperation', { time: ago(stats.value?.lastOpAt ?? null) })
 )
@@ -247,6 +256,9 @@ watch(db, () => {
   statsSeq++
   stats.value = null
   statsError.value = null
+  tables.value = []
+  tablesLoaded.value = false
+  schemaError.value = null
   if (!db.value) {
     workersSeq++
     workers.value = null
@@ -270,7 +282,13 @@ async function copyId() {
 
 /* ---------- SQL console ---------- */
 const MAX_ROWS = 200
-const sql = ref("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;")
+const INITIAL_SQL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;"
+const sql = ref(INITIAL_SQL)
+/** Last SQL that was submitted or recalled programmatically. Text typed after
+ *  that point is unsaved work; the submitted text itself is already in query
+ *  history and is not a pending edit. */
+const sqlBaseline = ref(INITIAL_SQL)
+const sqlDirty = computed(() => sql.value !== sqlBaseline.value)
 const running = ref(false)
 const queryError = ref<string | null>(null)
 const statements = ref<(D1Statement & { cols: string[] })[] | null>(null)
@@ -322,6 +340,7 @@ async function execute() {
   statements.value = null
   lastRawResult.value = null
   remember(text)
+  sqlBaseline.value = sql.value
   const op = await runD1Query(cell, databaseId, sql.value, {
     idempotencyKey: keyForConsole(text),
   })
@@ -375,17 +394,29 @@ function exportResult(s: D1Statement & { cols: string[] }, i: number, format: 'c
 }
 function openInConsole(text: string, executeNow = true) {
   sql.value = text
+  sqlBaseline.value = text
   void navigateTo(tabTo('console'))
   if (executeNow) void execute()
 }
 
-/* query history: per database, this browser only */
+/* query history: per database and signed-in principal, this browser only */
 const HISTORY_MAX = 30
 const historyOpen = ref(false)
 const history = ref<string[]>([])
-const historyKey = computed(() => (db.value ? `openflare:d1-history:${db.value.database_id}` : ''))
+const historyScope = computed(() => {
+  if (legacyBasicAuth.value) return 'basic'
+  if (!principal.value) return ''
+  return `${principal.value.kind}:${principal.value.login}`
+})
+const historyKey = computed(() =>
+  db.value && historyScope.value ? d1HistoryKey(historyScope.value, db.value.database_id) : ''
+)
 function readHistory() {
   try {
+    if (db.value && historyKey.value) {
+      // Drop the unscoped entry written before history was principal-scoped.
+      localStorage.removeItem(legacyD1HistoryKey(db.value.database_id))
+    }
     const raw = historyKey.value ? localStorage.getItem(historyKey.value) : null
     const parsed: unknown = raw ? JSON.parse(raw) : []
     history.value = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
@@ -410,6 +441,7 @@ function clearHistory() {
 }
 function pickHistory(text: string) {
   sql.value = text
+  sqlBaseline.value = text
   historyOpen.value = false
 }
 watch(historyKey, readHistory, { immediate: true })
@@ -446,13 +478,26 @@ interface ColDraft {
   pk: boolean
   notNull: boolean
 }
-const createCols = ref<ColDraft[]>([{ name: 'id', type: 'INTEGER', pk: true, notNull: true }])
+function defaultCreateCols(): ColDraft[] {
+  return [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
+}
+const createCols = ref<ColDraft[]>(defaultCreateCols())
 function addCol() {
   createCols.value.push({ name: '', type: 'TEXT', pk: false, notNull: false })
 }
 function removeCol(i: number) {
   createCols.value.splice(i, 1)
 }
+const createTableDirty = computed(
+  () =>
+    createOpen.value &&
+    (createName.value !== '' || !sameVersionValue(createCols.value, defaultCreateCols()))
+)
+// The console text and the create-table dialog are page-level state: the
+// query-driven tab switches this page performs never reset either one.
+useDirtyGuard(computed(() => sqlDirty.value || createTableDirty.value), {
+  querySensitive: false,
+})
 const createSql = computed(() => {
   const t = createName.value.trim()
   if (!t || createCols.value.length === 0) return ''
@@ -478,7 +523,7 @@ function finishCreate(name: string) {
   creating.value = false
   createOpen.value = false
   createName.value = ''
-  createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
+  createCols.value = defaultCreateCols()
   useToasts().ok(t('d1db.tableCreated'))
   void loadSchema()
   void navigateTo(tabTo('tables', { table: name }))
@@ -558,6 +603,11 @@ watch(activeCell, () => {
   creating.value = false
   createPending.value = null
   createKey.value = null
+  sql.value = INITIAL_SQL
+  sqlBaseline.value = INITIAL_SQL
+  createOpen.value = false
+  createName.value = ''
+  createCols.value = defaultCreateCols()
 })
 </script>
 
@@ -586,6 +636,7 @@ watch(activeCell, () => {
 
     <UiTabs><UiTab v-for="t in TABS" :key="t.key" :to="tabTo(t.key)" :active="tab === t.key" :aria-current="tab === t.key ? 'page' : undefined">{{ t.label }}</UiTab></UiTabs>
 
+    <UiSkeletonPage v-if="!db && (resolving || cellResolving)" :tiles="6" :cards="2" style="margin-top: 18px" />
     <template v-if="db">
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
@@ -595,24 +646,25 @@ watch(activeCell, () => {
       </div>
       <div class="d1-ov">
         <UiMetricCard :label="t('d1db.databaseSize')">
-          <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
+          <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><UiNum v-else :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
           <UiMetricFoot>{{ statsSampledFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.tab.tables')">
-          <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
+          <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><UiNum v-else :value="stats?.tableCount ?? null" /></template>
           <UiMetricFoot>{{ t('d1db.indexes', { count: stats?.indexCount ?? '—' }) }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.operations')">
-          <template #value><UiNum :value="stats?.ops ?? null" /></template>
+          <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><UiNum v-else :value="stats?.ops ?? null" /></template>
           <UiMetricFoot>{{ statsLastOpFoot }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.failedPendingOps')">
-          <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
+          <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><template v-else><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template></template>
           <UiMetricFoot>{{ t('d1db.opLedger') }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.readsWrites24h')">
           <template #value>
-            <template v-if="stats?.queries24h">
+            <UiSkeleton v-if="statsLoading" width="56px" height="22px" />
+            <template v-else-if="stats?.queries24h">
               <UiNum :value="stats.queries24h.reads" /><small> / </small><UiNum :value="stats.queries24h.writes" />
             </template>
             <template v-else>—</template>
@@ -629,7 +681,7 @@ watch(activeCell, () => {
           </UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('d1db.queryLatency24h')">
-          <template #value><UiNum :value="stats?.queries24h?.p50Ms ?? null" kind="duration" /><small> p50</small></template>
+          <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><template v-else><UiNum :value="stats?.queries24h?.p50Ms ?? null" kind="duration" /><small> p50</small></template></template>
           <UiMetricFoot>
             <template v-if="stats?.queries24h">
               {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
@@ -640,9 +692,10 @@ watch(activeCell, () => {
       </div>
       <div class="d1-2col">
         <section class="card d1-panel">
-          <div class="d1-ph"><span class="sec-t">{{ t('d1db.tab.tables') }}</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">{{ t('d1db.exploreTables') }}</NuxtLink></div>
+          <div class="d1-ph"><span class="sec-t">{{ t('d1db.tab.tables') }}</span><span v-if="tablesLoaded" class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">{{ t('d1db.exploreTables') }}</NuxtLink></div>
           <div v-if="schemaError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
-          <div v-else-if="tablesLoaded && tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
+          <div v-else-if="!tablesLoaded" class="d1-pad"><UiSkeleton :lines="2" :label="t('d1db.loadingSchema')" /></div>
+          <div v-else-if="tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
           <div v-else class="d1-chips">
             <NuxtLink v-for="t in tables.slice(0, 24)" :key="t" :to="tabTo('tables', { table: t })" class="mono d1-chip">{{ t }}</NuxtLink>
             <span v-if="tables.length > 24" class="dim" style="font-size: 12px">{{ t('d1db.moreCount', { count: tables.length - 24 }) }}</span>
@@ -651,8 +704,9 @@ watch(activeCell, () => {
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.boundWorkers') }}</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">{{ t('d1db.settingsLink') }}</NuxtLink></div>
           <div v-if="workersError" class="d1-pad" role="alert" style="color: var(--err); font-size: 12.5px">{{ workersError }} <UiButton size="sm" style="margin-left: 10px" @click="loadWorkers">{{ t('common.retry') }}</UiButton></div>
-          <div v-else-if="workers && workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
-          <div v-else-if="workers" class="d1-chips">
+          <div v-else-if="!workers" class="d1-pad"><UiSkeleton :lines="2" /></div>
+          <div v-else-if="workers.length === 0" class="muted d1-pad">{{ t('d1db.noBoundWorkers') }}</div>
+          <div v-else class="d1-chips">
             <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
           </div>
         </section>
@@ -664,7 +718,8 @@ watch(activeCell, () => {
       <section class="card" style="padding: 12px">
         <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">{{ t('d1db.tab.tables') }}</span><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></div>
         <div v-if="schemaError" role="alert" style="font-size: 12.5px; color: var(--err)">{{ t('d1db.schemaLoadFailed', { error: schemaError }) }} <UiButton size="sm" @click="loadSchema">{{ t('common.retry') }}</UiButton></div>
-        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? t('d1db.noUserTables') : t('d1db.loadingSchema') }}</div>
+        <UiSkeleton v-else-if="!tablesLoaded && tables.length === 0" :lines="4" :label="t('d1db.loadingSchema')" />
+        <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ t('d1db.noUserTables') }}</div>
         <NuxtLink
           v-for="t in tables"
           :key="t"

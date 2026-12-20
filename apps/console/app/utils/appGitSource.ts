@@ -63,6 +63,8 @@ export interface AppGitBindingDraft {
   strategy: 'auto' | 'dockerfile' | 'generated'
   dockerfilePath: string
   buildTarget: string
+  /** `overrides.runtimeVersion` for a generated build; empty means detected. */
+  nodeVersion: string
 }
 
 export interface AppGitBindingPayload {
@@ -91,6 +93,10 @@ export function appGitDraftFrom(
     strategy: binding?.strategy ?? 'auto',
     dockerfilePath: binding?.dockerfilePath ?? '',
     buildTarget: binding?.buildTarget ?? '',
+    nodeVersion:
+      typeof binding?.overrides?.runtimeVersion === 'string'
+        ? binding.overrides.runtimeVersion
+        : '',
   }
 }
 
@@ -105,6 +111,12 @@ export function appGitBindingPayload(
 ): AppGitBindingPayload {
   const dockerfilePath = draft.dockerfilePath.trim()
   const buildTarget = draft.buildTarget.trim()
+  // The form owns only `runtimeVersion`; any other override set through the
+  // API is carried over unchanged.
+  const overrides: Record<string, unknown> = { ...(existing?.overrides ?? {}) }
+  const nodeVersion = draft.nodeVersion.trim()
+  if (nodeVersion) overrides.runtimeVersion = nodeVersion
+  else delete overrides.runtimeVersion
   return {
     installationId: draft.installationId.trim(),
     repository: draft.repository.trim(),
@@ -115,8 +127,14 @@ export function appGitBindingPayload(
     ...(dockerfilePath ? { dockerfilePath } : {}),
     ...(buildTarget ? { buildTarget } : {}),
     buildArgs: existing?.buildArgs ?? {},
-    ...(existing && Object.keys(existing.overrides ?? {}).length
-      ? { overrides: existing.overrides }
-      : {}),
+    ...(Object.keys(overrides).length ? { overrides } : {}),
   }
+}
+
+/** Where an app's continuous source comes from. A connected repository owns
+ *  future image production even before the first git build activates. */
+export type AppSource = 'image' | 'git'
+
+export function appSource(row: { image?: string | null; git?: unknown }): AppSource {
+  return row.git ? 'git' : 'image'
 }

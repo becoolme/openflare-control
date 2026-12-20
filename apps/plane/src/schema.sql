@@ -92,6 +92,9 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Expired-row pruning (admin/cliAuth.ts) scans by expiry.
+create index if not exists plane_cli_auth_codes_expiry
+  on plane_cli_auth_codes(expires_at);
 -- Approver identity for revocation-aware exchange: a code approved through
 -- an admin console session dies with that session; one approved directly
 -- with the master token dies when the master credential family (admin
@@ -463,6 +466,9 @@ alter table plane_mfa_challenges add column if not exists action text;
 alter table plane_mfa_challenges add column if not exists resource text;
 create index if not exists plane_mfa_challenges_principal
   on plane_mfa_challenges(principal_kind, login);
+-- Retention drops unanswered challenges by expiry.
+create index if not exists plane_mfa_challenges_expiry
+  on plane_mfa_challenges(expires_at);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
 -- code check is counted here before it is evaluated, so concurrent requests
 -- and other plane instances share one budget. `bucket` is 'addr:<client
@@ -571,6 +577,7 @@ alter table plane_workers add column if not exists creation_key uuid;
 alter table plane_workers add column if not exists creation_template jsonb;
 alter table plane_workers add column if not exists project_name text;
 alter table plane_workers add column if not exists environment_name text;
+alter table plane_workers add column if not exists vars_revision bigint not null default 0;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
@@ -603,7 +610,12 @@ create index if not exists plane_worker_tokens_owner on plane_worker_tokens(work
 -- hash of the secret is stored; the plaintext secret is returned once at
 -- creation and thereafter exists only in the caller's hands (the URL is the
 -- credential). Revocation is a timestamp, never a delete, so usage history
--- survives. target_id is the Worker id (`team:name`) or container id.
+-- survives. target_id is the Worker id (`team:name`) or container id. It is
+-- deliberately not a foreign key: the target kind is polymorphic, containers
+-- soft-delete their rows, and audit rows may outlive a team. Every lifecycle
+-- deletion path instead stamps revoked_at in the same transaction, because
+-- worker/team/cell ids can be reused and a live hook must never attach to a
+-- later incarnation.
 create table if not exists plane_deploy_hooks (
   id text primary key,
   target_kind text not null check (target_kind in ('worker', 'app')),
@@ -638,6 +650,11 @@ create index if not exists plane_versions_worker_rowid
   on plane_versions (worker_id, (row->>'id'));
 create index if not exists plane_versions_bundle_sha
   on plane_versions (bundle_sha256);
+
+-- For keepVars=false versions created with an expected vars revision, activation
+-- re-checks it before replacing the worker's text variables. Cleared once the
+-- version activates so later rollbacks are not permanently pinned to it.
+alter table plane_versions add column if not exists expected_vars_revision bigint;
 
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
@@ -786,6 +803,33 @@ create table if not exists plane_certificates (
 alter table plane_certificates
   add column if not exists matched_hostnames text[] not null default '{}';
 create index if not exists plane_certificates_not_after on plane_certificates (not_after);
+
+-- Team-owned client certificates for outbound mTLS bindings. The public chain
+-- is retained because the trusted egress path needs to present it; the private
+-- key is write-only through the management API and must always be v2 sealed.
+-- `revision` bumps on rotation so later render-input/snapshot integration can
+-- propagate replacement and deletion through the normal publication path.
+create table if not exists plane_mtls_certificates (
+  certificate_id text primary key check (certificate_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null check (length(name) between 1 and 100),
+  fingerprint text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+  subject text not null,
+  issuer text not null,
+  serial_number text not null,
+  certificate_pem text not null,
+  private_key_enc text not null check (private_key_enc like 'enc:v2:%'),
+  chain_certificates integer not null check (chain_certificates between 1 and 10),
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  revision bigint not null default 1 check (revision > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name),
+  unique (team_id, fingerprint)
+);
+create index if not exists plane_mtls_certificates_team_expiry
+  on plane_mtls_certificates (team_id, not_after);
 
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
@@ -1220,10 +1264,39 @@ create table if not exists plane_bundle_objects (
 create index if not exists plane_bundle_objects_last_referenced
   on plane_bundle_objects (last_referenced_at);
 
+-- Physical byte deletions that remain after the registry row and all quota
+-- claims were removed atomically. There is deliberately no foreign key to
+-- plane_bundle_objects: the registry row must already be gone. Retention
+-- retries the object-store delete while this row survives, then removes it;
+-- a crash after a successful byte delete is therefore safe because backends
+-- treat deleting an absent content-addressed object as idempotent.
+create table if not exists plane_bundle_object_deletions (
+  digest text primary key,
+  created_at timestamptz not null default now()
+);
+
+-- Private source maps keyed by the owning Worker and bundle artifact they
+-- describe. They are read only by the log-ingest remapper, never by
+-- cell/worker ingress routes, and cascade away with the worker or bundle
+-- registry row (unreferenced GC). Worker scoping keeps a shared bundle digest
+-- from letting one tenant overwrite another tenant's mappings.
+create table if not exists plane_bundle_source_maps (
+  worker_id text not null references plane_workers(id) on delete cascade,
+  bundle_sha256 text not null references plane_bundle_objects(digest) on delete cascade,
+  sha256 text not null,
+  bytes integer not null check (bytes >= 0),
+  source_map text not null,
+  created_at timestamptz not null default now(),
+  primary key (worker_id, bundle_sha256)
+);
+create index if not exists plane_bundle_source_maps_bundle
+  on plane_bundle_source_maps (bundle_sha256);
+
 -- Per-team distinct bundle bytes currently charged against the team's
 -- bundle quota (teamBundleQuotas.ts). A row lives from first use until
--- bundle retention deletes the registry row, so the sum tracks the bytes
--- the team still keeps in the shared store, grace window included.
+-- bundle retention atomically removes the registry row and its claims. The
+-- physical byte delete can finish asynchronously after that commit, but those
+-- bytes are already unreachable and are no longer charged.
 create table if not exists plane_team_bundles (
   team_id text not null,
   digest text not null,
@@ -1326,6 +1399,12 @@ create index if not exists plane_cell_ops_pending_redelivery_seq
 create index if not exists plane_cell_ops_pending_group_seq
   on plane_cell_ops (cell_id, coalesce(worker_id, ''), resource_key, seq)
   where status='PENDING';
+-- Queue DROP ACK normalization looks for earlier queue activity on the same
+-- resource (a send/pull/config that may have created storage). Keep that
+-- bounded by the resource key instead of scanning the cell's whole op history.
+create index if not exists plane_cell_ops_queue_state
+  on plane_cell_ops (cell_id, resource_key, seq)
+  where kind in ('QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG');
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
@@ -1423,6 +1502,12 @@ create table if not exists plane_r2_buckets (
   cluster_id text not null,
   created_at timestamptz not null default now()
 );
+-- Cell-scoped catalog reads and team-scoped cleanup both need to find buckets
+-- without scanning every cell's rows.
+create index if not exists plane_r2_buckets_cluster_team
+  on plane_r2_buckets(cluster_id, team_id);
+create index if not exists plane_r2_buckets_team
+  on plane_r2_buckets(team_id);
 
 create table if not exists plane_kv_namespaces (
   namespace_id text primary key,
@@ -1439,6 +1524,25 @@ alter table plane_kv_namespaces add column if not exists shared_storage boolean 
 -- Keep legacy name-based R2 bindings in their original object prefix.
 alter table plane_r2_buckets add column if not exists shared_storage boolean not null default false;
 alter table plane_versions add column if not exists r2_binding_routes jsonb not null default '{}';
+-- S3-compatible R2 endpoint credentials. Secrets are sealed with the plane
+-- secrets cipher and bound to (table, id, column); bucket_id pins a token to
+-- the physical bucket so deleting and recreating the same name cannot revive
+-- an old credential.
+create table if not exists plane_r2_s3_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  label text not null,
+  access_key_id text not null unique,
+  secret_enc text not null,
+  bucket_id text references plane_r2_buckets(bucket_id) on delete cascade,
+  created_by text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+create index if not exists plane_r2_s3_tokens_team
+  on plane_r2_s3_tokens(team_id, created_at desc, id desc);
 create table if not exists plane_retired_r2_buckets (
   bucket_id text primary key,
   bucket_name text not null,
@@ -1581,6 +1685,85 @@ create index if not exists plane_logs_cell_ts on plane_logs (cell_id, ts_ms desc
 create index if not exists plane_logs_worker_ts_id on plane_logs (cell_id, worker_id, ts_ms desc, id desc);
 create index if not exists plane_logs_worker_id on plane_logs (cell_id, worker_id, id);
 create index if not exists plane_logs_created on plane_logs (created_at);
+
+-- Durable retry record for worker log purges after a worker or preview
+-- deletion commits. Worker ids are deterministic (`team:name`), so the SQL
+-- and SQLite log rows must disappear before a same-named worker can be
+-- recreated. The worker row is already gone when this row is written; there
+-- is deliberately no foreign key. Retention retries both stores and removes
+-- the row only after every store succeeds, so a crash or transient failure
+-- leaves a replayable idempotent delete instead of silently losing it.
+-- created_at is the latest deletion: when the worker was recreated meanwhile,
+-- a retry removes only rows logged up to that instant.
+create table if not exists plane_worker_log_deletions (
+  cell_id text not null,
+  worker_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (cell_id, worker_id)
+);
+
+-- Batched worker-log export configuration. The destination JSON is one
+-- cipher-sealed value (`enc:v2:`); it contains either the HTTPS webhook URL
+-- plus signing secret or the S3-compatible endpoint, bucket and credential
+-- pair. The cursor columns name the last acknowledged logstore row for
+-- operator observability; authoritative completion state is the per-day
+-- ingestion-order watermark below because a late-ingested row can belong to
+-- an older UTC day file. Delivery is at-least-once: watermarks move only after a
+-- destination accepts the batch, while the retained logstore itself is the
+-- bounded outage spool.
+create table if not exists plane_log_exports (
+  export_id text primary key check (export_id ~ '^[a-z0-9]{26}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  worker_id text references plane_workers(id) on delete cascade,
+  name text not null,
+  enabled boolean not null default true,
+  destination_kind text not null check (destination_kind in ('webhook','s3')),
+  destination_sealed text not null,
+  batch_interval_ms integer not null
+    check (batch_interval_ms between 5000 and 3600000),
+  batch_size integer not null check (batch_size between 1 and 500),
+  format text not null default 'ndjson' check (format = 'ndjson'),
+  start_ts_ms bigint not null check (start_ts_ms >= 0),
+  cursor text,
+  cursor_ts_ms bigint check (cursor_ts_ms >= 0),
+  next_attempt_at timestamptz not null default now(),
+  lease_owner text,
+  lease_expires_at timestamptz,
+  consecutive_failures integer not null default 0 check (consecutive_failures >= 0),
+  last_error text,
+  last_error_at timestamptz,
+  last_success_at timestamptz,
+  last_delivery_id text,
+  last_batch_records integer check (last_batch_records >= 0),
+  last_batch_bytes integer check (last_batch_bytes >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((lease_owner is null) = (lease_expires_at is null))
+);
+create index if not exists plane_log_exports_team
+  on plane_log_exports(team_id, created_at, export_id);
+create index if not exists plane_log_exports_due
+  on plane_log_exports(next_attempt_at) where enabled;
+create index if not exists plane_log_exports_lease
+  on plane_log_exports(lease_expires_at) where lease_expires_at is not null;
+
+-- Insertion-order high-watermarks for batched log export. Log rows are
+-- partitioned by event UTC day but appended in ingestion order inside each
+-- file; one watermark per retained day is therefore what makes export
+-- complete even when a row is ingested late into an older day. The random
+-- generation identifies the file incarnation: deleting and recreating a day
+-- file resets its SQLite ingestion sequence, and stale progress from the old
+-- incarnation must never hide rows in the new one. Rows are updated only
+-- after destination acknowledgement, so a crash or uncertain response
+-- replays the batch (at-least-once) instead of dropping it.
+create table if not exists plane_log_export_cursors (
+  export_id text not null references plane_log_exports(export_id) on delete cascade,
+  day text not null check (day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  order_id bigint not null check (order_id >= 0),
+  generation text not null,
+  updated_at timestamptz not null default now(),
+  primary key (export_id, day)
+);
 
 create table if not exists plane_d1_ops (
   id text primary key,
@@ -2072,6 +2255,20 @@ create table if not exists plane_resource_history (
 create index if not exists plane_resource_history_age on plane_resource_history(bucket_ms);
 create index if not exists plane_r2_scan_history on plane_cell_ops(cell_id,resource_key)
   where kind='R2_STATS' and status='DONE';
+create index if not exists plane_r2_stats_latest on plane_cell_ops(cell_id,resource_key,seq desc)
+  where kind='R2_STATS';
+create index if not exists plane_r2_stats_failures on plane_cell_ops(cell_id,resource_key,seq desc)
+  where kind='R2_STATS' and status in ('FAILED','EXPIRED');
+-- Repeated periodic R2 scans are health telemetry, not operation history.
+-- Collapse failures left by earlier releases to the newest row per bucket so
+-- they cannot mask unrelated failures in the observability ledger.
+delete from plane_cell_ops o
+using (
+  select id, row_number() over(partition by cell_id,resource_key order by seq desc) as rn
+    from plane_cell_ops
+   where kind='R2_STATS' and status in ('FAILED','EXPIRED')
+) ranked
+where o.id=ranked.id and ranked.rn>1;
 
 -- Older deployments constrained only (hostname, worker_id), so a global
 -- unique index cannot be created unconditionally at boot: doing so would make
@@ -2225,6 +2422,9 @@ create table if not exists plane_oauth_authorization_codes (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_plane_oauth_codes_client on plane_oauth_authorization_codes(client_id);
+-- Credential-scrubbing and client-cleanup retention queries filter by expiry.
+create index if not exists idx_plane_oauth_codes_expires_at
+  on plane_oauth_authorization_codes(expires_at);
 
 create table if not exists plane_oauth_tokens (
   access_token_hash text primary key,
@@ -2996,6 +3196,7 @@ create table if not exists plane_image_builds (
   effective_dockerfile text check (
     effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
   ),
+  base_images jsonb not null default '[]'::jsonb,
   source_kind text not null check (source_kind in ('upload','github')),
   source_ref text not null check (source_ref ~ '^[0-9a-f]{64}$'),
   source_commit text check (source_commit is null or source_commit ~ '^[0-9a-f]{40}$'),
@@ -3072,6 +3273,7 @@ alter table plane_image_builds add column if not exists strategy_preference text
 alter table plane_image_builds add column if not exists framework text;
 alter table plane_image_builds add column if not exists template_id text;
 alter table plane_image_builds add column if not exists detection jsonb;
+alter table plane_image_builds add column if not exists base_images jsonb not null default '[]'::jsonb;
 alter table plane_image_builds add column if not exists build_overrides jsonb not null default '{}'::jsonb;
 -- Cache policy recorded on the job at enqueue (build-cache design §12/§15
 -- step 2). Kept `off` until the per-owner worker exists; the claim sends the
@@ -3127,6 +3329,14 @@ begin
       check (
         detection is null
         or (jsonb_typeof(detection)='object' and octet_length(detection::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_base_images_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_base_images_check
+      check (
+        jsonb_typeof(base_images)='array' and octet_length(base_images::text) <= 16384
       );
   end if;
   if not exists (
@@ -3215,8 +3425,9 @@ create index if not exists plane_image_builds_retention
   on plane_image_builds(finished_at)
   where status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED');
 
--- Build-image GC ledger (§12.2): one row per digest whose registry tag the
--- periodic GC deleted. Rollback refuses a collected digest with
+-- Build-image GC ledger (§12.2): one row per digest whose registry tags the
+-- periodic GC has fully deleted (per-tag progress is tracked below). Rollback
+-- refuses a collected digest with
 -- OF_DEPLOYMENT_IMAGE_GONE instead of silently re-pulling a missing image.
 -- build_id is a plain identifier, not a foreign key: the build row may be
 -- pruned by retention long before rollback stops consulting this ledger.
@@ -3234,6 +3445,25 @@ create table if not exists plane_collected_build_images (
 );
 create index if not exists plane_collected_build_images_container
   on plane_collected_build_images(container_id, digest);
+
+-- Per-tag deletion progress for build-image GC (§12.2). Several succeeded
+-- build tags in one repository can point at the same digest, so each deleted
+-- tag is recorded here before the digest-level collection above is retired.
+-- The digest row is only written (and the image blob ledger only forgotten)
+-- once no uncollected succeeded build tag references that digest.
+create table if not exists plane_collected_build_image_tags (
+  registry text not null check (length(registry) between 1 and 253),
+  repository text not null check (length(repository) between 1 and 255),
+  tag text not null check (length(tag) between 1 and 128),
+  digest text not null check (digest ~ '^sha256:[0-9a-f]{64}$'),
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  build_id text,
+  collected_at timestamptz not null default now(),
+  primary key (registry, repository, tag)
+);
+create index if not exists plane_collected_build_image_tags_container
+  on plane_collected_build_image_tags(container_id, digest);
 
 -- Redacted build-stage captures. The byte cap is the same bounded capture
 -- shape as Worker git stage logs; retention deletes rows with their build.
@@ -3673,7 +3903,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
 end
 $$;
 drop index if exists plane_audit_events_team;
@@ -3936,6 +4166,65 @@ alter table plane_container_runtime add column if not exists stopped boolean not
 -- Containers created from a template (containers-templates-design §2).
 alter table plane_containers add column if not exists template_id text;
 alter table plane_containers add column if not exists template_major text;
+
+-- Multi-service application stacks (issue #1902). A stack is control-plane
+-- metadata only: every member remains an ordinary standalone container with
+-- its own immutable deployments, while the membership rows preserve the
+-- service key, dependency edges and primary flag from the catalog template
+-- or compose file that created the set. Stack rows reference their
+-- environment with ON DELETE CASCADE because only live containers can stay
+-- attached to an environment; once the environment is removed the grouping
+-- has no live meaning either.
+create table if not exists plane_container_stacks (
+  stack_id text primary key,
+  team_id text not null,
+  environment_id text not null references plane_project_environments(environment_id) on delete cascade,
+  source_kind text not null check (source_kind in ('catalog','compose')),
+  source text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_container_stacks_environment
+  on plane_container_stacks(environment_id);
+create table if not exists plane_container_stack_members (
+  container_id text primary key references plane_containers(container_id) on delete cascade,
+  stack_id text not null references plane_container_stacks(stack_id) on delete cascade,
+  service_key text not null,
+  primary_service boolean not null default false,
+  depends_on jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  unique(stack_id, service_key)
+);
+create index if not exists plane_container_stack_members_stack
+  on plane_container_stack_members(stack_id);
+
+-- Generated values shared by several services of one catalog stack. The
+-- value itself is never stored here. Each reference keeps the materialized
+-- entry template with the shared token still in place, sealed like a secret
+-- because it can embed other generated sensitive values. Rotating the value
+-- renders that template again in every referencing container.
+create table if not exists plane_container_stack_values (
+  value_id text primary key,
+  stack_id text not null references plane_container_stacks(stack_id) on delete cascade,
+  token text not null,
+  helper text not null,
+  sensitive boolean not null,
+  definition jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(stack_id, token)
+);
+create table if not exists plane_container_stack_value_refs (
+  value_id text not null references plane_container_stack_values(value_id) on delete cascade,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  kind text not null check (kind in ('env','secret')),
+  key text not null,
+  template_sealed text not null,
+  created_at timestamptz not null default now(),
+  primary key(value_id, container_id, kind, key)
+);
+create index if not exists plane_container_stack_value_refs_container
+  on plane_container_stack_value_refs(container_id);
 
 -- Public TCP exposures of standalone container `tcp` ports
 -- (containers-public-tcp-design §4.3). Kept apart from the deployment spec
@@ -4288,6 +4577,50 @@ create index if not exists plane_git_previews_sweep
 create index if not exists plane_git_previews_binding_pr_created
   on plane_git_previews (binding_id, pr_number, created_at desc);
 
+-- Saved Worker version previews: one row per preview lifetime of an arbitrary
+-- stored version, served by a plane-owned preview Worker pinned to a clone of
+-- that version. Terminal rows (DELETED, EXPIRED, ORPHANED) are kept for
+-- history. The preview Worker id/name and hostname are removed at teardown,
+-- so they are not foreign keys here.
+create table if not exists plane_version_previews (
+  preview_id text primary key check (preview_id ~ '^pv[a-z0-9]{24}$'),
+  team_id text not null,
+  cell_id text not null,
+  base_worker_id text not null,
+  base_worker_name text not null,
+  version_id text not null,
+  preview_worker_id text not null,
+  preview_worker_name text not null,
+  preview_version_id text not null,
+  hostname text not null,
+  access_mode text not null check (access_mode in ('TOKEN','PUBLIC')),
+  access_token text,
+  access_token_sha256 text check (
+    access_token_sha256 is null or access_token_sha256 ~ '^[0-9a-f]{64}$'
+  ),
+  status text not null check (status in (
+    'ACTIVE','TEARDOWN_PENDING','DELETED','EXPIRED','ORPHANED'
+  )),
+  status_reason text check (status_reason is null or length(status_reason) <= 512),
+  teardown_status text check (teardown_status is null or teardown_status in ('DELETED','EXPIRED','ORPHANED')),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  closed_at timestamptz,
+  check ((access_mode = 'TOKEN') = (access_token_sha256 is not null))
+);
+create unique index if not exists plane_version_previews_live_version
+  on plane_version_previews (base_worker_id, version_id)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+create unique index if not exists plane_version_previews_live_worker
+  on plane_version_previews (preview_worker_id)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+create index if not exists plane_version_previews_team
+  on plane_version_previews (team_id, status);
+create index if not exists plane_version_previews_sweep
+  on plane_version_previews (expires_at)
+  where status in ('ACTIVE','TEARDOWN_PENDING');
+
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed
 -- by a trusted git-runner, which owns the forge credentials. The external id
@@ -4580,6 +4913,15 @@ alter table plane_volume_backups
   add column if not exists protected boolean not null default false;
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
+-- Failed-upload release sweeps claim a bounded batch and rotate through
+-- rows whose S3 cleanup keeps failing. The attempt marker orders the next
+-- sweep (never-attempted first, then least recently attempted); the claim
+-- marker fences concurrent sweeps off a batch already in flight and doubles
+-- as a crash lease.
+alter table plane_volume_backups
+  add column if not exists upload_release_attempted_at timestamptz;
+alter table plane_volume_backups
+  add column if not exists upload_release_claimed_at timestamptz;
 -- The original table shipped with manual/scheduled only; widen the check
 -- in place so existing installs accept pre-deploy and host-change backups on
 -- next boot. Skip the drop/rebuild when the current definition already
@@ -4609,11 +4951,17 @@ create index if not exists plane_volume_backups_protected
   on plane_volume_backups (volume_id) where protected;
 create index if not exists plane_volume_backups_volume
   on plane_volume_backups (volume_id, created_at desc);
+-- History keyset pagination orders by the full (created_at, id) tuple.
+create index if not exists plane_volume_backups_history
+  on plane_volume_backups (volume_id, created_at desc, id desc);
 create unique index if not exists plane_volume_backups_op
   on plane_volume_backups (op_id) where op_id is not null;
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+create index if not exists plane_volume_backups_failed_upload
+  on plane_volume_backups (upload_release_attempted_at nulls first, finished_at nulls first, id)
+  where upload_id is not null and status in ('FAILED','EXPIRED');
 
 -- Staged, cell-executed volume restores. The plane stores immutable object
 -- identity and validation evidence, never a presigned URL or decryption secret.
@@ -5328,6 +5676,15 @@ create trigger plane_route_index_git_previews_update
   on plane_git_previews
   for each statement execute function plane_route_index_touch();
 
+drop trigger if exists plane_route_index_version_previews_write on plane_version_previews;
+create trigger plane_route_index_version_previews_write after insert or delete on plane_version_previews
+  for each statement execute function plane_route_index_touch();
+drop trigger if exists plane_route_index_version_previews_update on plane_version_previews;
+create trigger plane_route_index_version_previews_update
+  after update of preview_worker_id, access_mode, access_token_sha256, status
+  on plane_version_previews
+  for each statement execute function plane_route_index_touch();
+
 create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
@@ -5343,6 +5700,7 @@ alter table plane_git_connections drop constraint if exists plane_git_connection
 alter table plane_git_connections drop constraint if exists plane_git_connections_webhook_secret_check;
 alter table plane_git_preview_settings drop constraint if exists plane_git_preview_settings_environment_check;
 alter table plane_git_previews drop constraint if exists plane_git_previews_access_token_check;
+alter table plane_version_previews drop constraint if exists plane_version_previews_access_token_check;
 do $$
 begin
   if not exists (
@@ -5371,6 +5729,13 @@ begin
   ) then
     alter table plane_git_previews
       add constraint plane_git_previews_access_token_sealed_v2
+      check (access_token is null or access_token like 'enc:v2:%') not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_version_previews_access_token_sealed_v2'
+  ) then
+    alter table plane_version_previews
+      add constraint plane_version_previews_access_token_sealed_v2
       check (access_token is null or access_token like 'enc:v2:%') not valid;
   end if;
 end $$;
@@ -5402,3 +5767,479 @@ from plane_workers w
 where v.worker_id=w.id
   and v.status='ACTIVE'
   and w.active_version_id is distinct from v.version_id;
+
+create table if not exists plane_cloudflare_tokens (
+  id text primary key,
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  name text not null,
+  sealed text not null,
+  created_at timestamptz not null default now(),
+  unique(team_id, name)
+);
+
+create table if not exists plane_edge_security (
+  team_id text primary key references plane_teams(team_id) on delete cascade,
+  revision integer not null,
+  policy jsonb not null
+);
+create table if not exists plane_security_events (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  observed_at timestamptz not null default now(),
+  sample jsonb not null
+);
+create index if not exists plane_security_events_expiry on plane_security_events(observed_at);
+create index if not exists plane_security_events_recent on plane_security_events(team_id, observed_at desc);
+
+-- Upgrade migration for hooks issued before target deletion revoked them.
+-- The row is retained for audit, but no bearer URL may remain live when its
+-- worker incarnation is gone or its container incarnation is soft-deleted.
+-- This stays idempotent rather than using a one-shot marker: rows written by
+-- a pre-fix binary during a rolling upgrade are caught by a later boot.
+update plane_deploy_hooks h
+   set revoked_at=now()
+ where h.revoked_at is null
+   and (
+     (h.target_kind='worker' and not exists (
+       select 1 from plane_workers w where w.id=h.target_id
+     ))
+     or
+     (h.target_kind='app' and not exists (
+       select 1 from plane_containers c
+        where c.container_id=h.target_id and c.deleted_at is null
+     ))
+   );
+
+-- Render-inputs cache invalidation watermark. Every table whose rows feed
+-- GET /api/internal/clusters/:clusterId/of/render-inputs has a trigger that
+-- advances the owning cell's version here: plane_workers, plane_versions,
+-- plane_vars, plane_secrets, plane_containers, plane_container_secrets,
+-- plane_container_deployments, plane_container_env_snapshots,
+-- plane_container_migrations, plane_publications, plane_secrets_store,
+-- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
+-- plane_cells (delete). The pull path compares the watermark against its
+-- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
+-- path cannot silently serve stale decrypted secrets. The version comes from
+-- a global sequence so deleting and recreating a cell or its dirty row can
+-- never repeat a watermark that was already served.
+create sequence if not exists plane_render_inputs_version_seq;
+create table if not exists plane_render_inputs_dirty (
+  cell_id text primary key,
+  version bigint not null
+);
+-- The watermark triggers look up migration history by container or deployment
+-- (including done/rolled-back rows the partial active unique index omits).
+create index if not exists plane_container_migrations_container
+  on plane_container_migrations(container_id);
+create index if not exists plane_container_migrations_deployment
+  on plane_container_migrations(deployment_id);
+
+create or replace function plane_render_inputs_mark(p_cell text) returns void
+language plpgsql as $$
+begin
+  if p_cell is null or p_cell = '' then
+    return;
+  end if;
+  insert into plane_render_inputs_dirty (cell_id, version)
+  values (p_cell, nextval('plane_render_inputs_version_seq'))
+  on conflict (cell_id) do update set version = excluded.version;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_cell(p_worker text) returns text
+language sql stable as $$
+  select cluster_id from plane_workers where id = p_worker
+$$;
+
+create or replace function plane_render_inputs_container_cell(p_container text) returns text
+language sql stable as $$
+  select cluster_id from plane_containers where container_id = p_container
+$$;
+
+create or replace function plane_render_inputs_mark_migrations(
+  p_container text,
+  p_deployment text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select target_cell_id, source_cell_id
+      from plane_container_migrations
+     where (p_container is not null and container_id = p_container)
+        or (p_deployment is not null and deployment_id = p_deployment)
+  loop
+    perform plane_render_inputs_mark(r.target_cell_id);
+    perform plane_render_inputs_mark(r.source_cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_env_snapshot(p_snapshot text) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select target_cell_id, source_cell_id
+      from plane_container_migrations
+     where env_snapshot_id = p_snapshot
+  loop
+    perform plane_render_inputs_mark(r.target_cell_id);
+    perform plane_render_inputs_mark(r.source_cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_secret_store(
+  p_team text,
+  p_store text,
+  p_name text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  for r in
+    select distinct w.cluster_id as cell_id
+      from plane_workers w
+      join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(v.row->'bindings') = 'array'
+          then v.row->'bindings' else '[]'::jsonb end
+      ) b
+     where w.team_id = p_team
+       and w.runtime = 'OF'
+       and w.status = 'ACTIVE'
+       and b->>'type' = 'SECRETS_STORE'
+       and b->>'storeId' = p_store
+       and b->>'secretName' = p_name
+  loop
+    perform plane_render_inputs_mark(r.cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_mark_registry_credential(
+  p_ref text,
+  p_team text
+) returns void
+language plpgsql as $$
+declare
+  r record;
+begin
+  if p_ref is null or p_team is null then
+    return;
+  end if;
+  -- Mirrors the refs CTE in collectRenderInputs: only cells whose containers,
+  -- worker versions or migration shadows actually name this credential are
+  -- affected. Keep the migration state lists in sync with
+  -- containerMigrationShadow.ts.
+  for r in
+    select distinct cell_id from (
+      select c.cluster_id as cell_id
+        from plane_containers c
+        join plane_container_deployments d on d.deployment_id = c.active_deployment_id
+       where c.team_id = p_team
+         and c.deleted_at is null
+         and d.status = 'ACTIVE' and d.spec is not null
+         and d.spec->>'imageCredentialRef' = p_ref
+      union
+      select w.cluster_id
+        from plane_workers w
+        join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(v.row->'containers') = 'array'
+            then v.row->'containers' else '[]'::jsonb end
+        ) ctr
+       where w.team_id = p_team and w.runtime = 'OF'
+         and ctr->>'imageCredentialRef' = p_ref
+      union
+      select w.cluster_id
+        from plane_workers w
+        join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(v.row->'containers') = 'array'
+            then v.row->'containers' else '[]'::jsonb end
+        ) ctr
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(ctr->'namedImages') = 'array'
+            then ctr->'namedImages' else '[]'::jsonb end
+        ) ni
+       where w.team_id = p_team and w.runtime = 'OF'
+         and ni->>'credentialRef' = p_ref
+      union
+      select mig.target_cell_id
+        from plane_container_migrations mig
+        join plane_containers c on c.container_id = mig.container_id
+        join plane_container_deployments d
+          on d.deployment_id = mig.deployment_id and d.container_id = mig.container_id
+       where mig.team_id = p_team
+         and c.cluster_id <> mig.target_cell_id
+         and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+         and d.spec->>'imageCredentialRef' = p_ref
+         and mig.state = any(array[
+           'planned','quiescing','moving-data','deploying','verifying','awaiting-cutover','cutover'
+         ])
+      union
+      select mig.source_cell_id
+        from plane_container_migrations mig
+        join plane_containers c on c.container_id = mig.container_id
+        join plane_container_deployments d
+          on d.deployment_id = mig.deployment_id and d.container_id = mig.container_id
+       where mig.team_id = p_team
+         and c.cluster_id <> mig.source_cell_id
+         and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
+         and d.spec->>'imageCredentialRef' = p_ref
+         and mig.state = any(array['cutover','done'])
+         and mig.source_cleanup_state = 'retained'
+         and mig.source_retain_until is not null
+    ) cells
+    where cell_id is not null
+  loop
+    perform plane_render_inputs_mark(r.cell_id);
+  end loop;
+end
+$$;
+
+create or replace function plane_render_inputs_cluster_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(new.cluster_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(old.cluster_id);
+  elsif old.cluster_id is distinct from new.cluster_id then
+    perform plane_render_inputs_mark(old.cluster_id);
+    perform plane_render_inputs_mark(new.cluster_id);
+  else
+    perform plane_render_inputs_mark(new.cluster_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_child_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(old.worker_id));
+  elsif old.worker_id is distinct from new.worker_id then
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(old.worker_id));
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  else
+    perform plane_render_inputs_mark(plane_render_inputs_worker_cell(new.worker_id));
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_container_secret_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+  elsif old.container_id is distinct from new.container_id then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  else
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_containers_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(old.cluster_id);
+    perform plane_render_inputs_mark_migrations(old.container_id, null);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(new.cluster_id);
+    perform plane_render_inputs_mark_migrations(new.container_id, null);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_deployments_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(old.container_id));
+    perform plane_render_inputs_mark_migrations(old.container_id, old.deployment_id);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(
+      plane_render_inputs_container_cell(new.container_id));
+    perform plane_render_inputs_mark_migrations(new.container_id, new.deployment_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_migrations_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform plane_render_inputs_mark(old.target_cell_id);
+    perform plane_render_inputs_mark(old.source_cell_id);
+  end if;
+  if tg_op in ('UPDATE', 'INSERT') then
+    perform plane_render_inputs_mark(new.target_cell_id);
+    perform plane_render_inputs_mark(new.source_cell_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_env_snapshots_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_env_snapshot(old.snapshot_id);
+  elsif old.snapshot_id is distinct from new.snapshot_id then
+    perform plane_render_inputs_mark_env_snapshot(old.snapshot_id);
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  else
+    perform plane_render_inputs_mark_env_snapshot(new.snapshot_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_publications_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark(new.cell_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark(old.cell_id);
+  elsif old.cell_id is distinct from new.cell_id then
+    perform plane_render_inputs_mark(old.cell_id);
+    perform plane_render_inputs_mark(new.cell_id);
+  else
+    perform plane_render_inputs_mark(new.cell_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_secrets_store_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_secret_store(
+      old.team_id, old.store_id, old.secret_name);
+  elsif old.team_id is distinct from new.team_id
+     or old.store_id is distinct from new.store_id
+     or old.secret_name is distinct from new.secret_name then
+    perform plane_render_inputs_mark_secret_store(
+      old.team_id, old.store_id, old.secret_name);
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  else
+    perform plane_render_inputs_mark_secret_store(
+      new.team_id, new.store_id, new.secret_name);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_registry_credentials_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  elsif tg_op = 'DELETE' then
+    perform plane_render_inputs_mark_registry_credential(
+      old.credential_ref, old.team_id);
+  elsif old.credential_ref is distinct from new.credential_ref
+     or old.team_id is distinct from new.team_id then
+    perform plane_render_inputs_mark_registry_credential(
+      old.credential_ref, old.team_id);
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  else
+    perform plane_render_inputs_mark_registry_credential(
+      new.credential_ref, new.team_id);
+  end if;
+  return null;
+end
+$$;
+
+create or replace function plane_render_inputs_cells_delete_touch() returns trigger
+language plpgsql as $$
+begin
+  perform plane_render_inputs_mark(old.cell_id);
+  return null;
+end
+$$;
+
+drop trigger if exists plane_render_inputs_workers on plane_workers;
+create trigger plane_render_inputs_workers after insert or update or delete on plane_workers
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_versions on plane_versions;
+create trigger plane_render_inputs_versions after insert or update or delete on plane_versions
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_vars on plane_vars;
+create trigger plane_render_inputs_vars after insert or update or delete on plane_vars
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_secrets on plane_secrets;
+create trigger plane_render_inputs_secrets after insert or update or delete on plane_secrets
+  for each row execute function plane_render_inputs_worker_child_touch();
+drop trigger if exists plane_render_inputs_container_secrets on plane_container_secrets;
+create trigger plane_render_inputs_container_secrets after insert or update or delete on plane_container_secrets
+  for each row execute function plane_render_inputs_container_secret_touch();
+drop trigger if exists plane_render_inputs_containers on plane_containers;
+create trigger plane_render_inputs_containers after insert or update or delete on plane_containers
+  for each row execute function plane_render_inputs_containers_touch();
+drop trigger if exists plane_render_inputs_container_deployments on plane_container_deployments;
+create trigger plane_render_inputs_container_deployments
+  after insert or update or delete on plane_container_deployments
+  for each row execute function plane_render_inputs_deployments_touch();
+drop trigger if exists plane_render_inputs_container_migrations on plane_container_migrations;
+create trigger plane_render_inputs_container_migrations
+  after insert or update or delete on plane_container_migrations
+  for each row execute function plane_render_inputs_migrations_touch();
+drop trigger if exists plane_render_inputs_container_env_snapshots on plane_container_env_snapshots;
+create trigger plane_render_inputs_container_env_snapshots
+  after insert or update or delete on plane_container_env_snapshots
+  for each row execute function plane_render_inputs_env_snapshots_touch();
+drop trigger if exists plane_render_inputs_publications on plane_publications;
+create trigger plane_render_inputs_publications after insert or update or delete on plane_publications
+  for each row execute function plane_render_inputs_publications_touch();
+drop trigger if exists plane_render_inputs_secrets_store on plane_secrets_store;
+create trigger plane_render_inputs_secrets_store after insert or update or delete on plane_secrets_store
+  for each row execute function plane_render_inputs_secrets_store_touch();
+drop trigger if exists plane_render_inputs_hyperdrives on plane_hyperdrives;
+create trigger plane_render_inputs_hyperdrives after insert or update or delete on plane_hyperdrives
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_pg_tenants on plane_pg_tenants;
+create trigger plane_render_inputs_pg_tenants after insert or update or delete on plane_pg_tenants
+  for each row execute function plane_render_inputs_cluster_touch();
+drop trigger if exists plane_render_inputs_registry_credentials on plane_registry_credentials;
+create trigger plane_render_inputs_registry_credentials
+  after insert or update or delete on plane_registry_credentials
+  for each row execute function plane_render_inputs_registry_credentials_touch();
+drop trigger if exists plane_render_inputs_cells_delete on plane_cells;
+create trigger plane_render_inputs_cells_delete after delete on plane_cells
+  for each row execute function plane_render_inputs_cells_delete_touch();

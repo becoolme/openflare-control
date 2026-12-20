@@ -52,7 +52,6 @@ maybe('service resource API e2e', () => {
   const worker = 'w'
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
-
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -66,6 +65,7 @@ maybe('service resource API e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
       hyperdriveDnsLookup,
       signing: resolvePlaneSigningKey('services-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -279,10 +279,30 @@ maybe('service resource API e2e', () => {
     await ackCellOp(get.body.data.opId, { found: true, bodyBase64: binary })
     const fetched = await call('GET', `/api/v1/cells/${cell}/ops/${get.body.data.opId}`)
     expect(fetched.body.data.op.result.bodyBase64 === binary).toBe(true)
-    expect(
-      (await call('POST', path, { kind: 'R2_PUT', payload: { key: 'bad', bodyBase64: '???' } }))
-        .status
-    ).toBe(400)
+    // The string a GET returns must PUT back unchanged (round-trip).
+    const roundTrip = await call('POST', path, {
+      kind: 'R2_PUT',
+      payload: { key: 'raw.bin', bodyBase64: fetched.body.data.op.result.bodyBase64 },
+    })
+    expect(roundTrip.status).toBe(202)
+    // Unpadded base64url input is normalized to the canonical padded form
+    // before the op reaches the cell.
+    const variantBytes = Buffer.from([0xfb, 0xff, 0xfe, 0x00])
+    const variant = await call('POST', path, {
+      kind: 'R2_PUT',
+      payload: { key: 'variant.bin', bodyBase64: variantBytes.toString('base64url') },
+    })
+    expect(variant.status).toBe(202)
+    const storedVariant = await pool.query('select payload from plane_cell_ops where id=$1', [
+      variant.body.data.opId,
+    ])
+    expect(storedVariant.rows[0].payload.bodyBase64).toBe(variantBytes.toString('base64'))
+    const bad = await call('POST', path, {
+      kind: 'R2_PUT',
+      payload: { key: 'bad', bodyBase64: '???' },
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.message).toMatch(/expected standard padded base64/)
 
     // KV namespace + data op
     const kv = await call('POST', `/api/v1/cells/${cell}/kv/namespaces`, {
@@ -290,7 +310,29 @@ maybe('service resource API e2e', () => {
       title: `cache-${suffix}`,
     })
     expect(kv.status).toBe(201)
-    const namespaceId = kv.body.data.namespace.namespace_id as string
+    // KV namespace responses use the management API's camelCase convention.
+    expect(Object.keys(kv.body.data.namespace).sort()).toEqual([
+      'clusterId',
+      'createdAt',
+      'namespaceId',
+      'physicalId',
+      'sharedStorage',
+      'teamId',
+      'title',
+    ])
+    expect(kv.body.data.namespace).toMatchObject({
+      teamId: team,
+      clusterId: cell,
+      title: `cache-${suffix}`,
+      sharedStorage: true,
+    })
+    const namespaceId = kv.body.data.namespace.namespaceId as string
+    const kvList = await call('GET', `/api/v1/cells/${cell}/kv/namespaces`)
+    expect(kvList.status).toBe(200)
+    expect(kvList.body.data.namespaces).toContainEqual(
+      expect.objectContaining({ namespaceId, physicalId: `ofkv_${namespaceId}` })
+    )
+    expect(kvList.body.data.namespaces[0]).not.toHaveProperty('namespace_id')
     const kvOp = await call('POST', `/api/v1/cells/${cell}/kv/namespaces/${namespaceId}/ops`, {
       kind: 'KV_GET',
       payload: { key: 'hello' },
@@ -345,7 +387,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     const doClass = await call(
       'POST',
       `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
@@ -392,7 +434,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(
       (
         await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
@@ -628,7 +670,7 @@ maybe('service resource API e2e', () => {
         `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/RaceDO`
       ),
     ])
-    const versionWon = raceActivate.status === 200 && raceDelete.status === 409
+    const versionWon = raceActivate.status === 202 && raceDelete.status === 409
     const deleteWon = raceActivate.status === 409 && raceDelete.status === 200
     expect(
       versionWon || deleteWon,
@@ -644,7 +686,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     expect(
       (
@@ -754,7 +796,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'FLAGSHIP' })).status
     ).toBe(201)
@@ -862,7 +904,7 @@ maybe('service resource API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'SECRETS' })).status).toBe(
       201
     )
@@ -1350,7 +1392,12 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(400)
     expect((await call('GET', `${base}/r2/buckets/${bucketName}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/r2/buckets/${bucketName}`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/r2/buckets/${bucketName}`)).status).toBe(409)
+    expect(
+      (await call('GET', `${base}/r2/buckets?teamId=${team}`)).body.data.buckets.map(
+        (candidate: { bucket_name: string }) => candidate.bucket_name
+      )
+    ).toContain(bucketName)
 
     // KV
     expect((await call('POST', `${base}/kv/namespaces`, { teamId: team, title: '' })).status).toBe(
@@ -1360,7 +1407,7 @@ maybe('service resource API e2e', () => {
       404
     )
     const kv = await call('POST', `${base}/kv/namespaces`, { teamId: team, title: 'edge' })
-    const nsId = kv.body.data.namespace.namespace_id as string
+    const nsId = kv.body.data.namespace.namespaceId as string
     expect(
       (
         await call('POST', `${base}/kv/namespaces/${nsId}/ops`, {
@@ -1370,7 +1417,12 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(400)
     expect((await call('GET', `${base}/kv/namespaces/${nsId}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/kv/namespaces/${nsId}`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/kv/namespaces/${nsId}`)).status).toBe(409)
+    expect(
+      (await call('GET', `${base}/kv/namespaces?teamId=${team}`)).body.data.namespaces.map(
+        (candidate: { namespaceId: string }) => candidate.namespaceId
+      )
+    ).toContain(nsId)
 
     // Queue
     expect(

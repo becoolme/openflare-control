@@ -27,6 +27,12 @@
       "reason": "requires a real isolated Postgres database plus real Console server/proxy process; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/console/test/e2e.backups.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
@@ -34,6 +40,12 @@
     },
     {
       "file": "apps/console/test/e2e.containers.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
+      "file": "apps/console/test/e2e.edge-security.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
@@ -99,6 +111,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.team-selection.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.ui-lint.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
@@ -121,6 +139,12 @@
       "owner": "console",
       "environment": "browser-e2e",
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
+      "file": "apps/console/test/font-self-hosting.test.ts",
+      "owner": "console",
+      "environment": "console-build",
+      "reason": "requires the built console SPA in apps/console/.output/public to check the emitted font files and the absence of Google Fonts references; lanes without a console build must not silently pretend this coverage ran"
     },
     {
       "file": "apps/console/test/observability-drawer.browser.test.ts",
@@ -229,6 +253,12 @@
       "owner": "plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database to charge and enforce the per-team distinct-byte bundle quota across deploy-source, /versions and direct PUT staging; the unit-only lane must not pretend this ran"
+    },
+    {
+      "file": "apps/plane/src/bundleRetention.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/buildRegistry.integration.test.ts",
@@ -343,6 +373,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because deterministic restore identity, staged prepare/apply acknowledgements, the target-volume conflict rule and crash/resume adoption are SQL transaction and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/containerMove.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/containers.e2e.test.ts",
@@ -495,6 +531,18 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/storagePurge.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because storage purge enqueue, retry and catalog retirement are SQL transaction/advisory-lock semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/versionPreviews.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because preview Worker creation, publication, hostname claims, quota and teardown are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/appGitSources.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -549,6 +597,18 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/logsLifecycle.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to delete workers and verify their SQLite and legacy plane_logs rows are purged; the unit-only lane must not pretend this ran"
+    },
+    {
+      "file": "apps/plane/src/logExports.e2e.test.ts",
+      "owner": "observability",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because export configuration, leases, watermark transactions and cascade semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/mcp.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -589,6 +649,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/mtlsCertificates.e2e.test.ts",
+      "owner": "mtls-certificates",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because certificate sealing, duplicate detection, rotation and team cleanup are SQL/constraint behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/notifications.e2e.test.ts",
@@ -633,6 +699,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/queueDrop.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because ACK-time queue DROP normalization reads op and resource-history rows inside the ack transaction; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/queuePublish.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -643,6 +715,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/renderInputs.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the batched render-input queries and their payload fingerprint are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/resourceLocks.e2e.test.ts",
@@ -819,10 +897,22 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/workerActivationAck.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because publication ACK transactions and bounded wait behavior are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/workerLifecycle.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/workerVars.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because advisory locking, activation merge atomicity and optimistic-concurrency semantics are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts",
@@ -877,6 +967,24 @@
       "owner": "plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because the deploy-hook routes read and mutate plane deployment rows; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/r2Observation.e2e.test.ts",
+      "owner": "r2",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise the observer's SQL filters for runtime scope and permanent scan failures; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/r2S3.e2e.test.ts",
+      "owner": "r2",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise token storage, cell-op submission/ack and audit rows for the S3-compatible R2 endpoint; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/sourceMaps.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because source map storage, cascade and log ingest remapping run through SQL transaction and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
     }
   ]
 }

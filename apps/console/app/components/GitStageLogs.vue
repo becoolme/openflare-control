@@ -49,7 +49,10 @@ async function load(key = '', silent = false) {
   if (!silent) pending.value = true
   try {
     if (key) {
-      const result = await consoleApi<{ log: StageContent }>(base.value + '/' + key)
+      const [attempt = '', stage = ''] = key.split('/')
+      const result = await consoleApi<{ log: StageContent }>(
+        base.value + '/' + encodeURIComponent(attempt) + '/' + encodeURIComponent(stage)
+      )
       if (generation === request) output.value = result.log
     } else {
       const result = await consoleApi<{ logs: Stage[] }>(base.value)

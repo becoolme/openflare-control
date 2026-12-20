@@ -815,11 +815,10 @@ function parseClientAuthentication(
   }
 }
 
-function constantTimeSecretEqual(got: string, expectedHash: string): boolean {
-  const gotHash = sha256(got)
-  const left = Buffer.from(gotHash, 'utf8')
-  const right = Buffer.from(expectedHash, 'utf8')
-  return left.length === right.length && timingSafeEqual(left, right)
+function constantTimeEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left, 'utf8')
+  const rightBytes = Buffer.from(right, 'utf8')
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes)
 }
 
 const dateValue = (value: unknown): Date =>
@@ -1250,7 +1249,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const clientId = `mcp_client_${randomBytes(12).toString('hex')}`
     const clientSecret =
       authMethod === 'client_secret_basic' ? `mcp_secret_${base64url(randomBytes(32))}` : null
-    let issuedAt = Math.floor(Date.now() / 1000)
+    let issuedAt: number
     // The per-IP limiter above is per process and per source, so a
     // distributed unauthenticated client bypasses it. Enforce the global
     // budget and the total-row cap in the database, serialized across IPs
@@ -1693,7 +1692,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         !clientCredentials.usedAuthorization ||
         !clientCredentials.clientSecret ||
         !client.clientSecretHash ||
-        !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
+        !constantTimeEqual(sha256(clientCredentials.clientSecret), client.clientSecretHash)
       ) {
         return oauthJsonError(
           c,
@@ -1757,7 +1756,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'authorization code was issued for another resource'
         )
       const challenge = base64url(createHash('sha256').update(verifier).digest())
-      if (challenge !== row.code_challenge)
+      if (!constantTimeEqual(challenge, String(row.code_challenge)))
         return oauthJsonError(c, 400, 'invalid_grant', 'PKCE verification failed')
       const recordPrincipal = {
         type: row.principal_type as McpPrincipal['type'],
@@ -1936,7 +1935,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         !clientCredentials.usedAuthorization ||
         !clientCredentials.clientSecret ||
         !client.clientSecretHash ||
-        !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
+        !constantTimeEqual(sha256(clientCredentials.clientSecret), client.clientSecretHash)
       ) {
         return oauthJsonError(c, 401, 'invalid_client', 'client authentication failed')
       }

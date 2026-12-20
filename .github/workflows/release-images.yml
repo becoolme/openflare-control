@@ -138,14 +138,14 @@ jobs:
           fi
           # The tagged commit must be on main: compare main...<commit>
           # reports 'behind' when the commit is a strict ancestor of main
-          # and 'equal' when it is main's HEAD. 'ahead' and 'diverged'
+          # and 'identical' when it is main's HEAD. 'ahead' and 'diverged'
           # mean the commit carries history main does not have.
           if ! compare_status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$release_sha" --jq '.status'); then
             echo "::error::cannot verify that tag '$RELEASE_TAG' commit $release_sha is on main; refusing to authorize"
             exit 1
           fi
           case "$compare_status" in
-            behind|equal) ;;
+            behind|identical) ;;
             ahead|diverged)
               echo "::error::tag '$RELEASE_TAG' commit $release_sha is not on main (compare status $compare_status); refusing to authorize"
               exit 1
@@ -469,7 +469,7 @@ jobs:
           path: release-digests/
           retention-days: 5
       - name: Install syft
-        uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56
       - name: Generate SPDX SBOMs for the published images
         # The registry artifact also carries a BuildKit SBOM attestation. This
         # step produces the standalone SPDX files the GitHub release publishes,
@@ -815,6 +815,15 @@ jobs:
             exit 1
           fi
           printf '# compose-sha256: %s\n' "$compose_sha256" >> dist/release-assets/image-digests.txt
+      - name: Bind the installer asset hashes
+        if: steps.gate.outputs.stable == 'true'
+        run: |
+          # Bind the stable installer assets into the signed digest record. The
+          # updater's host CLI refresh requires ofctl to match this binding, so
+          # a signed binary from a different release tag cannot be substituted.
+          node scripts/release/bind-installer-assets.mjs \
+            --assets dist/release-assets \
+            --digests dist/release-assets/image-digests.txt
       - name: Freeze the previous-release upgrade fixture
         if: steps.gate.outputs.digests == 'true'
         env:
@@ -930,6 +939,9 @@ jobs:
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
               echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen compose model, configuration manifest, image digests and env template for the previous-release upgrade e2e, keyless-signed by the same workflow identity.'
               echo '- `openflare-compose.tar.gz` — shipped compose files with first-party image defaults stamped to the exact release digests. Its sha256 is bound into the signed `image-digests.txt` as `# compose-sha256:`; verify that record, then the archive hash, before using this bundle for the direct-compose quickstart.'
+              echo ''
+              echo 'Manual Compose upgrade note: operators upgrading with plain `docker compose up` must first run `node scripts/all-in-one-setup.mjs --upgrade-env` from the checkout. It adds newly required non-rotating env keys and materializes the `postgres_password` secret file from the existing `POSTGRES_PASSWORD` without rotating secrets.'
+              echo ''
               echo '- `sboms/*.spdx.json` / `*.sigstore.json` — SPDX SBOM for every release-train image, keyless-signed by the same workflow identity. `sboms.manifest.txt` lists the set; each image also carries a BuildKit SBOM attestation in the registry.'
               echo '- Build provenance — the release evidence and installer assets carry a GitHub build-provenance attestation. Verify with `gh attestation verify <asset> --repo becoolme/openflare-control`.'
             } > /tmp/release-notes.md
@@ -951,6 +963,9 @@ jobs:
               echo ''
               echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen release inputs for the previous-release upgrade e2e, signed by the same workflow identity.'
               echo '- `openflare-compose.tar.gz` — shipped compose files with first-party image defaults stamped to the exact rc digests. Its sha256 is bound into the signed `image-digests.txt` as `# compose-sha256:`.'
+              echo ''
+              echo 'Manual Compose upgrade note: operators upgrading with plain `docker compose up` must first run `node scripts/all-in-one-setup.mjs --upgrade-env` from the checkout. It adds newly required non-rotating env keys and materializes the `postgres_password` secret file from the existing `POSTGRES_PASSWORD` without rotating secrets.'
+              echo ''
               echo '- `sboms/*.spdx.json` / `*.sigstore.json` — SPDX SBOM for every rc image, signed by the same workflow identity.'
               echo ''
               echo 'This is a release candidate. Self-contained installer assets are published only for strict stable tags.'
@@ -983,4 +998,21 @@ jobs:
               exit 1
             fi
           done < dist/release-assets/sboms/sboms.manifest.txt
-          echo "release assets published for $TAG — deep verification: node scripts/cut-release.mjs $TAG --verify"
+          echo "release assets published for $TAG"
+      - name: Smoke the published quickstart contract
+        if: steps.gate.outputs.digests == 'true'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+        run: |
+          # Verify the public contract a quickstart user consumes: the signed
+          # digest record, the exact compose archive it pins, the stamped
+          # compose content against this release checkout, and the anonymous
+          # GHCR tag/digest on every first-party image. Authentication and hash
+          # checks happen inside the script before the archive is extracted.
+          node scripts/release/smoke-published-release.mjs \
+            --tag "$TAG" \
+            --commit "$RELEASE_SHA" \
+            --checkout . \
+            --cosign /tmp/cosign
+          echo "quickstart smoke passed for $TAG — full panel verification: node scripts/cut-release.mjs $TAG --verify"

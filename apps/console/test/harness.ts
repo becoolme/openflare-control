@@ -28,12 +28,15 @@ import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
 // @ts-expect-error -- same
 import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
+import type { S3TransportOptions } from '../../plane/src/s3Client.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
  *  on sign-in as login `admin`. */
 export const PASSWORD = 'console-e2e-password'
 export const SETUP_TOKEN = 'console-e2e-setup-token-0000000001'
+/** The deterministic plane secret-storage key every harness boots with. */
+export const SECRETS_KEY = 'console-e2e-cipher-key-00001'
 const hyperdriveDnsLookup = async () => [{ address: '93.184.215.14', family: 4 }]
 /** Only for a console booted with `legacyBasicAuth`. */
 export const AUTH = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
@@ -71,7 +74,7 @@ export interface Harness {
    *  store the ingest endpoint writes and every log API reads. Records keep
    *  the given `seq`/`tsMs`; omitted columns take the ingest defaults. The
    *  owning team defaults to the `team:` prefix of a worker id. */
-  seedLogs: (cellId: string, records: SeedLog[]) => void
+  seedLogs: (cellId: string, records: SeedLog[]) => Promise<void>
   close: () => Promise<void>
 }
 
@@ -114,6 +117,10 @@ export async function bootHarness(
     resolveImageDigest?: (image: string) => Promise<string>
     /** In-process TXT lookup for custom hostname verification (no real DNS). */
     resolveHostnameTxt?: (name: string) => Promise<string[][]>
+    /** Volume-backup encryption recipients the plane is configured with. */
+    backupAgeRecipients?: readonly string[]
+    /** Test-only S3 transport override for plane-dialed volume-backup requests. */
+    backupS3Transport?: S3TransportOptions
   } = {}
 ): Promise<Harness> {
   // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
@@ -143,7 +150,7 @@ export async function bootHarness(
     adminToken: TOKEN,
     consolePassword: options.firstRunSetup ? undefined : PASSWORD,
     setupToken: options.firstRunSetup ? SETUP_TOKEN : undefined,
-    secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
+    secrets: createSecretsCipher(SECRETS_KEY),
     hyperdriveDnsLookup,
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
@@ -156,6 +163,8 @@ export async function bootHarness(
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
+    ...(options.backupAgeRecipients ? { backupAgeRecipients: options.backupAgeRecipients } : {}),
+    ...(options.backupS3Transport ? { backupS3Transport: options.backupS3Transport } : {}),
     ...(options.imageBuilds
       ? {
           containerUploadStore: new MemoryContainerUploadStore(),
@@ -256,8 +265,8 @@ export async function bootHarness(
       await new Promise((r) => setTimeout(r, 200))
     }
   }
-  const seedLogs = (cellId: string, records: SeedLog[]) => {
-    logstore.writeBatch(
+  const seedLogs = async (cellId: string, records: SeedLog[]): Promise<void> => {
+    await logstore.writeBatch(
       cellId,
       '',
       records.map((record) => ({

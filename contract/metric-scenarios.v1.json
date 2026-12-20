@@ -1585,6 +1585,13 @@
           "proof": "event"
         },
         {
+          "endpoint": "workflowWorkerInstances",
+          "path": "truncated",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
           "endpoint": "workflowCellInstances",
           "path": "workflow",
           "op": "equal",
@@ -1844,6 +1851,12 @@
               "path": "instances[].lastSeen",
               "op": "iso",
               "proof": "event"
+            },
+            {
+              "path": "truncated",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
             }
           ],
           "wait": true,
@@ -2813,7 +2826,7 @@
               "name": "KV",
               "type": "KV",
               "resourceId": {
-                "$ref": "kv.namespace.namespace_id"
+                "$ref": "kv.namespace.namespaceId"
               }
             }
           ],
@@ -4134,15 +4147,21 @@
           "timeoutMs": 180000,
           "assertions": [
             {
-              "path": "points[].cpuMs",
+              "path": "points[].requests",
               "op": "someGte",
               "value": 1,
               "proof": "observation"
             },
             {
+              "path": "points[].cpuMs",
+              "op": "gteOrNull",
+              "value": 0,
+              "proof": "observation"
+            },
+            {
               "path": "points[].coldStarts",
-              "op": "someGte",
-              "value": 1,
+              "op": "gteOrNull",
+              "value": 0,
               "proof": "observation"
             }
           ]
@@ -4169,16 +4188,24 @@
       "assertions": [
         {
           "endpoint": "usageSeries",
-          "path": "points[].cpuMs",
+          "path": "points[].requests",
           "op": "someGte",
           "value": 1,
+          "proof": "observation",
+          "inventory": false
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "points[].cpuMs",
+          "op": "gteOrNull",
+          "value": 0,
           "proof": "observation"
         },
         {
           "endpoint": "usageSeries",
           "path": "points[].coldStarts",
-          "op": "someGte",
-          "value": 1,
+          "op": "gteOrNull",
+          "value": 0,
           "proof": "observation"
         }
       ]

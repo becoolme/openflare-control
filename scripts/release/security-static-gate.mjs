@@ -41,6 +41,27 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/restore-volume.sh',
+    why: 'container volume archives validate to ordinary files/directories before extraction, extract without archive ownership or raw permission control, and keep the fallback decryption identity out of the networked package-install container',
+    tokens: [
+      'validate_volume_archive',
+      '--no-same-owner',
+      '--no-same-permissions',
+      'member path traversal',
+      'not a regular file or directory',
+      'MAX_EXTENDED_HEADER_BYTES',
+      'sparse archive member',
+      'format=tarfile.GNU_FORMAT',
+      'find /restore -mindepth 1 ! -type f ! -type d -print -quit',
+      '--network none --read-only',
+      '--cap-drop=ALL',
+      '--cap-add=DAC_OVERRIDE',
+      '--security-opt=no-new-privileges',
+      'the identity key is not mounted in this networked step',
+      '-v "$identity_abs":/identity:ro "$TOOL_IMAGE"',
+    ],
+  },
+  {
     file: 'scripts/install/lib/restorearchive.sh',
     why: 'backup archives extract as bounded ordinary files/directories inside the backup contract without archive ownership, permission, link, traversal or expansion control',
     tokens: [
@@ -579,11 +600,13 @@ const requiredTokens = [
   },
   {
     file: '.github/workflows/release-images.yml',
-    why: 'the direct-compose release bundle is stamped from build-time digests and its exact hash is bound into the signed digest record before signing',
+    why: 'the direct-compose release bundle and stable installer assets are hashed and bound into the signed digest record before signing',
     tokens: [
       'scripts/release/stamp-compose-digests.mjs',
       'openflare-compose.tar.gz',
       'compose-sha256',
+      'scripts/release/bind-installer-assets.mjs',
+      '--digests dist/release-assets/image-digests.txt',
     ],
   },
   {
@@ -601,8 +624,8 @@ const requiredTokens = [
     why: 'advisory feed redirects are validated as credential-free HTTPS before another request is issued',
     tokens: [
       "redirect: 'manual'",
-      'advisory feed redirected to a non-https URL',
-      'advisory feed redirect target must not embed credentials',
+      '${label} redirected to a non-https URL',
+      '${label} redirect target must not embed credentials',
       'maxRedirects',
     ],
   },

@@ -32,6 +32,8 @@ export interface Crumb {
  * dynamic labels are intentionally absent: they pass through unchanged.
  */
 export const CRUMB_LABEL_KEYS: Record<string, string> = {
+  security: 'crumbs.security',
+  Services: 'apps.catalog.stack.servicesTitle',
   alarms: 'crumbs.alarms',
   alerts: 'crumbs.alerts',
   analytics: 'crumbs.analytics',
@@ -95,6 +97,7 @@ export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => stri
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     items: [
+      { key: 'Security', label: 'Security', to: '/security' },
       { key: 'Projects', label: 'Projects', to: '/projects', requires: 'standaloneContainers' },
     ],
   },

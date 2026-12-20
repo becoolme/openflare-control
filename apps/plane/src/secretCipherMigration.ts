@@ -94,6 +94,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_mtls_certificates',
+    primaryKey: ['certificate_id'],
+    columns: [
+      {
+        column: 'private_key_enc',
+        context: (row) => secretContexts.mtlsCertificatePrivateKey(value(row, 'certificate_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_git_repositories',
     primaryKey: ['binding_id'],
     columns: [
@@ -157,6 +167,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_r2_s3_tokens',
+    primaryKey: ['id'],
+    columns: [
+      {
+        column: 'secret_enc',
+        context: (row) => secretContexts.r2S3TokenSecret(value(row, 'id')),
+      },
+    ],
+  },
+  {
     table: 'plane_container_env_snapshots',
     primaryKey: ['snapshot_id'],
     columns: [
@@ -184,6 +204,32 @@ const TABLE_MIGRATIONS: TableMigration[] = [
         column: 'value',
         context: (row) =>
           secretContexts.containerSecret(value(row, 'container_id'), value(row, 'key')),
+      },
+    ],
+  },
+  {
+    table: 'plane_container_stack_value_refs',
+    primaryKey: ['value_id', 'container_id', 'kind', 'key'],
+    columns: [
+      {
+        column: 'template_sealed',
+        context: (row) =>
+          secretContexts.containerStackValueTemplate(
+            value(row, 'value_id'),
+            value(row, 'container_id'),
+            value(row, 'kind'),
+            value(row, 'key')
+          ),
+      },
+    ],
+  },
+  {
+    table: 'plane_cloudflare_tokens',
+    primaryKey: ['team_id', 'id'],
+    columns: [
+      {
+        column: 'sealed',
+        context: (row) => secretContexts.cloudflareToken(value(row, 'team_id'), value(row, 'id')),
       },
     ],
   },
@@ -218,6 +264,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
     ],
   },
   {
+    table: 'plane_version_previews',
+    primaryKey: ['preview_id'],
+    columns: [
+      {
+        column: 'access_token',
+        context: (row) => secretContexts.versionPreviewAccessToken(value(row, 'preview_id')),
+      },
+    ],
+  },
+  {
     table: 'plane_notification_channels',
     primaryKey: ['channel_id'],
     columns: [
@@ -228,6 +284,16 @@ const TABLE_MIGRATIONS: TableMigration[] = [
       {
         column: 'secret_sealed',
         context: (row) => secretContexts.notificationChannelSecret(value(row, 'channel_id')),
+      },
+    ],
+  },
+  {
+    table: 'plane_log_exports',
+    primaryKey: ['export_id'],
+    columns: [
+      {
+        column: 'destination_sealed',
+        context: (row) => secretContexts.logExportDestination(value(row, 'export_id')),
       },
     ],
   },
@@ -480,6 +546,7 @@ export async function migrateSecretsCipherToV2(
       ['plane_git_connections', 'plane_git_connections_webhook_secret_sealed_v2'],
       ['plane_git_preview_settings', 'plane_git_preview_settings_environment_sealed_v2'],
       ['plane_git_previews', 'plane_git_previews_access_token_sealed_v2'],
+      ['plane_version_previews', 'plane_version_previews_access_token_sealed_v2'],
     ] as const) {
       await client.query(`alter table ${table} validate constraint ${constraint}`)
     }

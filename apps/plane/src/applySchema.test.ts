@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { applySchema } from './applySchema.js'
@@ -62,6 +63,48 @@ maybe('applySchema', () => {
       'plane_publications_cell_rev',
       'plane_publications_expires_pending',
     ])
+  })
+
+  it('adds missing indexes for R2 bucket scoping and auth expiry retention scans', async () => {
+    // Simulate a database created before these indexes existed; boot must add
+    // them without rebuilding the tables.
+    await applySchema(pool)
+    await pool.query(
+      `drop index if exists
+         plane_r2_buckets_cluster_team,
+         plane_r2_buckets_team,
+         plane_mfa_challenges_expiry,
+         idx_plane_oauth_codes_expires_at,
+         plane_cli_auth_codes_expiry`
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
+        `select indexname, indexdef from pg_indexes
+          where schemaname=current_schema()
+            and indexname = any($1::text[])`,
+        [
+          [
+            'plane_r2_buckets_cluster_team',
+            'plane_r2_buckets_team',
+            'plane_mfa_challenges_expiry',
+            'idx_plane_oauth_codes_expires_at',
+            'plane_cli_auth_codes_expiry',
+          ],
+        ]
+      )
+      const definitions = Object.fromEntries(
+        rows.map((row) => [row.indexname, row.indexdef.replace(/\s+/g, ' ')])
+      )
+      expect(definitions.plane_r2_buckets_cluster_team).toContain('(cluster_id, team_id)')
+      expect(definitions.plane_r2_buckets_team).toContain('(team_id)')
+      expect(definitions.plane_mfa_challenges_expiry).toContain('(expires_at)')
+      expect(definitions.idx_plane_oauth_codes_expires_at).toContain('(expires_at)')
+      expect(definitions.plane_cli_auth_codes_expiry).toContain('(expires_at)')
+    } finally {
+      // Restore the indexes if an assertion failed before applySchema could.
+      await applySchema(pool).catch(() => undefined)
+    }
   })
 
   it('serves TLS sweep selection from the partial hostname index', async () => {
@@ -365,6 +408,103 @@ maybe('applySchema', () => {
       // default or the rows into unrelated suites when assertions fail.
       await pool.query(`alter table plane_workers alter column runtime set default 'OF'`)
       await pool.query('delete from plane_workers where team_id=$1', [team])
+    }
+  })
+
+  it('collapses historical R2 stats failures to the newest row per bucket', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `r2stats-${suffix}`
+    const bucket = `of-${'a'.repeat(26)}`
+    const ids = [
+      `r2stats-old-${suffix}`,
+      `r2stats-middle-${suffix}`,
+      `r2stats-new-${suffix}`,
+      `r2stats-done-${suffix}`,
+    ]
+    await pool.query(
+      `insert into plane_cell_ops
+         (id,cell_id,worker_id,resource_key,kind,payload,status,error,created_at)
+       values
+         ($1,$5,'',$6,'R2_STATS','{}','EXPIRED','operation expired before the cell received it',now()-interval '3 hours'),
+         ($2,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '2 hours'),
+         ($3,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '1 hour'),
+         ($4,$5,'',$6,'R2_STATS','{}','DONE',null,now()-interval '4 hours')`,
+      [...ids, cell, bucket]
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query(
+        `select id, status from plane_cell_ops
+          where cell_id=$1 and resource_key=$2 and kind='R2_STATS'`,
+        [cell, bucket]
+      )
+      expect(new Set(rows.map((row) => row.id))).toEqual(new Set([ids[3], ids[2]]))
+      expect(rows.find((row) => row.id === ids[3])?.status).toBe('DONE')
+      expect(rows.find((row) => row.id === ids[2])?.status).toBe('FAILED')
+    } finally {
+      await pool.query('delete from plane_cell_ops where cell_id=$1', [cell])
+    }
+  })
+
+  it('revokes legacy deploy hooks whose worker or container target is already gone', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const team = `hook-mig-${suffix}`
+    const cell = `hook-mig-cell-${suffix}`
+    const liveWorkerId = `${team}:live`
+    const orphanWorkerId = `${team}:gone`
+    const containerId = `ctr_${suffix}`
+    const hookIds = {
+      live: `dh_live_${suffix}`,
+      orphanWorker: `dh_orphan_worker_${suffix}`,
+      softDeletedApp: `dh_soft_app_${suffix}`,
+    }
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [liveWorkerId, team, cell, 'live']
+    )
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, deleted_at)
+       values ($1,$2,$3,null,'gone',now())`,
+      [containerId, team, cell]
+    )
+    await pool.query(
+      `insert into plane_deploy_hooks (id, target_kind, target_id, team_id, cell_id, label, token_hash)
+       values
+         ($1,'worker',$4,$7,$8,'live',$9),
+         ($2,'worker',$5,$7,$8,'orphan worker',$10),
+         ($3,'app',$6,$7,$8,'soft-deleted app',$11)`,
+      [
+        hookIds.live,
+        hookIds.orphanWorker,
+        hookIds.softDeletedApp,
+        liveWorkerId,
+        orphanWorkerId,
+        containerId,
+        team,
+        cell,
+        randomBytes(32).toString('hex'),
+        randomBytes(32).toString('hex'),
+        randomBytes(32).toString('hex'),
+      ]
+    )
+    try {
+      await applySchema(pool)
+      const states = await pool.query(
+        `select id, revoked_at is not null as revoked
+           from plane_deploy_hooks where id = any($1::text[])`,
+        [Object.values(hookIds)]
+      )
+      expect(Object.fromEntries(states.rows.map((row) => [row.id, row.revoked]))).toEqual({
+        [hookIds.live]: false,
+        [hookIds.orphanWorker]: true,
+        [hookIds.softDeletedApp]: true,
+      })
+    } finally {
+      await pool.query('delete from plane_deploy_hooks where id = any($1::text[])', [
+        Object.values(hookIds),
+      ])
+      await pool.query('delete from plane_containers where container_id=$1', [containerId])
+      await pool.query('delete from plane_workers where id=$1', [liveWorkerId])
     }
   })
 })

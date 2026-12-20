@@ -19,7 +19,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {
@@ -90,7 +91,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {
@@ -117,7 +119,8 @@
         "writer.addr",
         "writer.epoch",
         "writer.lsn",
-        "writer.updatedAt"
+        "writer.updatedAt",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {

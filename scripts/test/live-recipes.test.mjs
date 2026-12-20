@@ -99,6 +99,18 @@ test('metric someGte assertions need a real finite value and skip missing bucket
   assert.throws(() => assertMetricSomeGte([2], { ...a, op: 'gte' }))
 })
 
+test('gteOrNull accepts an unreported measurement but not an absent or malformed one', () => {
+  const a = { path: 'cpuMs', op: 'gteOrNull', value: 0 }
+  for (const cpuMs of [null, 0, 3]) assertRecipe({ cpuMs }, [a])
+  for (const body of [{}, { cpuMs: -1 }, { cpuMs: '3' }, { cpuMs: NaN }])
+    assert.throws(() => assertRecipe(body, [a]), /nullable lower bound/)
+  assert.throws(() =>
+    validateLiveRecipe({
+      recipe: [{ id: 'm', op: 'metric', assertions: [{ ...a, value: undefined }] }],
+    })
+  )
+})
+
 test('someGte is a metric-only assertion bounded to a finite measure', () => {
   const metric = (assertions) => ({ recipe: [{ id: 'm', op: 'metric', assertions }] })
   validateLiveRecipe(

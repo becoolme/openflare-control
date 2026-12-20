@@ -137,6 +137,16 @@ function checkImages(images) {
   )
   assert.match(
     gateRuns,
+    /^\s*behind\|identical\) ;;$/m,
+    "release authorization must accept exactly the compare statuses GitHub returns for a commit on main ('behind', 'identical')"
+  )
+  assert.doesNotMatch(
+    gateRuns,
+    /\bequal\)/,
+    "GitHub's compare API reports 'identical', never 'equal', for main's HEAD"
+  )
+  assert.match(
+    gateRuns,
     /is not on main/,
     'release authorization must refuse a tagged commit that is not on main'
   )
@@ -502,12 +512,16 @@ test('image authorization accepts an admin or maintain dispatch from main naming
       'authorization must output the validated release tag'
     )
   }
-  const atHead = runVerification(script, imageEnv({ STUB_COMPARE_STATUS: 'equal' }), 'admin')
+  // GitHub's compare API reports 'identical' (not 'equal') when the tagged
+  // commit is main's HEAD, which is the usual case right after cut-release.
+  const atHead = runVerification(script, imageEnv({ STUB_COMPARE_STATUS: 'identical' }), 'admin')
   assert.equal(
     atHead.status,
     0,
     `a tag at the main HEAD commit must be authorized:\n${atHead.stdout}${atHead.stderr}`
   )
+  const unknown = runVerification(script, imageEnv({ STUB_COMPARE_STATUS: 'equal' }), 'admin')
+  assert.notEqual(unknown.status, 0, 'an unrecognised compare status must be refused')
 })
 
 test('npm authorization refuses a non-main dispatch and a write-role dispatcher', () => {

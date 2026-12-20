@@ -11,13 +11,18 @@
  * situation, so rewrite them in terms of the runner button. Non-409 errors
  * (validation, capability mismatches) are already specific and pass through.
  */
-export function quickActionErrorGuidance(status: number | undefined, message: string): string {
+export interface QuickActionGuidanceMessages {
+  notProvisioned: string
+  reprovisionSuffix: string
+}
+
+export function quickActionErrorGuidance(
+  status: number | undefined,
+  message: string,
+  messages: QuickActionGuidanceMessages
+): string {
   if (status !== 409) return message
-  if (/not provisioned/i.test(message)) {
-    return 'The Browser Run runner is not enabled for this team — another session may have removed it. Enable the runner first, then run the action again.'
-  }
-  if (/reprovision/i.test(message)) {
-    return `${message} Use the runner button above, then run the action again.`
-  }
+  if (/not provisioned/i.test(message)) return messages.notProvisioned
+  if (/reprovision/i.test(message)) return `${message} ${messages.reprovisionSuffix}`
   return message
 }

@@ -236,6 +236,7 @@
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hook",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks",
@@ -252,6 +253,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
@@ -542,6 +544,21 @@
       "runtimeSchemas": []
     },
     {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "GET /api/v1/teams/{teamId}/log-exports",
+        "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "POST /api/v1/teams/{teamId}/log-exports"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "maintenance",
       "owner": "maintenance",
       "api": ["POST /api/v1/maintenance/prune"],
@@ -616,6 +633,21 @@
         "POST /api/v1/auth/mfa/totp/confirm",
         "POST /api/v1/auth/verify",
         "POST /api/v1/auth/verify/options"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "mtls-certificates",
+      "owner": "mtls-certificates",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "GET /api/v1/teams/{teamId}/mtls-certificates",
+        "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "POST /api/v1/teams/{teamId}/mtls-certificates",
+        "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
       ],
       "bindings": [],
       "runtime": [],
@@ -750,7 +782,10 @@
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
-        "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access"
+        "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+        "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+        "GET /api/v1/teams/{teamId}/r2/tokens",
+        "POST /api/v1/teams/{teamId}/r2/tokens"
       ],
       "bindings": ["R2"],
       "runtime": ["R2"],
@@ -764,6 +799,31 @@
       "bindings": ["RATELIMIT"],
       "runtime": ["Ratelimit"],
       "inventory": ["ratelimit"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "edge-security",
+      "owner": "edge-security",
+      "api": [
+        "GET /api/v1/teams/{teamId}/edge-security",
+        "PUT /api/v1/teams/{teamId}/edge-security"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "cloudflare-tokens",
+      "owner": "cloudflare-tokens",
+      "api": [
+        "GET /api/v1/teams/{teamId}/cloudflare-tokens",
+        "POST /api/v1/teams/{teamId}/cloudflare-tokens",
+        "DELETE /api/v1/teams/{teamId}/cloudflare-tokens/{id}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
       "runtimeSchemas": []
     },
     {
@@ -1003,6 +1063,7 @@
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/bindings/sizes",
@@ -1010,10 +1071,14 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
         "GET /api/v1/cells/{cellId}/workers",
@@ -1027,8 +1092,10 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews/{previewId}/link",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/preview",
         "POST /api/v1/cells/{cellId}/workers",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment"
@@ -1087,6 +1154,7 @@
       "management-reads-kv": ["kv"],
       "management-reads-members": ["members"],
       "management-reads-metrics": ["metrics"],
+      "management-reads-mtls-certificates": ["mtls-certificates"],
       "management-reads-pg": ["pg"],
       "management-reads-projects": ["projects"],
       "management-reads-queues": ["queues"],
@@ -1121,6 +1189,7 @@
       ],
       "integrated-metrics": ["r2", "usage"],
       "r2-public-domains": ["r2"],
+      "r2-s3-compatible-api": ["r2"],
       "queue-delay": ["queues"],
       "queue-message": ["queues"],
       "queue-response": ["queues"],
@@ -1139,6 +1208,7 @@
       "container-build-quotas": ["containers", "teams"],
       "container-rollback": ["containers"],
       "container-secret-reveal": ["containers"],
+      "container-stack-shared-values": ["containers"],
       "container-postgres-tls-ca": ["containers"],
       "app-preview-settings": ["containers", "teams"],
       "app-git-source-settings": ["containers"],
@@ -1146,6 +1216,7 @@
       "app-git-redeploy": ["containers"],
       "compose-import-typed": ["containers"],
       "container-exec": ["containers"],
+      "container-move": ["containers"],
       "container-migration": ["containers"],
       "container-stop-start": ["containers"],
       "container-pre-deploy-backups": ["containers"],
@@ -1162,6 +1233,8 @@
       "users": ["users"],
       "tls-verification": ["workers", "containers"],
       "hostname-preemption": ["workers", "containers"],
+      "edge-security": ["edge-security"],
+      "cloudflare-dns": ["cloudflare-tokens", "workers", "containers", "r2"],
       "domain-connect": ["workers", "containers"],
       "worker-binding-sizes": ["workers"],
       "metrics-alert-rules": ["metrics"],
@@ -1171,6 +1244,7 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
+      "log-exports-typed": ["log-exports"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],
@@ -1183,6 +1257,7 @@
         "analytics-engine",
         "d1",
         "k2",
+        "kv",
         "pg",
         "queues",
         "r2",
@@ -1190,6 +1265,7 @@
       ],
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
+      "worker-version-previews": ["workers", "teams"],
       "cli-auth-typed": ["cli-auth"],
       "container-env-typed": ["containers"],
       "worker-git-deploy-typed": ["git-deploy"],
@@ -1197,6 +1273,7 @@
       "identity-members-typed": ["members"],
       "backup-destinations-typed": ["backups"],
       "registry-credentials-typed": ["registry-credentials"],
+      "mtls-certificates-typed": ["mtls-certificates"],
       "d1-data-operations-typed": ["d1"]
     },
     "runtime": {

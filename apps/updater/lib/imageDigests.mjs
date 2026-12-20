@@ -124,7 +124,8 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
       stdout = result.stdout
     } catch (error) {
       throw new Error(
-        `unable to inspect image digest evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+        `unable to inspect image digest evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       )
     }
     const repoDigests = parseRepoDigests(stdout, image)
@@ -169,7 +170,8 @@ export async function inspectImagePlatformEvidence(images, execTextImpl, execOpt
       stdout = result.stdout
     } catch (error) {
       throw new Error(
-        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
+        `unable to inspect image platform evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       )
     }
     const line = String(stdout ?? '').trim()
@@ -250,7 +252,13 @@ export async function writeImageDigestRecordAtomic(filePath, entries) {
       try {
         await chown(tmp, prior.uid, prior.gid)
       } catch {
-        // Docker Desktop filesystems do not always expose chown semantics.
+        if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+          try {
+            await chown(tmp, -1, prior.gid)
+          } catch {
+            // Docker Desktop filesystems do not always expose chown semantics.
+          }
+        }
       }
     }
     await chmod(tmp, mode)

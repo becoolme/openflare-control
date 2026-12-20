@@ -270,6 +270,34 @@ export function restoreApplyCommand(b: Pick<VolumeBackup, 'id'>): string {
   ].join(' \\\n  ')
 }
 
+/** Whether the plane can admit this backup as a restore source. */
+export function restorableBackup(
+  b: Pick<VolumeBackup, 'status' | 'deletedAt' | 'objectKey' | 'destinationId' | 'sha256' | 'bytes'>
+): boolean {
+  return (
+    b.status === 'DONE' &&
+    !b.deletedAt &&
+    !!b.objectKey &&
+    !!b.destinationId &&
+    !!b.sha256 &&
+    b.bytes != null
+  )
+}
+
+/** Verification evidence a cell returns for a restore prepare/apply. */
+export function restoreEvidence(result: unknown): {
+  bytes: number | null
+  fileCount: number | null
+  preRestoreVolume: string | null
+} {
+  const r = result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+  return {
+    bytes: typeof r.bytes === 'number' ? r.bytes : null,
+    fileCount: typeof r.fileCount === 'number' ? r.fileCount : null,
+    preRestoreVolume: typeof r.preRestoreVolume === 'string' ? r.preRestoreVolume : null,
+  }
+}
+
 /** Failure text with the code split off: { code, message }. */
 export function backupFailure(
   b: Pick<VolumeBackup, 'error' | 'errorCode'>

@@ -10,6 +10,7 @@ import { latestReportIntervalMs, sampleFreshness } from '../metrics/freshness.js
 import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
+import { isR2DataScope } from '../r2Scope.js'
 
 /**
  * Meter rollups are per-minute buckets, so the bucket interval is the
@@ -69,7 +70,8 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     cell: string,
     windowMs: number,
     worker?: string | null,
-    notBeforeMs?: number
+    notBeforeMs?: number,
+    team?: string | null
   ) => {
     const untilMs = Date.now()
     // The window includes both ends; the store reads [from, to).
@@ -78,6 +80,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const aggregate = metricsAggregateFromStore(deps.metrics, {
       ...range,
       ...(worker ? { workerId: worker } : {}),
+      ...(team ? { teamId: team } : {}),
     })
     return { ...aggregate, windowMs }
   }
@@ -107,10 +110,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     cell: string,
     worker?: string | null,
     window?: string | null,
-    notBeforeMs?: number
+    notBeforeMs?: number,
+    team?: string | null
   ) => {
     const windowMs = windowFrom(window)
-    const recorded = reportMetrics(cell, windowMs, worker, notBeforeMs)
+    const recorded = reportMetrics(cell, windowMs, worker, notBeforeMs, team)
     if (recorded) return recorded
     // Older cells before the report channel existed: logs are the only
     // source of request/error counts.
@@ -123,8 +127,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
          count(*) filter (where status >= 500)::int as server_errors,
          max(ts_ms) as last_event_ms
        from plane_logs
-       where cell_id=$1 and ($2::text is null or worker_id=$2) and ts_ms >= $3`,
-      [cell, worker ?? null, since]
+       where cell_id=$1 and ($2::text is null or worker_id=$2) and ts_ms >= $3
+         and ($4::text is null or left(worker_id, length($4) + 1) = $4 || ':')`,
+      [cell, worker ?? null, since, team ?? null]
     )
     return {
       windowMs,
@@ -149,7 +154,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       sampleIntervalMs: null,
       nextExpectedSampleAt: null,
       source: 'logs' as const,
-      note: 'fallback: request/error counts come from ingested logs; the runtime report has not arrived yet, so per-worker CPU, cold starts and latency are unavailable',
+      note: team
+        ? 'fallback: request/error counts come from ingested logs for this team; the runtime report has not arrived yet, so CPU, cold starts and latency are unavailable'
+        : 'fallback: request/error counts come from ingested logs; the runtime report has not arrived yet, so per-worker CPU, cold starts and latency are unavailable',
       workers: [],
     }
   }
@@ -297,10 +304,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/cells/:cellId/metrics', async (c) => {
+    const team = c.req.query('teamId') || null
     const data = await metrics(
       c.req.param('cellId'),
       c.req.query('workerId'),
-      c.req.query('windowMs')
+      c.req.query('windowMs'),
+      team ? await teamCreatedMs(team) : undefined,
+      team
     )
     return c.json({ data })
   })
@@ -446,7 +456,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         cell,
       ])
       const caps = (cellRow?.capabilities ?? {}) as Record<string, unknown>
-      if (caps.r2 === true) {
+      if (caps.r2 === true && !isR2DataScope(String(bucket.team_id), String(bucket.bucket_id))) {
+        opError =
+          'bucket identity is not supported by this cell runtime; migrate or recreate the bucket'
+      } else if (caps.r2 === true) {
         // Coalesce concurrent refreshes: wait on an in-flight op instead of
         // enqueueing one scan per console request. The pending-select and the
         // insert must be one critical section — separate awaits let every
@@ -467,13 +480,15 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             if (pendingOp) return pendingOp.id
             const created = randomUUID()
             await client.query(
-              `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds')`,
+              `insert into plane_cell_ops
+                 (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id)
+               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds', $5)`,
               [
                 created,
                 cell,
                 bucket.bucket_id,
                 { tenantId: bucket.team_id, bucketId: bucket.bucket_id },
+                bucket.team_id,
               ]
             )
             return created

@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import {
   Suspense,
   computed,
@@ -15,6 +15,7 @@ import NewContainerPage from '~/pages/apps/new.vue'
 import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import I18nText from '~/components/I18nText.vue'
 import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
@@ -24,6 +25,10 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
+import { translate, useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
+
+enableAutoUnmount(afterEach)
 
 const api = vi.fn()
 const push = vi.fn()
@@ -52,6 +57,7 @@ const container = {
 }
 
 beforeEach(() => {
+  useI18n().setLocale('en')
   api.mockReset()
   push.mockReset()
   refresh.mockReset()
@@ -121,7 +127,10 @@ beforeEach(() => {
   }))
     vi.stubGlobal(name, value)
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  useI18n().setLocale('en')
+  vi.unstubAllGlobals()
+})
 
 function mountPage(page: Component) {
   return mount(
@@ -149,6 +158,7 @@ function mountPage(page: Component) {
           }),
           AppUploadDropZone,
           AppUploadPanel,
+          I18nText,
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -196,6 +206,20 @@ describe('new app source chooser', () => {
       path: '/apps/new',
       query: { team: 'team-1', source: 'compose' },
     })
+  })
+
+  it('renders the source chooser in the selected locale', async () => {
+    useI18n().setLocale('zh-CN')
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const cards = w.findAll('[data-source-chooser] [data-source]')
+    expect(cards[0]!.text()).toContain(translate('zh-CN', 'appsNew.source.github.title'))
+    expect(cards[0]!.text()).toContain(translate('zh-CN', 'appsNew.recommended'))
+    expect(cards[0]!.text()).not.toContain('Import from GitHub')
+    expect(cards[1]!.text()).toContain(translate('zh-CN', 'appsNew.source.image.title'))
+    expect(cards[1]!.text()).not.toContain('Deploy an image')
+    expect(w.get('[data-upload-card]').text()).toContain(translate('zh-CN', 'appsNew.uploadTitle'))
   })
 
   it('shows the upload card with the selected cell, team and CLI fallback', async () => {
@@ -305,6 +329,19 @@ describe('new standalone container wizard', () => {
     expect(api).not.toHaveBeenCalledWith(expect.stringContaining('/containers'), expect.anything())
   })
 
+  it('localizes validation errors in the selected locale', async () => {
+    useI18n().setLocale('zh-CN')
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const alert = w.get('ul[role="alert"]').text()
+    expect(alert).toContain(translate('zh-CN', 'appsNew.validation.dnsLabel'))
+    expect(alert).toContain(translate('zh-CN', 'appsNew.validation.imageRequired'))
+    expect(alert).not.toContain('Name must be a lowercase DNS label')
+    expect(alert).not.toContain('Image is required.')
+  })
+
   it('posts the create body and opens the new container', async () => {
     api.mockImplementation(async (path: string, opts?: { method?: string }) =>
       opts?.method === 'POST' ? { container: { name: 'api', teamId: 'team-1' } } : { projects: [] }
@@ -331,6 +368,21 @@ describe('new standalone container wizard', () => {
       secrets: [{ name: 'TOKEN', value: 's3cret', asFile: true }],
     })
     expect(push).toHaveBeenCalledWith('/apps/api?team=team-1')
+  })
+
+  it('registers image-form edits with the shared dirty guard only while dirty', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    const name = w.get('input[aria-label="Name"]')
+    await name.setValue('api')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
+
+    await name.setValue('')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('refuses names that collide with console pages under /apps', async () => {
@@ -404,11 +456,14 @@ describe('new container from a template', () => {
     await flushPromises()
     expect(w.find('input[aria-label="Image reference"]').exists()).toBe(false)
     expect(w.get('[data-template="postgres"]').attributes('aria-pressed')).toBe('true')
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('input[aria-label="Template app name"]').setValue('db')
     await w.get('select[aria-label="Version"]').setValue('19')
     expect(w.get('[data-version-note]').text()).toBe('New major.')
     await w.get('input[aria-label="Database"]').setValue('shop')
     await w.get('input[aria-label="Volume size"]').setValue(20)
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
     await w.get('form').trigger('submit')
     await flushPromises()
 
@@ -419,6 +474,7 @@ describe('new container from a template', () => {
       templateInput: { database: 'shop', volumeGb: 20 },
     })
     expect(push).not.toHaveBeenCalled()
+    expect(dirtyGuardActive.value).toBe(false)
     expect(w.get('[data-generated-secret]').text()).toContain('pw123')
     expect(w.get('[data-connection="internal"]').text()).toContain('db.internal:5432/shop')
     const copyBtn = w.get('[data-generated-secret] button')
@@ -946,6 +1002,7 @@ describe('new app from a multi-service catalog stack', () => {
   })
 
   it('lists every created app and shows each generated secret once, grouped by service', async () => {
+    const databaseUrl = 'postgres://postgres:example@myplausible-db.internal:5432/plausible_db'
     const w = await openPlausible({
       container: {
         name: 'myplausible',
@@ -964,6 +1021,7 @@ describe('new app from a multi-service catalog stack', () => {
         },
       ],
       generatedSecrets: [
+        { service: 'web', name: 'DATABASE_URL', value: databaseUrl },
         { service: 'web', name: 'SECRET_KEY_BASE', value: 'web-secret-value' },
         { service: 'db', name: 'POSTGRES_PASSWORD', value: 'db-secret-value' },
       ],
@@ -980,7 +1038,13 @@ describe('new app from a multi-service catalog stack', () => {
     ])
     const groups = w.findAll('[data-generated-service]')
     expect(groups.map((el) => el.attributes('data-generated-service'))).toEqual(['web', 'db'])
-    expect(w.findAll('[data-generated-secret]')).toHaveLength(2)
+    expect(w.findAll('[data-generated-secret]')).toHaveLength(3)
+    const webSecrets = groups[0]!.findAll('[data-generated-secret]')
+    expect(webSecrets).toHaveLength(2)
+    await webSecrets[0]!.get('button').trigger('click')
+    expect(copy).toHaveBeenLastCalledWith(databaseUrl)
+    await webSecrets[1]!.get('button').trigger('click')
+    expect(copy).toHaveBeenLastCalledWith('web-secret-value')
     expect(w.get('[data-generated-service="db"]').text()).toContain('db-secret-value')
     expect(w.get('[data-generated-service="db"]').text()).not.toContain('web-secret-value')
     expect(w.text().split('db-secret-value').length - 1).toBe(1)

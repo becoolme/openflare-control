@@ -76,7 +76,7 @@ async function api(method, apiPath, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
-  let parsed = null
+  let parsed
   try {
     parsed = text ? JSON.parse(text) : null
   } catch {
@@ -701,6 +701,7 @@ function writeReport(final = false) {
   )
 }
 for (const scenario of defs.scenarios) {
+  /** @type {{ id: string, status: string, error?: string, checks?: unknown[] }} */
   let result
   try {
     result = await runScenario(scenario)

@@ -24,6 +24,8 @@ export const secretContexts = {
     context('plane_secrets', key({ key: secretKey, worker_id: workerId }), 'value'),
   certificatePrivateKey: (fingerprint: string) =>
     context('plane_certificates', key({ fingerprint }), 'private_key_enc'),
+  mtlsCertificatePrivateKey: (certificateId: string) =>
+    context('plane_mtls_certificates', key({ certificate_id: certificateId }), 'private_key_enc'),
   gitRepositoryBuildEnvironment: (bindingId: string) =>
     context('plane_git_repositories', key({ binding_id: bindingId }), 'build_environment'),
   gitDeploymentBuildEnvironment: (deploymentId: string) =>
@@ -42,22 +44,35 @@ export const secretContexts = {
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'credentials'),
   r2MountNextCredentials: (bucketId: string) =>
     context('plane_r2_mounts', key({ bucket_id: bucketId }), 'next_credentials'),
+  r2S3TokenSecret: (id: string) => context('plane_r2_s3_tokens', key({ id }), 'secret_enc'),
   containerEnvSnapshot: (snapshotId: string) =>
     context('plane_container_env_snapshots', key({ snapshot_id: snapshotId }), 'ciphertext'),
   containerBuildEnvironment: (containerId: string) =>
     context('plane_containers', key({ container_id: containerId }), 'build_environment'),
   containerSecret: (containerId: string, secretKey: string) =>
     context('plane_container_secrets', key({ container_id: containerId, key: secretKey }), 'value'),
+  containerStackValueTemplate: (valueId: string, containerId: string, kind: string, key: string) =>
+    context(
+      'plane_container_stack_value_refs',
+      secretRowKey({ value_id: valueId, container_id: containerId, kind, key }),
+      'template_sealed'
+    ),
+  cloudflareToken: (team: string, id: string) =>
+    context('plane_cloudflare_tokens', key({ team_id: team, id }), 'sealed'),
   registryCredentialPassword: (credentialRef: string) =>
     context('plane_registry_credentials', key({ credential_ref: credentialRef }), 'password'),
   gitPreviewSettingsEnvironment: (bindingId: string) =>
     context('plane_git_preview_settings', key({ binding_id: bindingId }), 'environment'),
   gitPreviewAccessToken: (previewId: string) =>
     context('plane_git_previews', key({ preview_id: previewId }), 'access_token'),
+  versionPreviewAccessToken: (previewId: string) =>
+    context('plane_version_previews', key({ preview_id: previewId }), 'access_token'),
   notificationChannelUrl: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'url_sealed'),
   notificationChannelSecret: (channelId: string) =>
     context('plane_notification_channels', key({ channel_id: channelId }), 'secret_sealed'),
+  logExportDestination: (exportId: string) =>
+    context('plane_log_exports', key({ export_id: exportId }), 'destination_sealed'),
   githubAppPrivateKey: (appId: string) =>
     context('plane_github_apps', key({ app_id: appId }), 'private_key_enc'),
   githubAppWebhookSecret: (appId: string) =>

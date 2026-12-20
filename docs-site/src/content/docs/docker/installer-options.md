@@ -37,7 +37,7 @@ In non-interactive mode all of these must be supplied. In interactive mode, miss
 | none | `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` | secret | none | Cloudflare token with **Zone Read**. Environment or hidden prompt only. |
 | none | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` | secret | none | Cloudflare token with **DNS Edit**. Environment or hidden prompt only. |
 
-Both Cloudflare tokens must be 20 to 160 characters from `A-Z a-z 0-9 _ -`. They are stored as `0600` files under `<config-root>/secrets/`. See [DNS and Cloudflare](/docker/dns-cloudflare/) for how to create them.
+Both Cloudflare tokens must be 20 to 160 characters from `A-Z a-z 0-9 _ -`. They are stored as `0640` files under `<config-root>/secrets/`. See [DNS and Cloudflare](/docker/dns-cloudflare/) for how to create them.
 
 ## Domains and hostnames
 
@@ -92,6 +92,8 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--disable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=0` | boolean | n/a | Turns push deploy off. |
 | `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `0` | Opt-in Container template support (needs gVisor `runsc` registered with dockerd). Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
 | `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. |
+| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | `0` | Enables the `builds` profile (first-party image-build registry and build-runner) and renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. The build-specific secrets and registry settings remain explicit env-file inputs. |
+| `--disable-builds` | `OPENFLARE_ENABLE_BUILDS=0` | boolean | n/a | Turns image builds off and removes the `builds` profile. |
 | `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | `0` | Opt-in long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
 | `--disable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0` | boolean | n/a | Turns Standalone containers off. |
 | `--trust-mode MODE` | `OPENFLARE_TRUST_MODE` | `single-owner` or `shared` | `single-owner` | `shared` keeps Standalone containers fail-closed on gVisor with enforced disk quotas. |
@@ -103,7 +105,7 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--container-allow-runc-dev` | `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1` | boolean | `0` | Dev only: permit `runc` (no sandbox) for Containers. |
 | none | `OPENFLARE_UPDATE_CHANNEL` | `stable` or `rc` | `stable` | Update-discovery channel written to the env file for the in-console updater. Environment only. |
 
-The installer translates these into the `COMPOSE_PROFILES` value in the env file: always `tls`, plus `update`, `gitdeploy` and `containers` when enabled.
+The installer translates these into the `COMPOSE_PROFILES` value in the env file: always `tls`, plus `update`, `gitdeploy`, `containers` and `builds` when enabled.
 
 ## GitHub push deploy inputs
 
@@ -115,7 +117,7 @@ These apply only with `--enable-git-deploy`. The GitHub App setup is described i
 | `--github-app-id ID` | `OPENFLARE_GITHUB_APP_ID` | number | none | Numeric GitHub App ID (legacy installer-supplied App). Optional: omit all three App inputs and create/connect the App in the console instead. If any one is supplied, all three are required. |
 | `--github-app-private-key-path PATH` | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | file path | none | Host path to the App's private key PEM (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
 | `--github-webhook-secret-path PATH` | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | file path | none | Host path to a file holding the webhook secret (legacy installer-supplied App only — see the App ID row above). Copied into the secrets directory. |
-| none | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | absolute path | `/var/lib/openflare-gitrunner/workspace` | Host directory for build checkouts. Must be outside `/opt/openflare` and `/var/lib/openflare` and contain no commas. If it already exists it must be owned by root with mode `0700`. Environment only. |
+| none | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | absolute path | `/var/lib/openflare-gitrunner/workspace` | Host directory for build checkouts. Must be outside `/opt/openflare` and `/var/lib/openflare` and contain no commas. If it already exists it must be owned by the runner uid `1000` (or legacy root) with mode `0700`. Environment only. |
 | `--git-builder-egress MODE` | `OPENFLARE_GIT_BUILDER_EGRESS` | `internal` or `bridge` | `internal` | Network access for build containers. `internal` has no outbound access; `bridge` allows it. |
 | `--git-builder-cpus N` | `OPENFLARE_GIT_BUILDER_CPUS` | positive decimal, at most 16 | `1` | CPU limit for a build container. |
 | `--git-builder-memory SIZE` | `OPENFLARE_GIT_BUILDER_MEMORY` | integer plus `b`, `k`, `m` or `g` | `512m` | Memory limit for a build container. |
@@ -199,7 +201,7 @@ After a run, `<config-root>/.env` contains the resolved options under these name
 | `--console-host` | `OPENFLARE_CONSOLE_HOST` and `CONSOLE_HOST` |
 | `--api-host` | `OPENFLARE_API_HOST` and `PLANE_API_HOST` |
 | `--acme-email` | `OPENFLARE_ACME_EMAIL` and `OF_TLS_EMAIL` |
-| `--enable-updater`, `--enable-git-deploy` | `OPENFLARE_ENABLE_UPDATER`, `OPENFLARE_ENABLE_GIT_DEPLOY` and `COMPOSE_PROFILES` |
+| `--enable-updater`, `--enable-git-deploy`, `--enable-builds` | `OPENFLARE_ENABLE_UPDATER`, `OPENFLARE_ENABLE_GIT_DEPLOY`, `OPENFLARE_ENABLE_BUILDS`, `BUILD_RUNNER_RUNTIME` and `COMPOSE_PROFILES` |
 | `--git-builder-*` | `GIT_BUILDER_*` |
 | `--git-verify-probe` | `GIT_RUNNER_VERIFY_PROBE` |
 

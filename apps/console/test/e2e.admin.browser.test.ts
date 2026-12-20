@@ -425,8 +425,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await row('workers').locator('select').selectOption('both')
     await row('kv').locator('select').selectOption('read')
     await row('backups').locator('select').selectOption('write')
+    await row('log-exports').locator('select').selectOption('write')
     await row('observability').locator('select').selectOption('read')
     await row('vectorize').locator('select').selectOption('write')
+    await row('system').locator('select').selectOption('read')
     await page.getByRole('button', { name: 'Create key' }).click()
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
@@ -438,7 +440,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(scoped.scopes.sort()).toEqual([
       'backups:write',
       'kv:read',
+      'log-exports:write',
       'observability:read',
+      'system:read',
       'vectorize:write',
       'workers:read',
       'workers:write',
@@ -878,7 +882,14 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       expect(await failure.innerText()).toContain('teams unavailable')
 
       failTeams = false
+      // refresh() clears the error as soon as the retry starts, before the
+      // team list arrives; wait for the list itself so New rule opens with the
+      // first team as its default scope instead of racing the response.
+      const teamsLoaded = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === '/api/v1/teams' && res.ok()
+      )
       await failure.getByRole('button', { name: 'Retry', exact: true }).click()
+      await teamsLoaded
       await expect.poll(() => page.locator('[data-test="alert-team-scope-error"]').count()).toBe(0)
       await page.getByRole('button', { name: 'New rule', exact: true }).click()
       await expect.poll(() => page.getByLabel('Scope', { exact: true }).inputValue()).toBe(team)
@@ -1004,6 +1015,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => page.getByText('release check complete').isVisible()).toBe(true)
       await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
       await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-available.png` })
 
       // ---- update channel: exact-confirm switch, then return to stable so
       // the rest of the platform-update scenario remains on the stable train
@@ -1073,13 +1088,17 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
       await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('RUNNING')
       await jobCard.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-running.png` })
       await expect
         .poll(() => jobCard.textContent(), { timeout: 15_000 })
         .toMatch(/SUCCEEDED|tenant traffic interruption window/)
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
       expect(await jobCard.locator('.job-spin').count()).toBe(0)
       expect(updater.state.job!.polls).toBeGreaterThanOrEqual(5)
-      expect(await jobCard.textContent()).toContain('100%')
+      expect(await jobCard.textContent()).toContain('Upgraded to v1.1.0')
       expect(await jobCard.locator('pre.update-log').textContent()).toContain(
         'verified release v1.1.0'
       )
@@ -1100,8 +1119,17 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { __marker?: number }).__marker))
         .toBeUndefined()
-      // after reload the finished job is still reported from /v1/status
-      await expect.poll(() => page.locator('.update-job').textContent()).toContain(jobId)
+      // after reload the acknowledged success is history, not state: the card
+      // goes back to the up-to-date view instead of replaying the old job
+      await expect
+        .poll(() => page.locator('[data-pu-state]').first().getAttribute('data-pu-state'))
+        .toBe('current')
+      expect(await page.locator('.update-job').count()).toBe(0)
+      if (process.env.PU_SHOT)
+        await page
+          .locator('[data-platform-update]')
+          .screenshot({ path: `${process.env.PU_SHOT}-after.png` })
+      expect(await page.locator('[data-platform-update]').textContent()).not.toContain(jobId)
       await page.context().close()
     } finally {
       runnerOn = false
@@ -1180,7 +1208,6 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   // ---------------------------------------------------------------- team members
   it('team members: create, done, row select, change role, rotate, remove, revoke', async () => {
     const page = await openPage('/settings')
-    page.on('dialog', (d) => void d.accept())
     const card = page.locator('details.members')
     await card.locator('summary', { hasText: 'Team members' }).click()
     const teamSelect = card.getByLabel('Membership team')
@@ -1224,11 +1251,25 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => memberRow.textContent()).toContain(`${team} · viewer`)
     expect(await grants()).toEqual([{ team_id: team, role: 'viewer' }])
 
-    // ---- rotate credential (window.confirm accepted)
+    // ---- rotate credential (confirmed in an alert dialog)
     const hashBefore = (
       await h.pool.query('select credential_hash from plane_members where login=$1', [login])
     ).rows[0].credential_hash
     await card.getByRole('button', { name: 'Rotate credential' }).click()
+    let confirm = page.getByRole('alertdialog')
+    await expect
+      .poll(() => confirm.textContent())
+      .toContain(`Replace the login credential for ${login}?`)
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    await confirm.waitFor({ state: 'detached' })
+    expect(
+      (await h.pool.query('select credential_hash from plane_members where login=$1', [login]))
+        .rows[0].credential_hash
+    ).toBe(hashBefore)
+    await card.getByRole('button', { name: 'Rotate credential' }).click()
+    confirm = page.getByRole('alertdialog')
+    await confirm.getByRole('button', { name: 'Replace credential' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => secretBox.inputValue().catch(() => '')).toMatch(/^ofm_[0-9a-f]{64}$/)
     expect(await secretBox.inputValue()).not.toBe(firstSecret)
     const hashAfter = (
@@ -1240,12 +1281,20 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
     // ---- remove from team
     await card.getByRole('button', { name: 'Remove from team' }).click()
+    confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain(`Remove ${login} from ${team}?`)
+    await confirm.getByRole('button', { name: 'Remove from team' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => memberRow.textContent()).toContain('No teams')
     expect(await grants()).toEqual([])
     expect(await card.getByRole('button', { name: 'Remove from team' }).count()).toBe(0)
 
     // ---- revoke all access
     await card.getByRole('button', { name: 'Revoke all access' }).click()
+    confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain(`Revoke all access for ${login}?`)
+    await confirm.getByRole('button', { name: 'Revoke all access' }).click()
+    await confirm.waitFor({ state: 'detached' })
     await expect.poll(() => memberRow.textContent()).toContain('Revoked')
     const revoked = (
       await h.pool.query('select revoked_at from plane_members where login=$1', [login])

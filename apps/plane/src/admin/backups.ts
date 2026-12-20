@@ -197,9 +197,8 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     // The shared directory is writable by the lower-privileged runner,
     // though: resolve symlinks on both sides and require the real artifact
     // to remain inside the real backup directory before streaming it.
-    const path = join(deps.backupDir, file)
     let size: number
-    let artifactPath = path
+    let artifactPath: string
     let artifactFd: import('node:fs/promises').FileHandle | undefined
     try {
       // ARTIFACT_SHAPE's fixed `openflare-backup-` prefix means the artifact

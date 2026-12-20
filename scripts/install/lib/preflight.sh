@@ -666,6 +666,16 @@ preflight_platform_gate() {
   preflight_required_commands
 }
 
+preflight_docker_socket_gid() {
+  local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock} gid=''
+  if [[ -S $socket ]]; then
+    gid=$(stat -c %g "$socket" 2>/dev/null || stat -f %g "$socket" 2>/dev/null || true)
+    if [[ $gid =~ ^[0-9]+$ ]]; then
+      INSTALLER_DOCKER_SOCKET_GID=$gid
+    fi
+  fi
+}
+
 preflight_all() {
   preflight_memory_disk
   preflight_container_environment
@@ -673,6 +683,7 @@ preflight_all() {
   preflight_clock
   preflight_firewall
   preflight_docker
+  preflight_docker_socket_gid
   preflight_ports
   preflight_containers
 }

@@ -82,5 +82,6 @@ sudo systemctl restart systemd-resolved
 - Local hostnames are plain HTTP on `OF_PORT`; there is no TLS.
 - In TLS installs the installer sets `WORKERS_DOMAIN` to your worker base domain, so do not mix this guide with a public install.
 - Use `.test` or `workers.local`-style names that you do not own publicly.
+- Do not use `<name>.localhost` as a shortcut. Browser resolution only chooses loopback as the destination; it does not attach or verify the hostname on the plane. Use the worker hostname under `WORKERS_DOMAIN` (default `<name>.workers.local`).
 
 Next: [Services and ports](/docker/services-and-ports/) lists every port in the stack, and [Configuration](/docker/configuration/) lists the variables (such as `WORKERS_DOMAIN`) behind this page.

@@ -4,6 +4,9 @@
  *  platform-global rules need the master admin token. Rules evaluate on the
  *  plane's maintenance round and notify through the alert.firing event. */
 import { nextTick, useTemplateRef } from 'vue'
+import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import type { MetricAlert } from '~/composables/useConsoleApi'
 
 definePageMeta({
@@ -39,6 +42,8 @@ onMounted(() => {
 })
 
 const action = useAction()
+const { t } = useI18n()
+const removingRule = ref<AlertRule | null>(null)
 const {
   data: ruleData,
   pending: rulesPending,
@@ -105,8 +110,20 @@ const defaults = () => ({
   rate: false,
 })
 const draft = ref(defaults())
+const draftBaseline = ref(defaults())
+const alertDraftDirty = computed(
+  () => showForm.value && !sameVersionValue(draft.value, draftBaseline.value)
+)
+useDirtyGuard(alertDraftDirty, { contextSensitive: false })
+// True while a new-rule draft still carries the scope defaults() picked. It
+// clears once the operator picks a scope (Platform-wide included), so a team
+// list that lands after New rule was opened fills in the first team without
+// overriding an explicit choice.
+const scopeIsDefault = ref(true)
 watch(teams, (t) => {
-  if (!showForm.value && !draft.value.scope && t.length) draft.value.scope = t[0]!.teamId
+  if (editingRule.value || !scopeIsDefault.value || draft.value.scope || !t.length) return
+  draft.value.scope = t[0]!.teamId
+  draftBaseline.value = { ...draftBaseline.value, scope: t[0]!.teamId }
 })
 
 const teamBuckets = ['container', 'tenant']
@@ -187,6 +204,8 @@ async function focusForm() {
 async function openForm() {
   editingRule.value = null
   draft.value = defaults()
+  draftBaseline.value = JSON.parse(JSON.stringify(draft.value)) as typeof draft.value
+  scopeIsDefault.value = true
   submitted.value = false
   submitError.value = null
   showForm.value = true
@@ -217,6 +236,7 @@ async function openEdit(rule: AlertRule) {
     rate: rule.rate,
   }
   initialMatchText.value = draft.value.match
+  draftBaseline.value = JSON.parse(JSON.stringify(draft.value)) as typeof draft.value
   submitted.value = false
   submitError.value = null
   showForm.value = true
@@ -339,14 +359,22 @@ async function toggle(rule: AlertRule) {
   if (done !== undefined) await refreshRules()
 }
 
-async function remove(rule: AlertRule) {
-  if (!window.confirm(`Delete alert rule '${rule.name}'? Its open alerts resolve on the next round.`))
-    return
+function remove(rule: AlertRule) {
+  if (action.pending.value) return
+  action.error.value = null
+  removingRule.value = rule
+}
+
+async function confirmRemoveRule() {
+  const rule = removingRule.value
+  if (!rule || action.pending.value) return
   const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
     success: `${rule.name} deleted`,
   })
-  if (done !== undefined && editingRule.value?.ruleId === rule.ruleId) closeForm()
-  if (done !== undefined) await refreshRules()
+  if (done === undefined) return
+  removingRule.value = null
+  if (editingRule.value?.ruleId === rule.ruleId) closeForm()
+  await refreshRules()
 }
 
 function describe(rule: AlertRule): string {
@@ -444,8 +472,9 @@ const matchText = (rule: AlertRule) =>
           </span>
         </label>
         <label class="control-field">Scope
-          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule">
+          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule" @change="scopeIsDefault = false">
             <option value="">Platform-wide (admin only)</option>
+            <option v-if="teamsPending && !teams.length" value="__loading" disabled>{{ t('common.loading') }}</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
             <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
             <option
@@ -610,6 +639,36 @@ const matchText = (rule: AlertRule) =>
         </tbody>
       </table>
     </section>
+    <UiDialog
+      :open="!!removingRule"
+      :title="removingRule ? t('alerts.deleteTitle', { name: removingRule.name }) : ''"
+      width="420px"
+      alert
+      :static="action.pending.value"
+      @close="!action.pending.value && (removingRule = null)"
+    >
+      <div v-if="removingRule" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('alerts.deleteBody') }}</p>
+        <p v-if="action.error.value" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="removingRule = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="action.pending.value"
+            @click="confirmRemoveRule"
+            >{{ action.pending.value ? t('common.deleting') : t('alerts.deleteAction') }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 

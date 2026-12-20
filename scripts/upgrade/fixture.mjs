@@ -108,7 +108,8 @@ function readJson(text, source) {
     return JSON.parse(text)
   } catch (error) {
     throw new Error(
-      `${source} is not valid JSON: ${error instanceof Error ? error.message : error}`
+      `${source} is not valid JSON: ${error instanceof Error ? error.message : error}`,
+      { cause: error }
     )
   }
 }
@@ -358,7 +359,7 @@ export function releaseFixtureUrl(tag, template) {
   return url.toString()
 }
 
-export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } = {}) {
+export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template = undefined } = {}) {
   const url = releaseFixtureUrl(tag, template)
   let response
   try {
@@ -368,7 +369,8 @@ export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } =
     })
   } catch (error) {
     throw new Error(
-      `unable to download upgrade fixture for ${tag}: ${error instanceof Error ? error.message : error}`
+      `unable to download upgrade fixture for ${tag}: ${error instanceof Error ? error.message : error}`,
+      { cause: error }
     )
   }
   if (!response?.ok) {
@@ -384,7 +386,10 @@ export async function fetchReleaseFixture(tag, { fetchImpl = fetch, template } =
   return readReleaseFixture(text, url)
 }
 
-export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, template } = {}) {
+export async function fetchReleaseImageDigests(
+  tag,
+  { fetchImpl = fetch, template = undefined } = {}
+) {
   assertReleaseTag(tag)
   const effective =
     template ??

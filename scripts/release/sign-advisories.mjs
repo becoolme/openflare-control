@@ -52,6 +52,7 @@ async function readPublicKeys(file) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('public key file must be a JSON object of keyId -> base64 SPKI')
   }
+  /** @type {Record<string, string>} */
   const keys = {}
   for (const [keyId, value] of Object.entries(parsed)) {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(keyId) || typeof value !== 'string' || !value) {

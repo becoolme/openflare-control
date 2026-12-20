@@ -113,7 +113,7 @@ reset_tracked_input_marks() {
     OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL \
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
-    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
+    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_BUILDS \
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT \
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS \
@@ -156,6 +156,7 @@ set_valid_inputs() {
   OPENFLARE_REGISTRY=ghcr.io/becoolme
   OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_BUILDS=0
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
@@ -187,6 +188,9 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
@@ -236,7 +240,9 @@ set_valid_inputs() {
 test_cli_precedence() {
   test_begin 'CLI flags override environment values'
   OPENFLARE_BASE_DOMAIN=env.example
+  GIT_RUNNER_DNS_SERVERS=8.8.8.8
   installer_init_defaults
+  assert_eq '' "$GIT_RUNNER_DNS_SERVERS" 'persisted network keys are not implicit installer environment inputs' || return 1
   installer_parse_args \
     --base-domain flag.example --api-host api.flag.example --create-dns --dry-run \
     --acme-ca-certificates /run/secrets/a.pem,/run/secrets/b.pem \
@@ -1209,6 +1215,7 @@ test_containers_disable_guard() {
   printf '%s
 ' 'OPENFLARE_ENABLE_CONTAINERS=1' >"$OPENFLARE_ENV_FILE"
   OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_BUILDS=0
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
 
   if (
@@ -1547,6 +1554,98 @@ test_install_summary_reports_standalone_public_tcp() {
   set_valid_inputs
 }
 
+test_builds_runtime_inputs_env_and_compose() {
+  test_begin 'builds runtime policy is rendered from trust mode and passed to compose'
+  installer_init_defaults
+  installer_parse_args --trust-mode shared --enable-builds --
+  assert_eq 1 "$OPENFLARE_ENABLE_BUILDS" 'enable-builds flag parsing' || return 1
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'trust-mode flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS:-0}" 'enable-builds marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --disable-builds --
+  assert_eq 0 "$OPENFLARE_ENABLE_BUILDS" 'disable-builds flag parsing' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths builds-runtime
+  OPENFLARE_ENABLE_BUILDS=yes
+  expect_failure_with 'OPENFLARE_ENABLE_BUILDS' validate_input_configuration || return 1
+
+  # Shared trust mode requires fail-closed gVisor builds.
+  set_valid_inputs
+  use_isolated_install_paths builds-shared
+  OPENFLARE_ENABLE_BUILDS=1
+  OPENFLARE_TRUST_MODE=shared
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OPENFLARE_ENABLE_BUILDS=1' || return 1
+  assert_content_line "$content" 'BUILD_RUNNER_RUNTIME=runsc' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,builds' || return 1
+
+  # Single-owner keeps today's probe-and-warn behavior as the default.
+  set_valid_inputs
+  use_isolated_install_paths builds-single
+  OPENFLARE_ENABLE_BUILDS=1
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'BUILD_RUNNER_RUNTIME=auto' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,builds' || return 1
+
+  # Disabled builds leaves the env byte-shape free of these keys.
+  OPENFLARE_ENABLE_BUILDS=0
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_BUILDS|BUILD_RUNNER_RUNTIME)='; then
+    test_fail 'builds runtime keys rendered while builds is disabled'
+    return 1
+  fi
+  if printf '%s\n' "$content" | grep -Fq 'COMPOSE_PROFILES=tls,builds'; then
+    test_fail 'builds profile rendered while builds is disabled'
+    return 1
+  fi
+
+  # Reconfigure preserves a manually enabled builds profile and derives the
+  # runtime from the stored trust mode.
+  printf '%s\n' 'OPENFLARE_ENABLE_CONTAINERS=0' >"$OPENFLARE_ENV_FILE"
+  printf '%s\n' 'COMPOSE_PROFILES=tls,gitdeploy,builds' >>"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths builds-single
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq 1 "$OPENFLARE_ENABLE_BUILDS" 'reconfigure keeps manual builds profile' || return 1
+
+  local log="$TEST_TMP/builds-compose.log"
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/builds-compose.log"; echo >>"$TEST_TMP/builds-compose.log"; }
+    OPENFLARE_ENABLE_BUILDS=1
+    compose_command config
+  ) || { test_fail 'compose_command failed with builds enabled'; return 1; }
+  grep -Fq -- '--profile builds' "$log" || {
+    test_fail "builds profile was not passed to compose: $(cat "$log")"
+    return 1
+  }
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/builds-compose.log"; echo >>"$TEST_TMP/builds-compose.log"; }
+    OPENFLARE_ENABLE_BUILDS=0
+    compose_command config
+  ) || { test_fail 'compose_command failed with builds disabled'; return 1; }
+  if grep -Fq -- '--profile builds' "$log"; then
+    test_fail "disabled builds profile was passed to compose: $(cat "$log")"
+    return 1
+  fi
+  set_valid_inputs
+}
+
 test_standalone_containers_inputs_env_and_compose() {
   test_begin 'standalone containers: requires containers, persists keys, layers its overlay'
   installer_init_defaults
@@ -1841,6 +1940,7 @@ test_trust_tightening_preflight_leaves_env_untouched() {
   set_valid_inputs
   use_isolated_install_paths trust-preflight-untouched
   mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   cat >"$OPENFLARE_ENV_FILE" <<EOF
 OPENFLARE_IMAGE_TAG=v1.2.3
 OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
@@ -2696,6 +2796,7 @@ test_release_upgrade_bypass_guard() {
   set_valid_inputs
   use_isolated_install_paths release-guard
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   printf 'OPENFLARE_IMAGE_TAG=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
 
   load_existing_release_version
@@ -2802,6 +2903,9 @@ GIT_BUILDER_CPUS=2
 GIT_BUILDER_MEMORY=1g
 GIT_BUILDER_PIDS_LIMIT=256
 GIT_BUILDER_TIMEOUT_MS=900000
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
 OPENFLARE_CONFIG_ROOT=/var/lib/openflare
 OPENFLARE_ENV_FILE=/var/lib/openflare/.env
 OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=/var/lib/openflare/secrets/github_app_private_key
@@ -2836,6 +2940,9 @@ EOF
   assert_eq 1g "$OPENFLARE_GIT_BUILDER_MEMORY" 'legacy builder memory imported' || return 1
   assert_eq 256 "$OPENFLARE_GIT_BUILDER_PIDS_LIMIT" 'legacy builder pids limit imported' || return 1
   assert_eq 900000 "$OPENFLARE_GIT_BUILDER_TIMEOUT_MS" 'legacy builder timeout imported' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$GIT_RUNNER_NETWORK_IMAGE" 'legacy network holder image imported' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'legacy network DNS servers imported' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'legacy network deny CIDRs imported' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
   assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
   if ! cmp -s "$legacy_before" "$legacy_env"; then
@@ -3094,14 +3201,14 @@ test_env_and_secret_file_writing() {
   write_env_configuration
 
   [[ -f $OPENFLARE_ENV_FILE ]] || { test_fail 'env file was not written'; return 1; }
-  assert_eq 600 "$(file_mode "$OPENFLARE_ENV_FILE")" 'env file mode' || return 1
+  assert_eq 640 "$(file_mode "$OPENFLARE_ENV_FILE")" 'env file mode' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'WORKERS_DOMAIN=example.com' || return 1
 
   local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
   local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
-  assert_eq 600 "$(file_mode "$zone_file")" 'zone token file mode' || return 1
-  assert_eq 600 "$(file_mode "$dns_file")" 'DNS token file mode' || return 1
+  assert_eq 640 "$(file_mode "$zone_file")" 'zone token file mode' || return 1
+  assert_eq 640 "$(file_mode "$dns_file")" 'DNS token file mode' || return 1
   assert_eq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN" "$(cat "$zone_file")" 'zone token file content' || return 1
   assert_eq "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" "$(cat "$dns_file")" 'DNS token file content' || return 1
 
@@ -3129,7 +3236,7 @@ test_database_url_secret_file() {
 
   local db_file="$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   [[ -f $db_file ]] || { test_fail 'database_url secret file was not written'; return 1; }
-  assert_eq 600 "$(file_mode "$db_file")" 'database_url file mode' || return 1
+  assert_eq 640 "$(file_mode "$db_file")" 'database_url file mode' || return 1
 
   local env_password
   env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
@@ -3155,6 +3262,38 @@ test_database_url_secret_file() {
   # A hand-edited/rotated file fails closed instead of being overwritten.
   printf '%s' 'postgresql://of:tampered-password@postgres:5432/of_plane' >"$db_file"
   expect_failure_with 'E_SECRET_ROTATION' write_database_url_secret_file || return 1
+  set_valid_inputs
+}
+
+test_postgres_password_secret_file() {
+  test_begin 'postgres_password secret file derives from persisted POSTGRES_PASSWORD and is rotation-safe'
+  set_valid_inputs
+  use_isolated_install_paths postgres-password
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  local password_file="$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+  [[ -f $password_file ]] || { test_fail 'postgres_password secret file was not written'; return 1; }
+  assert_eq 640 "$(file_mode "$password_file")" 'postgres_password file mode' || return 1
+
+  local env_password
+  env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
+  [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
+  assert_eq "$env_password" "$(cat "$password_file")" 'postgres_password derives from the persisted POSTGRES_PASSWORD' || return 1
+
+  cp "$password_file" "$TEST_TMP/postgres-password-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/postgres-password-before-repeat" "$password_file" || {
+    test_fail 'repeated postgres_password write was not idempotent'; return 1; }
+
+  SECRET_POSTGRES_PASSWORD=''
+  collect_or_generate_secrets
+  assert_eq "$env_password" "$(postgres_password_secret_content)" 'postgres_password re-derives from the persisted password' || return 1
+
+  printf '%s' 'tampered-password' >"$password_file"
+  expect_failure_with 'E_SECRET_ROTATION' write_postgres_password_secret_file || return 1
   set_valid_inputs
 }
 
@@ -3198,8 +3337,8 @@ test_gitdeploy_env_and_secret_files() {
 
   local key_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   local webhook_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
-  assert_eq 600 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
-  assert_eq 600 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
+  assert_eq 640 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
+  assert_eq 640 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
   cmp -s "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" "$key_copy" || {
     test_fail 'GitHub App key copy content differs'; return 1; }
   # As root the installer hands both plane-read copies to uid 1000 (#810):
@@ -3225,7 +3364,7 @@ test_gitdeploy_env_and_secret_files() {
   mv "$TEST_TMP/gitdeploy-secrets/webhook-secret.valid" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
 
   local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
-  assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
+  assert_eq 640 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
   local runner_token_value
   runner_token_value=$(cat "$runner_token_copy")
   ((${#runner_token_value} >= 32)) || { test_fail 'generated git runner token is too short'; return 1; }
@@ -3242,14 +3381,35 @@ test_gitdeploy_env_and_secret_files() {
   assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
   assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
 
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+GIT_RUNNER_NETWORK_IMAGE=ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GIT_RUNNER_DNS_SERVERS=1.1.1.1,2606:4700:4700::1111
+GIT_RUNNER_DENY_CIDRS=203.0.113.0/24,2001:db8:42::/48
+EOF
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  GIT_RUNNER_NETWORK_IMAGE=''
+  GIT_RUNNER_DNS_SERVERS=''
+  GIT_RUNNER_DENY_CIDRS=''
   reconfigure_load_existing_nonsecrets
   assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
   assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
   assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
+  assert_eq 'ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$GIT_RUNNER_NETWORK_IMAGE" 'reconfigure preserves network holder image' || return 1
+  assert_eq '1.1.1.1,2606:4700:4700::1111' "$GIT_RUNNER_DNS_SERVERS" 'reconfigure preserves network DNS servers' || return 1
+  assert_eq '203.0.113.0/24,2001:db8:42::/48' "$GIT_RUNNER_DENY_CIDRS" 'reconfigure preserves network deny CIDRs' || return 1
   validate_input_configuration
+  local reconfigured_env
+  reconfigured_env=$(render_env_content)
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_NETWORK_IMAGE='ghcr.io/becoolme/openflare-git-runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'" || return 1
+  assert_content_line "$reconfigured_env" "GIT_RUNNER_DENY_CIDRS='203.0.113.0/24,2001:db8:42::/48'" || return 1
+  GIT_RUNNER_DNS_SERVERS=$'1.1.1.1\nGIT_BUILDER_EGRESS=bridge'
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain control characters' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS="1.1.1.1'8.8.8.8"
+  expect_failure_with 'GIT_RUNNER_DNS_SERVERS must not contain a single quote' render_env_content || return 1
+  GIT_RUNNER_DNS_SERVERS='1.1.1.1,2606:4700:4700::1111'
   write_github_secret_files
   cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
     test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
@@ -3317,8 +3477,8 @@ test_acme_ca_pem_copy_pipeline() {
   local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
   local copy_one="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-1.pem"
   [[ -f $copy_zero && -f $copy_one ]] || { test_fail 'PEM copies missing from config root'; return 1; }
-  assert_eq 600 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
+  assert_eq 640 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
   cmp -s "$pem_one_expected" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem,/acme-ca/ca-1.pem' || return 1
   if grep -Fq "$pem_one" "$OPENFLARE_ENV_FILE"; then
@@ -3343,6 +3503,9 @@ test_acme_ca_pem_copy_pipeline() {
 test_acme_ca_pem_managed_reference_reconfigure() {
   test_begin 'reconfigure reloads installer-managed CA container references without operator input'
   set_valid_inputs
+  # Real (non-dry-run) env writes: keep them off the shared default config
+  # root, which earlier cases in the same shard may leave in any state.
+  use_isolated_install_paths acme-ca-reconfigure
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem="$TEST_TMP/reconfigure-ca.pem"
@@ -6205,24 +6368,24 @@ test_config_root_exclusive_dir_contract() {
   INSTALLER_DRY_RUN=0
 
   prepare_config_layout
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'fresh config root mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'fresh secrets directory mode' || return 1
-  assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/config")" 'fresh generated config directory mode' || return 1
-  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'fresh ACME CA directory mode' || return 1
-  assert_eq 755 "$(file_mode "$OPENFLARE_TRAEFIK_DYNAMIC_DIR")" 'fresh Traefik dynamic directory mode' || return 1
+  assert_eq 770 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'fresh config root mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'fresh secrets directory mode' || return 1
+  assert_eq 775 "$(file_mode "$OPENFLARE_CONFIG_ROOT/config")" 'fresh generated config directory mode' || return 1
+  assert_eq 750 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'fresh ACME CA directory mode' || return 1
+  assert_eq 775 "$(file_mode "$OPENFLARE_TRAEFIK_DYNAMIC_DIR")" 'fresh Traefik dynamic directory mode' || return 1
   prepare_config_layout
 
   use_isolated_install_paths shared-config-root
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   chmod 755 "$OPENFLARE_CONFIG_ROOT"
-  expect_failure_with 'must be mode 0700' prepare_config_layout || return 1
+  expect_failure_with 'must be mode 0770' prepare_config_layout || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'shared config-root mode was not chmodded' || return 1
 
   use_isolated_install_paths drifted-secret-dir
   mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
-  chmod 700 "$OPENFLARE_CONFIG_ROOT"
+  chmod 770 "$OPENFLARE_CONFIG_ROOT"
   chmod 755 "$OPENFLARE_CONFIG_ROOT/secrets"
-  expect_failure_with 'config secrets directory must be mode 0700' prepare_config_layout || return 1
+  expect_failure_with 'config secrets directory must be mode 0750' prepare_config_layout || return 1
   assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'drifted secrets directory mode was not chmodded' || return 1
 
   # Ownership is independent evidence from mode. The mock is subshell-scoped
@@ -7941,6 +8104,26 @@ EOF_DOCTOR
   DOCTOR_TEST_MEMINFO="$TEST_TMP/$name/meminfo"
   printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
 
+  DOCTOR_TEST_CELL_CONFIG_DIR="$TEST_TMP/$name/cell-config"
+  mkdir -p "$DOCTOR_TEST_CELL_CONFIG_DIR"
+  cat >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml" <<'EOF_DOCTOR_HOST'
+cellId = "local"
+listenAddr = "0.0.0.0:8080"
+
+[ingress.clientIp]
+trustedCidrs = ["172.31.42.250/32", "172.31.42.248/32"]
+EOF_DOCTOR_HOST
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-provider.toml"
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-sql.toml"
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/cell-controller.toml"
+  local doctor_template_dir="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/config"
+  mkdir -p "$doctor_template_dir"
+  : >"$doctor_template_dir/of-host.toml"
+  : >"$doctor_template_dir/of-provider.toml"
+  : >"$doctor_template_dir/of-sql.toml"
+  : >"$doctor_template_dir/cell-controller.toml"
+  touch -t 202001010000 "$doctor_template_dir"/*.toml
+
   DOCTOR_TEST_PS='postgres|oa-postgres-1|running|Up 2 hours (healthy)
 plane|oa-plane-1|running|Up 2 hours (healthy)
 console|oa-console-1|running|Up 2 hours (healthy)
@@ -7957,6 +8140,8 @@ cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
   DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":42,"ackStatus":"ACKED","issuedAt":"2026-12-05T11:55:00.000Z"}]}}'
   DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b2","kind":"scheduled","status":"done","requestedAt":"2026-12-05T06:00:00.000Z","finishedAt":"2026-12-05T06:01:00.000Z","uploads":[{"destinationId":"d1","name":"r2","status":"done"}]},{"id":"b1","status":"done","requestedAt":"2026-12-04T06:00:00.000Z","finishedAt":"2026-12-04T06:01:00.000Z","uploads":[]}]}}'
   DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[{"id":"d1","name":"r2","type":"s3","endpoint":"https://***@r2.example.com","bucket":"of-backups","accessKey":"AKIAEXAMPLE","enabled":true}]}}'
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[]}}'
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[]}}'
   DOCTOR_TEST_PLANE_PROBE_RC=0
 }
 
@@ -7994,7 +8179,19 @@ doctor_test_run() {
           fi
           ;;
         inspect)
-          printf 'running\n'
+          if [[ $* == *NetworkSettings.Networks* ]]; then
+            case $* in
+              *oa-cell-router-1*) printf '%s\n' "${DOCTOR_TEST_ROUTER_IP:-172.31.42.248}" ;;
+              *oa-traefik-1*) printf '%s\n' "${DOCTOR_TEST_TRAEFIK_IP:-172.31.42.250}" ;;
+            esac
+          else
+            printf 'running\n'
+          fi
+          ;;
+        volume)
+          if [[ $* == *cell-config* ]]; then
+            printf '%s\n' "$DOCTOR_TEST_CELL_CONFIG_DIR"
+          fi
           ;;
         port)
           printf '127.0.0.1:8787\n'
@@ -8026,7 +8223,9 @@ doctor_test_run() {
       case $url in
         https://openflare-doctor-probe.example.com/) printf '404 page not found\n' >"$out"; printf 404 ;;
         */api/v1/cells/local/publications*) printf '%s' "$DOCTOR_TEST_PUBLICATIONS" >"$out"; printf 200 ;;
+        */api/v1/cells/local/r2/buckets*) printf '%s' "$DOCTOR_TEST_BUCKETS" >"$out"; printf 200 ;;
         */api/v1/cells) printf '{"data":{"cells":[{"cellId":"local","status":"ACTIVE"}]}}' >"$out"; printf 200 ;;
+        */api/v1/observability/operations*) printf '%s' "$DOCTOR_TEST_R2_STATS" >"$out"; printf 200 ;;
         */api/v1/backups) printf '%s' "$DOCTOR_TEST_BACKUPS" >"$out"; printf 200 ;;
         */api/v1/backup-destinations) printf '%s' "$DOCTOR_TEST_DESTINATIONS" >"$out"; printf 200 ;;
         *) printf 'unexpected url %s\n' "$url" >&2; return 7 ;;
@@ -8127,8 +8326,10 @@ test_doctor_reports_standalone_public_tcp() {
 
 test_doctor_reports_builds_profile() {
   test_begin 'doctor validates the builds profile registry settings and expects its services'
-  # Healthy builds profile: settings present, secret/TLS files non-empty.
+  # Healthy builds profile: settings present, secret/TLS files non-empty,
+  # and dockerd provides runsc.
   doctor_test_fixture doctor-builds
+  DOCTOR_TEST_RUNTIMES='{"runc":{},"runsc":{}}'
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,builds/' "$OPENFLARE_ENV_FILE"
   rm -f "$OPENFLARE_ENV_FILE.bak"
   DOCTOR_TEST_PS+=$'\nbuild-registry|oa-build-registry-1|running|Up 2 hours (healthy)'
@@ -8154,10 +8355,38 @@ EOF_BUILDS
   assert_eq 0 "$DOCTOR_TEST_RC" "builds doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  builds +registry host registry\.example\.com: token, credential secret and TLS material present \(team quota 1073741824 bytes\)' || return 1
   doctor_test_expect_line '^PASS  runner-plane +build-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  builds-runtime +dockerd provides runsc' || return 1
   if grep -Fq 'registry-credential-secret-for-doctor-test' "$DOCTOR_TEST_OUT" || grep -Fq 'registry-tls-key-for-doctor-test' "$DOCTOR_TEST_OUT"; then
     test_fail "doctor printed a builds secret: $(cat "$DOCTOR_TEST_OUT")"
     return 1
   fi
+
+  # Single-owner without runsc warns but does not fail doctor.
+  DOCTOR_TEST_RUNTIMES='{"runc":{}}'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "builds single-owner missing runsc exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  builds-runtime +dockerd has no runsc runtime' || return 1
+
+  # Shared trust mode without runsc fails closed.
+  printf 'OPENFLARE_TRUST_MODE=shared\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds shared missing runsc exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires the gVisor runsc runtime for image builds, but dockerd has no runsc runtime' || return 1
+
+  # Shared trust mode also requires the explicit runsc setting even when
+  # dockerd offers runsc, so a later runtime removal cannot silently fall back.
+  DOCTOR_TEST_RUNTIMES='{"runc":{},"runsc":{}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds shared auto runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +shared trust mode requires BUILD_RUNNER_RUNTIME=runsc for image builds \(got auto\)' || return 1
+
+  # An invalid runtime value fails even when dockerd provides runsc.
+  sed -i.bak -e 's/^OPENFLARE_TRUST_MODE=.*/OPENFLARE_TRUST_MODE=single-owner/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  printf 'BUILD_RUNNER_RUNTIME=kata\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "builds invalid runtime exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  builds-runtime +BUILD_RUNNER_RUNTIME must be runsc, auto or runc \(got kata\)' || return 1
 
   # Builds profile on but the required settings missing: every gap fails.
   doctor_test_fixture doctor-builds-missing
@@ -8187,6 +8416,13 @@ test_doctor_healthy_install_passes() {
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs pin the live cell-router IP 172\.31\.42\.248/32' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs trust the live Traefik IP 172\.31\.42\.250' || return 1
+  doctor_test_expect_line '^PASS  cell-render +rendered trustedCidrs include pinned OF_TRUSTED_CIDR entries \[172\.31\.42\.250/32\]' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs contain no entries beyond the pinned proxies' || return 1
+  doctor_test_expect_line '^PASS  cell-render +cellId local matches OF_CELL_ID' || return 1
+  doctor_test_expect_line '^PASS  cell-render +listenAddr 0\.0\.0\.0:8080 matches the base compose endpoint' || return 1
+  doctor_test_expect_line '^PASS  render-mtime +rendered configs are no older than the checkout templates' || return 1
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
@@ -8196,6 +8432,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  tls +api api.example.com: valid until' || return 1
   doctor_test_expect_line '^PASS  edge-cell ' || return 1
   doctor_test_expect_line '^PASS  plane-api ' || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 0 buckets' || return 1
   doctor_test_expect_line '^PASS  cell-plane +cell local acknowledged revision 42' || return 1
   doctor_test_expect_line '^PASS  runner-plane +backup-runner reaches' || return 1
   doctor_test_expect_line '^PASS  runner-plane +git-runner reaches' || return 1
@@ -8216,6 +8453,131 @@ test_doctor_healthy_install_passes() {
     test_fail 'doctor issued a POST'
     return 1
   fi
+}
+
+test_doctor_reports_r2_stats() {
+  test_begin 'doctor surfaces persistent R2 stats failures and legacy bucket identities'
+  local physical='of-aaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+  doctor_test_fixture doctor-r2-stats-healthy
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "R2 stats healthy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 1 buckets' || return 1
+
+  doctor_test_fixture doctor-r2-stats-auth
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[{"id":"op-1","kind":"R2_STATS","status":"FAILED","error":"R2_PROVIDER_AUTH","resource":{"type":"r2","id":"media","name":"media"}}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats auth exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket media: R2 provider credentials were rejected \(R2_PROVIDER_AUTH\)' || return 1
+  doctor_test_expect_line '-> update the bucket backend credentials' || return 1
+
+  doctor_test_fixture doctor-r2-stats-legacy
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[{"bucket_name":"old-media","bucket_id":"vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa","team_id":"team","cluster_id":"local"}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats legacy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket old-media uses legacy physical id vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa' || return 1
+}
+
+test_doctor_rendered_cell_config_drift() {
+  test_begin 'doctor detects rendered cell config drift against the live topology'
+
+  # CIDR membership must compare the masked network bits, not the raw host
+  # bits modulo the prefix width. Broad-but-valid persisted ranges (the
+  # renderer accepts any prefix from /1) must still contain the proxy.
+  doctor_ipv4_cidr_contains '172.31.42.0/24' '172.31.42.250' || {
+    test_fail 'a /24 did not contain an address in its subnet'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '128.0.0.0/1' '200.0.0.0' || {
+    test_fail 'a /1 did not contain an address in its half of the space'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '0.0.0.0/0' '203.0.113.10' || {
+    test_fail 'a /0 did not contain an arbitrary address'
+    return 1
+  }
+  if doctor_ipv4_cidr_contains '172.31.42.0/25' '172.31.42.250'; then
+    test_fail 'a /25 contained an address outside its subnet'
+    return 1
+  fi
+
+  # The incident shape: the rendered list still trusts pinned/stale addresses,
+  # but none of its CIDRs contains the router address Docker actually assigned.
+  doctor_test_fixture doctor-render-router-drift
+  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.251\/32/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "router drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.251/32\] do not pin the live cell-router IP 172\.31\.42\.248/32' || return 1
+  doctor_test_expect_line '-> re-run cell-init with the container' || return 1
+
+  # Exactness matters as well as reachability. Appending the live router /32
+  # must not hide a stale proxy or an over-broad subnet that cell-init would
+  # never render, since either one would still be trusted as a client-IP hop.
+  doctor_test_fixture doctor-render-router-cidr
+  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.248\/32", "172.31.42.251\/32", "172.31.42.0\/24/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "extra trusted CIDR doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs contain entries cell-init would not render: \[172\.31\.42\.251/32,172\.31\.42\.0/24\]' || return 1
+
+  # The persisted pinned proxy CIDR must survive cell-init's render exactly;
+  # trusting only the router would hide a stale or hand-edited Traefik entry.
+  doctor_test_fixture doctor-render-pinned-drift
+  printf 'OF_TRUSTED_CIDR=198.51.100.10/32\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "pinned CIDR drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.248/32\] lack pinned OF_TRUSTED_CIDR entries \[198\.51\.100\.10/32\]' || return 1
+
+  # The pinned Traefik hop is part of the same trust chain: removing its
+  # address makes client identity stop at the wrong proxy even when the
+  # cell-router itself is trusted.
+  doctor_test_fixture doctor-render-traefik-drift
+  sed -i.bak 's/"172\.31\.42\.250\/32", //' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "Traefik drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.248/32\] do not contain the live Traefik IP 172\.31\.42\.250' || return 1
+
+  # Cell identity is compose-resolved from OF_CELL_ID (default local) and must
+  # match the of-host config cell-init rendered.
+  doctor_test_fixture doctor-render-cell-drift
+  sed -i.bak 's/cellId = "local"/cellId = "stale-cell"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "cell id drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered cellId stale-cell does not match OF_CELL_ID local' || return 1
+
+  # With Containers on, of-host must bind the compose-resolved gateway and
+  # port. The defaults are not hard-coded into the assertion: custom persisted
+  # values are part of the expected endpoint.
+  doctor_test_fixture doctor-render-listen-drift
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF_RENDER_CONTAINERS'
+OPENFLARE_ENABLE_CONTAINERS=1
+OF_CONTAINERS_HOST_ADDR=172.31.42.10
+OF_CONTAINERS_HOST_PORT=19001
+EOF_RENDER_CONTAINERS
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "listen drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered listenAddr 0\.0\.0\.0:8080 does not match the Containers overlay endpoint 172\.31\.42\.10:19001' || return 1
+
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.10:19001"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "correct containers listen doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  cell-render +listenAddr 172\.31\.42\.10:19001 matches the Containers overlay endpoint' || return 1
+
+  # A template newer than the rendered output is the staleness signal: the
+  # checkout moved forward but cell-init never re-ran. Use a non-of-host file
+  # so the test covers the whole rendered set, not just the file parsed above.
+  doctor_test_fixture doctor-render-stale
+  touch -t 201901010000 "$DOCTOR_TEST_CELL_CONFIG_DIR/cell-controller.toml"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "stale render doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  render-mtime +rendered config is older than checkout templates: cell-controller\.toml \(' || return 1
+  doctor_test_expect_line '-> re-run cell-init with the container' || return 1
 }
 
 test_doctor_failures_exit_nonzero() {
@@ -8283,6 +8645,8 @@ test_doctor_containers_overlay_retires_plane_loopback() {
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
   rm -f "$OPENFLARE_ENV_FILE.bak"
   printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.1:18080"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
   DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "retired plane-loopback must not fail doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
@@ -8350,6 +8714,8 @@ OF_STANDALONE_RUNTIME=runsc
 OF_STANDALONE_ENFORCE_DISK_QUOTA=1
 EOF
   rm -f "$OPENFLARE_ENV_FILE.bak"
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.1:18080"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
   local mounts="$TEST_TMP/doctor-trust.mounts"
   cat >"$mounts" <<'EOF'
 /dev/root / ext4 rw,relatime 0 0
@@ -8846,7 +9212,7 @@ test_ofctl_fixture_installation() {
   local config_name=${2:-config}
   local root="$TEST_TMP/$name"
   mkdir -p "$root/install" "$root/$config_name"
-  chmod 700 "$root/$config_name"
+  chmod 770 "$root/$config_name"
   : >"$root/install/docker-compose.all-in-one.yml"
   : >"$root/install/docker-compose.all-in-one.containers.yml"
   : >"$root/install/docker-compose.all-in-one.standalone-containers.yml"
@@ -9431,7 +9797,7 @@ test_ofctl_uninstall_reinstall_adopts_existing_state() {
   }
   assert_file_line "$root/config/.env" "POSTGRES_PASSWORD=$password" || \
     { test_fail 'reinstall rotated the database password the existing volume needs'; return 1; }
-  assert_eq 600 "$(file_mode "$root/config/.env")" \
+  assert_eq 640 "$(file_mode "$root/config/.env")" \
     'reinstall changed the env file mode' || return 1
 }
 
@@ -10944,6 +11310,7 @@ INSTALLER_TESTS=(
   test_release_generated_secret_overrides_builtin_length
   test_release_generated_secrets_fail_closed
   test_containers_inputs_env_and_compose
+  test_builds_runtime_inputs_env_and_compose
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched
   test_trust_switch_confirmation_and_noop_derivation
@@ -10966,6 +11333,7 @@ INSTALLER_TESTS=(
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
   test_database_url_secret_file
+  test_postgres_password_secret_file
   test_gitdeploy_env_and_secret_files
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure
@@ -11016,6 +11384,8 @@ INSTALLER_TESTS=(
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_r2_stats
+  test_doctor_rendered_cell_config_drift
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
   test_doctor_failures_exit_nonzero

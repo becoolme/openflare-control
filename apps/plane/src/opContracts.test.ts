@@ -75,7 +75,7 @@ maybe('kv/r2 op payload translation', () => {
   it('KV_PUT translates text value to valueBase64 and drops stray fields', async () => {
     const ns = await call('POST', `${base}/kv/namespaces`, { teamId: team, title: `kv-${suffix}` })
     expect(ns.status).toBe(201)
-    const nsId = ns.body.data.namespace.namespace_id
+    const nsId = ns.body.data.namespace.namespaceId
     const res = await call('POST', `${base}/kv/namespaces/${nsId}/ops`, {
       kind: 'KV_PUT',
       payload: { key: 'k', value: 'hello', strayField: 'must-not-cross-the-wire' },
@@ -100,7 +100,7 @@ maybe('kv/r2 op payload translation', () => {
 
   it('KV_PUT rejects a missing value', async () => {
     const ns = await call('POST', `${base}/kv/namespaces`, { teamId: team, title: `kv2-${suffix}` })
-    const nsId = ns.body.data.namespace.namespace_id
+    const nsId = ns.body.data.namespace.namespaceId
     const res = await call('POST', `${base}/kv/namespaces/${nsId}/ops`, {
       kind: 'KV_PUT',
       payload: { key: 'k' },
@@ -113,7 +113,7 @@ maybe('kv/r2 op payload translation', () => {
       teamId: team,
       title: `keys-${suffix}`,
     })
-    const { namespace_id: id, physical_id: resource } = ns.body.data.namespace
+    const { namespaceId: id, physicalId: resource } = ns.body.data.namespace
     const path = `${base}/kv/namespaces/${id}/ops`
     const boundary = 'é'.repeat(256)
     const tooLong = boundary + 'x'

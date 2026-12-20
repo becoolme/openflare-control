@@ -1,7 +1,7 @@
 /**
  * Retention for Git-triggered deployment history and webhook delivery receipts.
  *
- *   PLANE_GIT_DEPLOYMENT_KEEP=50                 # newest jobs per worker
+ *   PLANE_GIT_DEPLOYMENT_KEEP=50                 # newest terminal jobs per worker or app target
  *   PLANE_GIT_DEPLOYMENT_RETENTION_DAYS=30       # older terminal jobs beyond keep
  *   PLANE_GIT_WEBHOOK_RETENTION_DAYS=30          # receipts (redelivery dedupe)
  *   PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS=7   # ignored/deduplicated receipts
@@ -12,13 +12,16 @@
  * they are reconciled by the lease/requeue path instead.
  */
 import type { Pool } from 'pg'
+import { TERMINAL_GIT_DEPLOYMENT_STATUSES } from './gitDeploymentModel.js'
 import {
   deleteBatched,
   type BatchedDeleteOptions,
   type BatchedDeleteResult,
 } from './retentionBatch.js'
 
-const TERMINAL_DEPLOYMENT_STATUSES = "'SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'"
+const TERMINAL_DEPLOYMENT_STATUSES = TERMINAL_GIT_DEPLOYMENT_STATUSES.map(
+  (status) => `'${status}'`
+).join(',')
 const IGNORED_WEBHOOK_OUTCOMES =
   "'DEDUPLICATED','IGNORED_EVENT','IGNORED_REF','IGNORED_DELETION','IGNORED_REPOSITORY','IGNORED_BRANCH'"
 
@@ -37,10 +40,15 @@ export interface GitRetentionReport {
 }
 
 /**
- * Keep the newest `deploymentKeep` jobs per worker, plus every job newer than
- * `deploymentRetentionDays`. Both bounds are independent: `keep` protects the
- * recent history the UI pages through, and the age bound keeps a quiet worker
- * from retaining years of jobs. A zero bound disables that dimension.
+ * Keep the newest `deploymentKeep` terminal jobs for each deployment target,
+ * plus every terminal job newer than `deploymentRetentionDays`. Worker targets
+ * rank by their worker id and app targets by their container id; app rows have
+ * a NULL worker id, so partitioning by the worker alone would merge every app
+ * into one keep window. In-flight jobs are never deletion candidates and do
+ * not consume target-local keep slots. Both bounds are independent: `keep`
+ * protects the recent history the UI pages through, and the age bound keeps a
+ * quiet target from retaining years of jobs. A zero bound disables that
+ * dimension.
  */
 export async function pruneGitDeployments(
   pool: Pool,
@@ -56,16 +64,16 @@ export async function pruneGitDeployments(
       text: `delete from plane_git_deployments d
         where d.deployment_id in (
           select deployment_id from (
-            select d.deployment_id, d.status, d.created_at,
+            select d.deployment_id, d.created_at,
                    row_number() over (
-                     partition by d.worker_id
+                     partition by d.target_type, d.worker_id, d.container_id
                      order by d.created_at desc, d.deployment_id desc
                    ) as rn
               from plane_git_deployments d
+             where d.status in (${TERMINAL_DEPLOYMENT_STATUSES})
           ) ranked
            where ($1::int = 0 or ranked.rn > $1)
              and ($2::int = 0 or ranked.created_at < now() - ($2::int * interval '1 day'))
-             and ranked.status in (${TERMINAL_DEPLOYMENT_STATUSES})
            order by ranked.created_at, ranked.deployment_id
            limit $3
         )`,

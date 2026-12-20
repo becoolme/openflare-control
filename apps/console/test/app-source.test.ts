@@ -12,6 +12,8 @@ import {
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppSourceSettings from '~/components/AppSourceSettings.vue'
+import DetailPage from '~/pages/apps/[name].vue'
+import ServicesPage from '~/pages/apps/[name]/services.vue'
 import AppsPage from '~/pages/apps/index.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
@@ -22,6 +24,9 @@ import Select from '~/components/ui/Select.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
+import { zhCN } from '~/locales/zh-CN'
 
 const api = vi.fn()
 const toastOk = vi.fn()
@@ -166,10 +171,10 @@ function mountSettings() {
   })
 }
 
-function pageWith(row: Record<string, unknown>) {
+function pageWith(...rows: Record<string, unknown>[]) {
   for (const [name, value] of Object.entries({
     useLazyAsyncData: () => ({
-      data: ref({ apps: [row], supported: true }),
+      data: ref({ apps: rows, supported: true }),
       pending: ref(false),
       error: ref(null),
     }),
@@ -198,7 +203,9 @@ describe('app source settings', () => {
     const w = mountSettings()
     await flushPromises()
     expect(w.get('[data-app-source-settings]').text()).toContain('Source')
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('input[aria-label="Repository"]').setValue('acme/shop')
+    expect(dirtyGuardActive.value).toBe(true)
     await w.get('input[aria-label="Branch"]').setValue('release')
     await w.get('input[aria-label="Root directory"]').setValue('apps/web')
     await w.get('input[aria-label="Watch paths"]').setValue('packages/shared/**')
@@ -215,6 +222,108 @@ describe('app source settings', () => {
       buildArgs: {},
     })
     expect(toastOk).toHaveBeenCalledWith('Repository connected')
+    expect(dirtyGuardActive.value).toBe(false)
+  })
+
+  it('renders the app source panel in zh-CN without untranslated English copy', async () => {
+    gitApi.getBinding.mockRejectedValue(
+      new ConsoleApiError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
+    )
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    useI18n().setLocale('zh-CN')
+    try {
+      const w = mountSettings()
+      await flushPromises()
+      const text = w.get('[data-app-source-settings]').text().replace(/\s+/g, ' ')
+      expect(text).toContain(zhCN['appSource.title'])
+      expect(text).toContain(zhCN['gitSource.repository'])
+      expect(text).toContain(zhCN['gitSource.branch'])
+      expect(text).toContain(zhCN['gitSource.rootDirectory'])
+      expect(text).toContain(zhCN['gitSource.watchPaths'])
+      expect(text).toContain(zhCN['appSource.connectRepository'])
+      expect(text).toContain(zhCN['appSource.strategy'])
+      for (const english of [
+        'Source',
+        'Repository',
+        'Branch',
+        'Root directory',
+        'Watch paths',
+        'Connect repository',
+        'Browse repositories',
+        'Strategy',
+        'Dockerfile path',
+        'Build stage',
+        'Node.js version',
+        'Detect from repository',
+      ]) {
+        expect(text, english).not.toContain(english)
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
+  it('edits the Node.js version as overrides.runtimeVersion and keeps other overrides', async () => {
+    const existing = binding({ overrides: { framework: 'next', runtimeVersion: '20' } })
+    gitApi.getBinding.mockResolvedValue({ binding: existing })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+    gitApi.putBinding.mockImplementation(async (_cell, _team, _name, body) => ({
+      binding: binding({ overrides: body.overrides ?? {} }),
+    }))
+
+    const w = mountSettings()
+    await flushPromises()
+    expect(w.get('[data-source-binding]').text()).toContain('Node.js version')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('20')
+    const options = select.findAll('option').map((option) => option.attributes('value'))
+    expect(options).toEqual(['', '26', '24', '22', '20', '18', '16'])
+    await select.setValue('24')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next', runtimeVersion: '24' } })
+    )
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    await w.get('select[aria-label="Node.js version for generated builds"]').setValue('')
+    await w.get('form[aria-label="App source"]').trigger('submit')
+    await flushPromises()
+    expect(gitApi.putBinding).toHaveBeenLastCalledWith(
+      CELL,
+      TEAM,
+      'api',
+      expect.objectContaining({ overrides: { framework: 'next' } })
+    )
+  })
+
+  it('hides the Node.js version for Dockerfile builds and keeps an unlisted stored value', async () => {
+    gitApi.getBinding.mockResolvedValue({
+      binding: binding({ overrides: { runtimeVersion: '23' } }),
+    })
+    gitApi.getInstallations.mockResolvedValue({ installations: [installation] })
+
+    const w = mountSettings()
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')!
+      .trigger('click')
+    const select = w.get('select[aria-label="Node.js version for generated builds"]')
+    expect((select.element as HTMLSelectElement).value).toBe('23')
+    expect(select.findAll('option').map((option) => option.attributes('value'))[1]).toBe('23')
+    await w.get('select[aria-label="Build strategy"]').setValue('dockerfile')
+    expect(w.find('select[aria-label="Node.js version for generated builds"]').exists()).toBe(false)
   })
 
   it('does not offer Connect when the binding read fails', async () => {
@@ -314,6 +423,92 @@ describe('apps list source column', () => {
     expect(source.text()).toContain('ACTIVE')
     expect(source.get('a').attributes('data-to')).toBe(
       JSON.stringify(`/apps/api/settings?team=${TEAM}`)
+    )
+  })
+})
+
+describe('app stack navigation', () => {
+  const service = (name: string, key: string, teamId = TEAM, id = 'stack-1') => ({
+    kind: 'standalone',
+    name,
+    teamId,
+    status: 'ACTIVE',
+    image: 'acme/image',
+    hostnames: [],
+    stack: { id, source: 'plausible', serviceKey: key, primary: key === 'web' },
+  })
+  const web = service('api', 'web')
+  const db = service('api-db', 'db')
+  const other = service('other', 'web', 'team-2')
+  const separate = service('another', 'web', TEAM, 'stack-2')
+
+  it('groups by team and stack, keeps standalone apps visible and expands search matches', async () => {
+    const w = pageWith(db, { ...web, name: 'solo', stack: null }, web, other, separate)
+    await flushPromises()
+    const headings = w.findAll('.stack-heading button')
+    expect(headings).toHaveLength(3)
+    expect(headings[0]!.text()).toContain('api')
+    expect(w.findAll('[data-app]').map((row) => row.attributes('data-app'))).toEqual([
+      'api',
+      'api-db',
+      'solo',
+      'other',
+      'another',
+    ])
+    await headings[0]!.trigger('click')
+    expect(headings[0]!.attributes('aria-expanded')).toBe('false')
+    expect(w.find('[data-app="api-db"]').exists()).toBe(false)
+    expect(w.get('[data-app="solo"]').isVisible()).toBe(true)
+    expect(w.get('[data-app="other"]').isVisible()).toBe(true)
+    await w.get('input').setValue('api-db')
+    expect(w.get('[data-app="api-db"]').isVisible()).toBe(true)
+    expect(w.findAll('[data-app]')).toHaveLength(1)
+  })
+
+  it('only shows the Services tab for stack members', async () => {
+    const detail = ref<{ container: Record<string, unknown> }>({ container: web })
+    vi.stubGlobal('useStandaloneContainer', () => ({ detail, refresh: vi.fn() }))
+    vi.stubGlobal('useCopy', () => ({ copy: vi.fn() }))
+    const w = mount(DetailPage, {
+      global: {
+        components: { UiBadge: Badge, UiIcon: Icon, UiTab: NuxtLink },
+        stubs: {
+          UiTabs: { template: '<nav><slot /></nav>' },
+          UiSkeletonPage: true,
+          UiButton: true,
+          NuxtPage: true,
+          UiIconButton: true,
+        },
+      },
+    })
+    const links = () => w.findAll('nav a').map((a) => a.attributes('data-to'))
+    const services = JSON.stringify(`/apps/api/services?team=${TEAM}`)
+    expect(links()).toContain(services)
+    detail.value = { container: { ...web, stack: null } }
+    await flushPromises()
+    expect(links()).not.toContain(services)
+    w.unmount()
+  })
+
+  it('links only members of the current team and stack, with the current app marked', async () => {
+    vi.stubGlobal('useStandaloneContainer', () => ({ detail: ref({ container: web }) }))
+    api.mockResolvedValue({ containers: [db, other, separate, web] })
+    vi.stubGlobal('useLazyAsyncData', (_key: unknown, load: () => Promise<unknown>) => {
+      const data = ref<unknown>(null)
+      void load().then((rows) => {
+        data.value = rows
+      })
+      return { data, pending: ref(false), error: ref(null) }
+    })
+    const w = mountComponent(ServicesPage)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      `/api/v1/cells/${CELL}/containers?kind=standalone&teamId=${TEAM}`
+    )
+    expect(w.findAll('[data-service]')).toHaveLength(2)
+    expect(w.get('[aria-current="page"]').text()).toBe('api')
+    expect(w.get('[data-service="db"] a').attributes('data-to')).toBe(
+      JSON.stringify(`/apps/api-db?team=${TEAM}`)
     )
   })
 })

@@ -146,6 +146,14 @@ export function assertRecipe(body, assertions) {
           `recipe lower bound ${a.path}`
         )
         break
+      // For a measurement the runtime may not report: null is a valid reading,
+      // but an absent field or a malformed value is not.
+      case 'gteOrNull':
+        assert.ok(
+          v === null || (typeof v === 'number' && Number.isFinite(v) && v >= a.value),
+          `recipe nullable lower bound ${a.path}`
+        )
+        break
       case 'match':
         assert.ok(typeof v === 'string' && new RegExp(a.value).test(v), `recipe pattern ${a.path}`)
         break
@@ -254,6 +262,7 @@ export function validateLiveRecipe(scenario) {
           'type',
           'iso',
           'gte',
+          'gteOrNull',
           'match',
           'includes',
           'absentText',
@@ -274,10 +283,10 @@ export function validateLiveRecipe(scenario) {
           typeof a.value === 'number' && Number.isFinite(a.value),
           'sumEqual requires a finite expected total'
         )
-      if (a.op === 'someGte')
+      if (a.op === 'someGte' || a.op === 'gteOrNull')
         assert.ok(
           typeof a.value === 'number' && Number.isFinite(a.value),
-          'someGte requires a finite expected minimum'
+          `${a.op} requires a finite expected minimum`
         )
     }
     if (step.op === 'metric')
@@ -322,11 +331,12 @@ export async function runLiveRecipe({
       if (step.op === 'requireCapability') {
         const info = await data('GET', vars.root)
         if (info.capabilities?.[step.capability] !== true) {
-          const error = new Error(
-            `required cell capability ${step.capability} unavailable; ${scenario.prerequisites?.join('; ') ?? 'enable the real backend'}`
+          throw Object.assign(
+            new Error(
+              `required cell capability ${step.capability} unavailable; ${scenario.prerequisites?.join('; ') ?? 'enable the real backend'}`
+            ),
+            { code: 'MATRIX_PREREQUISITE_UNAVAILABLE' }
           )
-          error.code = 'MATRIX_PREREQUISITE_UNAVAILABLE'
-          throw error
         }
         return { capability: step.capability, available: true }
       }

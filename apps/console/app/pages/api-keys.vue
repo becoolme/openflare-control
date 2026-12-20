@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDirtyDiscard, dirtyGuardActive, useDirtyGuard } from '~/composables/useDirtyGuard'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -25,9 +26,28 @@ interface ApiKey {
 // full-access credential — it still cannot manage keys.
 const RESOURCES = [
   'workers', 'kv', 'd1', 'r2', 'queues', 'k2', 'hyperdrive', 'pg', 'workflows',
-  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'observability', 'vectorize', 'flagship',
+  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'log-exports', 'observability', 'vectorize', 'flagship', 'system',
 ] as const
 
+const { activeTeam, teams, resolving: teamResolving, refresh: loadTeams } = useTeamSelection()
+const cfTeam = ref(activeTeam.value)
+onMounted(async () => {
+  if (!teams.value.length) await loadTeams()
+  if (!teams.value.some((team) => team.teamId === cfTeam.value)) cfTeam.value = activeTeam.value
+})
+// The token form is keyed by team, so picking another team remounts it and
+// discards a half-entered token exactly like a shell context switch.
+function guardCfTeamSelection(value: unknown) {
+  const selected = typeof value === 'string' ? value : ''
+  if (selected === cfTeam.value) return true
+  if (!dirtyGuardActive.value) return true
+  const previous = cfTeam.value
+  void confirmDirtyDiscard().then((confirmed) => {
+    if (!confirmed || cfTeam.value !== previous) return
+    if (teams.value.some((team) => team.teamId === selected)) cfTeam.value = selected
+  })
+  return false
+}
 const action = useAction()
 const { data, pending, error, refresh } = useLazyAsyncData('api-keys', () =>
   consoleApi<{ keys: ApiKey[] }>('/api/v1/api-keys')
@@ -44,6 +64,15 @@ const createError = ref<string | null>(null)
 const fieldErrors = reactive({ label: '', expiresAt: '', scopes: '' })
 const createForm = ref<HTMLFormElement | null>(null)
 const createdToken = ref<string | null>(null)
+const createDirty = computed(
+  () =>
+    showCreate.value &&
+    (label.value !== '' ||
+      expiresAt.value !== '' ||
+      fullAccess.value ||
+      Object.values(picks).some((permission) => permission !== undefined))
+)
+useDirtyGuard(createDirty, { contextSensitive: false })
 
 function scopesFromPicks(): string[] {
   if (fullAccess.value) return ['*']
@@ -160,6 +189,19 @@ async function copyToken() {
         <UiIcon name="plus" />Create API key
       </UiButton>
     </div>
+
+    <section v-if="teamResolving && !teams.length" class="card pnl">
+      <UiSkeleton :lines="3" />
+    </section>
+    <section v-else-if="teams.length" class="card pnl">
+      <header class="pnl-h">
+        <h2 class="pnl-t">Cloudflare DNS</h2>
+        <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" aria-label="Team">
+          <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ team.name || team.teamId }}</option>
+        </UiSelect>
+      </header>
+      <CloudflareTokens v-if="cfTeam" :key="cfTeam" :team="cfTeam" manage />
+    </section>
 
     <!-- one-time token display -->
     <section v-if="createdToken" class="card pnl">

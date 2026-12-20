@@ -12,7 +12,7 @@ type Row = {
   note: string
 }
 
-const { activeCell, refresh } = useCellSelection()
+const { activeCell, refresh, resolving: cellResolving } = useCellSelection()
 const rows = ref<Row[]>([])
 const pending = ref(true)
 const error = ref<string | null>(null)
@@ -164,7 +164,7 @@ onMounted(run)
           <tr><th>Feature</th><th>Endpoint</th><th>Status</th><th>Notes</th></tr>
         </thead>
         <tbody>
-          <tr v-if="pending"><td colspan="4" class="muted" style="padding: 18px">Probing…</td></tr>
+          <UiSkeletonRows v-if="pending || cellResolving" :cols="4" label="Probing…" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="run()">Retry</UiButton></td></tr>
           <tr v-else-if="!activeCell"><td colspan="4" class="muted" style="padding: 18px">Select a cell to probe its API coverage; no endpoints were checked.</td></tr>
           <tr v-for="row in rows" :key="row.feature + row.endpoint">

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
   containerPlatform,
+  extractReleaseAssetSha256,
+  extractReleaseRecordTag,
   fetchReleaseImageDigests,
   imageReferenceBasename,
   parseReleaseImageDigestRecord,
@@ -15,6 +17,7 @@ import {
   RELEASE_TRAIN_IMAGE_NAMES,
 } from '../lib/releaseImageDigests.mjs'
 import { HttpResponseTooLargeError } from '../lib/httpResponse.mjs'
+import { redirectThenSuccessFetch } from './redirectFetchHelpers.mjs'
 
 const hex = (seed) => createHash('sha256').update(seed).digest('hex')
 
@@ -283,6 +286,40 @@ test('release digest evidence parses strict lines without hardcoding the future 
   )
 })
 
+test('release tag and asset sha256 bindings are extracted strictly', () => {
+  const text = record({
+    extra: `\n# tag: v1.2.3\n# ofctl-sha256: ${hex('ofctl')}\n# install-sha256: ${hex('install')}`,
+  })
+  assert.equal(extractReleaseRecordTag(text), 'v1.2.3')
+  assert.equal(extractReleaseAssetSha256(text, 'ofctl'), hex('ofctl'))
+  assert.equal(extractReleaseAssetSha256(text, 'install'), hex('install'))
+  assert.equal(parseReleaseImageDigestRecord(text).size, RELEASE_TRAIN_IMAGE_NAMES.length)
+
+  for (const malformed of [
+    record(),
+    record({ extra: `\n# tag: v1.2.3\n# tag: v1.2.4` }),
+    record({ extra: `\n# tag: latest` }),
+  ]) {
+    assert.throws(() => extractReleaseRecordTag(malformed))
+  }
+
+  assert.throws(() => extractReleaseAssetSha256(record(), 'ofctl'), /0 ofctl sha256 bindings/)
+  assert.throws(
+    () =>
+      extractReleaseAssetSha256(
+        record({ extra: `\n# ofctl-sha256: ${hex('one')}\n# ofctl-sha256: ${hex('two')}` }),
+        'ofctl'
+      ),
+    /2 ofctl sha256 bindings/
+  )
+  assert.throws(
+    () =>
+      extractReleaseAssetSha256(record({ extra: `\n# ofctl-sha256: ${'A'.repeat(64)}` }), 'ofctl'),
+    /binding is malformed/
+  )
+  assert.throws(() => extractReleaseAssetSha256(record(), '../ofctl'), /invalid release asset/)
+})
+
 test('discovery completeness requires the current train while allowing train growth', () => {
   const complete = parseReleaseImageDigestRecord(record())
   assert.equal(validateReleaseImageDigestTrainCompleteness(complete), complete)
@@ -515,4 +552,45 @@ test('fetchReleaseImageDigests rejects an oversized streamed record without buff
   // 64 KiB cap / 4 KiB chunks; the stream may pre-pull one chunk but the
   // remaining chunks are never read.
   assert.ok(body.pulls() <= 22, `pulled ${body.pulls()} chunks`)
+})
+
+test('fetchReleaseImageDigests refuses an http redirect before requesting its target', async () => {
+  const redirect = redirectThenSuccessFetch({
+    location: 'http://169.254.169.254/latest/meta-data',
+    finalBody: record(),
+  })
+
+  await assert.rejects(
+    fetchReleaseImageDigests('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: fixtureTemplate,
+    }),
+    /non-https/
+  )
+
+  assert.deepEqual(redirect.calls, [
+    {
+      url: 'https://example.invalid/v1.2.3/image-digests.txt',
+      redirect: 'manual',
+    },
+  ])
+})
+
+test('fetchReleaseImageDigests bounds redirect chains before the sixth target', async () => {
+  const redirect = redirectThenSuccessFetch({
+    location: '/redirect-next',
+    finalBody: record(),
+    hops: 7,
+  })
+
+  await assert.rejects(
+    fetchReleaseImageDigests('v1.2.3', {
+      fetchImpl: redirect.fetchImpl,
+      template: fixtureTemplate,
+    }),
+    /redirect limit/
+  )
+
+  assert.equal(redirect.calls.length, 6)
+  assert.ok(redirect.calls.every((call) => call.redirect === 'manual'))
 })

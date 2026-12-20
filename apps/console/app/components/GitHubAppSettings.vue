@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import {
   apiConnectGitHubApp,
   apiRotateGitHubAppKey,
@@ -9,7 +9,9 @@ import {
 } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useToasts } from '~/composables/useToast'
+import { safeHttpUrl } from '~/utils/safeHttpUrl'
 
 const props = defineProps<{
   apps: GitHubAppInfo[]
@@ -37,6 +39,14 @@ const connectForm = reactive({
   clientSecret: '',
 })
 const rotateForm = reactive({ appId: '', privateKeyPem: '' })
+const githubAppDirty = computed(
+  () =>
+    (dialog.value === 'create' &&
+      (createForm.ownerType !== 'User' || createForm.organization !== '')) ||
+    (dialog.value === 'connect' && Object.values(connectForm).some((value) => value !== '')) ||
+    (dialog.value === 'rotate' && rotateForm.privateKeyPem !== '')
+)
+useDirtyGuard(githubAppDirty, { contextSensitive: false })
 const connectErrors = reactive({ appId: '', privateKeyPem: '', webhookSecret: '' })
 
 const activeApp = () => props.apps.find((app) => app.status === 'ACTIVE') ?? null
@@ -190,14 +200,33 @@ async function submitRotate() {
   ok(t('githubApp.revokePreviousKey'))
 }
 
+const GITHUB_HOST = 'github.com'
+
 async function startInstall(app: GitHubAppInfo | null = activeApp()) {
   if (!app) return
+  formError.value = null
   const target = await action.run(() => apiStartGitHubAppInstall(app.appId), { silent: true })
   if (!target) {
     err(action.error.value ?? t('githubApp.installStartFailed'))
     return
   }
-  window.location.assign(target.url)
+  const url = safeHttpUrl(target.url, { allow: ['https:'] })
+  const parsed = url ? new URL(url) : null
+  if (
+    !url ||
+    !parsed ||
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== GITHUB_HOST ||
+    parsed.port ||
+    parsed.username ||
+    parsed.password
+  ) {
+    const message = t('githubApp.installStartFailed')
+    formError.value = message
+    err(message)
+    return
+  }
+  window.location.assign(url)
 }
 </script>
 

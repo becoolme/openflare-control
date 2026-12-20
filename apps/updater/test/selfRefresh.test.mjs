@@ -139,7 +139,7 @@ async function runHelper({ dockerScript, env = {} }) {
     },
     encoding: 'utf8',
   })
-  let marker = null
+  let marker
   try {
     marker = JSON.parse(await readFile(markerFile, 'utf8'))
   } catch {

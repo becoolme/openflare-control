@@ -72,7 +72,6 @@ maybe('management API edges', () => {
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
   const base = `/api/v1/cells/${cell}`
-
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -86,6 +85,7 @@ maybe('management API edges', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       hyperdriveDnsLookup,
+      activationAckTimeoutMs: 0,
     }
     app = createApp({
       ...deps,
@@ -1425,7 +1425,7 @@ maybe('management API edges', () => {
     // the dead team's queued and resulted ops.
     const doomedDbId = doomedDb.body.data.database.database_id as string
     // KV ops key on physical_id (`ofkv_…`), not namespace_id.
-    const doomedPhysical = doomedNs.body.data.namespace.physical_id as string
+    const doomedPhysical = doomedNs.body.data.namespace.physicalId as string
     await pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
        values ($1,$2,$3,'EXECUTE','{}'::jsonb)`,
@@ -1628,13 +1628,31 @@ maybe('management API edges', () => {
       title: `opd-kv-${suffix}`.slice(0, 63),
     })
     expect(ns.status).toBe(201)
-    const namespaceId = ns.body.data.namespace.namespace_id as string
+    const namespaceId = ns.body.data.namespace.namespaceId as string
     const op = await call(app, 'POST', `${base}/kv/namespaces/${namespaceId}/ops`, {
       kind: 'KV_GET',
       payload: { key: 'k' },
     })
     expect(op.status).toBe(202)
-    expect((await call(app, 'DELETE', `${base}/kv/namespaces/${namespaceId}`)).status).toBe(200)
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ storagePurge: true, kv: true, r2: true }),
+    ])
+    const kvDrop = await call(app, 'DELETE', `${base}/kv/namespaces/${namespaceId}`)
+    expect(kvDrop.status).toBe(202)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [op.body.data.opId])).rowCount
+    ).toBe(0)
+    const kvDropAck = await call(app, 'POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(kvDrop.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(kvDropAck.status).toBe(200)
     expect((await call(app, 'GET', `${base}/kv/namespaces/${namespaceId}/ops`)).status).toBe(404)
 
     const bucket = `opd-b-${suffix}`.slice(0, 63)
@@ -1646,7 +1664,21 @@ maybe('management API edges', () => {
       payload: { key: 'o' },
     })
     expect(r2op.status).toBe(202)
-    expect((await call(app, 'DELETE', `${base}/r2/buckets/${bucket}`)).status).toBe(200)
+    const r2Drop = await call(app, 'DELETE', `${base}/r2/buckets/${bucket}`)
+    expect(r2Drop.status).toBe(202)
+    expect(
+      (await pool.query('select 1 from plane_cell_ops where id=$1', [r2op.body.data.opId])).rowCount
+    ).toBe(0)
+    const r2DropAck = await call(app, 'POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(r2Drop.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(r2DropAck.status).toBe(200)
 
     await pool.query(
       `insert into plane_workflows (workflow_id, worker_id, team_id, cluster_id, name, class_name)

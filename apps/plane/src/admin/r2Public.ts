@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -30,6 +31,14 @@ import {
   type ActivatableVersion,
 } from './workers.js'
 import type { VersionBody } from './workers.js'
+import { lockWorkerEnvAndKeysBeforeCell, versionAdmissionLockKeys } from './workerVersionLocks.js'
+
+type TransactionalBundleStore = {
+  registerBundleObject(
+    input: { digest: string; bytes: number; createdById?: string | null },
+    client?: PoolClient
+  ): Promise<void>
+}
 
 /**
  * Public access to R2 buckets is served by a plane-synthesized system Worker:
@@ -306,6 +315,9 @@ export async function syncR2PublicAccess(
 ): Promise<void> {
   const name = r2PublicWorkerName(bucket.bucket_id)
   const workerId = bucket.team_id + ':' + name
+  const admissionKeys = versionAdmissionLockKeys(workerId, {
+    bindings: [{ type: 'R2', resourceId: bucket.bucket_name }],
+  })
   if (!options.applyDesiredState) {
     const domains = await domainRows(deps, bucket.bucket_name)
     if (!bucket.public_access && domains.length === 0) {
@@ -321,17 +333,27 @@ export async function syncR2PublicAccess(
       cellId: cell,
       cause: 'R2_PUBLIC_ACCESS',
       target: { workerId, requestTeamId: bucket.team_id },
-      // Take the bucket advisory lock BEFORE the cell lock: bucket
-      // create/delete take it in that same order, and inverting it here
-      // (cell lock held, waiting on the advisory) could deadlock against
-      // a concurrent bucket delete.
-      beforeCellLock: async (client) => {
-        await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
-          'r2:' + bucket.bucket_name,
-        ])
-      },
+      // Take the same admission locks as a normal deployment before the
+      // cell lock: the global bundle lock precedes the bucket lock, and
+      // bucket delete also takes the bucket lock before its cell lock. Taking
+      // the bundle lock inside the cell transaction would invert the order
+      // against concurrent deployments and deadlock.
+      beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+        workerId,
+        admissionKeys,
+        deps.advisoryLockTimeoutMs
+      ),
     },
     async (client, tx) => {
+      const {
+        rows: [purging],
+      } = await client.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+            and resource_key=$2 and payload->>'storage'='r2' limit 1`,
+        [cell, bucket.bucket_id]
+      )
+      if (purging) throw new OfControlError(409, 'R2 bucket deletion is pending')
       if (options.applyDesiredState) await options.applyDesiredState(client)
       // Desired state is read back inside the transaction, after the
       // caller's change landed — never from a pre-transaction snapshot.
@@ -376,11 +398,14 @@ export async function syncR2PublicAccess(
             compatibilityFlags: [],
           })
           const bytes = new Uint8Array(bundle.bytes)
-          await deps.store.registerBundleObject({
-            digest: bundle.digest,
-            bytes: bytes.byteLength,
-            createdById: 'plane-r2-public',
-          })
+          await (deps.store as unknown as TransactionalBundleStore).registerBundleObject(
+            {
+              digest: bundle.digest,
+              bytes: bytes.byteLength,
+              createdById: 'plane-r2-public',
+            },
+            client
+          )
           await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
           const requestedVersionId = `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
           const versionInput = {
@@ -594,6 +619,14 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
           hostname,
           status,
           kind: (claim?.kind as string | undefined) ?? 'CUSTOM',
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            bucket.team_id,
+            hostname,
+            verification?.value,
+            automaticPublicHostname(deps, name)
+          )),
           ...(verification ? { verification } : {}),
         },
       },
@@ -698,4 +731,12 @@ export async function deleteR2PublicWorkerInTransaction(
 ): Promise<void> {
   const workerId = bucket.team_id + ':' + r2PublicWorkerName(bucket.bucket_id)
   await client.query('delete from plane_workers where id=$1', [workerId])
+  // The delete and revocation share the caller's transaction. Deleting first
+  // orders the worker row lock against hook minting, which locks the same row
+  // before inserting the credential.
+  await client.query(
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='worker' and target_id=$1 and revoked_at is null`,
+    [workerId]
+  )
 }

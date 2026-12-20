@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Member API keys (`ofp_`): the member's self-service automation credentials.
  * Creation goes through the normal console API helper, so a required fresh
  * second-factor confirmation opens the shared step-up dialog automatically. */
@@ -24,6 +25,7 @@ interface KeyListResponse {
   keys: MemberApiKey[]
   policy: MemberApiKeyPolicy
   requiresPassword: boolean
+  availableScopes: string[]
 }
 interface TeamInfo {
   teamId: string
@@ -31,20 +33,11 @@ interface TeamInfo {
 }
 
 const { t } = useI18n()
-const RESOURCE_SCOPES = [
-  'workers',
-  'teams',
-  'containers',
-  'kv',
-  'r2',
-  'd1',
-  'queues',
-  'projects',
-  'notifications',
-  'observability',
-] as const
 
 const keys = ref<MemberApiKey[]>([])
+// The plane's GET response supplies the accepted member-usable scopes so this
+// picker cannot drift from the server's validation.
+const availableScopes = ref<string[]>([])
 const teams = ref<TeamInfo[]>([])
 const policy = ref<MemberApiKeyPolicy | null>(null)
 const requiresPassword = ref(false)
@@ -64,6 +57,7 @@ const createdToken = ref('')
 async function reload() {
   const data = await consoleApi<KeyListResponse>('/api/v1/auth/member-api-keys')
   keys.value = data.keys
+  availableScopes.value = data.availableScopes ?? []
   policy.value = data.policy
   requiresPassword.value = data.requiresPassword
   expiryDays.value = Math.min(expiryDays.value, data.policy.maxExpiryDays)
@@ -104,6 +98,16 @@ async function loadAll() {
 onMounted(() => void loadAll())
 
 const expiryMax = computed(() => policy.value?.maxExpiryDays ?? 90)
+const defaultExpiryDays = computed(() => Math.min(90, expiryMax.value))
+const apiKeyDirty = computed(
+  () =>
+    label.value !== '' ||
+    password.value !== '' ||
+    expiryDays.value !== defaultExpiryDays.value ||
+    restrictTeams.value ||
+    restrictScopes.value
+)
+useDirtyGuard(apiKeyDirty, { contextSensitive: false })
 const expiryUseable = computed(
   () =>
     Number.isInteger(expiryDays.value) &&
@@ -349,28 +353,14 @@ const teamText = (key: MemberApiKey) =>
             role="group"
             aria-label="Allowed scopes"
           >
-            <template v-for="resource in RESOURCE_SCOPES" :key="resource">
-              <label class="check"
-                ><input
-                  :checked="selectedScopes.includes(`${resource}:read`)"
-                  type="checkbox"
-                  @change="
-                    scopeToggle(`${resource}:read`, ($event.target as HTMLInputElement).checked)
-                  "
-                />
-                {{ resource }}:read</label
-              >
-              <label class="check"
-                ><input
-                  :checked="selectedScopes.includes(`${resource}:write`)"
-                  type="checkbox"
-                  @change="
-                    scopeToggle(`${resource}:write`, ($event.target as HTMLInputElement).checked)
-                  "
-                />
-                {{ resource }}:write</label
-              >
-            </template>
+            <label v-for="scope in availableScopes" :key="scope" class="check"
+              ><input
+                :checked="selectedScopes.includes(scope)"
+                type="checkbox"
+                @change="scopeToggle(scope, ($event.target as HTMLInputElement).checked)"
+              />
+              {{ scope }}</label
+            >
           </div>
           <p v-if="restrictScopes && !scopesValid" class="key-error" role="alert">
             Select at least one scope, or turn off Restrict scopes.
@@ -463,7 +453,7 @@ const teamText = (key: MemberApiKey) =>
           </tbody>
         </table>
       </div>
-      <p v-else class="pnl-note">{{ t('apiKeys.empty') }}</p>
+      <p v-else-if="loaded" class="pnl-note">{{ t('apiKeys.empty') }}</p>
       <p class="pnl-note">{{ t('apiKeys.permissionsHint') }}</p>
     </template>
   </section>

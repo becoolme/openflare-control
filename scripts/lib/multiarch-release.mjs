@@ -275,7 +275,7 @@ export function verifyManifestPlatforms(image, { execFile = execFileSync } = {})
   return found
 }
 
-function runDocker(args, { execFile = execFileSync, input } = {}) {
+function runDocker(args, { execFile = execFileSync, input = undefined } = {}) {
   return execFile('docker', args, {
     encoding: 'utf8',
     stdio: input ? ['pipe', 'pipe', 'inherit'] : undefined,
@@ -315,7 +315,7 @@ export function inspectRawManifest(
   } catch (error) {
     if (allowMissing && isMissingManifestError(error)) return null
     const detail = String(error?.stderr ?? '').trim() || (error?.message ?? String(error))
-    throw new Error(`unable to inspect ${reference}: ${detail}`)
+    throw new Error(`unable to inspect ${reference}: ${detail}`, { cause: error })
   }
   try {
     return JSON.parse(raw)
@@ -560,10 +560,10 @@ function requireOption(options, name) {
 export function main(argv, { execFile = execFileSync } = {}) {
   const { command, options } = parseArgs(argv)
   if (command === 'manifest') {
+    requireOption(options, 'registry')
     const indexLines = createLegManifests({
       leg: requireOption(options, 'leg'),
       tag: requireOption(options, 'tag'),
-      registry: requireOption(options, 'registry'),
       partsDir: resolve(requireOption(options, 'parts')),
       outDir: resolve(requireOption(options, 'out')),
       execFile,

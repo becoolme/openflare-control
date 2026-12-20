@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
 import { isValidWorkerName } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
@@ -29,7 +30,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const action = useAction()
 
 const hd = ref<HyperdriveDetail | null>(null)
@@ -133,6 +134,10 @@ const rotateUser = ref('')
 const rotatePassword = ref('')
 const rotateShow = ref(false)
 const rotateError = ref<string | null>(null)
+const rotateDirty = computed(
+  () => rotateOpen.value && (rotateUser.value !== '' || rotatePassword.value !== '')
+)
+useDirtyGuard(rotateDirty)
 watch(rotateOpen, () => {
   // reset on open and on close (cancel / Esc) so the password never lingers
   rotateUser.value = ''
@@ -268,7 +273,8 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 </script>
 
 <template><div class="wrap pg-hyperdrive" style="display: flex; flex-direction: column; gap: 18px">
-    <div v-if="!activeCell" style="padding: 30px 0">
+    <UiSkeletonPage v-if="cellResolving" :tiles="3" :cards="1" />
+    <div v-else-if="!activeCell" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.noCellSelected') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.noCellBodyBefore') }} <span class="mono">{{ hname }}</span>.</p>
       <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
@@ -310,7 +316,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <UiMetricFoot>{{ t('hyperdrive.detail.cacheFoot') }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('hyperdrive.detail.boundWorkers')">
-          <template #value>{{ workers ? workers.length : '—' }}</template>
+          <template #value><UiSkeleton v-if="boundLoading" width="40px" height="22px" /><template v-else>{{ workers ? workers.length : '—' }}</template></template>
           <UiMetricFoot>{{ workers ? t('hyperdrive.detail.activeOnVersion', { count: activeCount }) : workersError ? t('common.unavailable') : t('hyperdrive.detail.loading') }}</UiMetricFoot>
         </UiMetricCard>
         <UiMetricCard :label="t('common.created')">

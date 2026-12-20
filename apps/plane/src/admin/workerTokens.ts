@@ -3,8 +3,10 @@ import type { Context, Hono } from 'hono'
 import { auditHint } from '../audit.js'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
+import type { OfAckTenantFailure, OfStorePublicationDetail } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, workerId } from './context.js'
 import { ackFailureTargetsWorker, workerDeploymentInEnvelope } from '../deploymentState.js'
+import { activationPublicationView } from '../workerActivationAck.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -62,13 +64,19 @@ export async function authorizeWorkerToken(
   const worker = cell + '/teams/' + grant.team_id + '/workers/' + grant.name
   const path = url.pathname
   let scope: Scope | undefined
+  let cellLogsWorkerMismatch = false
   if (c.req.method === 'GET') {
-    if (
-      path === cell + '/logs' &&
-      url.searchParams.getAll('workerId').length === 1 &&
-      url.searchParams.get('workerId') === grant.worker_id
-    )
+    if (path === cell + '/logs') {
       scope = 'logs:read'
+      // The cell-wide log route is only granted narrowed to this token's own
+      // worker; the per-worker route below is pinned by its path instead.
+      if (!(
+        url.searchParams.getAll('workerId').length === 1 &&
+        url.searchParams.get('workerId') === grant.worker_id
+      ))
+        cellLogsWorkerMismatch = true
+    }
+    if (path === worker + '/logs') scope = 'logs:read'
     if (path === worker + '/metrics' || path === worker + '/usage/series') scope = 'metrics:read'
     if (path === worker + '/deployment-state') scope = 'code:deploy'
     if (path.startsWith('/api/v1/observability/')) scope = 'logs:read'
@@ -77,8 +85,18 @@ export async function authorizeWorkerToken(
     (path === worker + '/deploy-source' || path === worker + '/deploy-hook')
   )
     scope = 'code:deploy'
-  if (!scope || !grant.scopes.includes(scope))
-    throw new OfControlError(403, 'Worker token does not grant this operation')
+  if (cellLogsWorkerMismatch)
+    throw new OfControlError(
+      403,
+      `Worker token does not grant this operation (logs:read on the cell logs route requires exactly workerId=${grant.worker_id}; use the worker logs route instead)`
+    )
+  if (!scope)
+    throw new OfControlError(
+      403,
+      'Worker token does not grant this operation (no worker-token scope grants this route)'
+    )
+  if (!grant.scopes.includes(scope))
+    throw new OfControlError(403, `Worker token does not grant this operation (requires ${scope})`)
   c.set('workerToken', { id: grant.id, workerId: grant.worker_id })
 }
 
@@ -100,7 +118,8 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     const team = c.req.param('teamId')!
     const rev = parse(z.coerce.number().int().positive().safe().optional(), c.req.query('revision'))
     const publicationColumns =
-      'revision, ack_status as "ackStatus", published_by_id as "publishedById"'
+      'revision, ack_status as "ackStatus", published_by_id as "publishedById", ' +
+      'ack_reason as "ackReason", ack_tenant_failures as "ackTenantFailures"'
     let publication = null
     if (rev !== undefined) {
       const [row] = await rows(
@@ -109,7 +128,20 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
         [cell, id, rev]
       )
       if (!row) throw new OfControlError(404, 'Worker publication not found')
-      publication = { ...row, revision: Number(row.revision) }
+      const view = activationPublicationView(
+        {
+          revision: Number(row.revision),
+          ackStatus: row.ackStatus as OfStorePublicationDetail['ackStatus'],
+          ackReason: (row.ackReason as string | null) ?? null,
+          ackTenantFailures: (row.ackTenantFailures as OfAckTenantFailure[] | null) ?? null,
+        },
+        team,
+        id
+      )
+      publication = {
+        ...row,
+        ...view,
+      }
     }
     const [applied] = await rows(
       deps,
@@ -140,7 +172,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     const { id } = await target(c)
     const tokens = await rows(
       deps,
-      `select ${publicColumns} from plane_worker_tokens where worker_id=$1 order by created_at desc,id`,
+      `select ${publicColumns} from plane_worker_tokens where worker_id=$1 order by created_at desc,id limit 2000`,
       [id]
     )
     return c.json({ data: { tokens } })

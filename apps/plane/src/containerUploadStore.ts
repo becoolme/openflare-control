@@ -122,7 +122,7 @@ export class DirContainerUploadStore implements ContainerUploadStore {
   }
 
   async list(): Promise<{ uploadId: string; createdAtMs: number | null }[]> {
-    let files: string[] = []
+    let files: string[]
     try {
       if (!(await stat(this.root)).isDirectory()) return []
       files = await readdir(this.root)

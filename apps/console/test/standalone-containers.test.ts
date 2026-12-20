@@ -9,20 +9,24 @@ import {
   deploymentImage,
   normalizeStandaloneContainer,
   normalizeStandaloneRow,
+  catalogDraftErrorDetails,
   catalogDraftErrors,
   catalogDraftFor,
   catalogPayload,
+  createErrorDetails,
   createErrors,
   createPayload,
   opensToInternet,
   publicEndpoint,
   splitCatalogSettings,
   splitCidrs,
+  templateErrorDetails,
   templateErrors,
   templatePayload,
   emptyCreateDraft,
   isInternal,
   mountPathError,
+  mountPathErrorDetail,
   presetFor,
   volumeSizeError,
   specDraftFrom,
@@ -83,6 +87,78 @@ describe('standalone container validation', () => {
     d.name = 'api'
     d.image = 'ghcr.io/acme/api:1'
     expect(createErrors(d)).toEqual([])
+  })
+
+  it('exposes validation codes and interpolation params while preserving legacy messages', () => {
+    const d = emptyCreateDraft()
+    d.name = 'api'
+    d.image = 'ghcr.io/acme/api:1'
+    d.volumes.push({ name: 'data', mountPath: 'data', sizeGb: 0, readOnly: false })
+    const details = createErrorDetails(d)
+    expect(createErrors(d)).toEqual(details.map((error) => error.message))
+    expect(details.find((error) => error.code === 'volumeMountPath')).toMatchObject({
+      params: { name: 'data' },
+      cause: { code: 'mountPathAbsolute' },
+    })
+    expect(details.find((error) => error.code === 'volumeSizeNamed')).toMatchObject({
+      params: { name: 'data' },
+      cause: { code: 'volumeSize' },
+    })
+    expect(mountPathErrorDetail('/proc/x')).toMatchObject({
+      code: 'mountPathForbiddenRoot',
+      params: { root: '/proc' },
+    })
+
+    expect(
+      templateErrorDetails({
+        name: 'db',
+        project: '',
+        environment: '',
+        templateId: 'postgres',
+        major: '',
+        database: 'app',
+        volumeGb: 10,
+        persistence: true,
+      }).map((error) => error.code)
+    ).toEqual(['majorRequired'])
+
+    const detail = {
+      id: 'acme-notes',
+      name: 'Acme Notes',
+      description: '',
+      tags: [],
+      status: 'compatible-current',
+      verification: 'not-run',
+      serviceCount: 1,
+      multiService: false,
+      available: true,
+      reasons: [],
+      recipe: {
+        image: 'example/app:1',
+        ports: [],
+        volumes: [],
+        autoDomain: false,
+        domainRequests: [],
+        settings: [
+          {
+            key: 'EXTERNAL_URL',
+            kind: 'env',
+            sensitive: false,
+            required: true,
+            inputPlaceholder: true,
+            generated: false,
+            editable: true,
+            defaultValue: null,
+          },
+        ],
+      },
+    } as CatalogTemplateDetail
+    const catalogDraft = catalogDraftFor(detail)
+    expect(catalogDraftErrorDetails(catalogDraft, detail)[0]).toMatchObject({
+      code: 'catalogSettingRequired',
+      params: { key: 'EXTERNAL_URL' },
+    })
+    expect(catalogDraftErrors(catalogDraft, detail)).toEqual(['Setting EXTERNAL_URL is required.'])
   })
 
   it('forces one replica when volumes are attached', () => {

@@ -112,7 +112,7 @@ export async function resolveBindingSizes(
   )
   if (bindings.length === 0) return Object.fromEntries(out)
 
-  let snapshot: CellSnapshot | null = null
+  let snapshot: CellSnapshot | null
   try {
     snapshot = await loadCellSnapshot(db, scope.cell)
   } catch (error) {

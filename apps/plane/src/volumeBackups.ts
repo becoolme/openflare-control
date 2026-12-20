@@ -2,8 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
+import { logPlaneEvent } from './observability.js'
 import { volumeBackupPayload } from './backupPayloads.js'
-import { expireStuckVolumeRestores } from './volumeRestores.js'
+import { RESTORE_PREPARE_ACTIVE, expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   abortMultipartUpload,
@@ -364,16 +365,34 @@ export interface MintOptions {
   opId?: string
 }
 
+interface PreparedVolumeBackup {
+  id: string
+  opId: string
+  payload: {
+    backupId: string
+    tenant: string
+    containerId: string
+    volumeId: string
+    mountPath: string
+    stopContainer: boolean
+    recipients: string[]
+    compression: 'zstd'
+    partSizeBytes: number
+  }
+  target: LoadedDestination
+}
+
 /**
- * Create the backup row and its CONTAINER_VOLUME_BACKUP op atomically.
- * Every refusal is a typed 409 so run-now can report it and the scheduler
- * can record it as a failed attempt.
+ * Validate a mint request and resolve its destination. Every refusal is a
+ * typed 409 so run-now can report it and the scheduler can record a failed
+ * attempt; no database writes happen here.
  */
-export async function mintVolumeBackup(
+async function prepareVolumeBackup(
   deps: VolumeBackupDeps,
+  db: Db,
   volume: VolumeContext,
   opts: MintOptions
-) {
+): Promise<PreparedVolumeBackup> {
   if (volume.capabilities?.[VOLUME_BACKUP_CAPABILITY] !== true) {
     throw new VolumeBackupRefused(
       `Cell ${volume.cluster_id} lacks capability: ${VOLUME_BACKUP_CAPABILITY}`,
@@ -397,7 +416,7 @@ export async function mintVolumeBackup(
       'OF_VOLUME_BACKUP_NO_ENCRYPTION'
     )
   }
-  const target = await resolveTargetDestination(deps.pool, deps.secrets, opts.destinationId ?? null)
+  const target = await resolveTargetDestination(db, deps.secrets, opts.destinationId ?? null)
   if (!target) {
     throw new VolumeBackupRefused(
       opts.destinationId
@@ -421,68 +440,100 @@ export async function mintVolumeBackup(
   const id = opts.backupId ?? 'vbk_' + randomBytes(10).toString('hex')
   const opId = opts.opId ?? randomUUID()
   const stopContainer = opts.stopContainer ?? defaultStopContainer(volume.template_id)
-  const payload = {
-    backupId: id,
-    tenant: volume.team_id,
-    containerId: volume.container_id,
-    volumeId: volume.volume_id,
-    mountPath: volume.mount_path,
-    stopContainer,
-    recipients: [...recipients],
-    compression: 'zstd',
-    partSizeBytes: partSizeFor(volume.size_gb),
+  return {
+    id,
+    opId,
+    payload: {
+      backupId: id,
+      tenant: volume.team_id,
+      containerId: volume.container_id,
+      volumeId: volume.volume_id,
+      mountPath: volume.mount_path,
+      stopContainer,
+      recipients: [...recipients],
+      compression: 'zstd',
+      partSizeBytes: partSizeFor(volume.size_gb),
+    },
+    target,
   }
+}
+
+/**
+ * Write the op and its PENDING backup row on the caller's open transaction.
+ * The busy check locks any active attempt; callers commit or roll back the
+ * whole transaction around this call.
+ */
+async function insertMintedVolumeBackup(
+  client: PoolClient,
+  volume: VolumeContext,
+  opts: MintOptions,
+  prepared: PreparedVolumeBackup
+): Promise<Row> {
+  const busy = await client.query(
+    `select 1 from plane_volume_backups where volume_id=$1 and status = any($2::text[]) for update`,
+    [volume.volume_id, ACTIVE_STATUSES]
+  )
+  if (busy.rowCount) {
+    throw new VolumeBackupRefused(
+      'A backup of this volume is already in progress',
+      'OF_VOLUME_BACKUP_BUSY'
+    )
+  }
+  await client.query(
+    `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+     values ($1,$2,'',$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,
+    [
+      prepared.opId,
+      volume.cluster_id,
+      volume.volume_id,
+      VOLUME_BACKUP_OP_KIND,
+      prepared.payload,
+      VOLUME_BACKUP_OP_TTL_MS,
+    ]
+  )
+  const { rows } = await client.query(
+    `insert into plane_volume_backups
+       (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+        op_id, kind, status, destination_id, destination_endpoint, destination_bucket,
+         destination_region)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING',$10,$11,$12,$13)
+     returning *`,
+    [
+      prepared.id,
+      volume.volume_id,
+      volume.team_id,
+      volume.cluster_id,
+      volume.container_id,
+      volume.name,
+      volume.container_name,
+      prepared.opId,
+      opts.kind,
+      prepared.target.id,
+      prepared.target.dest.endpoint,
+      prepared.target.dest.bucket,
+      prepared.target.dest.region,
+    ]
+  )
+  return rows[0] as Row
+}
+
+/**
+ * Create the backup row and its CONTAINER_VOLUME_BACKUP op atomically.
+ * Every refusal is a typed 409 so run-now can report it and the scheduler
+ * can record it as a failed attempt.
+ */
+export async function mintVolumeBackup(
+  deps: VolumeBackupDeps,
+  volume: VolumeContext,
+  opts: MintOptions
+) {
+  const prepared = await prepareVolumeBackup(deps, deps.pool, volume, opts)
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
-    const busy = await client.query(
-      `select 1 from plane_volume_backups where volume_id=$1 and status = any($2::text[]) for update`,
-      [volume.volume_id, ACTIVE_STATUSES]
-    )
-    if (busy.rowCount) {
-      await client.query('rollback')
-      throw new VolumeBackupRefused(
-        'A backup of this volume is already in progress',
-        'OF_VOLUME_BACKUP_BUSY'
-      )
-    }
-    await client.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,'',$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,
-      [
-        opId,
-        volume.cluster_id,
-        volume.volume_id,
-        VOLUME_BACKUP_OP_KIND,
-        payload,
-        VOLUME_BACKUP_OP_TTL_MS,
-      ]
-    )
-    const { rows } = await client.query(
-      `insert into plane_volume_backups
-         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
-          op_id, kind, status, destination_id, destination_endpoint, destination_bucket,
-           destination_region)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING',$10,$11,$12,$13)
-       returning *`,
-      [
-        id,
-        volume.volume_id,
-        volume.team_id,
-        volume.cluster_id,
-        volume.container_id,
-        volume.name,
-        volume.container_name,
-        opId,
-        opts.kind,
-        target.id,
-        target.dest.endpoint,
-        target.dest.bucket,
-        target.dest.region,
-      ]
-    )
+    const row = await insertMintedVolumeBackup(client, volume, opts, prepared)
     await client.query('commit')
-    return rows[0] as Row
+    return row
   } catch (error) {
     await client.query('rollback').catch(() => undefined)
     // Two concurrent mints: the partial unique index is the final word.
@@ -693,19 +744,63 @@ export async function expireStuckVolumeBackups(deps: VolumeBackupDeps): Promise<
   return rows.length
 }
 
-/** Retry S3 cleanup for terminal, unsuccessful backups still holding an upload. */
+/** Retry S3 cleanup for terminal, unsuccessful backups still holding an upload.
+ *
+ * Each pass claims a bounded batch of the least-recently-attempted rows
+ * (never-attempted first, with finished_at/id as stable tie-breakers), so a
+ * persistent error on the oldest 50 cannot pin the head of the queue and
+ * later healthy objects wait only a bounded number of sweeps. The claim
+ * marker keeps concurrent sweeps off the same in-flight batch; failed rows
+ * keep `upload_id` and rotate back into the next pass. */
 export async function releaseFailedUploads(deps: VolumeBackupDeps): Promise<number> {
   const { rows } = await deps.pool.query(
-    `select * from plane_volume_backups
-      where status in ('FAILED','EXPIRED') and upload_id is not null
-      order by finished_at nulls first limit 50`
+    `update plane_volume_backups b
+        set upload_release_attempted_at = now(),
+            upload_release_claimed_at = now()
+      where b.id in (
+        select id from plane_volume_backups
+         where status in ('FAILED','EXPIRED') and upload_id is not null
+           and (upload_release_claimed_at is null
+                or upload_release_claimed_at <= now() - interval '1 hour')
+         order by upload_release_attempted_at asc nulls first,
+                  finished_at asc nulls first,
+                  id asc
+         limit 50
+         for update skip locked
+      )
+     returning b.*, b.upload_release_claimed_at::text as upload_release_claim_token`
   )
+  const claimed = rows as Row[]
+  const clearClaim = (row: Row) =>
+    deps.pool.query(
+      `update plane_volume_backups set upload_release_claimed_at=null
+        where id=$1 and upload_release_claimed_at=$2::timestamptz`,
+      [row.id, row.upload_release_claim_token]
+    )
   let released = 0
-  for (const row of rows as Row[]) if (await releaseUpload(deps, row)) released++
+  let index = 0
+  try {
+    for (; index < claimed.length; index++) {
+      const row = claimed[index]!
+      try {
+        if (await releaseUpload(deps, row)) released++
+      } finally {
+        await clearClaim(row).catch(() => undefined)
+      }
+    }
+  } finally {
+    // If one row throws, release the rest of the claimed batch from their
+    // crash lease immediately instead of parking them for an hour.
+    for (const row of claimed.slice(index + 1)) await clearClaim(row).catch(() => undefined)
+  }
   return released
 }
 
-/** Mint every due scheduled backup and advance its policy. */
+/**
+ * Mint every due scheduled backup and advance its policy. A due policy's
+ * advance, operation, backup row and audit event commit together, so a
+ * failed or interrupted enqueue leaves the slot due for the next sweep.
+ */
 export async function scheduleDueVolumeBackups(
   deps: VolumeBackupDeps,
   now = new Date()
@@ -727,58 +822,111 @@ export async function scheduleDueVolumeBackups(
   )
   let scheduled = 0
   let refused = 0
-  for (const policy of rows as Row[]) {
-    const advanced = await deps.pool.query(
+  const advanceDue = async (db: Db, volumeId: string, next: Date) =>
+    db.query(
       `update plane_volume_backup_policies set next_run_at=$2
         where volume_id=$1 and next_run_at <= $3 and enabled`,
-      [policy.volume_id, nextRunAt(policy as unknown as PolicyCadence, now), now]
+      [volumeId, next, now]
     )
-    // Another plane replica already advanced this slot past `now` (comparing
-    // by equality would break on JS millisecond vs Postgres microsecond).
-    if (!advanced.rowCount) continue
-    const volume = await loadLiveVolume(deps.pool, String(policy.volume_id))
-    if (!volume) continue
+  // An unexpected enqueue error rolls its slot back so the policy stays due.
+  // That policy is then oldest in the next batch, so failing the whole sweep
+  // on it would starve every policy behind it: finish the batch, then surface
+  // the first error.
+  let firstError: unknown = null
+  for (const policy of rows as Row[]) {
+    const volumeId = String(policy.volume_id)
+    const next = nextRunAt(policy as unknown as PolicyCadence, now)
+    const opts: MintOptions = {
+      kind: 'scheduled',
+      stopContainer: policy.stop_container === true,
+      destinationId: policy.destination_id ? String(policy.destination_id) : null,
+    }
+    const client = await deps.pool.connect()
     try {
-      const row = await mintVolumeBackup(deps, volume, {
-        kind: 'scheduled',
-        stopContainer: policy.stop_container === true,
-        destinationId: policy.destination_id ? String(policy.destination_id) : null,
-      })
-      scheduled++
-      await insertAuditEvent(deps.pool, {
-        actorKind: 'system',
-        actorId: SYSTEM_ACTOR,
-        teamId: volume.team_id,
-        action: 'backup.volume.schedule',
-        resourceKind: 'volume',
-        resourceId: volume.volume_id,
-        details: { backupId: row.id, opId: row.op_id, cellId: volume.cluster_id },
-      })
+      await client.query('begin')
+      // Claiming the slot and minting its operation share one transaction.
+      // If the enqueue fails or the process stops, the advance rolls back
+      // and the policy stays due for the next sweep. The conditional update
+      // keeps concurrent replicas from claiming the same slot.
+      const advanced = await advanceDue(client, volumeId, next)
+      // Another plane replica already advanced this slot past `now`
+      // (comparing by equality would break on JS millisecond vs Postgres
+      // microsecond).
+      if (!advanced.rowCount) {
+        await client.query('rollback')
+        continue
+      }
+      const volume = await loadLiveVolume(client, volumeId)
+      if (!volume) {
+        await client.query('commit')
+        continue
+      }
+      try {
+        const prepared = await prepareVolumeBackup(deps, client, volume, opts)
+        const row = await insertMintedVolumeBackup(client, volume, opts, prepared)
+        await insertAuditEvent(client, {
+          actorKind: 'system',
+          actorId: SYSTEM_ACTOR,
+          teamId: volume.team_id,
+          action: 'backup.volume.schedule',
+          resourceKind: 'volume',
+          resourceId: volume.volume_id,
+          details: { backupId: row.id, opId: row.op_id, cellId: volume.cluster_id },
+        })
+        await client.query('commit')
+        scheduled++
+      } catch (error) {
+        if (!(error instanceof VolumeBackupRefused)) {
+          let rolledBack = true
+          await client.query('rollback').catch(() => {
+            rolledBack = false
+          })
+          if (rolledBack && (error as { code?: string }).code === '23505') {
+            // A concurrent manual mint took the volume's active slot
+            // between the check and insert: skip this slot like the
+            // explicit busy refusal and advance the policy.
+            await advanceDue(deps.pool, volumeId, next)
+            continue
+          }
+          throw error
+        }
+        refused++
+        // A still-running previous backup is not a failure; anything else
+        // is an attempt that could not even start and must be visible.
+        if (error.reason === 'OF_VOLUME_BACKUP_BUSY') {
+          await client.query('commit')
+          continue
+        }
+        const { rows: failed } = await client.query(
+          `insert into plane_volume_backups
+             (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+              kind, status, error, finished_at)
+           values ($1,$2,$3,$4,$5,$6,$7,'scheduled','FAILED',$8,now()) returning *`,
+          [
+            'vbk_' + randomBytes(10).toString('hex'),
+            volume.volume_id,
+            volume.team_id,
+            volume.cluster_id,
+            volume.container_id,
+            volume.name,
+            volume.container_name,
+            `${error.reason}: ${error.message}`,
+          ]
+        )
+        await notifyVolumeBackupFailed(client, failed[0] as Row, 'refused', error.message)
+        await client.query('commit')
+      }
     } catch (error) {
-      if (!(error instanceof VolumeBackupRefused)) throw error
-      refused++
-      // A still-running previous backup is not a failure; anything else is
-      // an attempt that could not even start and must be visible.
-      if (error.reason === 'OF_VOLUME_BACKUP_BUSY') continue
-      const { rows: failed } = await deps.pool.query(
-        `insert into plane_volume_backups
-           (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
-            kind, status, error, finished_at)
-         values ($1,$2,$3,$4,$5,$6,$7,'scheduled','FAILED',$8,now()) returning *`,
-        [
-          'vbk_' + randomBytes(10).toString('hex'),
-          volume.volume_id,
-          volume.team_id,
-          volume.cluster_id,
-          volume.container_id,
-          volume.name,
-          volume.container_name,
-          `${error.reason}: ${error.message}`,
-        ]
-      )
-      await notifyVolumeBackupFailed(deps.pool, failed[0] as Row, 'refused', error.message)
+      await client.query('rollback').catch(() => undefined)
+      logPlaneEvent('error', 'scheduled volume backup enqueue failed', {
+        details: { volumeId, error: error instanceof Error ? error.message : String(error) },
+      })
+      firstError ??= error
+    } finally {
+      client.release()
     }
   }
+  if (firstError) throw firstError
   return { scheduled, refused }
 }
 
@@ -806,10 +954,14 @@ export async function pruneVolumeBackups(
        join plane_volume_backup_policies p on p.volume_id=b.volume_id
       where b.rn > 1
         and not b.protected
+        and not exists (
+          select 1 from plane_volume_restores r
+           where r.backup_id=b.id and r.status = any($2::text[])
+        )
         and (b.rn > p.retention_count
              or (p.retention_days > 0 and b.created_at < $1::timestamptz - make_interval(days => p.retention_days)))
       order by b.created_at limit 200`,
-    [now]
+    [now, [...RESTORE_PREPARE_ACTIVE]]
   )
   // The victim's current rank inside its volume, recomputed against the
   // live table: newer DONE rows (protected ones included — they occupy
@@ -868,37 +1020,70 @@ async function pruneVictim(
   client.on('error', onError)
   try {
     await client.query('begin')
+    const { rows: lockedRows } = await client.query(
+      'select * from plane_volume_backups where id=$1 for update',
+      [row.id]
+    )
+    const victim = lockedRows[0] as Row | undefined
+    if (!victim || victim.deleted_at != null || victim.protected === true) {
+      await client.query('rollback')
+      return false
+    }
+    // Every input to eligibility is read only after the victim row lock is
+    // held. A restore admission therefore cannot commit in the middle: it
+    // either committed before this lock (and is visible here) or blocks
+    // until the delete commits (and then sees the tombstone).
+    const { rows: eligibilityRows } = await client.query(
+      `select p.retention_count as keep_count, p.retention_days as keep_days,
+              (${rankAhead}) + 1 as live_rank,
+              (p.retention_days > 0
+               and victim.created_at < $3::timestamptz - make_interval(days => p.retention_days)) as age_exceeded,
+              exists (
+                select 1 from plane_volume_restores r
+                 where r.backup_id=victim.id and r.status = any($2::text[])
+              ) as restore_referenced
+         from plane_volume_backups victim
+         join plane_volume_backup_policies p on p.volume_id=victim.volume_id
+        where victim.id=$1`,
+      [row.id, [...RESTORE_PREPARE_ACTIVE], now]
+    )
+    const eligibility = eligibilityRows[0] as Row | undefined
+    const liveRank = eligibility ? Number(eligibility.live_rank) : 1
+    const retentionExceeded =
+      eligibility != null &&
+      (liveRank > Number(eligibility.keep_count) || eligibility.age_exceeded === true)
+    if (
+      !eligibility ||
+      eligibility.restore_referenced === true ||
+      liveRank <= 1 ||
+      !retentionExceeded
+    ) {
+      await client.query('rollback')
+      return false
+    }
     const claimed = await client.query(
-      `update plane_volume_backups victim
-          set deleted_at=now()
-         from plane_volume_backup_policies p
-        where victim.id=$1 and victim.deleted_at is null and not victim.protected
-          and p.volume_id=victim.volume_id
-          and (${rankAhead}) + 1 > 1
-          and ((${rankAhead}) + 1 > p.retention_count
-               or (p.retention_days > 0
-                   and victim.created_at < $2::timestamptz - make_interval(days => p.retention_days)))`,
-      [row.id, now]
+      'update plane_volume_backups set deleted_at=now() where id=$1 and deleted_at is null',
+      [row.id]
     )
     if (!claimed.rowCount) {
       await client.query('rollback')
       return false
     }
-    if (row.object_key) {
-      const target = row.destination_id
-        ? await loadDestination(client, deps.secrets, String(row.destination_id))
+    if (victim.object_key) {
+      const target = victim.destination_id
+        ? await loadDestination(client, deps.secrets, String(victim.destination_id))
         : null
-      const disposition = resolveRecordedDestination(row, target)
+      const disposition = resolveRecordedDestination(victim, target)
       if (disposition.kind === 'orphaned' || disposition.kind === 'missing') {
         // The copy sits in a bucket the live destination row no longer
         // points at (or the row is gone): deleting through the live row
         // would report success for a bucket the object was never written
         // to. Flag it durably in this transaction, then tombstone the row —
         // the copy stays flagged for manual emptying, not silently pruned.
-        await flagOrphanedVolumeCopy(client, row, disposition, 'prune')
+        await flagOrphanedVolumeCopy(client, victim, disposition, 'prune')
       } else {
         try {
-          await deleteObject(disposition.dest, String(row.object_key), deps.backupS3Transport)
+          await deleteObject(disposition.dest, String(victim.object_key), deps.backupS3Transport)
         } catch {
           // ignore: the object is still stored; roll back so the next sweep retries the delete
           await client.query('rollback')

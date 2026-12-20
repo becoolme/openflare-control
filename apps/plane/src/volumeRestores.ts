@@ -106,19 +106,7 @@ export interface RestorePrepareOptions {
 export const VOLUME_RESTORE_ID_SHAPE = /^vres_[0-9a-f]{1,64}$/
 const UUID_SHAPE = /^[0-9a-f-]{36}$/
 
-/** A successful, unpruned backup row with every fact needed by a restore. */
-export async function loadRestorableVolumeBackup(
-  db: Db,
-  volumeId: string,
-  backupId: string
-): Promise<Row | null> {
-  const { rows } = await db.query(
-    `select * from plane_volume_backups
-      where id=$1 and volume_id=$2 and deleted_at is null`,
-    [backupId, volumeId]
-  )
-  const row = rows[0] as Row | undefined
-  if (!row) return null
+function requireRestorableVolumeBackup(row: Row): void {
   if (
     row.status !== 'DONE' ||
     !row.object_key ||
@@ -132,6 +120,22 @@ export async function loadRestorableVolumeBackup(
       'OF_VOLUME_RESTORE_BACKUP_NOT_RESTORABLE'
     )
   }
+}
+
+/** A successful, unpruned backup row with every fact needed by a restore. */
+export async function loadRestorableVolumeBackup(
+  db: Db,
+  volumeId: string,
+  backupId: string
+): Promise<Row | null> {
+  const { rows } = await db.query(
+    `select * from plane_volume_backups
+      where id=$1 and volume_id=$2 and deleted_at is null`,
+    [backupId, volumeId]
+  )
+  const row = rows[0] as Row | undefined
+  if (!row) return null
+  requireRestorableVolumeBackup(row)
   return row
 }
 
@@ -211,37 +215,52 @@ export async function mintVolumeRestorePrepare(
   opts: RestorePrepareOptions
 ): Promise<Row> {
   const options = validatePrepareOptions(opts)
-  const targetCellId = opts.targetCellId ?? String(backup.cluster_id)
-  await requireRestoreCapableCell(db, targetCellId)
-
   const id = opts.restoreId ?? 'vres_' + randomBytes(10).toString('hex')
   const opId = opts.opId ?? randomUUID()
   const payloadKind = payloadKindForVolumeBackup()
   const validation = payloadFactsFor(payloadKind).restore.validation
-  const rowForPayload = {
-    id,
-    backup_id: backup.id,
-    team_id: backup.team_id,
-    container_id: backup.container_id,
-    volume_id: backup.volume_id,
-    bytes: Number(backup.bytes),
-    sha256: backup.sha256,
-    payload_kind: payloadKind,
-    validation,
-    recipient_public_key: opts.recipientPublicKey,
-    apply_mode: options.applyMode,
-    pre_restore_grace_days: options.preRestoreGraceDays,
-  }
   const client = await db.connect()
   try {
     await client.query('begin')
+    // Retention holds the same row lock across its object delete. Whoever
+    // acquires it first therefore orders admission and cleanup: a committed
+    // prepare reference makes the prune step back, and a committed tombstone
+    // makes this admission report the source as unavailable instead of
+    // returning success for an archive that is already gone.
+    const { rows: backupRows } = await client.query(
+      `select * from plane_volume_backups
+        where id=$1 and volume_id=$2
+        for update`,
+      [backup.id, backup.volume_id]
+    )
+    const lockedBackup = backupRows[0] as Row | undefined
+    if (!lockedBackup || lockedBackup.deleted_at != null) {
+      throw new OfControlError(404, 'Backup not found', 'OF_VOLUME_BACKUP_NOT_FOUND')
+    }
+    requireRestorableVolumeBackup(lockedBackup)
+    const targetCellId = opts.targetCellId ?? String(lockedBackup.cluster_id)
+    await requireRestoreCapableCell(client, targetCellId)
+    const rowForPayload = {
+      id,
+      backup_id: lockedBackup.id,
+      team_id: lockedBackup.team_id,
+      container_id: lockedBackup.container_id,
+      volume_id: lockedBackup.volume_id,
+      bytes: Number(lockedBackup.bytes),
+      sha256: lockedBackup.sha256,
+      payload_kind: payloadKind,
+      validation,
+      recipient_public_key: opts.recipientPublicKey,
+      apply_mode: options.applyMode,
+      pre_restore_grace_days: options.preRestoreGraceDays,
+    }
     await client.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
        values ($1,$2,'',$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,
       [
         opId,
         targetCellId,
-        backup.volume_id,
+        lockedBackup.volume_id,
         VOLUME_RESTORE_OP_KIND,
         restoreOpPayload(rowForPayload, 'prepare'),
         VOLUME_RESTORE_PREPARE_TTL_MS,
@@ -257,18 +276,18 @@ export async function mintVolumeRestorePrepare(
        returning *`,
       [
         id,
-        backup.id,
-        backup.volume_id,
-        backup.team_id,
-        backup.cluster_id,
+        lockedBackup.id,
+        lockedBackup.volume_id,
+        lockedBackup.team_id,
+        lockedBackup.cluster_id,
         targetCellId,
-        backup.container_id,
-        backup.volume_name ?? '',
-        backup.container_name ?? '',
-        backup.destination_id,
-        backup.object_key,
-        Number(backup.bytes),
-        backup.sha256,
+        lockedBackup.container_id,
+        lockedBackup.volume_name ?? '',
+        lockedBackup.container_name ?? '',
+        lockedBackup.destination_id,
+        lockedBackup.object_key,
+        Number(lockedBackup.bytes),
+        lockedBackup.sha256,
         payloadKind,
         validation,
         options.applyMode,

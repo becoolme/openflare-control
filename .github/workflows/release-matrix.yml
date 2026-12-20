@@ -78,18 +78,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Real build-network egress matrix
         env:
           OF_BUILD_NETWORK_INTEGRATION: '1'
         run: pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs
+      - name: Real git-build network egress matrix
+        env:
+          OF_GIT_BUILD_NETWORK_INTEGRATION: '1'
+        run: pnpm --filter openflare-git-runner exec node --test test/networkPolicy.integration.test.mjs
       - name: Cache eviction host-resource isolation
         env:
           OF_BUILD_CACHE_INTEGRATION: '1'
@@ -105,13 +109,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: First-party build registry integration
         env:
@@ -202,7 +206,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Resolve the Docker socket group for the supervisors
@@ -219,6 +223,9 @@ jobs:
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
           printf '%s' 'bp-e2e-build-runner-token-0123456789abcdef' > "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
           printf '%s' 'bp-e2e-registry-credential-secret-0123456789' > "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
           printf '%s' 'bp-e2e-git-runner-token-0123456789abcdef' > "$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
@@ -439,7 +446,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Verify the exact Runtime source pin
@@ -469,12 +476,15 @@ jobs:
         run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.
@@ -581,7 +591,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: pnpm }
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Verify the exact Runtime source pin
@@ -602,7 +612,7 @@ jobs:
           echo "OF_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
         # The plane's database credential is a file-backed compose secret —
         # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
-      - name: Write the database_url secret file
+      - name: Write the database secret files
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
@@ -610,6 +620,9 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf '%s' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
       # buildx docker-container builder + the Actions runtime env, so the
       # compose builds read/write the type=gha layer cache wired up in
       # .github/docker-compose.build-cache.yml.

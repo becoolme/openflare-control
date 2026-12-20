@@ -321,7 +321,7 @@ echo "workerd-kills=$killed"
       {
         name: 'PROOF',
         type: 'KV',
-        resourceId: namespace.namespace_id,
+        resourceId: namespace.namespaceId,
         permissionRead: true,
         permissionWrite: true,
       },

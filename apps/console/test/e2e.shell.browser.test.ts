@@ -682,8 +682,8 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
-  it('users page fits a narrow viewport in both locales; table actions stay reachable in their scroll region', async () => {
-    for (const locale of ['en', 'zh-CN'] as const) {
+  it('users page fits a narrow viewport in every locale; table actions stay reachable in their scroll region', async () => {
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       const page = await openPage('/users', {
         // The context locale drives the browser language the app detects.
         context: { viewport: { width: 375, height: 800 }, locale },
@@ -695,7 +695,13 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         // html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('h2.pnl-t').textContent())
-          .toBe(locale === 'zh-CN' ? '\u7528\u6237' : 'Users')
+          .toBe(
+            locale === 'zh-CN'
+              ? '\u7528\u6237'
+              : locale === 'zh-TW'
+                ? '\u4f7f\u7528\u8005'
+                : 'Users'
+          )
         // The document itself must not widen past the viewport…
         const widths = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,
@@ -875,7 +881,9 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     const credential = (created.body.data as never as { credential: string }).credential
     await ok('PUT', `/api/v1/teams/${meterTeam}/members/${login}`, { role: 'viewer' })
     const workerId = `${team}:${memberWorker}`
-    h.seedLogs(cellA, [{ workerId, seq: 1, tsMs: Date.now(), message: 'first-activity-' + suffix }])
+    await h.seedLogs(cellA, [
+      { workerId, seq: 1, tsMs: Date.now(), message: 'first-activity-' + suffix },
+    ])
     const ctx = await signedInContext(browser, h.consolePort, {
       login,
       password: credential,
@@ -890,7 +898,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.getByText('first-activity-' + suffix, { exact: true }).waitFor()
 
       // Refresh activity re-reads logs
-      h.seedLogs(cellA, [
+      await h.seedLogs(cellA, [
         { workerId, seq: 2, tsMs: Date.now(), message: 'second-activity-' + suffix },
       ])
       expect(await page.getByText('second-activity-' + suffix).count()).toBe(0)

@@ -42,6 +42,7 @@ export function config(overrides = {}) {
     },
     cacheWorkerIdleMs: 600_000,
     cacheLeaseMs: 120_000,
+    runtime: 'auto',
     ...overrides,
   })
 }

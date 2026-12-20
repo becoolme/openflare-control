@@ -66,6 +66,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.cloudflare-tokens.references",
+    "layer": "resource-catalog",
+    "resource": "cloudflare-tokens",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.containers.references",
     "layer": "resource-catalog",
     "resource": "containers",
@@ -93,6 +99,12 @@
     "id": "resource.durable-objects.references",
     "layer": "resource-catalog",
     "resource": "durable-objects",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.edge-security.references",
+    "layer": "resource-catalog",
+    "resource": "edge-security",
     "expect": "all-discovered-references-resolve"
   },
   {
@@ -156,6 +168,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.log-exports.references",
+    "layer": "resource-catalog",
+    "resource": "log-exports",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.maintenance.references",
     "layer": "resource-catalog",
     "resource": "maintenance",
@@ -183,6 +201,12 @@
     "id": "resource.mfa.references",
     "layer": "resource-catalog",
     "resource": "mfa",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.mtls-certificates.references",
+    "layer": "resource-catalog",
+    "resource": "mtls-certificates",
     "expect": "all-discovered-references-resolve"
   },
   {

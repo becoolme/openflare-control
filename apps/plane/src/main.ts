@@ -62,6 +62,7 @@ import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
 import { consolePasswordProblem } from './auth/password.js'
 import { sweepPreviews } from './gitPreviews.js'
+import { sweepVersionPreviews } from './versionPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
@@ -109,6 +110,7 @@ import {
   DEFAULT_CERT_EXPIRY_WARN_DAYS,
 } from './notifications/evaluators.js'
 import { startNotificationLoop, type NotificationsConfig } from './notifications/outbox.js'
+import { runLogExportSweep } from './logExport/exporter.js'
 import { createErrorExporter } from './errorExporter.js'
 import { logPlaneEvent, reportError } from './observability.js'
 import { isIP } from 'node:net'
@@ -781,6 +783,14 @@ const notificationsConfig: NotificationsConfig = {
   smtp: smtpConfigFromEnv(process.env),
   network: { allowHttp: process.env.PLANE_NOTIFICATIONS_ALLOW_HTTP?.trim() === '1' },
 }
+// Log-export webhooks are HTTPS in production. Plain HTTP is a hermetic
+// test/dev escape hatch only, deliberately separate from the notification
+// override. S3-compatible endpoints keep the existing private-network
+// object-store policy because self-hosted stores commonly live there.
+const logExportsConfig = {
+  network: { allowHttp: process.env.PLANE_LOG_EXPORT_ALLOW_HTTP?.trim() === '1' },
+}
+const logExportSweepMs = intEnv('PLANE_LOG_EXPORT_SWEEP_INTERVAL_MS', 5_000, 0, 60_000)
 const notificationsIntervalMs = intEnv('PLANE_NOTIFICATIONS_INTERVAL_MS', 10_000, 0, 3_600_000)
 const notificationsCheckMs = intEnv('PLANE_NOTIFICATIONS_CHECK_MS', 15 * 60_000, 0, 86_400_000)
 const certExpiryWarnDays = intEnv(
@@ -864,6 +874,7 @@ const app = createApp({
   certificateTakeoverDays,
   ...(domainConnectConfig ? { domainConnect: { config: domainConnectConfig } } : {}),
   notifications: notificationsConfig,
+  logExports: logExportsConfig,
   assetStore,
   browserRunArtifactStore,
   browserRunArtifactMaxBytes,
@@ -958,7 +969,7 @@ console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
     `publications=${retention.keepPerCell}/cell versions=${retention.versionKeep}/worker ` +
     `bundles=${retention.bundleRetentionDays}d ` +
-    `git=${retention.gitDeploymentKeep}/worker+${retention.gitDeploymentRetentionDays}d ` +
+    `git=${retention.gitDeploymentKeep}/target+${retention.gitDeploymentRetentionDays}d ` +
     `webhooks=${retention.gitWebhookIgnoredRetentionDays}d/${retention.gitWebhookRetentionDays}d ` +
     `buildImages=${retention.buildImageKeep} buildRows=${retention.buildRetentionDays}d ` +
     `audit=${retention.auditRetentionDays}d ` +
@@ -1084,10 +1095,10 @@ const retentionSweeper = startRetentionSweeper({
           {
             metrics,
             bundleStore,
+            logstore,
             // Periodic build-image GC (§12.2): tag deletion runs only
-            // against the configured first-party registry, with the same
-            // per-team push credentials claims use and the manifest
-            // resolver's private-host allowlist for that host only.
+            // against the configured first-party registry, using the same
+            // per-team credentials and manifest resolver private-host allowlist.
             ...(imageBuilds.buildRegistry
               ? {
                   buildImages: {
@@ -1119,19 +1130,27 @@ const logsMaintainMs = Number(process.env.PLANE_LOGS_MAINTAIN_MS ?? 300_000)
 if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
   throw new Error('PLANE_LOGS_MAINTAIN_MS must be an integer >= 1000')
 }
+let logsMaintaining = false
 const logsMaintainTimer = setInterval(() => {
-  try {
-    const report = logstore.maintain()
-    if (report.currentDayOverCap) {
-      console.warn(
-        `[openflare-plane] current log day exceeds PLANE_LOGS_MAX_BYTES and is kept: ${JSON.stringify(report)}`
-      )
-    } else if (report.deletedFiles) {
-      console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
-    }
-  } catch (error) {
-    console.error('[openflare-plane] logstore maintenance failed:', error)
-  }
+  if (logsMaintaining) return
+  logsMaintaining = true
+  void logstore
+    .maintain()
+    .then((report) => {
+      if (report.currentDayOverCap) {
+        console.warn(
+          `[openflare-plane] current log day exceeds PLANE_LOGS_MAX_BYTES and is kept: ${JSON.stringify(report)}`
+        )
+      } else if (report.deletedFiles) {
+        console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
+      }
+    })
+    .catch((error) => {
+      console.error('[openflare-plane] logstore maintenance failed:', error)
+    })
+    .finally(() => {
+      logsMaintaining = false
+    })
 }, logsMaintainMs)
 logsMaintainTimer.unref()
 
@@ -1145,16 +1164,36 @@ if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
     void runPlaneJob(
       'preview-sweep',
       async () => {
-        const report = await sweepPreviews({ pool, signing, metrics })
-        if (report.marked || report.idleStopped || report.tornDown || report.failed) {
-          logPlaneEvent('info', 'preview sweep', {
-            details: {
-              marked: report.marked,
-              idleStopped: report.idleStopped,
-              tornDown: report.tornDown,
-              failed: report.failed,
-            },
-          })
+        // Each sweep runs on its own so a pull request preview sweep failure
+        // never stops saved-version preview expiry, and vice versa.
+        try {
+          const report = await sweepPreviews({ pool, signing, metrics, logstore })
+          if (report.marked || report.idleStopped || report.tornDown || report.failed) {
+            logPlaneEvent('info', 'preview sweep', {
+              details: {
+                marked: report.marked,
+                idleStopped: report.idleStopped,
+                tornDown: report.tornDown,
+                failed: report.failed,
+              },
+            })
+          }
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
+        }
+        try {
+          const report = await sweepVersionPreviews({ pool, signing, metrics, logstore })
+          if (report.marked || report.tornDown || report.failed) {
+            logPlaneEvent('info', 'version preview sweep', {
+              details: {
+                marked: report.marked,
+                tornDown: report.tornDown,
+                failed: report.failed,
+              },
+            })
+          }
+        } catch (error) {
+          reportError(error, { exporter: errorExporter })
         }
       },
       { intervalMs: previewIntervalMs }
@@ -1362,6 +1401,34 @@ const jobSweeper = startJobSweeper({
   reportError: (error) => reportError(error, { exporter: errorExporter }),
   volumeBackups: { pool, secrets, backupAgeRecipients },
 })
+// Batched worker-log export. The plane job runner supplies overlap and
+// cross-replica leadership; row leases inside the sweep protect crash windows
+// and make a later replica able to resume delivery. 0 disables the periodic
+// loop for tests/development, but API configuration remains available.
+let logExportTimer: NodeJS.Timeout | undefined
+if (logExportSweepMs > 0) {
+  const sweep = (): Promise<unknown> =>
+    runPlaneJob(
+      'log-export-delivery',
+      async () => {
+        const result = await runLogExportSweep({
+          pool,
+          logstore,
+          secrets,
+          transport: logExportsConfig,
+        })
+        if (result.claimed > 0) {
+          logPlaneEvent('info', 'log export sweep', { details: result })
+        }
+      },
+      { intervalMs: logExportSweepMs }
+    )
+  const warmup = setTimeout(() => void sweep(), 1_000)
+  warmup.unref()
+  logExportTimer = setInterval(() => void sweep(), logExportSweepMs)
+  logExportTimer.unref()
+}
+
 // Notification outbox delivery plus the periodic state checks (certificate
 // expiry, monthly quota thresholds). 0 disables either loop.
 const notificationLoop =
@@ -1436,11 +1503,12 @@ const shutdown = async (signal: string): Promise<void> => {
   advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
+  if (logExportTimer) clearInterval(logExportTimer)
   clearInterval(logsMaintainTimer)
   await errorExporter.stop()
   await pool.end()
-  metrics.close()
-  logstore.close()
+  await metrics.closeAsync()
+  await logstore.closeAsync()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

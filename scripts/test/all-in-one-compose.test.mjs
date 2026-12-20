@@ -43,6 +43,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
 const containersComposeFile = join(root, 'docker-compose.all-in-one.containers.yml')
 const standaloneComposeFile = join(root, 'docker-compose.all-in-one.standalone-containers.yml')
+const devComposeFile = join(root, 'docker-compose.all-in-one.dev.yml')
 
 const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
 const skipCompose = !hasCompose && 'docker compose unavailable'
@@ -63,6 +64,7 @@ const BUILD_REGISTRY_TLS_KEY_SENTINEL = 'build-registry-tls-key-sentinel-7e8f9a0
 // must never leak into the rendered compose model.
 const DATABASE_URL_SENTINEL =
   'postgresql://of:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/of_plane'
+const POSTGRES_PASSWORD_SENTINEL = 'postgres-password-sentinel-8a6c4e2f-never-in-config'
 
 function writeFixture({
   withRenderedFiles = true,
@@ -95,6 +97,7 @@ function writeFixture({
     BUILD_REGISTRY_TLS_KEY_SENTINEL
   )
   writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'postgres_password'), POSTGRES_PASSWORD_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -163,7 +166,8 @@ function writeFixture({
       `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=${join(configRoot, 'secrets', 'build_registry_tls_key')}`,
       'BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES=2147483648',
       'OF_DOCKER_SOCKET_GID=998',
-      'BUILD_RUNNER_ID=fixture-builds'
+      'BUILD_RUNNER_ID=fixture-builds',
+      'BUILD_RUNNER_RUNTIME=runsc'
     )
   }
   writeFileSync(envFile, `${envLines.join('\n')}\n`)
@@ -615,6 +619,56 @@ test(
 )
 
 test(
+  'backup-runner reads the Postgres password from a file secret, never PGPASSWORD env',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const runner = model.services['backup-runner']
+
+    assert.equal(runner.environment?.PGPASSWORD, undefined, 'PGPASSWORD must not be in env')
+    assert.equal(
+      JSON.stringify(runner.environment ?? {}).includes('fixture-postgres-password'),
+      false,
+      'backup-runner env must not carry the Postgres password'
+    )
+    assert.equal(runner.environment?.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (runner.secrets ?? []).some(
+        (secret) => String(secret.source ?? secret) === 'postgres_password'
+      ),
+      'backup-runner must mount the postgres_password compose secret'
+    )
+
+    const secret = model.secrets?.postgres_password
+    assert.equal(secret?.file, join(fixture.configRoot, 'secrets', 'postgres_password'))
+    assert.equal(secret?.environment, undefined, 'postgres_password must not be environment-backed')
+    assert.equal(
+      text.includes(POSTGRES_PASSWORD_SENTINEL),
+      false,
+      'postgres password secret content leaked into the compose model'
+    )
+
+    const source = parseYaml(readFileSync(composeFile, 'utf8'))
+    const sourceSecret = source.secrets.postgres_password
+    assert.ok(sourceSecret, 'postgres_password compose secret missing from source')
+    assert.match(
+      sourceSecret.file,
+      /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/postgres_password$/,
+      'postgres_password is file-backed from the config-root secrets directory'
+    )
+    assert.equal(sourceSecret.environment, undefined)
+    const sourceEnv = source.services['backup-runner'].environment ?? {}
+    assert.equal(sourceEnv.PGPASSWORD, undefined)
+    assert.equal(sourceEnv.BACKUP_PG_PASSWORD_FILE, '/run/secrets/postgres_password')
+    assert.ok(
+      (source.services['backup-runner'].secrets ?? []).includes('postgres_password'),
+      'backup-runner source secrets must include postgres_password'
+    )
+  }
+)
+
+test(
   'GitHub secret files stay disabled behind a zero-byte placeholder by default',
   { skip: skipCompose },
   () => {
@@ -723,7 +777,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.18.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.19.0')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -735,7 +789,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.18.0'
+      'ghcr.io/becoolme/openflare-git-builder:v0.19.0'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -964,7 +1018,7 @@ test(
     const shim = model.services['build-registry']
     assert.ok(shim, 'build-registry missing from builds render')
     assert.deepEqual(shim.profiles, ['builds'])
-    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.18.0')
+    assert.equal(shim.image, 'ghcr.io/becoolme/openflare-plane:v0.19.0')
     assert.deepEqual(shim.entrypoint, ['node', '/app/dist/buildRegistryProxy.js'])
     assert.equal(
       shim.environment?.BUILD_REGISTRY_UPSTREAM_URL,
@@ -1026,10 +1080,11 @@ test(
     const runner = model.services['build-runner']
     assert.ok(runner, 'build-runner missing from builds render')
     assert.deepEqual(runner.profiles, ['builds'])
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.18.0')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-build-runner:v0.19.0')
     assert.equal(runner.environment?.BUILD_RUNNER_TOKEN_FILE, '/run/secrets/build_runner_token')
     assert.equal(runner.environment?.BUILD_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(runner.environment?.BUILD_RUNNER_ID, 'fixture-builds')
+    assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, 'runsc')
     assert.equal(
       runner.environment?.BUILD_RUNNER_WORKSPACE_ROOT,
       '/var/lib/openflare-buildrunner/workspace'
@@ -1117,6 +1172,7 @@ test('builds compose source pins the registry and fails closed on placeholder se
 
   const runner = source.services['build-runner']
   assert.deepEqual(runner.profiles, ['builds'])
+  assert.equal(runner.environment?.BUILD_RUNNER_RUNTIME, '${BUILD_RUNNER_RUNTIME:-auto}')
   // The runner releases its in-flight lease after BUILD_RUNNER_SHUTDOWN_GRACE_MS
   // (default 30 s); the stop timeout must exceed grace plus release request.
   assert.equal(runner.stop_grace_period, '45s')
@@ -1179,6 +1235,180 @@ test(
   }
 )
 
+test('every service drops all capabilities and forbids privilege escalation', () => {
+  // Services that deliberately cannot carry no-new-privileges, with the reason.
+  // The base file has no exceptions; overlay-only production services and the
+  // dev fixture are checked here so a new service cannot silently skip the
+  // hardening anchor.
+  const NO_NEW_PRIVILEGES_EXCEPTIONS = {
+    'of-container-gateway':
+      'the gateway binary relies on a file capability (NET_BIND_SERVICE) in the image',
+
+    'of-container-agent':
+      'the unprivileged supervisor gets NET_ADMIN from iptables/nft file capabilities in the image',
+    'of-container-runner':
+      'the unprivileged runner gets NET_ADMIN from iptables/nft file capabilities in the image',
+  }
+  const base = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  const anchor = base['x-hardened']
+  assert.deepEqual(anchor?.cap_drop, ['ALL'], 'x-hardened anchor must drop ALL capabilities')
+  assert.ok(
+    (anchor?.security_opt ?? []).some((option) =>
+      String(option).replace(/\s+/g, '').toLowerCase().startsWith('no-new-privileges:')
+    ),
+    'x-hardened anchor must set no-new-privileges'
+  )
+  const serviceSources = Object.entries(base.services).map(([name, service]) => ({
+    name,
+    service,
+    source: 'docker-compose.all-in-one.yml',
+  }))
+  const known = new Set(Object.keys(base.services))
+  for (const file of [containersComposeFile, standaloneComposeFile, devComposeFile]) {
+    const overlay = parseYaml(readFileSync(file, 'utf8'), { merge: true })
+    for (const [name, service] of Object.entries(overlay.services ?? {})) {
+      if (known.has(name)) continue
+      serviceSources.push({ name, service, source: file })
+    }
+    for (const name of Object.keys(overlay.services ?? {})) known.add(name)
+  }
+  for (const name of Object.keys(NO_NEW_PRIVILEGES_EXCEPTIONS)) {
+    assert.ok(
+      NO_NEW_PRIVILEGES_EXCEPTIONS[name].trim().length > 0,
+      `${name} no-new-privileges exception needs a reason`
+    )
+    assert.ok(
+      serviceSources.some((entry) => entry.name === name),
+      `${name} exception references a missing service`
+    )
+  }
+  const failures = []
+  for (const { name, service, source } of serviceSources) {
+    const capDrop = Array.isArray(service.cap_drop)
+      ? service.cap_drop
+      : service.cap_drop === 'ALL'
+        ? ['ALL']
+        : []
+    if (!capDrop.includes('ALL')) failures.push(`${source}:${name}: cap_drop must include ALL`)
+    const securityOpt = Array.isArray(service.security_opt)
+      ? service.security_opt
+      : service.security_opt
+        ? [service.security_opt]
+        : []
+    const noNewPrivileges = securityOpt.some(
+      (option) => String(option).replace(/\s+/g, '').toLowerCase() === 'no-new-privileges:true'
+    )
+    if (!noNewPrivileges && !NO_NEW_PRIVILEGES_EXCEPTIONS[name]) {
+      failures.push(`${source}:${name}: missing no-new-privileges:true`)
+    }
+  }
+  assert.deepEqual(failures, [])
+})
+
+test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'), { merge: true })
+  // Stateless process roots must set read_only plus a bounded /tmp tmpfs.
+  // Services that intentionally keep a writable rootfs are listed with why;
+  // a new service must join one of the two lists.
+  const stateless = [
+    'build-registry',
+    'build-registry-upstream',
+    'build-runner',
+    'cell-controller',
+    'cell-router',
+    'git-runner',
+    'of-host',
+    'of-provider',
+    'of-sql',
+    'of-sql-follower',
+    'plane-loopback',
+    'redis',
+    'silo',
+    'storage-init',
+    'traefik',
+    'worker-dns',
+  ]
+  const writableRootfs = {
+    'cell-init': 'one-shot root bootstrap writes the shared volumes at container start',
+    postgres: 'upstream image initializes /run/postgresql and the data directory',
+    'silo-init': 'one-shot mc client writes its configuration home',
+    updater: 'creates host-path alias symlinks on the container root filesystem',
+  }
+  // Compose (non-swarm) materializes environment-sourced secrets by copying
+  // them into the container filesystem, which a read-only rootfs rejects.
+  for (const name of ['backup-runner', 'console', 'plane', 'tls-materializer']) {
+    writableRootfs[name] = 'receives environment-sourced compose secrets'
+  }
+  const known = new Set([...stateless, ...Object.keys(writableRootfs)])
+  assert.deepEqual(
+    Object.keys(source.services)
+      .filter((name) => !known.has(name))
+      .sort(),
+    [],
+    'classify each compose service as stateless or document why its rootfs is writable'
+  )
+  for (const [name, reason] of Object.entries(writableRootfs)) {
+    const service = source.services[name]
+    assert.ok(service, `${name} writable-rootfs entry references a missing service`)
+    assert.ok(reason.trim().length > 0, `${name} writable-rootfs entry needs a reason`)
+    assert.notEqual(service.read_only, true, `${name} is listed writable but sets read_only`)
+  }
+  for (const name of stateless) {
+    const service = source.services[name]
+    assert.ok(service, `${name} service missing`)
+    assert.equal(service.read_only, true, `${name} must set read_only: true`)
+    const tmpfs = Array.isArray(service.tmpfs)
+      ? service.tmpfs
+      : service.tmpfs
+        ? [service.tmpfs]
+        : []
+    assert.ok(
+      tmpfs.some(
+        (entry) => /^\/tmp:/.test(String(entry)) && /(^|,)size=\d+[kmg]?($|,)/i.test(String(entry))
+      ),
+      `${name} must mount a bounded /tmp tmpfs`
+    )
+  }
+})
+
+test(
+  'rendered compose model keeps cap_drop and no-new-privileges on every profile service',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ gitDeploy: true, builds: true })
+    const { model } = renderCompose(fixture.envFile, ['tls', 'update', 'gitdeploy', 'builds'])
+    for (const [name, service] of Object.entries(model.services)) {
+      assert.deepEqual(service.cap_drop, ['ALL'], `${name} cap_drop`)
+      assert.ok(
+        (service.security_opt ?? []).some((option) =>
+          String(option).startsWith('no-new-privileges:')
+        ),
+        `${name} missing no-new-privileges`
+      )
+    }
+    // Without swarm, Compose copies environment/content-sourced secrets into
+    // the container filesystem and refuses to start a read_only service that
+    // consumes one; only file-backed secrets can reach a read-only rootfs.
+    for (const [name, service] of Object.entries(model.services)) {
+      if (service.read_only !== true) continue
+      const copied = (service.secrets ?? [])
+        .map((entry) => (typeof entry === 'string' ? entry : entry.source))
+        .filter((secret) => {
+          const definition = model.secrets?.[secret] ?? {}
+          return definition.environment !== undefined || definition.content !== undefined
+        })
+      assert.deepEqual(copied, [], `${name} is read_only but consumes copied secrets`)
+    }
+    const stateless = ['cell-router', 'git-runner', 'build-runner', 'traefik']
+    for (const name of stateless) {
+      const service = model.services[name]
+      assert.ok(service, `${name} missing from rendered model`)
+      assert.equal(service.read_only, true, `${name} read_only`)
+      assert.ok(JSON.stringify(service.tmpfs ?? null).includes('/tmp'), `${name} /tmp tmpfs`)
+    }
+  }
+)
+
 test('every long-running service carries a healthcheck or a documented skip', () => {
   // The updater convergence gate and the e2e strict health gate read Docker
   // health off every long-running service; a missing healthcheck silently
@@ -1190,14 +1420,21 @@ test('every long-running service carries a healthcheck or a documented skip', ()
     .map(([name]) => name)
     .sort()
   // Documented skips:
-  //   cell-init, silo-init — one-shot init tasks; their contract is
-  //     service_completed_successfully / exit-0, health is meaningless.
+  //   cell-init, silo-init, storage-init — one-shot init tasks; their
+  //     contract is service_completed_successfully / exit-0, health is
+  //     meaningless.
   //   worker-dns — the coredns image is distroless: the server binary is the
   //     only executable inside, so no probe command could exec at all.
   //   build-registry-upstream — the Distribution image is scratch-based (the
   //     registry binary is the only executable inside); the auth shim's
   //     /healthz probes it over HTTP instead.
-  assert.deepEqual(missing, ['build-registry-upstream', 'cell-init', 'silo-init', 'worker-dns'])
+  assert.deepEqual(missing, [
+    'build-registry-upstream',
+    'cell-init',
+    'silo-init',
+    'storage-init',
+    'worker-dns',
+  ])
 })
 
 test('console and git-runner probes match their serving contracts', () => {
@@ -1343,6 +1580,17 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
     'git-runner service is wired behind the gitdeploy profile'
   )
   assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
+  for (const [key, expansion] of [
+    ['GIT_RUNNER_DNS_SERVERS', '${GIT_RUNNER_DNS_SERVERS:-}'],
+    ['GIT_RUNNER_DENY_CIDRS', '${GIT_RUNNER_DENY_CIDRS:-}'],
+    ['GIT_RUNNER_NETWORK_IMAGE', '${GIT_RUNNER_NETWORK_IMAGE:-}'],
+  ]) {
+    assert.equal(
+      source.services['git-runner'].environment?.[key],
+      expansion,
+      `git-runner must receive optional ${key} with empty meaning defaults`
+    )
+  }
   assert.equal(
     source.services['git-builder'],
     undefined,

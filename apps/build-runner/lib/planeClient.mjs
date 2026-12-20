@@ -122,7 +122,7 @@ export class PlaneClient {
       )
     }
 
-    let payload = null
+    let payload
     try {
       payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
     } catch (cause) {
@@ -279,7 +279,7 @@ export class PlaneClient {
     }
 
     if (!response.ok) {
-      let payload = null
+      let payload
       try {
         armIdle()
         payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
@@ -372,7 +372,7 @@ export class PlaneClient {
    * @param {string} runnerId
    * @param {number} attempt
    * @param {'PREPARING' | 'BUILDING' | 'PUSHING'} state
-   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }} [patch]
+   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null, baseImages?: readonly import('openflare-app-build').AppBaseImagePin[] }} [patch]
    * @returns {Promise<Record<string, unknown>>}
    */
   async transitionBuild(buildId, runnerId, attempt, state, patch = {}) {

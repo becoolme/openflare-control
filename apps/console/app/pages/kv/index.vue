@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
@@ -7,7 +9,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'kv' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
@@ -17,16 +19,19 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   () =>
     activeCell.value
       ? consoleApi<{ namespaces: KvNamespaceInfo[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces`)
-      : Promise.resolve({ namespaces: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.namespaces ?? [])
+const purges = usePendingPurges('kv')
+const purgePending = computed(() => purges.anyListed(items.value.map((n) => n.namespaceId)))
+useVisiblePolling(() => refresh(), 3000, purgePending)
 
 const query = useResourceListFilter('kv', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return items.value
-  return items.value.filter((n) => n.title.toLowerCase().includes(q) || n.namespace_id.toLowerCase().includes(q))
+  return items.value.filter((n) => n.title.toLowerCase().includes(q) || n.namespaceId.toLowerCase().includes(q))
 })
 
 /* create */
@@ -68,15 +73,16 @@ function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
   if (!it) return
-  if (key === 'open') void router.push(`/kv/${encodeURIComponent(it.namespace_id)}`)
+  if (key === 'open') void router.push(`/kv/${encodeURIComponent(it.namespaceId)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespace_id), { success: t('kv.deleted') })
+  const done = await action.run(() => apiDeleteKv(activeCell.value, it.namespaceId), { success: t('kv.deleteStarted') })
   if (done !== undefined) {
     confirmDelete.value = false
+    purges.mark(it.namespaceId)
     await refresh()
   }
 }
@@ -99,18 +105,18 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('kv.filterPlaceholder')" :aria-label="t('kv.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="3" />
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="3" />
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
-          <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
-            <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespace_id)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespace_id }}</div></td>
-            <td><span class="wk">{{ n.team_id }}</span></td>
-            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: n.title || n.namespace_id })" @click.stop="openRowMenu($event, n)" /></td>
+          <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">
+            <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespaceId)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespaceId }}</div></td>
+            <td><span class="wk">{{ n.teamId }}</span></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: n.title || n.namespaceId })" @click.stop="openRowMenu($event, n)" /></td>
           </UiLinkRow>
         </tbody>
       </table>

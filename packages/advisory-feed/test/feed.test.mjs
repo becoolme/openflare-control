@@ -394,3 +394,73 @@ test('bounds redirect chains', async () => {
   )
   assert.equal(calls, 6)
 })
+
+test('enforces an optional exact-host allowlist on the initial URL and every redirect', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://evil.example.test/feed.json' },
+      })
+    }
+    return new Response('{"ok":true}')
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(
+      fetchImpl,
+      'https://advisories.example.test/feed.json',
+      {},
+      {
+        allowedHosts: ['advisories.example.test'],
+      }
+    ),
+    /host allowlist/
+  )
+  assert.deepEqual(calls, ['https://advisories.example.test/feed.json'])
+
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(
+      fetchImpl,
+      'https://other.example.test/feed.json',
+      {},
+      {
+        allowedHosts: ['advisories.example.test'],
+      }
+    ),
+    /host allowlist/
+  )
+})
+
+test('permits a loopback http initial URL only for drill callers and never redirects to http', async () => {
+  const direct = await fetchWithValidatedHttpsRedirects(
+    async () => new Response('{"ok":true}'),
+    'http://127.0.0.1:8790/feed.json',
+    {},
+    { allowLoopbackHttp: true, label: 'release download' }
+  )
+  assert.equal(direct.status, 200)
+
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return new Response(null, {
+      status: 302,
+      headers: { location: 'http://127.0.0.1:8790/redirected.json' },
+    })
+  }
+  await assert.rejects(
+    fetchWithValidatedHttpsRedirects(
+      fetchImpl,
+      'http://127.0.0.1:8790/feed.json',
+      {},
+      {
+        allowLoopbackHttp: true,
+        label: 'release download',
+      }
+    ),
+    /non-https/
+  )
+  assert.deepEqual(calls, ['http://127.0.0.1:8790/feed.json'])
+})

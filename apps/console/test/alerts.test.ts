@@ -122,6 +122,7 @@ function mountPage(current: RuleFixture) {
         Object.assign(current, opts.body)
         return { rule: current }
       }
+      if (path.startsWith('/api/v1/metrics/alert-rules/') && opts?.method === 'DELETE') return {}
       if (path === '/api/v1/metrics/alert-rules') return { rules: [current] }
       throw new Error(`unexpected api call ${path} ${opts?.method ?? 'GET'}`)
     }
@@ -267,6 +268,39 @@ describe('alerts page edit', () => {
     })
   })
 
+  it('deletes a rule only from an alert dialog naming the open-alert consequence', async () => {
+    const rule = ruleFixture()
+    const w = mountPage(rule)
+    await flushPromises()
+    const deletes = () =>
+      api.mock.calls.filter(
+        ([path, opts]) => path === '/api/v1/metrics/alert-rules/rule1' && opts?.method === 'DELETE'
+      )
+    const dialogButton = (text: string) =>
+      w
+        .get('[role="alertdialog"]')
+        .findAll('button')
+        .find((button) => button.text() === text)!
+    await w.get('button[aria-label="Delete Memory high"]').trigger('click')
+    await flushPromises()
+    expect(deletes()).toHaveLength(0)
+    expect(w.get('[role="alertdialog"]').text()).toContain("Delete alert rule 'Memory high'?")
+    expect(w.get('[role="alertdialog"]').text()).toContain(
+      'Its open alerts resolve on the next round. This cannot be undone.'
+    )
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(deletes()).toHaveLength(0)
+
+    await w.get('button[aria-label="Delete Memory high"]').trigger('click')
+    await flushPromises()
+    await dialogButton('Delete rule').trigger('click')
+    await flushPromises()
+    expect(deletes()).toHaveLength(1)
+    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
+  })
+
   it('cancel discards edits and the next edit starts from the stored rule', async () => {
     const w = mountPage(ruleFixture())
     await flushPromises()
@@ -409,6 +443,37 @@ describe('alerts page edit', () => {
       threshold: 0.9,
       forMs: 600_000,
     })
+  })
+
+  it('defaults a new rule to the first team when the team list lands after the form opened', async () => {
+    teams.value = []
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+    const scope = w.get('select[aria-label="Scope"]').element as HTMLSelectElement
+    expect(scope.value).toBe('')
+    teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+    await flushPromises()
+    expect(scope.value).toBe('team-1')
+  })
+
+  it('keeps an explicit Platform-wide pick when the team list lands later', async () => {
+    teams.value = []
+    const w = mountPage(ruleFixture())
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('New rule'))!
+      .trigger('click')
+    await flushPromises()
+    await w.get('select[aria-label="Scope"]').setValue('')
+    teams.value = [{ teamId: 'team-1', name: 'Team One' }]
+    await flushPromises()
+    expect((w.get('select[aria-label="Scope"]').element as HTMLSelectElement).value).toBe('')
   })
 
   it('attaches validation errors to every invalid field and focuses the first one', async () => {

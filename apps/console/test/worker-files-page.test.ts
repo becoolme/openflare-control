@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const consoleApi = vi.fn()
 const toastOk = vi.fn()
@@ -205,9 +206,11 @@ describe('worker files page', () => {
     const save = buttonContaining(wrapper, 'Save & deploy')
     expect(save).toBeDefined()
     expect(save!.attributes('disabled')).toBeUndefined()
+    expect(dirtyGuardActive.value).toBe(true)
     await save!.trigger('click')
     await flushPromises()
 
+    expect(dirtyGuardActive.value).toBe(false)
     expect(apiDeploySource).toHaveBeenCalledTimes(1)
     expect(apiDeploySource).toHaveBeenCalledWith(
       'local',
@@ -227,6 +230,28 @@ describe('worker files page', () => {
     })
     expect(input.modules).toContainEqual({ name: 'data.bin', type: 'data', dataBase64: '/wA=' })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('registers unsaved file edits with the shared dirty guard', async () => {
+    const wrapper = mount(FilesPage, {
+      global: {
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await wrapper.get('textarea.editor-stub').setValue('export default { edited: true }\n')
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(true)
+
+    wrapper.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('stops edge-convergence polling and toasts after leaving the page', async () => {

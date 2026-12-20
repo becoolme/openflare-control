@@ -16,7 +16,9 @@ import { publishCell } from './publish.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { testLogStore } from './logstore/index.js'
 import { secretContexts } from './secretContexts.js'
+import { workerEnvRef } from './workerEnvRefs.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -82,6 +84,7 @@ maybe('reference plane routes', () => {
       bundleStore: bundles,
       secrets: TEST_SECRETS_CIPHER,
       signing,
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cluster)
   })
@@ -89,15 +92,22 @@ maybe('reference plane routes', () => {
     await pool.end()
   })
 
-  async function seedWorker(name: string, digest: string, vars: Record<string, string> = {}) {
+  async function seedWorker(
+    name: string,
+    digest: string,
+    vars: Record<string, string> = {},
+    options: { cell?: string; teamId?: string } = {}
+  ) {
+    const cell = options.cell ?? cluster
+    const workerTeam = options.teamId ?? team
     await pool.query(
       `insert into plane_workers (id, team_id, cluster_id, name)
        values ($1,$2,$3,$4) on conflict (team_id, cluster_id, name) do nothing`,
-      [`${team}:${name}`, team, cluster, name]
+      [`${workerTeam}:${name}`, workerTeam, cell, name]
     )
     const res = await pool.query(
       'select id from plane_workers where team_id=$1 and cluster_id=$2 and name=$3',
-      [team, cluster, name]
+      [workerTeam, cell, name]
     )
     const workerId = (res.rows[0] as { id: string }).id
     const { version } = await store.createVersionWithBindings({
@@ -118,7 +128,7 @@ maybe('reference plane routes', () => {
       bindings: [],
       createdById: 'routes-test',
     })
-    await store.runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, version.versionId))
+    await store.runCellTransaction(cell, (tx) => tx.activateVersion(workerId, version.versionId))
     for (const [key, value] of Object.entries(vars)) {
       await pool.query(
         `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
@@ -129,7 +139,9 @@ maybe('reference plane routes', () => {
     return { workerId, versionId: version.versionId }
   }
 
-  async function withQueryLog<T>(fn: () => Promise<T>): Promise<{ result: T; queries: string[] }> {
+  async function withQueryLog<T>(
+    fn: () => T | Promise<T>
+  ): Promise<{ result: T; queries: string[] }> {
     const queries: string[] = []
     const original = pool.query
     pool.query = ((...args: unknown[]) => {
@@ -144,7 +156,18 @@ maybe('reference plane routes', () => {
   }
 
   it('healthz is open; every cell endpoint requires the bearer token', async () => {
-    expect((await app.request('/healthz')).status).toBe(200)
+    const health = await app.request('/healthz')
+    expect(health.status).toBe(200)
+    expect(await health.json()).toMatchObject({
+      ok: true,
+      ingestWriters: {
+        metrics: { maxPending: 16, pending: expect.any(Number), active: expect.any(Number) },
+        logs: null,
+      },
+      ingestReaders: {
+        logs: null,
+      },
+    })
     for (const path of ['of/desired', 'of/render-inputs', 'of/d1-ops', 'of/cell-ops']) {
       const res = await app.request(`/api/internal/clusters/${cluster}/${path}`)
       expect(res.status).toBe(401)
@@ -156,6 +179,60 @@ maybe('reference plane routes', () => {
         })
       ).status
     ).toBe(401)
+  })
+
+  it('healthz and metrics report the log reader state separately from writers', async () => {
+    const logstore = testLogStore()
+    try {
+      const withLogs = createApp({
+        metrics: testMetricsStore(),
+        logstore,
+        store,
+        pool,
+        bundleStore: bundles,
+        secrets: TEST_SECRETS_CIPHER,
+        signing,
+        activationAckTimeoutMs: 0,
+        prometheus: { token: 'p'.repeat(32) },
+      })
+      const before = await withLogs.request('/healthz')
+      expect(await before.json()).toMatchObject({
+        ingestReaders: {
+          logs: {
+            state: 'idle',
+            pending: 0,
+            active: 0,
+            crashes: 0,
+            rejectedOverflow: 0,
+          },
+        },
+      })
+
+      await logstore.query({ limit: 10 })
+      const after = await withLogs.request('/healthz')
+      expect(await after.json()).toMatchObject({
+        ingestReaders: {
+          logs: {
+            state: 'running',
+            pending: 0,
+            active: 0,
+            crashes: 0,
+            rejectedOverflow: 0,
+          },
+        },
+      })
+
+      const scrape = await withLogs.request('/metrics', {
+        headers: { authorization: `Bearer ${'p'.repeat(32)}` },
+      })
+      expect(scrape.status).toBe(200)
+      const body = await scrape.text()
+      expect(body).toContain('openflare_ingest_reader_state{state="running",reader="logs"} 1')
+      expect(body).toContain('openflare_ingest_reader_pending{reader="logs"} 0')
+      expect(body).toContain('openflare_ingest_writer_state{state="idle",writer="logs"} 1')
+    } finally {
+      await logstore.closeAsync()
+    }
   })
 
   it('serves desired, render-inputs and bundles after a publish', async () => {
@@ -251,6 +328,181 @@ maybe('reference plane routes', () => {
       { headers: auth }
     )
     expect(missing.status).toBe(404)
+  })
+
+  it('caches render-inputs per cell and revalidates with ETag/304', async () => {
+    const body = Buffer.from('render-cache-bundle')
+    const digest = sha256(body)
+    await bundles.put(bundleKeyFor(digest), body)
+    const { workerId, versionId } = await seedWorker(`cache-${Date.now()}`, digest, {
+      CACHED: 'one',
+    })
+    await publishCell(store, { cellId: cluster, signing, workerId, versionId })
+
+    const path = `/api/internal/clusters/${cluster}/of/render-inputs`
+    const first = await app.request(path, { headers: auth })
+    expect(first.status).toBe(200)
+    const firstEtag = first.headers.get('etag')
+    expect(firstEtag).toMatch(/^"of-render-[0-9a-f]{64}"$/)
+    const firstBody = (await first.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    const cachedRef = workerEnvRef(workerId, 'CACHED')
+    expect(firstBody.tenants[team]!.vars[cachedRef]).toBe('one')
+
+    // A matching conditional pull is answered from the cache: no vars,
+    // secrets or worker queries run.
+    const revalidated = await withQueryLog(() =>
+      app.request(path, {
+        headers: { ...auth, 'if-none-match': firstEtag as string },
+      })
+    )
+    expect(revalidated.result.status).toBe(304)
+    expect(revalidated.result.headers.get('etag')).toBe(firstEtag)
+    expect(await revalidated.result.text()).toBe('')
+    expect(revalidated.queries.some((sql) => sql.includes('plane_render_inputs_dirty'))).toBe(true)
+    expect(revalidated.queries.some((sql) => sql.includes('plane_vars'))).toBe(false)
+    expect(revalidated.queries.some((sql) => sql.includes('plane_secrets'))).toBe(false)
+    expect(revalidated.queries.some((sql) => sql.includes('from plane_workers'))).toBe(false)
+
+    // An unconditional unchanged pull is also served from the cache, without
+    // decrypting or serializing the payload again.
+    const cachedPull = await withQueryLog(() => app.request(path, { headers: auth }))
+    expect(cachedPull.result.status).toBe(200)
+    expect(cachedPull.result.headers.get('etag')).toBe(firstEtag)
+    expect(await cachedPull.result.json()).toEqual(firstBody)
+    expect(cachedPull.queries.some((sql) => sql.includes('plane_vars'))).toBe(false)
+    expect(cachedPull.queries.some((sql) => sql.includes('plane_secrets'))).toBe(false)
+    expect(cachedPull.queries.some((sql) => sql.includes('from plane_workers'))).toBe(false)
+
+    // A var write invalidates: the next pull recomputes and returns a new ETag.
+    await pool.query("update plane_vars set value='two' where worker_id=$1 and key='CACHED'", [
+      workerId,
+    ])
+    const afterVar = await withQueryLog(() =>
+      app.request(path, {
+        headers: { ...auth, 'if-none-match': firstEtag as string },
+      })
+    )
+    expect(afterVar.result.status).toBe(200)
+    expect(afterVar.result.headers.get('etag')).not.toBe(firstEtag)
+    expect(afterVar.queries.some((sql) => sql.includes('plane_vars'))).toBe(true)
+    const afterVarBody = (await afterVar.result.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    expect(afterVarBody.tenants[team]!.vars[cachedRef]).toBe('two')
+    const varEtag = afterVar.result.headers.get('etag') as string
+
+    // A secret write invalidates as well.
+    const sealedSecret = TEST_SECRETS_CIPHER.encrypt(
+      'secret-two',
+      secretContexts.workerSecret(workerId, 'CACHE_TOKEN')
+    )
+    await pool.query(
+      `insert into plane_secrets (worker_id, key, value) values ($1,'CACHE_TOKEN',$2)
+       on conflict (worker_id, key) do update set value=excluded.value`,
+      [workerId, sealedSecret]
+    )
+    const afterSecret = await app.request(path, {
+      headers: { ...auth, 'if-none-match': varEtag },
+    })
+    expect(afterSecret.status).toBe(200)
+    expect(afterSecret.headers.get('etag')).not.toBe(varEtag)
+    expect(await afterSecret.text()).toContain('secret-two')
+    const secretEtag = afterSecret.headers.get('etag') as string
+
+    // Deactivating the worker changes render-inputs and invalidates the cache.
+    await pool.query("update plane_workers set status='SUSPENDED' where id=$1", [workerId])
+    const afterDeactivate = await app.request(path, {
+      headers: { ...auth, 'if-none-match': secretEtag },
+    })
+    expect(afterDeactivate.status).toBe(200)
+    expect(afterDeactivate.headers.get('etag')).not.toBe(secretEtag)
+    const deactivated = (await afterDeactivate.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    expect(deactivated.tenants[team]?.vars[cachedRef]).toBeUndefined()
+    const deactivatedEtag = afterDeactivate.headers.get('etag') as string
+
+    await pool.query("update plane_workers set status='ACTIVE' where id=$1", [workerId])
+    const reactivated = await app.request(path, {
+      headers: { ...auth, 'if-none-match': deactivatedEtag },
+    })
+    expect(reactivated.status).toBe(200)
+    expect(reactivated.headers.get('etag')).not.toBe(deactivatedEtag)
+    const reactivatedBody = (await reactivated.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    expect(reactivatedBody.tenants[team]!.vars[cachedRef]).toBe('two')
+    const activeEtag = reactivated.headers.get('etag') as string
+
+    // Changing the active version (worker activation) invalidates too.
+    await pool.query('update plane_workers set active_version_id=null where id=$1', [workerId])
+    const unactivated = await app.request(path, {
+      headers: { ...auth, 'if-none-match': activeEtag },
+    })
+    expect(unactivated.status).toBe(200)
+    expect(unactivated.headers.get('etag')).not.toBe(activeEtag)
+    const unactivatedBody = (await unactivated.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    expect(unactivatedBody.tenants[team]?.vars[cachedRef]).toBeUndefined()
+    const unactivatedEtag = unactivated.headers.get('etag') as string
+
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      workerId,
+      versionId,
+    ])
+    const reattached = await app.request(path, {
+      headers: { ...auth, 'if-none-match': unactivatedEtag },
+    })
+    expect(reattached.status).toBe(200)
+    expect(reattached.headers.get('etag')).not.toBe(unactivatedEtag)
+    const reattachedBody = (await reattached.json()) as {
+      tenants: Record<string, { vars: Record<string, string> }>
+    }
+    expect(reattachedBody.tenants[team]!.vars[cachedRef]).toBe('two')
+    const reactivatedEtag = reattached.headers.get('etag') as string
+
+    // A mutation on another cell must not invalidate this cell's cache.
+    const otherCell = `${cluster}-cache-iso`
+    const otherToken = 'other-cache-cell-token-0001'
+    const otherTeam = `${team}-iso`
+    await provisionCellToken(otherCell, otherToken)
+    const other = await seedWorker(
+      `other-${Date.now()}`,
+      digest,
+      { OTHER: 'one' },
+      {
+        cell: otherCell,
+        teamId: otherTeam,
+      }
+    )
+    const otherAuth = { authorization: `Bearer ${otherToken}` }
+    const otherPath = `/api/internal/clusters/${otherCell}/of/render-inputs`
+    const otherFirst = await app.request(otherPath, { headers: otherAuth })
+    expect(otherFirst.status).toBe(200)
+    const otherEtag = otherFirst.headers.get('etag') as string
+    expect(otherEtag).not.toBe(reactivatedEtag)
+
+    await pool.query("update plane_vars set value='other-two' where worker_id=$1 and key='OTHER'", [
+      other.workerId,
+    ])
+    const originalUnchanged = await withQueryLog(() =>
+      app.request(path, {
+        headers: { ...auth, 'if-none-match': reactivatedEtag },
+      })
+    )
+    expect(originalUnchanged.result.status).toBe(304)
+    expect(originalUnchanged.result.headers.get('etag')).toBe(reactivatedEtag)
+    expect(originalUnchanged.queries.some((sql) => sql.includes('plane_vars'))).toBe(false)
+
+    const otherUpdated = await app.request(otherPath, {
+      headers: { ...otherAuth, 'if-none-match': otherEtag },
+    })
+    expect(otherUpdated.status).toBe(200)
+    expect(otherUpdated.headers.get('etag')).not.toBe(otherEtag)
+    expect(await otherUpdated.text()).toContain('other-two')
   })
 
   it('never leaks secret values into desired; render-inputs is the only path', async () => {

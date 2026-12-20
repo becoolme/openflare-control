@@ -74,7 +74,7 @@ Users of a correctly deployed installation can expect:
 | Cell → plane                             | A compromised cell or a stolen cell token                            | Reading another cell, replaying an old snapshot, downgrade, forged fence, tampered bundle        | Per-cell pull token compared in constant time; Ed25519 snapshot over canonical JSON; scope, revision, digest and expiry checks; typed ACK failures; fence attestation; bundle 404 for unreferenced digests                                                                                                               | `packages/control/test/fenceProof.test.ts`, `packages/control/test/cellSync.test.ts`, `apps/plane/src/routes.test.ts`, `apps/plane/src/authz.e2e.test.ts`, `scripts/test/upgrade-e2e` lane                                         |
 | Plane → secrets and render inputs        | Plane operators, logs, backups                                       | Secret disclosure, secret in desired state, secret in diagnostics                                | Secret references only in desired documents; AES-256-GCM at rest under `PLANE_SECRETS_KEY`; master-only render-inputs route plus the cell's own token; redaction in audit, notifications and build diagnostics; backup encryption and redaction tests                                                                    | `apps/plane/src/authz.e2e.test.ts`, `apps/plane/src/redaction.ts` tests, `apps/backup-runner` tests, `apps/plane/src/backup.e2e.test.ts`                                                                                           |
 | Operator → console and management API    | Anyone who can reach the console, a phished operator, a leaked token | Credential guessing, session theft, CSRF, privilege escalation, confused-deputy API keys         | Session sign-in with `HttpOnly`, `SameSite=Strict`, `Secure` cookies; CSRF header and origin checks; TOTP/passkeys and step-up; per-login and per-address sign-in limits; scoped API keys, member credentials and worker tokens; audit of mutations, denials and sign-ins                                                | `apps/plane/src/securityRelease.e2e.test.ts`, `apps/plane/src/authz.e2e.test.ts`, `apps/plane/src/apiKeys.e2e.test.ts`, `apps/plane/src/mcp.e2e.test.ts`, console proxy tests                                                      |
-| Build and release → image                | Upstream projects, compromised CI, a moved tag                       | Backdoored image, tampered release evidence, dependency compromise                               | workerd pinned by digest; bundle digests content-addressed; cosign keyless signing of evidence and images with exact tag identity; signed commit binding; third-party image digest pins and workflow actions pinned to commit SHAs; Dependabot; production dependency audit; release-only security gate                  | `scripts/test/image-pinning.test.mjs`, `scripts/test/installer-release.test.mjs`, `scripts/test/release-npm-pinning.test.mjs`, `apps/updater/lib/releaseSignatureVerification.mjs` tests, `.github/workflows/release-security.yml` |
+| Build and release → image                | Upstream projects, compromised CI, a moved tag                       | Backdoored image, tampered release evidence, dependency compromise                               | workerd pinned by digest; bundle digests content-addressed; cosign keyless signing of evidence and images with exact tag identity; signed commit binding; third-party image digest pins and workflow actions pinned to commit SHAs; Dependabot (Docker, Actions, npm); audit and static gate in PR and release CI        | `scripts/test/image-pinning.test.mjs`, `scripts/test/installer-release.test.mjs`, `scripts/test/release-npm-pinning.test.mjs`, `apps/updater/lib/releaseSignatureVerification.mjs` tests, `.github/workflows/release-security.yml` |
 | Backup and restore → plane state         | A stale backup, a restored database, an older signing key            | Revision rollback, replay of an already-fenced revision, secret leakage through backup artifacts | Retention and restore planning; encrypted backup artifacts; redaction; fence attestation raises the per-cell revision floor only with a valid plane signature; expired snapshots fail closed                                                                                                                             | `apps/plane/src/backup.e2e.test.ts`, `apps/backup-runner` tests, `packages/control/test/fenceProof.test.ts`, `docs/fence-proof.md`, the previous-release upgrade e2e                                                               |
 
 ## Secure design principles
@@ -127,8 +127,8 @@ The following gates run in CI or before a release:
 
 - **Static and build gates:** lint, format, typecheck, `check:catch-audit`,
   contract-matrix checks, `check:sanitized`, `check:openapi`, package boundary
-  tests, and the release-only static-invariants gate
-  (`scripts/release/security-static-gate.mjs`).
+  tests, and the static security gate (`scripts/release/security-static-gate.mjs`)
+  in the PR `security-static` job and the release gate.
 - **Unit, property and store conformance:** `packages/control` tests,
   including canonical JSON and fence proofs; `storeConformanceCases` for every
   store implementation.
@@ -141,7 +141,8 @@ The following gates run in CI or before a release:
   including differential runs against Cloudflare where configured.
 - **Supply chain:** `scripts/test/image-pinning.test.mjs`,
   `scripts/test/installer-release.test.mjs`, updater signature-verification
-  tests, and `pnpm audit --prod --audit-level=high`.
+  tests, Dependabot npm updates, and `pnpm audit --prod --audit-level=high` in
+  the PR `security-static` job and the release gate.
 - **Upgrade and restore:** the previous-release upgrade e2e with seeded data
   and a known-bad baseline (`.github/workflows/upgrade-e2e.yml`), backup and
   restore tests, and the fence-proof tests.

@@ -70,13 +70,22 @@ installers and updaters still parse and verify that record exactly as before.
 Multi-platform releases add comment-only evidence, which those clients ignore:
 
 ```text
+# tag: vX.Y.Z
 # platforms: linux/amd64,linux/arm64
 # image: openflare-plane
 ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
 # platform-digest: linux/amd64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 # compose-sha256: <compose-tarball-sha256>
+# ofctl-sha256: <ofctl-sha256>
+# install-sha256: <install-bootstrap-sha256>
+# install-sh-sha256: <install-sh-sha256>
 ```
+
+The three stable installer asset bindings are added only for strict stable
+releases, before `image-digests.txt` is signed. They pin the exact `ofctl`,
+`install` and `install.sh` bytes to the same authenticated record as the image
+digests and compose bundle.
 
 The `config` digest is the digest of the platform image config. It uniquely
 identifies the platform artifact, including its layer diff IDs.
@@ -249,6 +258,62 @@ and the matching frontend override in both release-build entrypoints;
 contents (a non-root runtime user, both client binaries and no baked
 credential or socket).
 
+### Generated application Dockerfile base images
+
+Generated app Dockerfiles are rendered by `openflare-app-build` from the
+maintained digest map in `packages/app-build/src/baseImages.ts`. Every base
+image reference for a supported runtime is written as
+`image:tag@sha256:<digest>` and the resolved pins are returned with the plan
+and stored on the image build record. A `runtimeVersion` override outside the
+supported map keeps building from its tag for compatibility and is not recorded
+as a pin. Updating a supported runtime version means updating the tag, its
+digest and the golden fixtures together.
+
+`pnpm check:app-build-base-images --write` is the manual refresh path. It
+resolves every upstream tag, rewrites the digest map, the golden Dockerfile
+fixtures and this inventory in one consistent update, and refuses to write a
+partial refresh when any tag cannot be resolved. The scheduled manifest
+workflow runs the same refresh and keeps exactly one automation pull request
+(`automation/app-build-base-image-digests`) up to date. That pull request runs
+through the normal CI gate; automation never pushes the new digests to `main`.
+If resolution, validation or publication fails, the workflow opens one
+`[app-build] base image digest refresh failed` issue instead of silently
+accepting stale pins.
+
+The publication step must use a dedicated GitHub App rather than
+`GITHUB_TOKEN`: pull requests opened by `GITHUB_TOKEN` do not start the
+required `pull_request` checks. Create or choose an app with only **Contents:
+read and write** and **Pull requests: read and write** repository permissions,
+install it on this repository, and store its client ID in the
+`APP_BASE_IMAGE_REFRESH_CLIENT_ID` Actions secret and its private key in the
+`APP_BASE_IMAGE_REFRESH_PRIVATE_KEY` Actions secret. The workflow mints a
+one-hour installation token restricted to those two permissions, uses it only
+for the refresh branch and pull request, and revokes it when the job ends.
+
+| image                                     | pinned digest                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------- |
+| `debian:bookworm-slim`                    | `sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c` |
+| `golang:1.19-bookworm`                    | `sha256:da9da58d86d106a5dda2ce249b00cf3b31cdd626ea41597e476de7b4eebad8c4` |
+| `golang:1.20-bookworm`                    | `sha256:9fa9101141c01e9440216d32eb2b380b3c3079bea07aeab3546020cc91b3662c` |
+| `golang:1.21-bookworm`                    | `sha256:c6a5b9308b3f3095e8fde83c8bf4d68bd101fce606c1a0a1394522542509dda9` |
+| `golang:1.22-bookworm`                    | `sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a253` |
+| `golang:1.23-bookworm`                    | `sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db` |
+| `golang:1.24-bookworm`                    | `sha256:1a6d4452c65dea36aac2e2d606b01b4a029ec90cc1ae53890540ce6173ea77ac` |
+| `golang:1.25-bookworm`                    | `sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437` |
+| `nginxinc/nginx-unprivileged:1.27-alpine` | `sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0` |
+| `node:16-bookworm-slim`                   | `sha256:89061680359f5d9103d24f0066e2c96a8018c24d5c4fe8eb8d59d16dd4ab64ba` |
+| `node:18-bookworm-slim`                   | `sha256:f9ab18e354e6855ae56ef2b290dd225c1e51a564f87584b9bd21dd651838830e` |
+| `node:20-bookworm-slim`                   | `sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0` |
+| `node:22-bookworm-slim`                   | `sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e` |
+| `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
+| `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
+| `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
+| `python:3.11-slim`                        | `sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf` |
+| `python:3.12-slim`                        | `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` |
+| `python:3.13-slim`                        | `sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534` |
+| `python:3.14-slim`                        | `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76` |
+| `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
+
 ## Updating a third-party image pin
 
 Never update the tag in one place and leave the old digest behind. The update
@@ -272,9 +337,12 @@ unit is **upstream reference + digest + tests/docs**:
    appear in the table above.
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
-Dockerfiles, compose files and GitHub Actions. A dependabot bump is only
-part of the update unit above: land it together with the inventory table
-and test-map changes, or the regression test correctly rejects the drift.
+Dockerfiles, compose files, GitHub Actions and npm dependencies (grouped
+weekly at the repository root, with Node major updates ignored and
+`@peculiar/x509` major 3 ignored until `@simplewebauthn/server` moves off the
+x509 2 line). A dependabot
+bump is only part of the update unit above: land it together with the inventory
+table and test-map changes, or the regression test correctly rejects the drift.
 
 If an operator override such as `TRAEFIK_IMAGE` or `S3_IMAGE` is used, it must
 also be digest-pinned. A mutable override in the rendered installer compose
@@ -399,12 +467,16 @@ implemented end to end:
    (evidence gate `image-digests-train-v2-sigstore`).
 5. After the platform converges, the updater also verifies and replaces the
    installed host `ofctl` from the target tag. The published `ofctl.sha256`
-   is checked first, then the `ofctl.sigstore.json` bundle with the same
-   pinned verifier and exact release-workflow identity. Only after both pass are the bytes
-   atomically renamed over the CLI path from the deployment env
-   (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
-   apply to this replacement because the CLI executes as root on the host;
-   a failure is logged and leaves the existing binary in place.
+   is checked first, then the downloaded binary's sha256 must equal the
+   `# ofctl-sha256:` binding in that tag's verified signed digest evidence,
+   then the `ofctl.sigstore.json` bundle with the same pinned verifier and
+   exact release-workflow identity. The binding check prevents a validly
+   signed `ofctl` from a different release tag from being substituted under
+   the target tag. Only after all checks pass are the bytes atomically renamed
+   over the CLI path from the deployment env (`OPENFLARE_OFCTL_PATH`). The
+   unsigned-evidence escape hatch does not apply to this replacement because
+   the CLI executes as root on the host; a failure is logged and leaves the
+   existing binary in place.
 6. Failure is fatal everywhere else. The typed error taxonomy distinguishes a
    missing bundle asset, a malformed bundle, a wrong signer identity, content
    tampering, verifier unavailability/pin mismatch and commit-binding
@@ -415,7 +487,8 @@ externally, or by the one-line bootstrap with its own pin-verified cosign —
 authenticates
 the installer; the embedded pin authenticates the cosign binary; cosign
 authenticates the sigstore bundle; the bundle authenticates the digest
-record; the digest record authenticates the pulled images. Its compose-hash
+record; the digest record authenticates the pulled images and pins the stable
+installer assets, including the host `ofctl` replacement. Its compose-hash
 binding authenticates the direct-compose tarball, whose image references carry
 those digests directly. The updater image
 is itself digest-verified release-train content, so its embedded pin is
@@ -499,6 +572,12 @@ Air-gap and mirror operators can stage verification offline:
   fully offline bundle verification without TUF network access. On the host
   it must live under the config root so the updater container sees it at the
   same absolute path.
+
+Updater release downloads validate every redirect before requesting the
+target. A mirror must serve the assets directly or redirect only within the
+exact mirror host; non-HTTPS and cross-host redirect targets are refused.
+Canonical GitHub release URLs may cross only to GitHub's release-asset CDN
+hosts.
 
 ### Test and fixture posture
 

@@ -61,7 +61,7 @@ maybe('member api keys e2e', () => {
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await res.text()
-    let json: any = null
+    let json: any
     try {
       json = JSON.parse(text)
     } catch {
@@ -266,6 +266,116 @@ maybe('member api keys e2e', () => {
     expect(JSON.stringify(denied.rows[0].details)).not.toContain(token)
   })
 
+  it('rejects scopes a member key can never use and accepts usable scopes', async () => {
+    const member = await createMember('usable-scope')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+
+    const rejected = await createKey(
+      signed.token,
+      {
+        label: 'dead-scope',
+        expiresAt,
+        password: member.credential,
+        scopes: ['kv:write'],
+      },
+      400
+    )
+    expect(rejected.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED')
+    expect(rejected.body.error.message).toContain('kv:write')
+
+    const mixed = await createKey(
+      signed.token,
+      {
+        label: 'mixed-scope',
+        expiresAt,
+        password: member.credential,
+        scopes: ['containers:write', 'kv:write', 'r2:read'],
+      },
+      400
+    )
+    expect(mixed.body.error.code).toBe('OF_MEMBER_API_KEY_SCOPE_UNSUPPORTED')
+    expect(mixed.body.error.message).toContain('kv:write')
+    expect(mixed.body.error.message).toContain('r2:read')
+
+    // Neither rejected request minted or stored a key.
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_member_api_keys where login=$1',
+      [member.login]
+    )
+    expect(stored.rows[0].n).toBe(0)
+
+    const accepted = await createKey(signed.token, {
+      label: 'containers-write',
+      expiresAt,
+      password: member.credential,
+      scopes: ['containers:write'],
+    })
+    expect(accepted.body.data.key.scopes).toEqual(['containers:write'])
+    const token = accepted.body.data.key.token as string
+    expect(token).toMatch(/^ofp_[0-9a-f]{48}$/)
+    // The key list advertises the accepted scope vocabulary.
+    const listed = await call('GET', '/api/v1/auth/member-api-keys', session(signed.token))
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.availableScopes).toContain('containers:write')
+    expect(listed.body.data.availableScopes).not.toContain('kv:write')
+
+    // A containers:write membership key is unaffected and reaches its route.
+    expect(
+      (await call('GET', `/api/v1/teams/${teamA}/registry-credentials`, bearer(token))).status
+    ).toBe(200)
+  })
+
+  it('bounds worker-log exports by member key scope, team subset and role', async () => {
+    const member = await createMember('log-export-scope')
+    const signed = await signIn(member.login, member.credential)
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const writeKey = await createKey(signed.token, {
+      label: 'team a log exports write',
+      expiresAt,
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['log-exports:write'],
+    })
+    const readKey = await createKey(signed.token, {
+      label: 'team a log exports read',
+      expiresAt,
+      password: member.credential,
+      teamIds: [teamA],
+      scopes: ['log-exports:read'],
+    })
+    const writeToken = writeKey.body.data.key.token as string
+    const readToken = readKey.body.data.key.token as string
+    const collectionA = `/api/v1/teams/${teamA}/log-exports`
+    const created = await call('POST', collectionA, bearer(writeToken), {
+      name: 'member-key-log-export',
+      destination: {
+        type: 's3',
+        endpoint: 'https://minio.example.com',
+        bucket: 'member-key-logs',
+        accessKeyId: 'member-key-access',
+        secretAccessKey: 'member-key-secret',
+        region: 'auto',
+      },
+    })
+    expect(created.status, created.text).toBe(201)
+    const exportId = created.body.data.export.exportId as string
+    const detailA = `${collectionA}/${exportId}`
+    try {
+      expect((await call('GET', detailA, bearer(readToken))).status).toBe(200)
+      expect((await call('PATCH', detailA, bearer(readToken), { enabled: false })).status).toBe(403)
+      // Write does not imply read in the exact method/scope model, even
+      // though a successful mutation response returns the updated row.
+      expect((await call('GET', detailA, bearer(writeToken))).status).toBe(403)
+      // The key team subset is enforced before the member's team-B deployer grant.
+      expect(
+        (await call('GET', `/api/v1/teams/${teamB}/log-exports`, bearer(writeToken))).status
+      ).toBe(403)
+    } finally {
+      await master('DELETE', detailA)
+    }
+  })
+
   it('bounds observability reads to the key team subset', async () => {
     const member = await createMember('obs-scope')
     const signed = await signIn(member.login, member.credential)
@@ -296,7 +406,7 @@ maybe('member api keys e2e', () => {
         meta: null,
         fields: { [field]: 'x' },
       }) as never
-    logstore.writeBatch(cell, 'boot-obs', [
+    logstore.writeBatchInline(cell, 'boot-obs', [
       write(teamA, 'alpha', 'inv-obs-a', 'obsFieldA'),
       write(teamB, 'beta', 'inv-obs-b', 'obsFieldB'),
     ])
@@ -419,6 +529,14 @@ maybe('member api keys e2e', () => {
       ],
       ['GET', '/api/v1/member-api-keys', undefined],
       ['PUT', '/api/v1/member-api-keys/policy', { enabled: false }],
+      // Newly scoped operator-key routes remain outside the member allow-list.
+      ['GET', '/api/v1/system/settings', undefined],
+      ['PUT', '/api/v1/system/settings', { group: 'alerts', revision: 0, changes: {} }],
+      ['GET', '/api/v1/metrics/host', undefined],
+      ['POST', '/api/v1/maintenance/prune', {}],
+      ['GET', '/api/v1/cron/preview?expression=*%20*%20*%20*%20*', undefined],
+      ['GET', '/api/v1/worker-compatibility', undefined],
+      ['GET', '/api/v1/enrollment-info', undefined],
     ] as const) {
       const res = await call(method, path, bearer(token), body)
       expect(res.status, `${method} ${path}`).toBe(403)

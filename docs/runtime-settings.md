@@ -10,12 +10,13 @@ a settings API.
 
 ## Implemented and partially implemented
 
-| Area                        | Current behavior                                                                                                                            | Next action                                                                                                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL and MySQL        | Expose or edit a public port in the container overview. The URL and command are opt-in per allocation.                                      | No environment switch. This governs display only. The server and client still control TLS.                                                                                                         |
-| Worker logging              | Worker preferences exist. Instance policy is editable in System settings.                                                                   | Keep the instance ceiling separate. A worker cannot override a disabled capture policy.                                                                                                            |
-| Edge mode and scale to zero | [Settings](../apps/console/app/pages/settings.vue) submits updater jobs for `OPENFLARE_CLOUDFLARE_EDGE_MODE` and `OPENFLARE_SCALE_TO_ZERO`. | Reuse the existing controls. Add `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` to the same form. [Updater](../apps/updater/lib/scaleZero.mjs) still writes the env file. Live changes require Runtime support. |
-| Service capabilities        | Installer selects `OPENFLARE_ENABLE_CONTAINERS`, `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` and Compose profiles.                             | Show installed capabilities and prerequisites. Adding services remains a deployment operation.                                                                                                     |
+| Area                          | Current behavior                                                                                                                            | Next action                                                                                                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL and MySQL          | Expose or edit a public port in the container overview. The URL and command are opt-in per allocation.                                      | No environment switch. This governs display only. The server and client still control TLS.                                                                                                         |
+| Worker logging                | Worker preferences exist. Instance policy is editable in System settings.                                                                   | Keep the instance ceiling separate. A worker cannot override a disabled capture policy.                                                                                                            |
+| HTTP firewall and rate limits | [Security](edge-security.md) publishes team, resource, hostname and HTTP port rules through signed cell snapshots.                          |
+| Edge mode and scale to zero   | [Settings](../apps/console/app/pages/settings.vue) submits updater jobs for `OPENFLARE_CLOUDFLARE_EDGE_MODE` and `OPENFLARE_SCALE_TO_ZERO`. | Reuse the existing controls. Add `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` to the same form. [Updater](../apps/updater/lib/scaleZero.mjs) still writes the env file. Live changes require Runtime support. |
+| Service capabilities          | Installer selects `OPENFLARE_ENABLE_CONTAINERS`, `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` and Compose profiles.                             | Show installed capabilities and prerequisites. Adding services remains a deployment operation.                                                                                                     |
 
 ## Live settings
 
@@ -34,7 +35,9 @@ records are not rewritten. Zero has field-specific meanings. In particular,
 zero build images keeps only active or non-terminal images. Shortening
 retention can permanently remove data at the next cleanup.
 
-GET and PUT `/api/v1/system/settings` require a master principal. PUT accepts
+GET and PUT `/api/v1/system/settings` require the master principal or an
+operator API key with `system:read` / `system:write` respectively; members
+and worker tokens are refused. PUT accepts
 a group ID, its revision and a map of changed fields. Reload on 409.
 SMTP passwords are write-only. Changing the destination, authentication user
 or TLS mode requires supplying the password again or clearing it.
@@ -90,9 +93,17 @@ capture or deletion policies during upgrade.
   `PLANE_ADMIN_TOKEN`, `PLANE_SECRETS_KEY`, `PLANE_SIGNING_SECRET` and `DATABASE_URL`.
 - Network topology, bind addresses, proxies, Docker sockets, UID/GID,
   image digests, registry trust, storage paths and runtime isolation.
+  This includes the git builder egress boundary (`GIT_BUILDER_EGRESS`,
+  `GIT_RUNNER_DNS_SERVERS`, `GIT_RUNNER_DENY_CIDRS` and
+  `GIT_RUNNER_NETWORK_IMAGE`); changing it requires recreating the runner
+  container and must never become tenant-controlled live policy.
   Keep insecure development overrides and unsigned release flags out of the UI.
 - Database pool and migration parameters, worker leases, heartbeats,
   sweep budgets, queue bounds, shutdown grace and process memory ceilings.
+  This includes `PLANE_LOG_EXPORT_SWEEP_INTERVAL_MS` (read when the plane
+  delivery loop starts) and the insecure development-only
+  `PLANE_LOG_EXPORT_ALLOW_HTTP` override; changing either requires a plane
+  restart or container recreation and neither is live tenant policy.
   Show sanitized diagnostics where useful. Avoid generic environment editors.
   Backup child-process wedge bounds (`OPENFLARE_BACKUP_{PG_DUMP,ARCHIVE}_TIMEOUT_MS`),
   the pg_dump fast-fail budgets (`OPENFLARE_BACKUP_PG_{CONNECT,LOCK}_TIMEOUT_MS`) and

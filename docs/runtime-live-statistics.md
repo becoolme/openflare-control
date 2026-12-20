@@ -125,7 +125,8 @@ usage series（`GET .../workers/{name}/usage/series`）会把 meter batch 中可
 保持 `NULL`，序列点也返回 `null`，已上报的零仍为 `0`。同一桶累加后续 batch 时
 只累加已上报值，不会把缺失测量变成零；按更大的 step 合并多个分钟桶时同样只累加已上报值，全部缺失仍返回 `null`。
 
-契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，并从
-usage series 读回这两个字段。当前固定的 Runtime 契约版本尚未上报这些按 Worker
-指标（其 meter batch 文档明确省略 `cpuMs`），因此两个字段暂以 `runtime-gap`
-登记，待 Runtime 测量落地并重新核对真实使用证据后复核。
+契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，等 usage
+series 出现真实请求后读回这两个字段。当前固定的 Runtime 契约版本尚未上报这些按 Worker
+指标（其 meter batch 文档明确省略 `cpuMs`），因此两个字段以 `runtime-gap` 登记，场景用
+`gteOrNull` 接受 `null`，但字段缺失或非法值仍判失败。Runtime 测量落地并更新契约版本后，
+应改用 `someGte` 要求真实的正值。

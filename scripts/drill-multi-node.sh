@@ -173,10 +173,31 @@ plane_step() { # step [timeout-ms]
 }
 
 firewall_clear() { # comment-prefix
-  local rule rules
-  rules="$(iptables -S DOCKER-USER 2>/dev/null | grep -- "--comment \"\\?$1" | sed 's/^-A /-D /' || true)"
-  [ -n "$rules" ] || return 0
-  while read -r rule; do eval "iptables $rule" || true; done <<<"$rules"
+  # Parse each `iptables -S` line with shlex and invoke iptables with an argv
+  # array: the line can contain quoted comment text, and it must never be
+  # re-evaluated by a shell.
+  iptables -S DOCKER-USER 2>/dev/null | python3 -c '
+import shlex
+import subprocess
+import sys
+
+prefix = sys.argv[1]
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    if not line.startswith("-A "):
+        continue
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        continue
+    if "--comment" not in argv:
+        continue
+    at = argv.index("--comment")
+    if at + 1 >= len(argv) or not argv[at + 1].startswith(prefix):
+        continue
+    argv[0] = "-D"
+    subprocess.run(["iptables", *argv], check=False)
+' "$1" || true
 }
 
 node_logs() {

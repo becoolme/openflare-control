@@ -42,22 +42,40 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ])
 
+const PROTECTED_HEADERS = new Set([
+  'host',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-forwarded-host',
+  'x-real-ip',
+  'cf-connecting-ip',
+])
+
+function isProtectedHeader(name) {
+  return PROTECTED_HEADERS.has(name) || name.startsWith('x-openflare-')
+}
+
 /** Base only used to give origin-form request targets a parseable absolute
  *  form; nothing derived from it reaches a response or an upstream. */
 const REQUEST_TARGET_BASE = 'http://preview.invalid'
 
 /**
- * Parse a client request target (origin-form, absolute-form or `*`) without
- * ever throwing. A target such as `//[` is syntactically impossible, and an
- * exception raised while parsing it would escape the server's request
- * callback, where Node has no error channel: the process would exit and take
- * every tenant down with it. Callers answer `null` with a 400.
+ * Parse a client request target without ever throwing. Only origin-form is
+ * accepted; absolute-form and network-path references must never be forwarded
+ * because routing is derived from the Host header. An exception raised while
+ * parsing would escape the server's request callback, where Node has no error
+ * channel: the process would exit and take every tenant down with it. Callers
+ * answer `null` with a 400.
  * @param {string | undefined} rawUrl
  * @returns {URL | null}
  */
 function parseRequestTarget(rawUrl) {
+  const target = rawUrl ?? '/'
+  if (typeof target !== 'string' || !target.startsWith('/') || target.startsWith('//')) {
+    return null
+  }
   try {
-    return new URL(rawUrl ?? '/', REQUEST_TARGET_BASE)
+    return new URL(target, REQUEST_TARGET_BASE)
   } catch {
     return null
   }
@@ -80,7 +98,7 @@ export function forwardHeaders(incoming, extraXff) {
   /** @type {Record<string, string | string[]>} */
   const out = {}
   for (const [name, value] of Object.entries(incoming)) {
-    if (HOP_BY_HOP.has(name) || nominated.has(name)) continue
+    if (HOP_BY_HOP.has(name) || (nominated.has(name) && !isProtectedHeader(name))) continue
     out[name] = value
   }
   if (extraXff) {
@@ -129,12 +147,26 @@ function writeError(res, status, message, extraHeaders = {}) {
   res.end(message)
 }
 
+const UPSTREAM_UNAVAILABLE = 'cell-router: upstream unavailable\n'
+// A worker resolved to a cell that registered no edge endpoint. Distinct from
+// UPSTREAM_UNAVAILABLE, which means an endpoint exists but did not answer: the
+// operator needs to tell "this cell was never wired" from "this cell is down".
+// The cell id stays in the log line only, so the response leaks no topology —
+// and the wording avoids the word "edge" so a cell named "edge" cannot show up
+// in the body either.
+const NO_EDGE_ENDPOINT = 'cell-router: no endpoint registered for this host\n'
+
+function logUnwiredCell(logger, cellId) {
+  logger.error(`[cell-router] cell ${JSON.stringify(cellId)} has no edge endpoint`)
+}
+
 /**
  * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }} resolve
  * @param {string | string[] | undefined} hostHeader
  * @param {Parameters<typeof writeError>[0]} res
+ * @param {typeof console} logger
  */
-function resolveOrError(resolve, hostHeader, res) {
+function resolveOrError(resolve, hostHeader, res, logger) {
   const host = hostKeyOf(hostHeader)
   if (!host) {
     writeError(res, 400, 'cell-router: missing or invalid Host header\n')
@@ -142,11 +174,8 @@ function resolveOrError(resolve, hostHeader, res) {
   }
   const resolution = resolve(host)
   if (resolution.kind === 'unwired') {
-    writeError(
-      res,
-      503,
-      `cell-router: worker is placed in cell ${resolution.cellId} which has no edge endpoint\n`
-    )
+    logUnwiredCell(logger, resolution.cellId)
+    writeError(res, 503, NO_EDGE_ENDPOINT)
     return null
   }
   if (resolution.kind === 'denied') {
@@ -211,7 +240,7 @@ export function previewAccess(req, tokenSha256) {
     return {
       status: 302,
       headers: {
-        location: url.pathname + url.search,
+        location: `/${url.pathname.replace(/^\/+/, '')}${url.search}`,
         'set-cookie': `${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(queryToken)}; Path=/; Max-Age=${PREVIEW_COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`,
       },
       body: '',
@@ -273,27 +302,31 @@ function endpointsOf(resolution) {
   return resolution.endpoints ?? (resolution.endpoint ? [resolution.endpoint] : [])
 }
 
+function endpointForLog(endpoint) {
+  const host = typeof endpoint.host === 'string' ? endpoint.host : String(endpoint.host)
+  const loggedHost = host.includes(':') ? `[${host}]` : host
+  return `${loggedHost}:${endpoint.port}`
+}
+
+function logUpstreamFailure(logger, transport, endpoint, outcome, error = null) {
+  const detail = error instanceof Error ? `: ${error.message}` : ''
+  logger.error(
+    `[cell-router] ${transport} upstream ${endpointForLog(endpoint)} ${outcome}${detail}`
+  )
+}
+
+function logConnectFailure(logger, transport, verdict, endpoint, error = null) {
+  const reason = verdict.reason === 'expired' ? `expired after ${verdict.heldMs}ms` : verdict.reason
+  logUpstreamFailure(logger, transport, endpoint, `connect failed (${reason})`, error)
+}
+
 /** Status and body for a request whose upstream could not be connected.
  * A hold that ran out or a full hold answers 503 + Retry-After (the
  * condition is transient); a refused connect without a hold stays 502.
- * @param {{ reason: string, heldMs: number }} verdict
- * @param {{ host: string, port: number }} endpoint
- * @param {string} what */
-function connectFailure(verdict, endpoint, what) {
-  const where = `${endpoint.host}:${endpoint.port}`
-  if (verdict.reason === 'expired') {
-    return {
-      status: 503,
-      message: `cell-router: upstream ${what}${where} unavailable (held ${verdict.heldMs}ms)\n`,
-    }
-  }
-  if (verdict.reason === 'full') {
-    return {
-      status: 503,
-      message: `cell-router: upstream ${what}${where} unavailable (hold queue full)\n`,
-    }
-  }
-  return { status: 502, message: `cell-router: upstream ${what}${where} unreachable\n` }
+ * @param {{ reason: string, heldMs: number }} verdict */
+function connectFailure(verdict) {
+  const status = verdict.reason === 'expired' || verdict.reason === 'full' ? 503 : 502
+  return { status, message: UPSTREAM_UNAVAILABLE }
 }
 
 /**
@@ -309,7 +342,7 @@ function connectFailure(verdict, endpoint, what) {
  * keep the stricter rule that only bodyless idempotent requests are replayed.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, idleTimeoutMs: number, hold?: import('./hold.mjs').UpstreamHold, connectTimeoutMs?: number, httpRequest?: typeof http.request }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, idleTimeoutMs: number, hold?: import('./hold.mjs').UpstreamHold, connectTimeoutMs?: number, httpRequest?: typeof http.request, logger?: typeof console }} opts
  */
 export function createHttpHandler({
   resolve,
@@ -317,6 +350,7 @@ export function createHttpHandler({
   hold = HOLD_DISABLED,
   connectTimeoutMs = 5000,
   httpRequest = http.request,
+  logger = console,
 }) {
   /**
    * @param {object} req node IncomingMessage
@@ -329,7 +363,7 @@ export function createHttpHandler({
       req.resume()
       return
     }
-    const resolution = resolveOrError(resolve, req.headers.host, res)
+    const resolution = resolveOrError(resolve, req.headers.host, res, logger)
     if (!resolution) return
     if (resolution.tokenSha256) {
       const denied = previewAccess(req, resolution.tokenSha256)
@@ -364,12 +398,13 @@ export function createHttpHandler({
     let connectFailureAnswered = false
     let lastEndpoint = endpoints[0]
     /** Answer a request whose upstream could not be connected. */
-    const failConnect = (verdict, endpoint) => {
+    const failConnect = (verdict, endpoint, error = null) => {
       session.end()
       awaitingFirstConnect = false
       if (connectFailureAnswered || res.writableEnded || res.destroyed) return
       connectFailureAnswered = true
-      const failure = connectFailure(verdict, endpoint, '')
+      logConnectFailure(logger, 'http', verdict, endpoint, error)
+      const failure = connectFailure(verdict)
       writeError(
         res,
         failure.status,
@@ -385,11 +420,11 @@ export function createHttpHandler({
       current?.destroy()
     })
     /** Every endpoint refused the connect: hold, or give up. */
-    const holdOrFail = (endpoint) => {
+    const holdOrFail = (endpoint, error = null) => {
       const verdict = session.wait(() => {
         // Re-resolve on every retry so a route change during the hold (the
         // worker moved cells, an endpoint was replaced) is honoured.
-        const next = resolveOrError(resolve, req.headers.host, res)
+        const next = resolveOrError(resolve, req.headers.host, res, logger)
         if (!next) {
           session.end()
           if (!piped) req.resume()
@@ -398,7 +433,7 @@ export function createHttpHandler({
         endpoints = endpointsOf(next)
         attempt(0)
       })
-      if (verdict) failConnect(verdict, endpoint)
+      if (verdict) failConnect(verdict, endpoint, error)
       // Held again (a stale pooled socket after an earlier connect): the
       // request is back to waiting for a connect, under the hold deadline.
       else awaitingFirstConnect = true
@@ -479,7 +514,7 @@ export function createHttpHandler({
         // method: fail over to the next endpoint, then hold.
         if (!timeout && !connected && !res.headersSent && isRetryableConnectError(error)) {
           if (index + 1 < endpoints.length) attempt(index + 1)
-          else holdOrFail({ host, port })
+          else holdOrFail({ host, port }, error)
           return
         }
         // A pooled socket the upstream closed while idle fails the next
@@ -502,11 +537,14 @@ export function createHttpHandler({
           return
         }
         session.end()
-        writeError(
-          res,
-          timeout ? 504 : 502,
-          `cell-router: upstream ${host}:${port} ${timeout ? 'idle timeout' : 'unreachable'}\n`
+        logUpstreamFailure(
+          logger,
+          'http',
+          { host, port },
+          timeout ? 'idle timeout' : 'request failed',
+          error
         )
+        writeError(res, timeout ? 504 : 502, UPSTREAM_UNAVAILABLE)
         if (!piped) req.resume()
       })
       if (replayable) upstream.end()
@@ -539,7 +577,7 @@ export function createHttpHandler({
     try {
       handle(req, res)
     } catch (error) {
-      console.error('[cell-router] request handler failed:', error)
+      logger.error('[cell-router] request handler failed:', error)
       writeError(res, 500, 'cell-router: internal proxy error\n')
     }
   }
@@ -555,7 +593,7 @@ export function createHttpHandler({
  * unbounded number of file descriptors on the shared edge.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, connectTimeoutMs?: number, maxTunnels?: number, hold?: import('./hold.mjs').UpstreamHold, netConnect?: typeof net.connect }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, endpoints?: { host: string, port: number }[], tokenSha256?: string }, connectTimeoutMs?: number, maxTunnels?: number, hold?: import('./hold.mjs').UpstreamHold, netConnect?: typeof net.connect, logger?: typeof console }} opts
  */
 export function createUpgradeHandler({
   resolve,
@@ -563,6 +601,7 @@ export function createUpgradeHandler({
   maxTunnels = 4096,
   hold = HOLD_DISABLED,
   netConnect = net.connect,
+  logger = console,
 }) {
   // Live tunnel count across the whole server. A tunnel is counted from the
   // moment it is accepted (the connect phase already pins a client fd) until
@@ -600,6 +639,7 @@ export function createUpgradeHandler({
       }
     }
     if (resolution.kind !== 'routed' && resolution.kind !== 'fallback') {
+      if (resolution.kind === 'unwired') logUnwiredCell(logger, resolution.cellId)
       // There is no status channel in an upgrade once the socket is ours;
       // answer with a plain HTTP error and close. end(), never write() +
       // destroy(): destroy discards bytes not yet flushed to the kernel,
@@ -640,6 +680,7 @@ export function createUpgradeHandler({
       awaitingFirstConnect = false
       if (connectFailureAnswered || socket.destroyed) return
       connectFailureAnswered = true
+      logConnectFailure(logger, 'websocket', verdict, endpoint, error)
       if (verdict.reason === 'disabled') {
         const timeout = error instanceof Error && error.message === 'upstream connect timeout'
         socket.end(
@@ -647,7 +688,7 @@ export function createUpgradeHandler({
         )
         return
       }
-      const failure = connectFailure(verdict, endpoint, 'websocket ')
+      const failure = connectFailure(verdict)
       const retryAfter =
         failure.status === 503 ? `retry-after: ${HOLD_RETRY_AFTER_SECONDS}\r\n` : ''
       socket.end(
@@ -667,6 +708,7 @@ export function createUpgradeHandler({
           // Re-resolve on every retry, as the HTTP handler does.
           const next = resolve(host)
           if (next.kind !== 'routed' && next.kind !== 'fallback') {
+            if (next.kind === 'unwired') logUnwiredCell(logger, next.cellId)
             session.end()
             awaitingFirstConnect = false
             connectFailureAnswered = true
@@ -678,7 +720,7 @@ export function createUpgradeHandler({
           endpoints = endpointsOf(next)
           connect(0)
         } catch (thrown) {
-          console.error('[cell-router] upgrade hold retry failed:', thrown)
+          logger.error('[cell-router] upgrade hold retry failed:', thrown)
           socket.destroy()
         }
       })
@@ -738,6 +780,7 @@ export function createUpgradeHandler({
         session.end()
         awaitingFirstConnect = false
         connectFailureAnswered = true
+        logUpstreamFailure(logger, 'websocket', { host: upHost, port }, 'connect failed', error)
         socket.end(
           'HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: upstream websocket unreachable\n'
         )
@@ -775,7 +818,7 @@ export function createUpgradeHandler({
     try {
       handle(req, socket, head)
     } catch (error) {
-      console.error('[cell-router] upgrade handler failed:', error)
+      logger.error('[cell-router] upgrade handler failed:', error)
       if (!socket.destroyed && socket.writable) {
         socket.end(
           'HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: internal proxy error\n'
