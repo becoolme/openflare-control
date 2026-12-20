@@ -221,6 +221,21 @@ describe('S3 authentication before request-body buffering', () => {
     return { response, pulls: body.pulls() }
   }
 
+  function s3TokenTestApp(token: Record<string, unknown>, queries: string[]): Hono {
+    const app = new Hono()
+    registerR2S3(app, {
+      pool: {
+        query: async (text: string) => {
+          queries.push(text)
+          if (text.includes('from plane_r2_s3_tokens')) return { rows: [token] }
+          return { rows: [] }
+        },
+      },
+      secrets: { decrypt: () => SECRET },
+    } as unknown as AppDeps)
+    return app
+  }
+
   function signedPutHeaders(now: Date): { path: string; headers: Record<string, string> } {
     const signed = signRequest({
       method: 'PUT',
@@ -289,17 +304,7 @@ describe('S3 authentication before request-body buffering', () => {
       secret_enc: 'sealed-secret',
     }
     const queries: string[] = []
-    const app = new Hono()
-    registerR2S3(app, {
-      pool: {
-        query: async (text: string) => {
-          queries.push(text)
-          if (text.includes('from plane_r2_s3_tokens')) return { rows: [token] }
-          return { rows: [] }
-        },
-      },
-      secrets: { decrypt: () => SECRET },
-    } as unknown as AppDeps)
+    const app = s3TokenTestApp(token, queries)
     const signed = signRequest({
       method: 'GET',
       url: 'http://s3.test/s3',
@@ -312,5 +317,31 @@ describe('S3 authentication before request-body buffering', () => {
     expect(response.status).toBe(200)
     expect(await response.text()).toContain('<ListAllMyBucketsResult')
     expect(queries.some((query) => query.includes('update plane_r2_s3_tokens'))).toBe(true)
+  })
+
+  it('does not mark a token as used when signature verification fails', async () => {
+    const token = {
+      id: 'token-id',
+      team_id: 'team-a',
+      label: 'test token',
+      access_key_id: ACCESS,
+      bucket_id: null,
+      bucket_name: null,
+      secret_enc: 'sealed-secret',
+    }
+    const queries: string[] = []
+    const app = s3TokenTestApp(token, queries)
+    const signed = signRequest({
+      method: 'GET',
+      url: 'http://s3.test/s3',
+      region: 'auto',
+      accessKey: ACCESS,
+      secretKey: 'wrong-secret',
+      now: new Date(),
+    })
+    const response = await app.request(signed.url, { method: 'GET', headers: signed.headers })
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain('<Code>SignatureDoesNotMatch</Code>')
+    expect(queries.some((query) => query.includes('update plane_r2_s3_tokens'))).toBe(false)
   })
 })
