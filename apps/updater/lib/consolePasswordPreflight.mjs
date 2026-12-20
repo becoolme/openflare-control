@@ -173,7 +173,10 @@ export async function preflightConsolePasswordAgainstTarget({
   // process boundary into durable job state. Scrub the exact input even if a
   // future or malformed target-side validator ever echoes it.
   if (result.status === 'problem') {
-    return { ...result, problem: result.problem.split(password).join('[redacted]') }
+    // split('') would explode the message into characters, and an empty
+    // password cannot echo inside the reason anyway.
+    const problem = password ? result.problem.split(password).join('[redacted]') : result.problem
+    return { ...result, problem }
   }
   return result
 }

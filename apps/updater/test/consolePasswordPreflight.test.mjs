@@ -217,3 +217,28 @@ test('the probed password is trimmed the way the file-secret boot path reads it'
     'the probe validates the trimmed value the plane boot check actually applies'
   )
 })
+
+test('a whitespace-only password rejects without corrupting the reason text', async () => {
+  // dotenv quoting can carry pure whitespace into the value; trimming it the
+  // way the file-secret boot path does leaves an empty string. The target
+  // plane refuses to boot on that (an empty file secret is a boot error), so
+  // preflight must fail closed — and the empty input must not explode the
+  // redaction scrub into character noise.
+  const result = await preflightConsolePasswordAgainstTarget({
+    envText: 'CONSOLE_AUTH_PASSWORD="   "\n',
+    composeModel,
+    releaseDigestEvidence: evidence,
+    composeEnv: {},
+    execTextImpl: async (cmd, args) => {
+      if (args[0] === 'run') {
+        return {
+          stdout: '{"status":"problem","problem":"must be at least 16 characters"}\n',
+          stderr: '',
+        }
+      }
+      return { stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(result.status, 'problem')
+  assert.equal(result.problem, 'must be at least 16 characters')
+})

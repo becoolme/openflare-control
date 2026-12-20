@@ -110,38 +110,53 @@ async function waitForServiceConvergence({
       oneShotServices,
       noRestartServices,
     })
-    if (state.done && stabilityWindowMs > 0 && execTextImpl) {
-      const waitingForStability = []
-      for (const service of stabilityServices.filter((service) => services.includes(service))) {
+    if (stabilityWindowMs > 0 && execTextImpl) {
+      // Observe on every poll, not only once compose reports health: the
+      // stability clock then starts when the container is first seen after
+      // the stage's recreate, so a slow-but-steady boot (for example a long
+      // schema migration) does not have the quiet window eat into the
+      // convergence deadline. A crash loop resets the clock at every restart
+      // either way, because the start timestamp and restart count change.
+      const watchedServices = stabilityServices.filter((service) => services.includes(service))
+      for (const service of watchedServices) {
         const row = rows.find((candidate) => candidate.Service === service)
         const handle = row?.ID ?? row?.Name
-        if (!handle) continue
         let signature = null
-        try {
-          const inspect = await execTextImpl(
-            'docker',
-            ['inspect', '--format', STABILITY_INSPECT_FORMAT, handle],
-            { env: composeEnv, timeoutMs: dockerQueryTimeoutMs }
-          )
-          signature = containerStabilitySignature(inspect.stdout)
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          if (!/No such (object|container)/.test(message)) throw error
+        if (handle) {
+          try {
+            const inspect = await execTextImpl(
+              'docker',
+              ['inspect', '--format', STABILITY_INSPECT_FORMAT, handle],
+              { env: composeEnv, timeoutMs: dockerQueryTimeoutMs }
+            )
+            signature = containerStabilitySignature(inspect.stdout)
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            if (!/No such (object|container)/.test(message)) throw error
+          }
         }
-        const now = Date.now()
         const observed = signature ? stableSince.get(service) : null
         if (!signature || observed?.signature !== signature) {
-          stableSince.set(service, { signature, since: now })
-          waitingForStability.push(`${service} stability observation restarted`)
-        } else if (now - observed.since < stabilityWindowMs) {
-          waitingForStability.push(`${service} stability observation in progress`)
+          stableSince.set(service, { signature, since: Date.now() })
         }
       }
-      if (waitingForStability.length) {
-        state = {
-          ...state,
-          done: false,
-          pending: [...state.pending, ...waitingForStability],
+      if (state.done) {
+        const now = Date.now()
+        const waitingForStability = watchedServices.filter((service) => {
+          const observed = stableSince.get(service)
+          return !observed?.signature || now - observed.since < stabilityWindowMs
+        })
+        if (waitingForStability.length) {
+          state = {
+            ...state,
+            done: false,
+            pending: [
+              ...state.pending,
+              ...waitingForStability.map(
+                (service) => `${service} stability observation in progress`
+              ),
+            ],
+          }
         }
       }
     }
