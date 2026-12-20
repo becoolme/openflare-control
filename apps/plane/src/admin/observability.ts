@@ -668,6 +668,9 @@ function sseFrame(event: string, data: unknown, id?: string): Uint8Array {
 
 /** Heartbeat cadence of the live tail; also its re-authorization cadence. */
 export const TAIL_HEARTBEAT_MS = 15_000
+/** Live tail records held while a Last-Event-ID backlog is read through the
+ * reader worker, bounded so a slow backlog cannot grow memory without limit. */
+const MAX_PENDING_TAIL_REPLAY = 1_000
 
 /** Bytes one tail may buffer for a consumer that stops reading. Frames past
  * it are dropped and counted instead of queued in plane-process memory. */
@@ -1095,14 +1098,31 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             sent++
             if (!send(sseFrame('log', mapRecord(record), record.id))) dropped++
           }
-          unsubscribe = deps.tailHub!.subscribe(filter, rateLimited)
           const lastEventId = c.req.header('last-event-id')
-          if (lastEventId && LOG_CURSOR_PATTERN.test(lastEventId)) {
+          const hasReplay = Boolean(lastEventId && LOG_CURSOR_PATTERN.test(lastEventId))
+          let replaying = hasReplay
+          const pendingLive: WrittenLogRecord[] = []
+          const deliverLive = (record: WrittenLogRecord) => {
+            if (!replaying) {
+              rateLimited(record)
+              return
+            }
+            if (pendingLive.length >= MAX_PENDING_TAIL_REPLAY) {
+              dropped++
+              return
+            }
+            pendingLive.push(record)
+          }
+          unsubscribe = deps.tailHub!.subscribe(filter, deliverLive)
+          if (hasReplay && lastEventId) {
             // Replay through the same backpressure gate, yielding while the
             // queue is full: a reconnect with a large backlog fills the bounded
-            // queue instead of overflowing it in one synchronous burst.
+            // queue instead of overflowing it in one synchronous burst. Live
+            // records published while the worker reads the backlog are held
+            // until replay finishes so they stay ordered after the history and
+            // are not duplicated by a row already included in the backlog.
             void (async () => {
-              let backlog: WrittenLogRecord[]
+              let backlog: WrittenLogRecord[] = []
               try {
                 backlog = (
                   await deps.logstore!.query({
@@ -1120,15 +1140,25 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
               } catch (error) {
                 // ignore: the live stream continues without replay when the backlog read fails
                 console.warn('[openflare-plane] log tail backlog read failed:', error)
-                return
               }
+              const replayed = new Set<string>()
               for (const row of backlog) {
                 if (closed) return
+                replayed.add(row.id)
                 rateLimited(row)
                 if ((controller.desiredSize ?? 0) <= 0) {
                   await new Promise<void>((resolve) => setImmediate(resolve))
                 }
               }
+              while (pendingLive.length) {
+                if (closed) return
+                const row = pendingLive.shift()!
+                if (!replayed.has(row.id)) rateLimited(row)
+                if ((controller.desiredSize ?? 0) <= 0) {
+                  await new Promise<void>((resolve) => setImmediate(resolve))
+                }
+              }
+              if (!closed) replaying = false
             })()
           }
           heartbeat = setInterval(() => {
