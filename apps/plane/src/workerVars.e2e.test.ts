@@ -335,7 +335,10 @@ maybe('worker vars merge and revision', () => {
 
   it('allows activation at the recorded revision and clears the precondition afterward', async () => {
     const workerPath = await createWorker(`staged-ok-${suffix}`)
-    expect((await deploy(workerPath, `so1-${suffix}`, { KEEP: 'base' })).status).toBe(201)
+    expect(
+      (await deploy(workerPath, `so1-${suffix}`, { KEEP: 'base' }, { expectedVarsRevision: 0 }))
+        .status
+    ).toBe(201)
     const revision = (await call('GET', workerPath)).body.data.varsRevision as number
 
     const versionId = `so2-${suffix}`

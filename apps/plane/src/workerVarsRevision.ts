@@ -44,7 +44,7 @@ export async function assertWorkerVarsRevision(
 
 /** Enforce the vars revision recorded when a keepVars=false version was
  * created, locking the worker row before reading the version so a concurrent
- * variable write or version trace cannot race the check. */
+ * variable write or version update cannot race the check. */
 export async function assertVersionVarsRevision(
   client: PoolClient,
   workerId: string,
