@@ -96,6 +96,11 @@ maybe('retention e2e', () => {
 
   it('prunes old logs, terminal ops and keeps pending ops', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    await call('POST', '/api/v1/teams', { teamId: team, name: 'ret' })
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [`${team}:w`, team, cell, 'w']
+    )
     // Logs (old + fresh).
     for (const seq of [1, 2]) {
       await call('POST', `/api/internal/clusters/${cell}/of/logs`, {
@@ -109,7 +114,6 @@ maybe('retention e2e', () => {
     // D1 ops: one terminal/old, one pending/old, one fresh. Ops can only
     // target a database that exists on this cell — and the database needs
     // a real team row now.
-    await call('POST', '/api/v1/teams', { teamId: team, name: 'ret' })
     const db = await call('POST', `/api/v1/cells/${cell}/d1/databases`, {
       teamId: team,
       name: `ret-db-${suffix}`.slice(0, 63),

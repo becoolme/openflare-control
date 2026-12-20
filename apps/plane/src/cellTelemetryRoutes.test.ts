@@ -693,6 +693,101 @@ describe('cell log ingest accounting and post-commit failures', () => {
     }
   }
 
+  function legacyLogsHarness(
+    options: { ownedWorkers?: string[]; ownedContainers?: string[] } = {}
+  ) {
+    const app = new Hono()
+    const insertCalls: QueryCall[] = []
+    const client = {
+      query: vi.fn(async (text: string, values: unknown[] = []) => {
+        if (text.includes('pg_try_advisory_lock')) {
+          return { rows: [{ locked: true }], rowCount: 0 }
+        }
+        if (text.includes('pg_advisory_unlock')) {
+          return { rows: [{ unlocked: true }], rowCount: 0 }
+        }
+        if (text.startsWith('insert into plane_logs')) {
+          insertCalls.push({ text, values })
+          return { rows: [], rowCount: Math.floor((values.length - 3) / 10) }
+        }
+        return { rows: [], rowCount: 0 }
+      }),
+      release: vi.fn(),
+    }
+    const connect = vi.fn(async () => client)
+    const query = vi.fn(async (text: string, values: unknown[] = []) => {
+      if (text.includes('select id,team_id from plane_workers')) {
+        const owned = new Set(options.ownedWorkers ?? [])
+        return {
+          rows: (values[1] as string[])
+            .filter((id) => owned.has(id))
+            .map((id) => ({ id, team_id: id.split(':')[0] })),
+        }
+      }
+      if (text.includes('select container_id,team_id from plane_containers')) {
+        const owned = new Set(options.ownedContainers ?? [])
+        return {
+          rows: (values[1] as string[])
+            .filter((id) => owned.has(id))
+            .map((id) => ({ container_id: id, team_id: 'team-a' })),
+        }
+      }
+      throw new Error(`unexpected query: ${text}`)
+    })
+    const deps = {
+      pool: { connect, query },
+      metrics: testMetricsStore(),
+    } as unknown as AppDeps
+    registerCellTelemetryRoutes(
+      app,
+      deps,
+      async () => CELL,
+      (c, error) => {
+        const status = error instanceof OfControlError ? error.status : 500
+        return c.json(
+          {
+            data: null,
+            error: { message: error instanceof Error ? error.message : 'internal error' },
+          },
+          status as 400
+        )
+      }
+    )
+    return { app, connect, insertCalls, query }
+  }
+
+  it('legacy PostgreSQL ingest ignores workers and containers outside the cell', async () => {
+    const h = legacyLogsHarness({
+      ownedWorkers: ['team-a:api'],
+      ownedContainers: ['ctr-owned'],
+    })
+    const res = await push(h.app, [
+      logRecord(1, 'team-a:api'),
+      logRecord(2, 'team-b:api'),
+      logRecord(3, 'ctr:ctr-owned'),
+      logRecord(4, 'ctr:ctr-foreign'),
+    ])
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 2, dropped: 2 })
+    expect(h.insertCalls).toHaveLength(1)
+    const params = h.insertCalls[0]!.values
+    expect(params).toHaveLength(23)
+    expect(params).toContain('team-a:api')
+    expect(params).toContain('ctr:ctr-owned')
+    expect(params).not.toContain('team-b:api')
+    expect(params).not.toContain('ctr:ctr-foreign')
+    expect(h.query.mock.calls[0]?.[1]?.[0]).toBe(CELL)
+  })
+
+  it('legacy PostgreSQL ingest writes nothing when every worker is foreign', async () => {
+    const h = legacyLogsHarness()
+    const res = await push(h.app, [logRecord(1, 'team-b:api'), logRecord(2, 'ctr:ctr-foreign')])
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 0, dropped: 2 })
+    expect(h.insertCalls).toHaveLength(0)
+    expect(h.connect).not.toHaveBeenCalled()
+  })
+
   it('counts records past the 500-record slice as dropped', async () => {
     const h = logsHarness()
     const records = Array.from({ length: 501 }, (_, i) => logRecord(i + 1))

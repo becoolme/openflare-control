@@ -104,6 +104,17 @@ maybe('management API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
+  const seedLogWorker = async (name: string) => {
+    const logTeam = `${team}-${name}`
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [logTeam, logTeam])
+    const id = `${logTeam}:${name}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [id, logTeam, cell, name]
+    )
+    return id
+  }
+
   it('keeps proxy credentials scoped to a cell and admits only the verified mount incarnation', async () => {
     const owner = 'proxy-' + suffix
     const name = 'proxy-' + suffix
@@ -324,7 +335,7 @@ maybe('management API e2e', () => {
   })
 
   it('never exposes a higher tail id while an earlier upload for the same cell is pending', async () => {
-    const workerId = team + ':commit-order'
+    const workerId = await seedLogWorker('commit-order')
     const blocker = await pool.connect()
     const push = (seq: number) =>
       call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
@@ -371,7 +382,7 @@ maybe('management API e2e', () => {
   })
 
   it('drains concurrent pod uploads across pages and resumes after replay without gaps', async () => {
-    const workerId = team + ':tail'
+    const workerId = await seedLogWorker('tail')
     const path = '/api/v1/cells/' + cell + '/logs?workerId=' + workerId + '&limit=73'
     const upload = (podId: string) => {
       const records = Array.from({ length: 300 }, (_, seq) => ({

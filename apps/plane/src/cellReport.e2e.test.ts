@@ -1147,14 +1147,21 @@ maybe('cell report e2e', () => {
   })
   it('falls back to logs before the first report arrives', async () => {
     const other = `logs-${suffix}`
+    const logTeam = `logs-team-${suffix}`
+    const logWorker = `${logTeam}:w`
     expect((await call('POST', '/api/v1/cells', { cellId: other })).status).toBe(201)
     await provisionCellToken(other)
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [logTeam, logTeam])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [logWorker, logTeam, other, 'w']
+    )
     await call('POST', `/api/internal/clusters/${other}/of/logs`, {
       podId: 'p',
       bootId: 'b',
       records: [
-        { seq: 1, workerId: 'team:w', tsMs: Date.now(), kind: 'request', outcome: 'ok' },
-        { seq: 2, workerId: 'team:w', tsMs: Date.now(), kind: 'request', outcome: 'exception' },
+        { seq: 1, workerId: logWorker, tsMs: Date.now(), kind: 'request', outcome: 'ok' },
+        { seq: 2, workerId: logWorker, tsMs: Date.now(), kind: 'request', outcome: 'exception' },
       ],
     })
     const metrics = await call('GET', `/api/v1/cells/${other}/metrics`)
