@@ -25,6 +25,7 @@ import { createServer as createHttpsServer, request as httpsRequest } from 'node
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import type { SecureContextOptions } from 'node:tls'
 import { readFileSync, realpathSync } from 'node:fs'
+import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
@@ -77,6 +78,15 @@ export interface BuildRegistryProxyConfig {
   tokenTtlSeconds: number
   /** TLS material contents; null serves plain HTTP. */
   tls: { cert: string; key: string } | null
+  /**
+   * Paths the TLS material was read from, when file-backed. The shim re-reads
+   * them on an interval and hot-swaps the secure context so an in-place
+   * certificate renewal (the TLS materializer updates these single-file bind
+   * mounts without recreating the container) reaches new handshakes without a
+   * restart. A pair that does not parse or whose key does not match the leaf
+   * is never applied: the last good context stays active.
+   */
+  tlsFiles?: { certFile: string; keyFile: string; reloadIntervalMs?: number }
   /**
    * Plane-published per-team current credential revision. The lookup queries
    * the plane on every verification so a rotation retires older revisions
@@ -237,6 +247,8 @@ export function loadBuildRegistryConfig(
       86_400
     ),
     tls,
+    tlsFiles:
+      tls !== null && certPath && keyPath ? { certFile: certPath, keyFile: keyPath } : undefined,
     listenHost: env.BUILD_REGISTRY_LISTEN_HOST ?? '0.0.0.0',
     listenPort: integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535),
   }
@@ -406,6 +418,92 @@ async function parseBasicAuth(
     verifyBuildRegistryPassword(secret, decoded.slice(0, colon), decoded.slice(colon + 1)),
     currentRevisionForTeam
   )
+}
+
+const TLS_RELOAD_DEFAULT_INTERVAL_MS = 5_000
+
+function firstCertificateBlock(pem: string): string | null {
+  const match = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----\s*/)
+  return match?.[0] ?? null
+}
+
+/**
+ * Hot-swap the server's TLS material when the files change underneath it.
+ * The materializer exports renewed certificates in place (the compose secret
+ * mounts are single-file binds, so a recreate-free update is the only kind
+ * there is); without this reload the shim would keep serving the pre-renewal
+ * certificate until it expired. Only a complete, leaf/key-matching pair is
+ * ever applied — the exporter writes certificate and key in two passes, so a
+ * mixed read is a normal transient and the last good context stays active.
+ * The timer is unref'd and cleared on server close so neither production
+ * shutdown nor tests hang on it.
+ */
+function installTlsMaterialReloader(
+  server: HttpServer,
+  initial: { cert: string; key: string },
+  files: { certFile: string; keyFile: string; reloadIntervalMs?: number }
+): void {
+  const intervalMs = files.reloadIntervalMs ?? TLS_RELOAD_DEFAULT_INTERVAL_MS
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 100 || intervalMs > 3_600_000) {
+    throw new Error('build registry TLS reload interval must be 100..3600000 ms')
+  }
+  let activeCert = initial.cert
+  let activeKey = initial.key
+  // Content of the last rejected candidate pair; distinct bad pairs log once
+  // each instead of every interval.
+  let rejectedCert: string | null = null
+  const timer = setInterval(() => {
+    let cert: string
+    let key: string
+    try {
+      cert = readFileSync(files.certFile, 'utf8').trim()
+      key = readFileSync(files.keyFile, 'utf8').trim()
+    } catch {
+      // ignore: a transiently unreadable bind mount during the in-place export is retried on the next interval
+      return
+    }
+    if (cert === '' || key === '') return
+    if (cert === activeCert && key === activeKey) return
+    try {
+      const leafPem = firstCertificateBlock(cert)
+      if (!leafPem) throw new Error('certificate file has no PEM certificate block')
+      const leaf = new X509Certificate(leafPem)
+      if (!leaf.checkPrivateKey(createPrivateKey(key))) {
+        throw new Error('certificate leaf does not match the private key')
+      }
+    } catch (error) {
+      if (cert !== rejectedCert) {
+        rejectedCert = cert
+        console.warn(
+          `build registry TLS reload skipped invalid material: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      }
+      return
+    }
+    try {
+      ;(
+        server as unknown as { setSecureContext(options: SecureContextOptions): void }
+      ).setSecureContext({ cert, key })
+    } catch (error) {
+      if (cert !== rejectedCert) {
+        rejectedCert = cert
+        console.warn(
+          `build registry TLS reload could not install material: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      }
+      return
+    }
+    activeCert = cert
+    activeKey = key
+    rejectedCert = null
+    console.log('build registry TLS material reloaded from the certificate files')
+  }, intervalMs)
+  timer.unref()
+  server.on('close', () => clearInterval(timer))
 }
 
 export function createBuildRegistryServer(
@@ -924,6 +1022,9 @@ export function createBuildRegistryServer(
   // unauthenticated prelude.
   server.headersTimeout = 60_000
   server.requestTimeout = 0
+  if (config.tls !== null && config.tlsFiles) {
+    installTlsMaterialReloader(server, config.tls, config.tlsFiles)
+  }
   return server
 }
 

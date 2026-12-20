@@ -415,4 +415,90 @@ http:
     await expect(materializeOnce(config(dir))).resolves.toBeNull()
     expect(snapshot(dir)).toEqual(before)
   })
+
+  describe('build registry TLS export', () => {
+    function registryTls(dir: string) {
+      const acmeJsonPath = join(dir, 'acme.json')
+      writeFileSync(
+        acmeJsonPath,
+        readFileSync(new URL('./fixtures/acme/acme-v3.json', import.meta.url), 'utf8')
+      )
+      const certificatePath = join(dir, 'build-registry-tls-cert')
+      const privateKeyPath = join(dir, 'build-registry-tls-key')
+      writeFileSync(certificatePath, '')
+      writeFileSync(privateKeyPath, '')
+      return {
+        hostname: 'www.example.com',
+        acmeJsonPath,
+        certificatePath,
+        privateKeyPath,
+      }
+    }
+
+    it('converges the registry export even while the plane is unreachable', async () => {
+      const dir = tempDir()
+      const exportConfig = registryTls(dir)
+      stubFetch(new Error('plane down'))
+
+      // The plane poll still fails the pass as a whole, but the export is a
+      // pure filesystem convergence that must not be gated on plane
+      // availability: plane bootstrap and outages are exactly when the
+      // certificate hand-off has to keep working.
+      await expect(
+        materializeOnce({ ...config(dir), buildRegistryTls: exportConfig })
+      ).resolves.toBeNull()
+
+      expect(readFileSync(exportConfig.certificatePath, 'utf8')).toContain(
+        '-----BEGIN CERTIFICATE-----'
+      )
+      expect(readFileSync(exportConfig.privateKeyPath, 'utf8')).toContain('PRIVATE KEY')
+    })
+
+    it('counts the registry export write in the convergence result', async () => {
+      const dir = tempDir()
+      const exportConfig = registryTls(dir)
+      stubFetch(hostnamesResponse([]), hostnamesResponse([]))
+
+      await expect(
+        materializeOnce({ ...config(dir), buildRegistryTls: exportConfig })
+      ).resolves.toEqual({ written: 1, removed: 0 })
+
+      // A second pass leaves the pair untouched and writes nothing.
+      await expect(
+        materializeOnce({ ...config(dir), buildRegistryTls: exportConfig })
+      ).resolves.toEqual({ written: 0, removed: 0 })
+    })
+
+    it('fails the pass closed before any plane fetch when the export itself fails', async () => {
+      const dir = tempDir()
+      const marker = join(tempDir(), 'tls-materializer.failed')
+      const exportConfig = registryTls(dir)
+      // Hard-linking the two outputs makes the export throw: certificate and
+      // key must never be the same file.
+      rmSync(exportConfig.privateKeyPath)
+      linkSync(exportConfig.certificatePath, exportConfig.privateKeyPath)
+      const fetchMock = stubFetch(hostnamesResponse([]))
+
+      await expect(
+        materializeOnce({ ...config(dir), buildRegistryTls: exportConfig, failureMarker: marker })
+      ).resolves.toBeNull()
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(readFileSync(marker, 'utf8')).toMatch(/convergence failed/)
+    })
+
+    it('keeps the pass healthy while no covering certificate has been issued yet', async () => {
+      const dir = tempDir()
+      const exportConfig = registryTls(dir)
+      rmSync(exportConfig.acmeJsonPath)
+      stubFetch(hostnamesResponse([]))
+
+      // `pending` is the normal bootstrap state: Traefik has not issued the
+      // exact-host certificate yet. It is not a convergence failure.
+      await expect(
+        materializeOnce({ ...config(dir), buildRegistryTls: exportConfig })
+      ).resolves.toEqual({ written: 0, removed: 0 })
+      expect(readFileSync(exportConfig.certificatePath, 'utf8')).toBe('')
+    })
+  })
 })
