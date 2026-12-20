@@ -15,7 +15,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { createWorkflowInput } from './admin/services/workflows.js'
-import { opErrorCode } from './admin/context.js'
+import { mapOp, opErrorCode } from './admin/context.js'
 
 class NoBundles implements BundleStore {
   async put() {
@@ -71,6 +71,32 @@ describe('workflow admission input validation', () => {
     expect(opErrorCode('no pod available')).toBeNull()
     expect(opErrorCode('timeout')).toBeNull()
     expect(opErrorCode(null)).toBeNull()
+  })
+
+  it('maps the typed code onto the public operation record', () => {
+    const base = {
+      id: 'op-1',
+      seq: 7,
+      kind: 'WF_CREATE',
+      status: 'FAILED',
+      result: null,
+      error: 'engine: (workflow.queue_full) Workflow admission queue is full',
+      worker_id: 'team:worker',
+      resource_key: 'order-flow',
+      database_id: null,
+      expires_at: null,
+      created_at: new Date('2026-01-01T00:00:00Z'),
+    }
+    expect(mapOp(base)).toMatchObject({
+      status: 'FAILED',
+      error: 'engine: (workflow.queue_full) Workflow admission queue is full',
+      errorCode: 'workflow.queue_full',
+    })
+    expect(mapOp({ ...base, status: 'DONE', error: null })).toMatchObject({
+      error: null,
+      errorCode: null,
+    })
+    expect(mapOp({ ...base, error: 'cell failed without a code' }).errorCode).toBeNull()
   })
 })
 
