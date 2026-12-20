@@ -15746,7 +15746,8 @@
             "nextPage",
             "repositories[].defaultBranch",
             "repositories[].id",
-            "repositories[].name"
+            "repositories[].name",
+            "repositories[].pushedAt"
           ],
           "method": "GET",
           "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",

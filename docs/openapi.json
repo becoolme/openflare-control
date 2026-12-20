@@ -70281,6 +70281,12 @@
           },
           "defaultBranch": {
             "type": "string"
+          },
+          "pushedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

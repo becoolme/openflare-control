@@ -363,6 +363,17 @@ export interface GitHubCatalogRepository {
   id: number
   name: string
   defaultBranch: string
+  /** Last push (GitHub `pushed_at`, else `updated_at`), for recency ordering. */
+  pushedAt: string | null
+}
+
+function catalogTimestamp(value: unknown): string | null {
+  return typeof value === 'string' &&
+    value.length <= 40 &&
+    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    Number.isFinite(Date.parse(value))
+    ? value
+    : null
 }
 
 export interface GitHubCatalogBranch {
@@ -431,6 +442,7 @@ export async function fetchInstallationCatalog(
       id: Number(id),
       name: `${owner}/${name}`,
       defaultBranch,
+      pushedAt: catalogTimestamp(repository?.pushed_at ?? repository?.updated_at),
     } satisfies GitHubCatalogRepository
   })
   if (repositoryId === null) {

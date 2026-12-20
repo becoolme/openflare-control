@@ -215,6 +215,49 @@ test('catalog caller cancellation stops the sequential token and repository chai
   assert.equal(calls.length, 0, 'no token or repository request starts after cancellation')
 })
 
+test('catalog repositories carry the last push time, falling back to updated_at or null', async () => {
+  const { privateKey } = rsaFixture()
+  const client = new GitHubAppClient({
+    appId: '12345',
+    privateKey,
+    apiBaseUrl: 'https://github-api.test',
+    fetchImpl: async (url) => {
+      if (String(url).includes('/access_tokens')) {
+        return jsonResponse(201, {
+          token: testInstallationToken,
+          expires_at: '2024-01-01T00:10:00Z',
+        })
+      }
+      /** @param {number} id @param {Record<string, unknown>} extra */
+      const repo = (id, extra) => ({
+        id,
+        name: 'repo-' + id,
+        owner: { login: 'acme' },
+        default_branch: 'main',
+        ...extra,
+      })
+      return jsonResponse(200, {
+        repositories: [
+          repo(1, { pushed_at: '2026-12-01T10:00:00Z', updated_at: '2026-01-01T00:00:00Z' }),
+          repo(2, { updated_at: '2026-11-01T00:00:00Z' }),
+          repo(3, { pushed_at: 'not a date' }),
+          repo(4, {}),
+        ],
+      })
+    },
+  })
+  const result = await client.catalog('123456', 1, null)
+  assert.deepEqual(
+    (result.repositories ?? []).map((repo) => [repo.name, repo.pushedAt]),
+    [
+      ['acme/repo-1', '2026-12-01T10:00:00Z'],
+      ['acme/repo-2', '2026-11-01T00:00:00Z'],
+      ['acme/repo-3', null],
+      ['acme/repo-4', null],
+    ]
+  )
+})
+
 test('catalog caller cancellation aborts the in-flight fetch transport', async () => {
   const { privateKey } = rsaFixture()
   let transportAbortObserved = false

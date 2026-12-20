@@ -1300,6 +1300,8 @@ export interface GitCatalogRepository {
   id: number
   name: string
   defaultBranch: string
+  /** Last push (ISO time) when the catalog reports one; older runners omit it. */
+  pushedAt?: string | null
 }
 export interface GitBranchTip {
   name: string

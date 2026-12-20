@@ -70,7 +70,8 @@
         "nextPage",
         "repositories[].defaultBranch",
         "repositories[].id",
-        "repositories[].name"
+        "repositories[].name",
+        "repositories[].pushedAt"
       ],
       "owner": "containers",
       "basis": {

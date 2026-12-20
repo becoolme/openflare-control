@@ -11,6 +11,21 @@ import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpRespon
 
 /** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string, signal?: AbortSignal }} GitHubRequest */
 
+/**
+ * A repository activity timestamp for catalog ordering, or null when GitHub
+ * omits it or sends something that is not an ISO-8601 instant.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function catalogTimestamp(value) {
+  return typeof value === 'string' &&
+    value.length <= 40 &&
+    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    Number.isFinite(Date.parse(value))
+    ? value
+    : null
+}
+
 /** @param {string | Uint8Array} value */
 function base64url(value) {
   return Buffer.from(value)
@@ -336,6 +351,7 @@ export class GitHubAppClient {
         id: Number(row.id),
         name: String(owner) + '/' + row.name,
         defaultBranch: String(row.default_branch),
+        pushedAt: catalogTimestamp(row.pushed_at ?? row.updated_at),
       }
     })
     if (repositoryId === null) return { repositories, nextPage: repos.hasNext ? page + 1 : null }

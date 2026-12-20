@@ -18,6 +18,9 @@ const repository = z.object({
   id: positive,
   name: z.string().max(141),
   defaultBranch: z.string().max(255),
+  /* Optional so a runner older than the plane still parses; null when GitHub
+   * reports no activity time. Used only for recency ordering in the console. */
+  pushedAt: z.string().max(40).nullable().optional(),
 })
 const branch = z.object({
   name: z.string().min(1).max(255),

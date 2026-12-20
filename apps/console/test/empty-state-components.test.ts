@@ -83,7 +83,8 @@ describe('GitSourcePicker empty and failed catalogs', () => {
       global,
     })
     await flushPromises()
-    await wrapper.get('select[aria-label="Authorized repository"]').setValue('7')
+    await wrapper.get('input[aria-label="Authorized repository"]').trigger('focus')
+    await wrapper.get('[role="option"][data-repository="team/repo"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('No branches.')
