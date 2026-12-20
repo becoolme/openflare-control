@@ -81,6 +81,7 @@ maybe('management API e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('e2e-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -101,6 +102,17 @@ maybe('management API e2e', () => {
     })
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  const seedLogWorker = async (name: string, cellId = cell) => {
+    const logTeam = `${team}-${name}`
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [logTeam, logTeam])
+    const id = `${logTeam}:${name}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [id, logTeam, cellId, name]
+    )
+    return id
   }
 
   it('keeps proxy credentials scoped to a cell and admits only the verified mount incarnation', async () => {
@@ -322,8 +334,29 @@ maybe('management API e2e', () => {
     }
   })
 
+  it('ignores legacy log records for workers assigned to another cell', async () => {
+    const foreignCell = `${cell}-foreign`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [foreignCell])
+    const ownedWorkerId = await seedLogWorker('ingest-owned')
+    const foreignWorkerId = await seedLogWorker('ingest-foreign', foreignCell)
+    const res = await call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
+      bootId: 'ownership-boot',
+      records: [
+        { workerId: ownedWorkerId, seq: 1, tsMs: Date.now(), message: 'owned' },
+        { workerId: foreignWorkerId, seq: 1, tsMs: Date.now(), message: 'foreign' },
+      ],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 1, dropped: 1 })
+    const stored = await pool.query(
+      'select worker_id from plane_logs where cell_id=$1 and worker_id=any($2::text[])',
+      [cell, [ownedWorkerId, foreignWorkerId]]
+    )
+    expect(stored.rows).toEqual([{ worker_id: ownedWorkerId }])
+  })
+
   it('never exposes a higher tail id while an earlier upload for the same cell is pending', async () => {
-    const workerId = team + ':commit-order'
+    const workerId = await seedLogWorker('commit-order')
     const blocker = await pool.connect()
     const push = (seq: number) =>
       call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
@@ -370,7 +403,7 @@ maybe('management API e2e', () => {
   })
 
   it('drains concurrent pod uploads across pages and resumes after replay without gaps', async () => {
-    const workerId = team + ':tail'
+    const workerId = await seedLogWorker('tail')
     const path = '/api/v1/cells/' + cell + '/logs?workerId=' + workerId + '&limit=73'
     const upload = (podId: string) => {
       const records = Array.from({ length: 300 }, (_, seq) => ({
@@ -572,7 +605,7 @@ maybe('management API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)

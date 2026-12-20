@@ -3,8 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   MAX_WORKFLOWS_PER_WORKER,
+  MAX_WORKFLOW_QUEUE_DEPTH,
   MAX_WORKFLOW_STEPS,
+  WORKFLOW_ADMISSION_MODES,
   OfControlError,
+  type OfCellCapabilities,
   WORKFLOW_IDENT_RE,
   WORKFLOW_NAME_RE,
   missingCapabilities,
@@ -56,6 +59,8 @@ export const createWorkflowInput = z
       .strict()
       .optional(),
     concurrencyLimit: z.number().int().min(1).max(4_500).optional(),
+    admissionMode: z.enum(WORKFLOW_ADMISSION_MODES).optional(),
+    queueDepthLimit: z.number().int().min(1).max(MAX_WORKFLOW_QUEUE_DEPTH).optional(),
   })
   .strict()
 
@@ -138,164 +143,248 @@ function retentionMs(value: unknown, field: string): number | undefined {
   return ms
 }
 
-export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
-  const base = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows'
+export type WorkflowDeclarationInput = z.output<typeof createWorkflowInput>
 
-  app.get(base, async (c) => {
-    const list = await rows(
-      deps,
-      `select workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
-              unique_key, limits_steps, service_worker_id, success_retention_ms,
-              error_retention_ms, concurrency_limit, created_at
-         from plane_workflows where worker_id=$1 and cluster_id=$2 order by name`,
-      [workerId(c.req.param('teamId'), c.req.param('name')), c.req.param('cellId')]
-    )
-    return c.json({ data: { workflows: list } })
+export interface PreparedWorkflowDeclaration {
+  body: WorkflowDeclarationInput
+  binding: string
+  scriptName: string | null
+  successRetentionMs: number | undefined
+  errorRetentionMs: number | undefined
+}
+
+/** Pure validation shared by the management route and Git artifact deploys. */
+export function prepareWorkflowDeclaration(
+  body: WorkflowDeclarationInput
+): PreparedWorkflowDeclaration {
+  if (body.scriptName && body.defaultRetention) {
+    throw new OfControlError(400, 'defaultRetention cannot be combined with scriptName')
+  }
+  const successRetentionMs = retentionMs(
+    body.defaultRetention?.successRetention,
+    'defaultRetention.successRetention'
+  )
+  const errorRetentionMs = retentionMs(
+    body.defaultRetention?.errorRetention,
+    'defaultRetention.errorRetention'
+  )
+  const binding = body.binding ?? body.name
+  if (!WORKFLOW_IDENT_RE.test(binding)) {
+    throw new OfControlError(400, 'Invalid workflow binding')
+  }
+  return {
+    body,
+    binding,
+    scriptName: body.scriptName ?? null,
+    successRetentionMs,
+    errorRetentionMs,
+  }
+}
+
+/** Cell capability gate for one workflow declaration. */
+export function assertWorkflowCapabilities(
+  capabilities: OfCellCapabilities | null,
+  prepared: PreparedWorkflowDeclaration,
+  workerName: string
+): void {
+  const crossWorker = prepared.scriptName !== null && prepared.scriptName !== workerName
+  const required = requiredCapabilities({
+    cronCount: 0,
+    bindingTypes: [],
+    queueConsumerCount: 0,
+    workflowCount: 1,
+    crossWorkerWorkflowCount: crossWorker ? 1 : 0,
+    workflowQueueAdmissionDeclared:
+      prepared.body.admissionMode !== undefined || prepared.body.queueDepthLimit !== undefined,
+    serviceEntrypointCount: 0,
   })
+  const missing = missingCapabilities(required, capabilities)
+  if (missing.length > 0) {
+    throw new OfControlError(
+      409,
+      `Cell lacks capabilities: ${missing.join(', ')}`,
+      'OF_CELL_CAPABILITY_MISSING'
+    )
+  }
+}
 
-  app.post(base, async (c) => {
-    const cell = c.req.param('cellId')
-    const team = c.req.param('teamId')
-    const name = c.req.param('name')
-    const id = workerId(team, name)
-    const [owner] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
-      id,
-      cell,
-    ])
-    if (!owner) throw new OfControlError(404, 'Worker not found')
-    const body = parse(createWorkflowInput, await readJson(c))
-    if (body.scriptName && body.defaultRetention) {
-      throw new OfControlError(400, 'defaultRetention cannot be combined with scriptName')
-    }
-    const successRetentionMs = retentionMs(
-      body.defaultRetention?.successRetention,
-      'defaultRetention.successRetention'
-    )
-    const errorRetentionMs = retentionMs(
-      body.defaultRetention?.errorRetention,
-      'defaultRetention.errorRetention'
-    )
-    const binding = body.binding ?? body.name
-    if (!WORKFLOW_IDENT_RE.test(binding)) {
-      throw new OfControlError(400, 'Invalid workflow binding')
-    }
-    const serviceWorkerId =
-      body.scriptName && body.scriptName !== name ? workerId(team, body.scriptName) : null
-    const capabilities = await deps.store.cellCapabilities(cell)
-    const required = requiredCapabilities({
-      cronCount: 0,
-      bindingTypes: [],
-      queueConsumerCount: 0,
-      workflowCount: 1,
-      crossWorkerWorkflowCount: serviceWorkerId ? 1 : 0,
-      serviceEntrypointCount: 0,
-    })
-    const missing = missingCapabilities(required, capabilities)
-    if (missing.length > 0) {
+export async function loadCellCapabilities(
+  client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> },
+  cell: string
+): Promise<OfCellCapabilities | null> {
+  const result = await client.query('select capabilities from plane_cells where cluster_id=$1', [
+    cell,
+  ])
+  const row = result.rows[0] as { capabilities?: unknown } | undefined
+  return row?.capabilities && typeof row.capabilities === 'object'
+    ? (row.capabilities as OfCellCapabilities)
+    : null
+}
+
+/**
+ * Parse and validate artifact workflow declarations with the same input
+ * schema and cross-declaration uniqueness rules as the CLI normalizer.
+ */
+export function normalizeArtifactWorkflowDeclarations(raw: unknown[]): WorkflowDeclarationInput[] {
+  const names = new Set<string>()
+  const bindings = new Set<string>()
+  const out: WorkflowDeclarationInput[] = []
+  for (const entry of raw) {
+    const parsed = createWorkflowInput.safeParse(entry)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      const path = issue?.path?.length ? issue.path.join('.') : 'workflow'
       throw new OfControlError(
-        409,
-        `Cell lacks capabilities: ${missing.join(', ')}`,
-        'OF_CELL_CAPABILITY_MISSING'
+        400,
+        `Invalid workflow declaration ${path}: ${issue?.message ?? 'invalid'}`,
+        'OF_GIT_RESOURCE_RESOLUTION_INVALID'
       )
     }
+    const body = parsed.data
+    // Artifact workflows always carry an explicit binding; createWorkflowInput
+    // defaults it to name for the management API.
+    const binding = body.binding ?? body.name
+    if (!WORKFLOW_IDENT_RE.test(binding)) {
+      throw new OfControlError(
+        400,
+        'Invalid workflow binding',
+        'OF_GIT_RESOURCE_RESOLUTION_INVALID'
+      )
+    }
+    if (names.has(body.name)) {
+      throw new OfControlError(
+        400,
+        `workflow name '${body.name}' is declared more than once`,
+        'OF_GIT_RESOURCE_RESOLUTION_INVALID'
+      )
+    }
+    if (bindings.has(binding)) {
+      throw new OfControlError(
+        400,
+        `workflow binding '${binding}' is declared more than once`,
+        'OF_GIT_RESOURCE_RESOLUTION_INVALID'
+      )
+    }
+    names.add(body.name)
+    bindings.add(binding)
+    // Validate retention/scriptName combination now so resolve and deploy
+    // fail at the same boundary.
+    prepareWorkflowDeclaration(body)
+    out.push({ ...body, binding })
+  }
+  return out
+}
 
-    const { result: workflow, revision } = await mutateCellAndPublish(
-      deps,
-      {
-        cellId: cell,
-        cause: 'CONFIG',
-        target: { workerId: id, requestTeamId: team },
-        beforeCellLock: lockWorkerEnvBeforeCell(id),
-      },
-      async (client) => {
-        const [worker] = await rows(
-          client,
-          'select id from plane_workers where id=$1 and cluster_id=$2',
-          [id, cell]
-        )
-        if (!worker) throw new OfControlError(404, 'Worker not found')
-        if (serviceWorkerId) {
-          const [targetWorker] = await rows(
-            client,
-            `select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3 and runtime='OF' and status='ACTIVE' and active_version_id is not null`,
-            [serviceWorkerId, team, cell]
-          )
-          if (!targetWorker) throw new OfControlError(404, 'scriptName worker not found')
-        }
-        const target = serviceWorkerId ?? id
-        const [collisionTarget] = await rows(
-          client,
-          `select 1 from plane_workflows
+/**
+ * Insert/update one workflow declaration inside the caller's cell-locked
+ * transaction. Shared by POST .../workflows and the Git artifact deploy path
+ * so both enforce the same target, cycle, env-collision and cap rules.
+ */
+export async function writeWorkflowDeclaration(
+  client: import('pg').PoolClient,
+  input: {
+    cell: string
+    team: string
+    workerName: string
+    workerId: string
+    prepared: PreparedWorkflowDeclaration
+    ifNoneMatch?: string
+    ifMatch?: string
+  }
+): Promise<Record<string, unknown>> {
+  const { cell, team, workerName, prepared } = input
+  const id = input.workerId
+  const body = prepared.body
+  const binding = prepared.binding
+  const serviceWorkerId =
+    prepared.scriptName && prepared.scriptName !== workerName
+      ? workerId(team, prepared.scriptName)
+      : null
+  const [worker] = await rows(
+    client,
+    'select id from plane_workers where id=$1 and cluster_id=$2',
+    [id, cell]
+  )
+  if (!worker) throw new OfControlError(404, 'Worker not found')
+  if (serviceWorkerId) {
+    const [targetWorker] = await rows(
+      client,
+      `select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3 and runtime='OF' and status='ACTIVE' and active_version_id is not null`,
+      [serviceWorkerId, team, cell]
+    )
+    if (!targetWorker) throw new OfControlError(404, 'scriptName worker not found')
+  }
+  const target = serviceWorkerId ?? id
+  const [collisionTarget] = await rows(
+    client,
+    `select 1 from plane_workflows
         where cluster_id=$1 and name=$2 and worker_id<>$3
           and coalesce(service_worker_id, worker_id)=$4
         limit 1`,
-          [cell, body.name, id, target]
-        )
-        if (collisionTarget) {
-          throw new OfControlError(
-            409,
-            'Another worker already defines this workflow for the same target'
-          )
-        }
+    [cell, body.name, id, target]
+  )
+  if (collisionTarget) {
+    throw new OfControlError(
+      409,
+      'Another worker already defines this workflow for the same target'
+    )
+  }
 
-        // Cycle check on the cross-worker workflow graph (worker -> defining worker).
-        const edges = await rows(
-          client,
-          `select worker_id, coalesce(service_worker_id, worker_id) as target
+  // Cycle check on the cross-worker workflow graph (worker -> defining worker).
+  const edges = await rows(
+    client,
+    `select worker_id, coalesce(service_worker_id, worker_id) as target
          from plane_workflows
         where cluster_id=$1 and not (worker_id=$2 and name=$3)`,
-          [cell, id, body.name]
-        )
-        const graph = new Map<string, string[]>()
-        for (const edge of edges) {
-          const from = String(edge.worker_id)
-          const to = String(edge.target)
-          if (from === to) continue
-          const list = graph.get(from) ?? []
-          list.push(to)
-          graph.set(from, list)
-        }
-        if (target !== id) {
-          const list = graph.get(id) ?? []
-          list.push(target)
-          graph.set(id, list)
-          const seen = new Set<string>()
-          const stack = [target]
-          while (stack.length > 0) {
-            const node = stack.pop()!
-            if (node === id) throw new OfControlError(409, 'Workflow bindings form a cycle')
-            if (seen.has(node)) continue
-            seen.add(node)
-            for (const next of graph.get(node) ?? []) stack.push(next)
-          }
-        }
+    [cell, id, body.name]
+  )
+  const graph = new Map<string, string[]>()
+  for (const edge of edges) {
+    const from = String(edge.worker_id)
+    const to = String(edge.target)
+    if (from === to) continue
+    const list = graph.get(from) ?? []
+    list.push(to)
+    graph.set(from, list)
+  }
+  if (target !== id) {
+    const list = graph.get(id) ?? []
+    list.push(target)
+    graph.set(id, list)
+    const seen = new Set<string>()
+    const stack = [target]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node === id) throw new OfControlError(409, 'Workflow bindings form a cycle')
+      if (seen.has(node)) continue
+      seen.add(node)
+      for (const next of graph.get(node) ?? []) stack.push(next)
+    }
+  }
 
-        const [count] = await rows(
-          client,
-          'select count(*)::int as n from plane_workflows where worker_id=$1',
-          [id]
-        )
-        const [existing] = await rows(
-          client,
-          'select config_etag from plane_workflows where worker_id=$1 and name=$2',
-          [id, body.name]
-        )
-        if (c.req.header('if-none-match') === '*' && existing) {
-          throw new OfControlError(412, 'Workflow already exists')
-        }
-        const expected = c.req.header('if-match')
-        if (
-          expected !== undefined &&
-          (!existing || expected !== '"' + existing.config_etag + '"')
-        ) {
-          throw new OfControlError(412, 'Workflow changed. Reload before saving.')
-        }
-        if (!existing && Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
-          throw new OfControlError(409, 'Too many workflows for this worker')
-        }
-        const [collision] = await rows(
-          client,
-          `select 1 from plane_workers w
+  const [count] = await rows(
+    client,
+    'select count(*)::int as n from plane_workflows where worker_id=$1',
+    [id]
+  )
+  const [existing] = await rows(
+    client,
+    'select config_etag from plane_workflows where worker_id=$1 and name=$2',
+    [id, body.name]
+  )
+  if (input.ifNoneMatch === '*' && existing) {
+    throw new OfControlError(412, 'Workflow already exists')
+  }
+  const expected = input.ifMatch
+  if (expected !== undefined && (!existing || expected !== '"' + existing.config_etag + '"')) {
+    throw new OfControlError(412, 'Workflow changed. Reload before saving.')
+  }
+  if (!existing && Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
+    throw new OfControlError(409, 'Too many workflows for this worker')
+  }
+  const [collision] = await rows(
+    client,
+    `select 1 from plane_workers w
         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
        where w.id=$1
          and (
@@ -316,23 +405,20 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
        union all
        select 1 from plane_workflows where worker_id=$1 and binding=$2 and name<>$3
        limit 1`,
-          [id, binding, body.name]
-        )
-        if (collision) {
-          throw new OfControlError(
-            409,
-            `Workflow binding "${binding}" collides with another env name`
-          )
-        }
-        const workflowId = generatedId(`${cell}:${id}:workflow:${body.name}`)
-        const uniqueKey = sha256(`${id}:workflow:${body.name}`)
-        const [workflow] = await rows(
-          client,
-          `insert into plane_workflows
+    [id, binding, body.name]
+  )
+  if (collision) {
+    throw new OfControlError(409, `Workflow binding "${binding}" collides with another env name`)
+  }
+  const workflowId = generatedId(`${cell}:${id}:workflow:${body.name}`)
+  const uniqueKey = sha256(`${id}:workflow:${body.name}`)
+  const [workflow] = await rows(
+    client,
+    `insert into plane_workflows
          (workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
           unique_key, limits_steps, service_worker_id, success_retention_ms,
-          error_retention_ms, concurrency_limit)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+          error_retention_ms, concurrency_limit, admission_mode, queue_depth_limit)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        on conflict (worker_id, name) do update set
          class_name=excluded.class_name,
          binding=excluded.binding,
@@ -341,25 +427,82 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
          service_worker_id=excluded.service_worker_id,
          success_retention_ms=excluded.success_retention_ms,
          error_retention_ms=excluded.error_retention_ms,
-         concurrency_limit=excluded.concurrency_limit,config_etag=gen_random_uuid() returning *`,
-          [
-            workflowId,
-            id,
-            team,
-            cell,
-            body.name,
-            body.className,
-            binding,
-            uniqueKey,
-            body.limitsSteps ?? null,
-            serviceWorkerId,
-            successRetentionMs ?? null,
-            errorRetentionMs ?? null,
-            body.concurrencyLimit ?? null,
-          ]
-        )
-        return workflow!
-      }
+         concurrency_limit=excluded.concurrency_limit,
+         admission_mode=excluded.admission_mode,
+         queue_depth_limit=excluded.queue_depth_limit,
+         config_etag=gen_random_uuid() returning *`,
+    [
+      workflowId,
+      id,
+      team,
+      cell,
+      body.name,
+      body.className,
+      binding,
+      uniqueKey,
+      body.limitsSteps ?? null,
+      serviceWorkerId,
+      prepared.successRetentionMs ?? null,
+      prepared.errorRetentionMs ?? null,
+      body.concurrencyLimit ?? null,
+      body.admissionMode ?? null,
+      body.queueDepthLimit ?? null,
+    ]
+  )
+  return workflow!
+}
+
+export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
+  const base = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows'
+
+  app.get(base, async (c) => {
+    const list = await rows(
+      deps,
+      `select workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
+              unique_key, limits_steps, service_worker_id, success_retention_ms,
+              error_retention_ms, concurrency_limit, admission_mode, queue_depth_limit,
+              created_at
+         from plane_workflows where worker_id=$1 and cluster_id=$2 order by name`,
+      [workerId(c.req.param('teamId'), c.req.param('name')), c.req.param('cellId')]
+    )
+    return c.json({ data: { workflows: list } })
+  })
+
+  app.post(base, async (c) => {
+    const cell = c.req.param('cellId')
+    const team = c.req.param('teamId')
+    const name = c.req.param('name')
+    const id = workerId(team, name)
+    const [owner] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cell,
+    ])
+    if (!owner) throw new OfControlError(404, 'Worker not found')
+    const body = parse(createWorkflowInput, await readJson(c))
+    const prepared = prepareWorkflowDeclaration(body)
+    const capabilities = await deps.store.cellCapabilities(cell)
+    assertWorkflowCapabilities(capabilities, prepared, name)
+
+    const { result: workflow, revision } = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: team },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) =>
+        writeWorkflowDeclaration(client, {
+          cell,
+          team,
+          workerName: name,
+          workerId: id,
+          prepared,
+          ...(c.req.header('if-none-match') !== undefined
+            ? { ifNoneMatch: c.req.header('if-none-match') }
+            : {}),
+          ...(c.req.header('if-match') !== undefined ? { ifMatch: c.req.header('if-match') } : {}),
+        })
     )
     c.header('ETag', '"' + workflow.config_etag + '"')
     return c.json({ data: { workflow, revision } }, 201)
@@ -475,10 +618,12 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     ), latest as (select distinct on (id) id, status, kind, created_at as "lastSeen"
       from events where id is not null order by id, seq desc)
     select id,status,"lastSeen" from latest where kind<>'WF_DELETE'
-      and ($4::text is null or status=$4) order by "lastSeen" desc,id limit 100`,
+      and ($4::text is null or status=$4) order by "lastSeen" desc,id limit 101`,
       [cell, worker, name, status ?? null]
     )
-    return c.json({ data: { instances } })
+    const truncated = instances.length > 100
+    const page = truncated ? instances.slice(0, 100) : instances
+    return c.json({ data: { instances: page, truncated } })
   })
 
   app.get(`${base}/:workflowName/ops`, async (c) => {
@@ -487,13 +632,15 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
          from plane_cell_ops
         where cell_id=$1 and worker_id=$2 and resource_key=$3 and kind like 'WF\\_%'
-        order by seq desc limit 100`,
+        order by seq desc limit 101`,
       [
         c.req.param('cellId'),
         workerId(c.req.param('teamId'), c.req.param('name')),
         parse(workflowNameSchema, c.req.param('workflowName')),
       ]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated } })
   })
 }

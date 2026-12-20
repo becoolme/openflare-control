@@ -4,6 +4,7 @@ import {
   computed,
   defineComponent,
   h,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -28,6 +29,7 @@ import UiSelect from '~/components/ui/Select.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { zhCN } from '~/locales/zh-CN'
 import {
   normalizeStandaloneContainer,
@@ -784,7 +786,19 @@ describe('standalone container deployments', () => {
     const card = writer.get('[data-upload-deploy]')
     expect(card.text()).toContain('Deploy from an upload')
     expect(card.find('[data-upload-drop]').exists()).toBe(true)
+
+    const panel = writer.findComponent(AppUploadPanel)
+    panel.vm.$emit('packed-context-change', true)
+    await nextTick()
+    expect(dirtyGuardActive.value).toBe(true)
+    panel.vm.$emit('busy-change', true)
+    await nextTick()
+    expect(dirtyGuardActive.value).toBe(false)
+    panel.vm.$emit('busy-change', false)
+    await nextTick()
+    expect(dirtyGuardActive.value).toBe(true)
     writer.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
 
     principal.value = { kind: 'member', login: 'viewer1' }
     const viewer = mountPage(DeploymentsPage)

@@ -54,6 +54,12 @@ export function versionAdmissionLockKeys(
     ) {
       keys.add(`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`)
     }
+    // mTLS certificate rotate/delete holds the team-wide certificate lock
+    // across its reference scan and write; admission holds the same key
+    // across target validation and publication so a deletion cannot remove
+    // a certificate a version is about to publish, and a rotation cannot
+    // commit between the target check and the signed snapshot.
+    if (binding.type === 'MTLS_CERTIFICATE') keys.add(`mtls-certificates:${teamIdPrefix}`)
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdPrefix}`)
     // Flagship app delete/upsert holds this key across its reference/cap
     // check and write; admission and activation hold it across the app
@@ -74,10 +80,13 @@ export function versionAdmissionLockKeys(
   return [...keys].sort()
 }
 
-/** Activation does not need storage-catalog locks for inactive-version
- * references (resource deletion is already referenced-version aware). DO
- * classes and assets are different: inactive versions deliberately do not
- * pin them forever, so activation rechecks them under their lifecycle locks. */
+/** Activation does not take storage-catalog advisory keys. KV/R2 deletion
+ * serializes with activation on the cell lock; D1/queue/hyperdrive deletion is
+ * referenced-version aware. The activation validator still rechecks and
+ * row-locks those catalog rows because an inactive KV/R2 version does not pin
+ * its storage incarnation forever. DO classes and assets are different:
+ * inactive versions deliberately do not pin them forever, so activation
+ * rechecks them under their lifecycle locks. */
 export function versionActivationLockKeys(
   teamIdValue: string,
   version: { readonly bindings?: readonly BindingLockShape[] }
@@ -86,6 +95,11 @@ export function versionActivationLockKeys(
   for (const binding of version.bindings ?? []) {
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdValue}`)
     if (binding.type === 'FLAGSHIP') keys.add(flagshipLockKey(teamIdValue))
+    // Activation republishes the certificate reference under the same
+    // team-wide lock the lifecycle routes hold — same serialization as
+    // admission, because an inactive version does not pin a certificate
+    // forever.
+    if (binding.type === 'MTLS_CERTIFICATE') keys.add(`mtls-certificates:${teamIdValue}`)
     if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
     const sep = binding.resourceId.lastIndexOf(':')
     keys.add(doClassLockKey(binding.resourceId))

@@ -221,6 +221,18 @@ maybe('cron run (manual trigger) API e2e', () => {
       payload: { scheduleId: 'five' },
     })
     expect(ok.status, JSON.stringify(ok.body)).toBe(201)
+    const {
+      rows: [op],
+    } = await pool.query(
+      'select team_id, submitter_kind, submitter_id, submitter_label from plane_cell_ops where id=$1',
+      [ok.body.data.opId]
+    )
+    expect(op).toEqual({
+      team_id: team,
+      submitter_kind: 'admin',
+      submitter_id: 'master',
+      submitter_label: null,
+    })
     const scoped = await call('POST', `${base}/cell-ops`, {
       kind: 'CRON_RUN',
       workerId: `${team}:generic-w`,

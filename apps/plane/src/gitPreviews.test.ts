@@ -248,4 +248,69 @@ describe('preview deploy gate', () => {
       assertPreviewResolveAllowed({ live: false, allowResourceBindings: true }, body({}))
     )
   })
+
+  it('refuses workflows, hostnames, Flagship apps and production Durable Objects on previews', () => {
+    const body = (extra: Record<string, unknown> = {}) => ({
+      bindings: {},
+      queueConsumers: [],
+      tailConsumers: [],
+      streamingTailConsumers: [],
+      ...extra,
+    })
+    denied(() =>
+      assertPreviewVersionAllowed(live, WORKER, version(), {
+        workflows: [{ name: 'wf' }],
+      })
+    )
+    denied(() =>
+      assertPreviewVersionAllowed(live, WORKER, version(), {
+        flagshipApps: [{ appId: 'checkout', config: '{}' }],
+      })
+    )
+    denied(() =>
+      assertPreviewVersionAllowed(live, WORKER, version(), {
+        hostnames: { hostnames: ['app.example.com'] },
+      })
+    )
+    denied(() => assertPreviewResolveAllowed(live, body({ workflows: [{ name: 'wf' }] }), 'site'))
+    denied(() =>
+      assertPreviewResolveAllowed(
+        live,
+        body({ flagshipApps: [{ appId: 'checkout', config: '{}' }] }),
+        'site'
+      )
+    )
+    denied(() =>
+      assertPreviewResolveAllowed(
+        live,
+        body({
+          hostnames: { hostnames: ['app.example.com'], routeHostnames: [], customDomains: [] },
+        }),
+        'site'
+      )
+    )
+    denied(() =>
+      assertPreviewResolveAllowed(
+        live,
+        body({ durableObjectBindings: [{ name: 'DO', className: 'Room', scriptName: 'site' }] }),
+        'pr-7--site'
+      )
+    )
+    // A preview may still target its own Durable Object class namespace.
+    expect(() =>
+      assertPreviewResolveAllowed(
+        live,
+        body({ durableObjectBindings: [{ name: 'DO', className: 'Room' }] }),
+        'pr-7--site'
+      )
+    ).not.toThrow()
+    expect(() =>
+      assertPreviewVersionAllowed(
+        live,
+        WORKER,
+        version({ bindings: [{ type: 'DO', name: 'DO', resourceId: `${WORKER}:Room` }] }),
+        { workflows: [] }
+      )
+    ).not.toThrow()
+  })
 })

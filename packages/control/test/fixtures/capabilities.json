@@ -28,11 +28,13 @@
   "jsonBindings",
   "k2",
   "kv",
+  "mtlsCertificates",
   "observability",
   "queue",
   "queueDeliveryDelay",
   "queueHttpDlq",
   "queueHttpPull",
+  "queueMessageRetention",
   "quotas",
   "quotasOutboundConnections",
   "r2",
@@ -48,8 +50,10 @@
   "vectorize",
   "vectorizePurge",
   "versionMetadata",
+  "versionTrafficSplits",
   "workerLoader",
   "workflows",
   "workflowsCrossWorker",
-  "workflowsOps"
+  "workflowsOps",
+  "workflowsQueueAdmission"
 ]

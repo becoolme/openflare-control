@@ -76,7 +76,8 @@
         "execs[].result.stdoutTruncated",
         "execs[].startedAt",
         "execs[].status",
-        "execs[].timeoutMs"
+        "execs[].timeoutMs",
+        "truncated"
       ],
       "owner": "containers",
       "basis": {

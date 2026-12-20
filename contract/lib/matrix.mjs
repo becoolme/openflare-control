@@ -59,7 +59,9 @@ export function loadDefinitions(root = process.cwd()) {
       .filter((file) => file.endsWith('.json'))
       .sort()
   } catch (error) {
-    throw new Error(`contract definitions directory is unreadable: ${dir}: ${error.message}`)
+    throw new Error(`contract definitions directory is unreadable: ${dir}: ${error.message}`, {
+      cause: error,
+    })
   }
   if (files.length === 0) throw new Error(`no contract definitions found in ${dir}`)
   const definitions = files.map((file) => {
@@ -248,6 +250,40 @@ export function domainValues(domain) {
       { label: 'wrong-type', kind: 'invalid', value: 1, reason: 'wrong-type' },
     ])
   }
+  if (domain.type === 'binding-name') {
+    return dedupeValues([
+      { label: 'omit', kind: 'omit' },
+      { label: 'null', kind: 'null' },
+      { label: 'valid-short', kind: 'valid', value: 'A' },
+      { label: 'valid-full', kind: 'valid', value: 'MY_BINDING_1' },
+      { label: 'empty', kind: 'invalid', value: '', reason: 'empty' },
+      { label: 'hyphen', kind: 'invalid', value: 'MY-BINDING', reason: 'pattern' },
+      { label: 'leading-digit', kind: 'invalid', value: '1A', reason: 'pattern' },
+      { label: 'too-long', kind: 'invalid', value: 'A'.repeat(65), reason: 'too-long' },
+      { label: 'wrong-type', kind: 'invalid', value: 1, reason: 'wrong-type' },
+    ])
+  }
+  if (domain.type === 'boolean') {
+    return dedupeValues([
+      { label: 'omit', kind: 'omit' },
+      { label: 'null', kind: 'null' },
+      { label: 'valid-true', kind: 'valid', value: true },
+      { label: 'valid-false', kind: 'valid', value: false },
+      { label: 'wrong-type', kind: 'invalid', value: 1, reason: 'wrong-type' },
+    ])
+  }
+  if (domain.type === 'resource-id26') {
+    return dedupeValues([
+      { label: 'omit', kind: 'omit' },
+      { label: 'null', kind: 'null' },
+      { label: 'valid-alpha', kind: 'valid', value: 'a'.repeat(26) },
+      { label: 'valid-numeric', kind: 'valid', value: '0'.repeat(26) },
+      { label: 'too-short', kind: 'invalid', value: 'a'.repeat(25), reason: 'pattern' },
+      { label: 'too-long', kind: 'invalid', value: 'a'.repeat(27), reason: 'pattern' },
+      { label: 'uppercase', kind: 'invalid', value: 'A'.repeat(26), reason: 'pattern' },
+      { label: 'wrong-type', kind: 'invalid', value: 1, reason: 'wrong-type' },
+    ])
+  }
   if (domain.type === 'lower-dns62') {
     return dedupeValues([
       { label: 'omit', kind: 'omit' },
@@ -267,7 +303,13 @@ export function expectationFor(entry, input) {
   if (input.kind === 'omit') {
     return entry.onOmit === 'reject'
       ? { outcome: 'reject' }
-      : { outcome: 'accept', presence: entry.onOmit }
+      : {
+          outcome: 'accept',
+          presence: entry.onOmit,
+          // A defaulted field omits to its declared default; the replay
+          // adapter compares the parsed value against it.
+          ...(entry.onOmit === 'default' ? { value: entry.defaultValue } : {}),
+        }
   }
   if (input.kind === 'null') {
     return entry.onNull === 'reject'

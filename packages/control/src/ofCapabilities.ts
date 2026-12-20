@@ -20,6 +20,11 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'workflows',
   'workflowsOps',
   'workflowsCrossWorker',
+  /** `WorkflowDesired.admissionMode` and `queue_depth_limit` are understood.
+   * Older cells reject the unknown workflow fields and refuse the whole
+   * snapshot, so declarations that set either field are admitted and
+   * published only onto cells that claim this bit (fail closed). */
+  'workflowsQueueAdmission',
   'd1CellOps',
   /** D1 EXPORT/IMPORT transfer executor wired end-to-end on the cell:
    * of-sql transfer endpoints plus the control-plane artifact channel.
@@ -51,6 +56,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'serviceProps',
   /** Queue-level `deliveryDelaySeconds` is understood by this cell generation. */
   'queueDeliveryDelay',
+  /** `QUEUE_CONFIG` queue message-retention ops execute on this cell. An older
+   * cell does not know the op, so retention changes are refused unless the cell
+   * reports this bit. */
+  'queueMessageRetention',
   // Runtime generations may understand features this control plane does not
   // emit yet. They MUST still be accepted in an ACK: a strict schema that
   // rejects a newer cell's capability bit would fail the whole publication
@@ -117,6 +126,8 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * `[standalone]` section; publishing any of them without it is refused. */
   'standaloneContainers',
   'edgeSecurity',
+  /** Edge-security v2 rules (scoped firewall exceptions and rate-limit
+   * dimensions, becoolme/openflare#1219) render on this cell generation. */
   'edgeSecurityV2',
   /** Standalone container ports may declare `protocol: "tcp"` (raw TCP,
    * never routed or HTTP-probed). An older cell rejects the protocol. */
@@ -149,6 +160,17 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * plane omits the field for cells that do not report it and the cell
    * default grace applies instead. */
   'containerStopTimeout',
+  /** Gradual/percentage deployments: the cell router understands
+   * `WorkerDesired.trafficSplit` and picks a version per request by weight.
+   * Absent ⇒ only the single `activeVersion` model is safe to publish. */
+  'versionTrafficSplits',
+  /** `{"type":"mtlsCertificate"}` bindings render on this cell generation:
+   * the provider presents the referenced client certificate on outbound
+   * fetches and enforces the revision fence against the render-inputs
+   * credential file. A pre-mTLS cell rejects the unknown binding variant
+   * via `deny_unknown_fields` — failing the WHOLE cell snapshot — so the
+   * control plane only admits or publishes them onto cells that claim it. */
+  'mtlsCertificates',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
@@ -235,6 +257,8 @@ export interface OfCapabilityNeeds {
   readonly workflowCount: number
   /** Workflow declarations that point at another worker (`script_name`). */
   readonly crossWorkerWorkflowCount: number
+  /** At least one workflow declares `admissionMode` or `queueDepthLimit`. */
+  readonly workflowQueueAdmissionDeclared?: boolean
   /** SERVICE bindings that name a non-default entrypoint. A cell that does
    * not understand the wire field would reject the WHOLE snapshot. */
   readonly serviceEntrypointCount: number
@@ -313,9 +337,14 @@ export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapability
     // AI renders a wrapped binding into cloudflare-internal:ai-api over
     // facade-ai — an old cell fails the whole config load.
     if (t === 'AI') out.add('ai')
+    // MTLS_CERTIFICATE renders the certificate reference and presents the
+    // render-inputs credential provider-side — an old cell rejects the
+    // unknown binding variant and with it the whole snapshot.
+    if (t === 'MTLS_CERTIFICATE') out.add('mtlsCertificates')
   }
   if (needs.workflowCount > 0) out.add('workflows')
   if (needs.crossWorkerWorkflowCount > 0) out.add('workflowsCrossWorker')
+  if (needs.workflowQueueAdmissionDeclared) out.add('workflowsQueueAdmission')
   if (needs.serviceEntrypointCount > 0) out.add('serviceEntrypoint')
   if ((needs.servicePropsCount ?? 0) > 0) out.add('serviceProps')
   if ((needs.queueDeliveryDelayCount ?? 0) > 0) out.add('queueDeliveryDelay')

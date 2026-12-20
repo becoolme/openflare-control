@@ -4,6 +4,7 @@ import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import {
   assertVerifySummaryMatchesManifest,
+  durableObjectClassDeclarations,
   MAX_MANIFEST_BYTES,
   parseArtifactManifest,
   parseArtifactVerifySummary,
@@ -635,18 +636,38 @@ export class GitArtifactPipeline {
     throwIfAborted(signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
     const artifactRoot = await resolveContainedArtifactRoot(artifactDir, { step: 'upload' })
 
+    /** @type {{ bindings: Record<string, unknown>, queueConsumers: unknown[], tailConsumers: unknown[], streamingTailConsumers: unknown[], workflows?: unknown[], durableObjectBindings?: unknown[], durableObjectMigrations?: unknown[], hostnames?: Record<string, unknown>, flagshipApps?: unknown[] }} */
+    const logical = {
+      bindings: manifest.deployment.bindings,
+      queueConsumers: manifest.deployment.queueConsumers,
+      tailConsumers: manifest.deployment.tailConsumers,
+      streamingTailConsumers: manifest.deployment.streamingTailConsumers,
+    }
+    const deploymentExtras = manifest.deployment
+    if (deploymentExtras.workflows.length > 0) logical.workflows = deploymentExtras.workflows
+    if (deploymentExtras.durableObjectBindings.length > 0) {
+      logical.durableObjectBindings = deploymentExtras.durableObjectBindings
+    }
+    if (deploymentExtras.durableObjectMigrations.length > 0) {
+      logical.durableObjectMigrations = deploymentExtras.durableObjectMigrations
+    }
+    if (
+      deploymentExtras.hostnames.hostnames.length > 0 ||
+      deploymentExtras.hostnames.routeHostnames.length > 0 ||
+      deploymentExtras.hostnames.customDomains.length > 0
+    ) {
+      logical.hostnames = deploymentExtras.hostnames
+    }
+    if (deploymentExtras.flagshipApps.length > 0) {
+      logical.flagshipApps = deploymentExtras.flagshipApps
+    }
     /** @type {Record<string, unknown>} */
     let resolution
     try {
       resolution = await this.planeClient.resolveJobResources(
         job.deploymentId,
         this.runnerId,
-        {
-          bindings: manifest.deployment.bindings,
-          queueConsumers: manifest.deployment.queueConsumers,
-          tailConsumers: manifest.deployment.tailConsumers,
-          streamingTailConsumers: manifest.deployment.streamingTailConsumers,
-        },
+        logical,
         signal
       )
     } catch (error) {
@@ -840,6 +861,15 @@ export class GitArtifactPipeline {
     if (deployment.assetsRunWorkerFirst.length > 0) {
       version.assetsRunWorkerFirst = [...deployment.assetsRunWorkerFirst]
     }
+    const durableObjectClasses =
+      Array.isArray(resolution.durableObjectClasses) && resolution.durableObjectClasses.length > 0
+        ? /** @type {{ className: string, enableSql: boolean }[]} */ (
+            resolution.durableObjectClasses
+          )
+        : durableObjectClassDeclarations(deployment.durableObjectMigrations)
+    if (durableObjectClasses.length > 0) {
+      version.durableObjectClasses = durableObjectClasses
+    }
 
     /** @type {Record<string, unknown>} */
     const body = {
@@ -848,6 +878,27 @@ export class GitArtifactPipeline {
       version,
       secretBindings: [...deployment.secretBindings],
     }
+    const workflows =
+      Array.isArray(resolution.workflows) && resolution.workflows.length > 0
+        ? /** @type {Record<string, unknown>[]} */ (resolution.workflows)
+        : deployment.workflows
+    if (workflows.length > 0) body.workflows = workflows
+    const hostnames = resolution.hostnames ?? deployment.hostnames
+    if (
+      hostnames &&
+      typeof hostnames === 'object' &&
+      ['hostnames', 'routeHostnames', 'customDomains'].some((key) => {
+        const list = /** @type {Record<string, unknown>} */ (hostnames)[key]
+        return Array.isArray(list) && list.length > 0
+      })
+    ) {
+      body.hostnames = hostnames
+    }
+    const flagshipApps =
+      Array.isArray(resolution.flagshipApps) && resolution.flagshipApps.length > 0
+        ? /** @type {{ appId: string, config: string }[]} */ (resolution.flagshipApps)
+        : deployment.flagshipApps
+    if (flagshipApps.length > 0) body.flagshipApps = flagshipApps
     if (manifest.assets !== null) {
       body.assets = {
         manifestDigest: manifest.assets.manifest.sha256,
@@ -954,13 +1005,13 @@ export class GitArtifactPipeline {
     const deadline = Date.now() + this.probeWindowMs
     let attempts = 0
     /** @type {number | null} */
-    let lastStatus = null
+    let lastStatus
     /** @type {string | null} */
     let lastMarker = null
     /** @type {string | null} */
-    let lastError = null
+    let lastError
     /** @type {string | null} */
-    let lastErrorClass = null
+    let lastErrorClass
 
     for (;;) {
       throwIfAborted(signal, 'DEPLOY_VERIFY_CANCELED', 'verify')
@@ -1117,6 +1168,20 @@ export function assertResolveResponseShape(data) {
     if (!binding || typeof binding !== 'object' || Array.isArray(binding)) throw invalid()
     const record = /** @type {Record<string, unknown>} */ (binding)
     if (typeof record.name !== 'string' || typeof record.type !== 'string') throw invalid()
+  }
+  for (const key of ['workflows', 'durableObjectClasses', 'flagshipApps']) {
+    if (data[key] === undefined) continue
+    if (!Array.isArray(data[key])) throw invalid()
+    for (const entry of /** @type {unknown[]} */ (data[key])) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw invalid()
+    }
+  }
+  if (data.hostnames !== undefined && data.hostnames !== null) {
+    if (typeof data.hostnames !== 'object' || Array.isArray(data.hostnames)) throw invalid()
+    const hostnames = /** @type {Record<string, unknown>} */ (data.hostnames)
+    for (const key of ['hostnames', 'routeHostnames', 'customDomains']) {
+      if (!Array.isArray(hostnames[key])) throw invalid()
+    }
   }
 }
 

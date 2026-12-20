@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
+import { confirmDirtyDiscard, contextDirtyGuardActive } from '~/composables/useDirtyGuard'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
@@ -22,6 +23,7 @@ const {
 const {
   teams,
   teamId,
+  activeTeam,
   pending: teamsPending,
   error: teamsError,
   refresh: refreshTeams,
@@ -39,13 +41,70 @@ async function signOut() {
     signingOut.value = false
   }
 }
+function selectionValue(value: unknown) {
+  return value == null ? null : String(value)
+}
+function effectiveSelection(value: unknown) {
+  return selectionValue(value) ?? ''
+}
+function confirmContextSelection(value: unknown, current: () => string, apply: () => void) {
+  const initialCurrent = current()
+  if (effectiveSelection(value) === initialCurrent) return true
+  if (!contextDirtyGuardActive.value) return true
+  // The native/select model is synchronous, but the shared alert dialog is
+  // not. Veto the pick now, restore the current option, and apply the pending
+  // selection only if the shared confirmation resolves to discard. Re-read
+  // the context then: an asynchronous refresh or unmount must not turn the
+  // deferred click into a stale write.
+  void confirmDirtyDiscard({ contextSwitch: true }).then((confirmed) => {
+    if (!confirmed || !shellMounted || current() !== initialCurrent) return
+    apply()
+  })
+  return false
+}
+function teamSelectionExists(value: unknown) {
+  const selected = selectionValue(value)
+  return selected === null || teams.value.some((team) => team.teamId === selected)
+}
+function cellSelectionExists(value: unknown) {
+  const selected = selectionValue(value)
+  return selected === null || cells.value.some((cell) => cell.cellId === selected)
+}
+function guardTeamSelection(value: unknown) {
+  return confirmContextSelection(
+    value,
+    () => activeTeam.value,
+    () => {
+      if (teamSelectionExists(value)) selectTeam(value)
+    }
+  )
+}
+function guardCellSelection(value: unknown) {
+  return confirmContextSelection(
+    value,
+    () => activeCell.value,
+    () => {
+      if (cellSelectionExists(value)) selectCell(value)
+    }
+  )
+}
+function selectTeam(value: unknown) {
+  teamId.value = selectionValue(value)
+}
+function selectCell(value: unknown) {
+  cellId.value = selectionValue(value)
+}
 onMounted(() => {
   refresh()
   refreshTeams()
   void auth.refresh()
   window.addEventListener('keydown', onKey)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+let shellMounted = true
+onBeforeUnmount(() => {
+  shellMounted = false
+  window.removeEventListener('keydown', onKey)
+})
 
 const navOpen = useState('nav-open', () => false)
 const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
@@ -298,9 +357,11 @@ function onPaletteKeydown(event: KeyboardEvent) {
     <span class="crumb" :title="t('topbar.team')">
       <UiSelect
         v-if="teams.length > 0 || !teamsError"
-        v-model="teamId"
+        :model-value="activeTeam"
         :aria-label="t('topbar.team')"
         variant="bare"
+        :before-change="guardTeamSelection"
+        @update:model-value="selectTeam"
       >
         <option v-if="teamsPending && teams.length === 0" :value="null">{{
           t('topbar.loadingTeams')
@@ -335,9 +396,11 @@ function onPaletteKeydown(event: KeyboardEvent) {
       >
       <UiSelect
         v-if="cells.length > 0 || !cellsError"
-        v-model="cellId"
+        :model-value="activeCell"
         :aria-label="t('topbar.cell')"
         variant="bare"
+        :before-change="guardCellSelection"
+        @update:model-value="selectCell"
       >
         <option v-if="cellsPending && cells.length === 0" :value="null">{{
           t('topbar.loadingCells')

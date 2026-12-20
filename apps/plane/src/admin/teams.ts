@@ -2,7 +2,15 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
-import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
+import {
+  type AdminDeps,
+  isUniqueViolation,
+  mapTeam,
+  parse,
+  readJson,
+  rows,
+  teamId,
+} from './context.js'
 import { lockTeamWorkerQuota } from '../teamQuotas.js'
 import { purgeTeamMetrics } from '../metrics/purge.js'
 import {
@@ -94,11 +102,18 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     })
     try {
       await client.query('begin')
-      await client.query(
-        `insert into plane_teams (team_id, name, plan) values ($1,$2,$3)
-         on conflict (team_id) do update set name=excluded.name, plan=excluded.plan`,
-        [body.teamId, body.name, body.plan ?? 'Free']
-      )
+      await client
+        .query(`insert into plane_teams (team_id, name, plan) values ($1,$2,$3)`, [
+          body.teamId,
+          body.name,
+          body.plan ?? 'Free',
+        ])
+        .catch((error: unknown) => {
+          if (isUniqueViolation(error)) {
+            throw new OfControlError(409, 'That team already exists', 'OF_TEAM_EXISTS')
+          }
+          throw error
+        })
       await client.query(
         'insert into plane_team_quotas (team_id) values ($1) on conflict (team_id) do nothing',
         [body.teamId]
@@ -249,7 +264,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // lock every upload path takes, so an upload that commits cannot slip in
     // between the collection and the row delete and leak its bytes.
     let assetRows: { manifests: { digest: string }[]; objects: { digest: string }[] } | null = null
-    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[] = []
+    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[]
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -353,6 +368,15 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       // have no foreign key. A recreated team id would otherwise inherit the
       // dead tenant's firing/resolved history.
       await client.query('delete from plane_metric_alerts where team_id=$1', [id])
+      // Deploy hooks outlive manual revocation for audit, but they must not
+      // outlive their owning team as usable bearer credentials. Team ids are
+      // operator-chosen and reusable, and worker ids derive from them, so an
+      // unrevoked row would revive against a same-named worker in a recreated
+      // team. Stamp revocation here rather than deleting the audit rows.
+      await client.query(
+        'update plane_deploy_hooks set revoked_at=now() where team_id=$1 and revoked_at is null',
+        [id]
+      )
       await client.query('delete from plane_flagship_apps where team_id=$1', [id])
       // Bundle quota claims are keyed by the team id alone; without this a
       // recreated team would inherit the deleted team's charged bytes or its
@@ -361,6 +385,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_team_bundle_backfills where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
+      await client.query('delete from plane_mtls_certificates where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
       // Bound artifacts already cascaded with their cell ops above; this
       // removes unbound import assets, which carry no op to cascade from.
@@ -409,7 +434,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // because unlike those files these rows stay queryable through the API.
     if (deps.logstore) {
       try {
-        deps.logstore.deleteTeamRows(id)
+        await deps.logstore.deleteTeamRows(id)
       } catch (error) {
         console.error(
           `team ${id} deleted but its logstore rows survive: ` +

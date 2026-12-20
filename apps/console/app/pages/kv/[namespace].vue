@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
@@ -367,6 +369,26 @@ const ttl = ref('')
 const expiresAt = ref('')
 const metadata = ref('')
 const editorError = ref('')
+interface EditorSnapshot {
+  key: string
+  value: string
+  ttl: string
+  expiresAt: string
+  metadata: string
+}
+const editorBaseline = ref<EditorSnapshot | null>(null)
+function editorSnapshot(): EditorSnapshot {
+  return {
+    key: addKey.value,
+    value: addValue.value,
+    ttl: ttl.value,
+    expiresAt: expiresAt.value,
+    metadata: metadata.value,
+  }
+}
+function captureEditorBaseline() {
+  editorBaseline.value = editorSnapshot()
+}
 /** the edited key's expiration as loaded, and its minute-floored input form —
  *  sent verbatim when the user leaves "Expires at" untouched */
 const origExpiresAtMs = ref<number | null>(null)
@@ -385,6 +407,7 @@ function openAdd() {
   origExpiresInput.value = ''
   metadata.value = ''
   editorError.value = ''
+  captureEditorBaseline()
   editorOpen.value = true
 }
 function openEdit() {
@@ -399,6 +422,7 @@ function openEdit() {
   origExpiresInput.value = expiresAt.value
   metadata.value = v.hasMetadata ? JSON.stringify(v.metadata, null, 2) : ''
   editorError.value = ''
+  captureEditorBaseline()
   closeViewer()
   editorOpen.value = true
 }
@@ -460,6 +484,20 @@ const bulkDeleteCount = ref(0)
 /** The exact distinct keys previewed at arm time; the confirmed submit
  *  executes this snapshot, never a re-parse of possibly-changed text. */
 const bulkDeleteKeys = ref<string[]>([])
+const kvEditorDirty = computed(() => {
+  const baseline = editorBaseline.value
+  if (!editorOpen.value || !baseline) return false
+  const current = editorSnapshot()
+  return (
+    current.key !== baseline.key ||
+    current.value !== baseline.value ||
+    current.ttl !== baseline.ttl ||
+    current.expiresAt !== baseline.expiresAt ||
+    current.metadata !== baseline.metadata
+  )
+})
+const kvBulkDirty = computed(() => bulkMode.value !== null && bulkText.value !== '')
+useDirtyGuard(computed(() => kvEditorDirty.value || kvBulkDirty.value))
 function closeBulk() {
   if (bulkAction.pending.value) return
   bulkMode.value = null
@@ -576,12 +614,14 @@ async function copyId() {
   }
 }
 const confirmNsDelete = ref(false)
+const purges = usePendingPurges('kv')
 async function submitNsDelete() {
   const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), {
-    success: () => t('kv.deleted'),
+    success: () => t('kv.deleteStarted'),
   })
   if (done !== undefined) {
     confirmNsDelete.value = false
+    purges.mark(nsId.value)
     await router.push('/kv')
   }
 }
@@ -621,6 +661,8 @@ function toggleOps(event: Event) {
 
 /* dialogs bound to the previous namespace/cell must not act on the new one */
 watch([activeCell, nsId], () => {
+  recentOps.value = []
+  if (opsOpen.value) void loadOps()
   closeViewer()
   editorOpen.value = false
   bulkMode.value = null
@@ -828,6 +870,7 @@ watch([activeCell, nsId], () => {
       <template #title>{{ t('kvDetail.deleteKey.title') }}</template>
       <div class="dlg-body">
         <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteKey.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>

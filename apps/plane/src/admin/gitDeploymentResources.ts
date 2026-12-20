@@ -62,6 +62,16 @@ import {
   type GitDeploymentStatus,
 } from '../gitDeployments.js'
 import { assertPreviewResolveAllowed, previewForWorker } from '../gitPreviews.js'
+import {
+  applyFlagshipApps,
+  applyHostnameArchive,
+  applyWorkflowArchive,
+  normalizeDurableObjectBindings,
+  normalizeDurableObjectMigrations,
+  translateDurableObjectBindings,
+  type DurableObjectBindingInput,
+  type DurableObjectClassDeclaration,
+} from './gitDeploymentExtras.js'
 import { type AdminDeps, generatedId, parse, readJson, resourceId } from './context.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -77,6 +87,12 @@ const resolveBody = z
     tailConsumers: z.array(z.unknown()).max(16),
     /** Exact artifact `deployment.streamingTailConsumers` array (may be empty). */
     streamingTailConsumers: z.array(z.unknown()).max(16),
+    /** Optional artifact deployment capability fields. */
+    workflows: z.array(z.unknown()).max(32).optional(),
+    durableObjectBindings: z.array(z.unknown()).max(64).optional(),
+    durableObjectMigrations: z.array(z.unknown()).max(64).optional(),
+    hostnames: z.unknown().optional(),
+    flagshipApps: z.array(z.unknown()).max(64).optional(),
   })
   .strict()
 
@@ -397,6 +413,7 @@ interface TranslationContext {
   client: PoolClient
   scope: Scope
   resolution: ResourceResolution
+  preview: boolean
   memoized: {
     kv: (value: string) => Promise<ResolutionOutcome>
     r2: (value: string) => Promise<ResolutionOutcome>
@@ -622,6 +639,34 @@ async function translateSecretsStoreFamily(
   }
 }
 
+async function translateMtlsCertificatesFamily(
+  ctx: TranslationContext,
+  entries: [string, unknown][],
+  push: (binding: BindingOut) => void
+): Promise<void> {
+  for (const [rawName, target] of entries) {
+    const name = bindingName(rawName, 'bindings.mtlsCertificates binding name')
+    const certificateId = stringTarget(target, `bindings.mtlsCertificates.${name}`)
+    if (!RESOURCE_ID_SHAPE.test(certificateId)) {
+      invalid(`bindings.mtlsCertificates.${name} must be a 26-character certificate id`)
+    }
+    // Certificates are team-scoped credential material: like secrets-store
+    // coordinates they must already exist, and there is no creation path
+    // here by design — private keys can never cross this API.
+    const found = await ctx.client.query(
+      'select 1 from plane_mtls_certificates where team_id=$1 and certificate_id=$2',
+      [ctx.scope.teamId, certificateId]
+    )
+    if ((found.rowCount ?? 0) === 0) {
+      notFound(`mTLS certificate is not declared for this team: ${certificateId} (binding ${name})`)
+    }
+    push({
+      name,
+      record: { name, type: 'MTLS_CERTIFICATE', resourceId: certificateId },
+    })
+  }
+}
+
 function translateSendEmailFamily(
   entries: [string, unknown][],
   push: (binding: BindingOut) => void
@@ -719,6 +764,20 @@ function translateAnalyticsFamily(
   }
 }
 
+function translateFlagshipFamily(
+  entries: [string, unknown][],
+  push: (binding: BindingOut) => void
+): void {
+  for (const [rawName, target] of entries) {
+    const name = bindingName(rawName, 'bindings.flagship binding name')
+    const appId = stringTarget(target, `bindings.flagship.${name}`)
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(appId)) {
+      invalid(`bindings.flagship.${name} must be a Flagship app id`)
+    }
+    push({ name, record: { name, type: 'FLAGSHIP', resourceId: appId } })
+  }
+}
+
 function translateCapabilityArray(
   value: unknown,
   key: string,
@@ -746,7 +805,6 @@ const UNSUPPORTED_FAMILIES: Record<string, string> = {
   hyperdrive: 'Hyperdrive bindings',
   assets: 'asset bindings',
   vectorize: 'Vectorize bindings',
-  flagship: 'Flagship bindings',
 }
 
 const KNOWN_FAMILIES = new Set([
@@ -765,12 +823,18 @@ const KNOWN_FAMILIES = new Set([
   'ai',
   'versionMetadata',
   'secretsStore',
+  'mtlsCertificates',
+  'flagship',
   ...Object.keys(UNSUPPORTED_FAMILIES),
 ])
 
 async function translateBindings(
   ctx: TranslationContext,
-  bindings: Record<string, unknown>
+  bindings: Record<string, unknown>,
+  extras: {
+    durableObjectBindings: DurableObjectBindingInput[]
+    durableObjectDeclarations: DurableObjectClassDeclaration[]
+  } = { durableObjectBindings: [], durableObjectDeclarations: [] }
 ): Promise<BindingOut[]> {
   for (const key of Object.keys(bindings)) {
     if (!KNOWN_FAMILIES.has(key)) invalid(`bindings has unknown field '${key}'`)
@@ -819,8 +883,10 @@ async function translateBindings(
     'queue',
     'service',
     'secretsStore',
+    'mtlsCertificates',
     'sendEmail',
     'ratelimit',
+    'flagship',
     'analyticsEngine',
   ] as const) {
     const value = bindings[key]
@@ -830,6 +896,7 @@ async function translateBindings(
     const value = bindings[key]
     if (Array.isArray(value)) logicalEntries += value.length
   }
+  logicalEntries += extras.durableObjectBindings.length
   if (logicalEntries > MAX_RESOURCE_BINDINGS) {
     invalid(`control-plane deploy accepts at most ${MAX_RESOURCE_BINDINGS} resource bindings`)
   }
@@ -844,17 +911,32 @@ async function translateBindings(
     objectEntries(bindings.secretsStore, 'bindings.secretsStore'),
     push
   )
+  await translateMtlsCertificatesFamily(
+    ctx,
+    objectEntries(bindings.mtlsCertificates, 'bindings.mtlsCertificates'),
+    push
+  )
   translateSendEmailFamily(objectEntries(bindings.sendEmail, 'bindings.sendEmail'), push)
   translateRatelimitFamily(objectEntries(bindings.ratelimit, 'bindings.ratelimit'), push)
   translateAnalyticsFamily(
     objectEntries(bindings.analyticsEngine, 'bindings.analyticsEngine'),
     push
   )
+  translateFlagshipFamily(objectEntries(bindings.flagship, 'bindings.flagship'), push)
   translateCapabilityArray(bindings.workerLoaders, 'workerLoaders', 'WORKER_LOADER', 'loader', push)
   translateCapabilityArray(bindings.unsafeEvals, 'unsafeEvals', 'UNSAFE_EVAL', 'unsafe-eval', push)
   translateCapabilityArray(bindings.images, 'images', 'IMAGES', 'images', push)
   translateCapabilityArray(bindings.browser, 'browser', 'BROWSER', 'browser', push)
   translateCapabilityArray(bindings.ai, 'ai', 'AI', 'ai', push)
+  for (const binding of await translateDurableObjectBindings(
+    ctx.client,
+    ctx.scope,
+    extras.durableObjectBindings,
+    extras.durableObjectDeclarations,
+    ctx.preview
+  )) {
+    push(binding)
+  }
 
   // Backstop: unreachable while every entry yields exactly one binding,
   // but stays as the exactness guarantee should a family ever fan out.
@@ -1015,7 +1097,20 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
       }
       // Refuse before any named resource is looked up or created on behalf
       // of a preview Worker.
-      assertPreviewResolveAllowed(await previewForWorker(client, scope.workerId), body)
+      const previewPolicy = await previewForWorker(client, scope.workerId)
+      assertPreviewResolveAllowed(
+        previewPolicy,
+        body as Parameters<typeof assertPreviewResolveAllowed>[1],
+        scope.workerName
+      )
+      const durableObjectBindings =
+        body.durableObjectBindings === undefined
+          ? []
+          : normalizeDurableObjectBindings(body.durableObjectBindings)
+      const durableObjectDeclarations =
+        body.durableObjectMigrations === undefined
+          ? []
+          : normalizeDurableObjectMigrations(body.durableObjectMigrations)
 
       const resolution = new ResourceResolution()
       const memoize = (
@@ -1029,6 +1124,7 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
         client,
         scope,
         resolution,
+        preview: previewPolicy !== null,
         memoized: {
           kv: memoize('kv', (cl, sc, value) => resolveNamedOrCreate(cl, sc, kvSpec(cl, sc), value)),
           r2: memoize('r2', resolveR2),
@@ -1038,7 +1134,10 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
           ),
         },
       }
-      const translatedBindings = await translateBindings(ctx, body.bindings)
+      const translatedBindings = await translateBindings(ctx, body.bindings, {
+        durableObjectBindings,
+        durableObjectDeclarations,
+      })
       const queueConsumers = await translateQueueConsumers(ctx, body.queueConsumers)
       const tailSeen = new Set<string>()
       const tailConsumers = await translateTailConsumers(
@@ -1053,6 +1152,56 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
         'streamingTailConsumers',
         tailSeen
       )
+
+      // Validate optional deployment declarations with the same management
+      // code paths used at deploy time, then roll their writes back inside
+      // this resolution transaction. Resolution stays side-effect free for
+      // declarations that only become live when the version activates.
+      let normalizedWorkflows: Awaited<ReturnType<typeof applyWorkflowArchive>> = []
+      let normalizedHostnames: Awaited<ReturnType<typeof applyHostnameArchive>> | null = null
+      let normalizedFlagshipApps: Awaited<ReturnType<typeof applyFlagshipApps>> = []
+      if (
+        body.workflows !== undefined ||
+        body.hostnames !== undefined ||
+        body.flagshipApps !== undefined
+      ) {
+        await client.query('savepoint git_deploy_extras_validation')
+        if (body.workflows !== undefined) {
+          normalizedWorkflows = await applyWorkflowArchive(client, scope, body.workflows)
+        }
+        if (body.flagshipApps !== undefined) {
+          normalizedFlagshipApps = await applyFlagshipApps(client, deps, scope, body.flagshipApps)
+        }
+        if (body.hostnames !== undefined) {
+          normalizedHostnames = await applyHostnameArchive(client, deps, scope, body.hostnames)
+        }
+        await client.query('rollback to savepoint git_deploy_extras_validation')
+        await client.query('release savepoint git_deploy_extras_validation')
+      }
+
+      // Every FLAGSHIP binding must name an app declared by this artifact or
+      // already present for this team. Management version admission enforces
+      // the same rule; checking here fails before upload/activation.
+      const flagshipBindings = isPlainObject(body.bindings.flagship) ? body.bindings.flagship : {}
+      const flagshipAppIds = new Set<string>()
+      for (const appId of Object.values(flagshipBindings)) {
+        if (typeof appId === 'string') flagshipAppIds.add(appId)
+      }
+      for (const app of normalizedFlagshipApps) flagshipAppIds.add(app.appId)
+      if (flagshipAppIds.size > 0) {
+        const existingApps = (
+          await client.query(
+            'select app_id from plane_flagship_apps where team_id=$1 and app_id=any($2::text[])',
+            [scope.teamId, [...flagshipAppIds]]
+          )
+        ).rows as { app_id: string }[]
+        const declared = new Set(existingApps.map((row) => String(row.app_id)))
+        for (const app of normalizedFlagshipApps) declared.add(app.appId)
+        const missing = [...flagshipAppIds].filter((appId) => !declared.has(appId))
+        if (missing.length > 0) {
+          notFound(`Flagship app is not declared: ${missing[0]}`)
+        }
+      }
 
       const created = resolution.createdEntries()
       const existing = resolution.existingEntries()
@@ -1099,6 +1248,10 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
           queueConsumers,
           tailConsumers,
           streamingTailConsumers,
+          workflows: normalizedWorkflows,
+          durableObjectClasses: durableObjectDeclarations,
+          hostnames: normalizedHostnames,
+          flagshipApps: normalizedFlagshipApps,
           resources: { created, existing },
         },
       })

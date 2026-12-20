@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.",
+  "files": {
+    "components/AdvisoryNotice.vue": {
+      "template": 7
+    },
+    "components/AppBuildDetection.vue": {
+      "template": 10
+    },
+    "components/AppGitImport.vue": {
+      "template": 26
+    },
+    "components/AppUploadDropZone.vue": {
+      "template": 8
+    },
+    "components/AppUploadPanel.vue": {
+      "template": 29
+    },
+    "components/BackupSystemSettings.vue": {
+      "template": 21
+    },
+    "components/BrowserRunQuickActions.vue": {
+      "template": 1
+    },
+    "components/CachePurges.vue": {
+      "template": 13
+    },
+    "components/ComposeImportReview.vue": {
+      "template": 20
+    },
+    "components/ConfigPublication.vue": {
+      "template": 1
+    },
+    "components/ContainerBuildSettings.vue": {
+      "template": 8
+    },
+    "components/ContainerMigration.vue": {
+      "template": 69
+    },
+    "components/ContainerSpecForm.vue": {
+      "template": 41
+    },
+    "components/CronTriggers.vue": {
+      "template": 10
+    },
+    "components/D1InsertPanel.vue": {
+      "template": 30
+    },
+    "components/D1Insights.vue": {
+      "template": 24
+    },
+    "components/D1Migrations.vue": {
+      "template": 9
+    },
+    "components/D1Settings.vue": {
+      "template": 28
+    },
+    "components/D1TableExplorer.vue": {
+      "template": 16
+    },
+    "components/D1TimeTravel.vue": {
+      "template": 57
+    },
+    "components/D1Transfer.vue": {
+      "template": 28
+    },
+    "components/D1WriterView.vue": {
+      "template": 10
+    },
+    "components/DeployHookCard.vue": {
+      "template": 1
+    },
+    "components/DoAlarmsView.vue": {
+      "template": 22
+    },
+    "components/DoMigrations.vue": {
+      "template": 26
+    },
+    "components/GitConnections.vue": {
+      "template": 24
+    },
+    "components/GitHubAppSettings.vue": {
+      "template": 1
+    },
+    "components/GitStageLogs.vue": {
+      "template": 1
+    },
+    "components/RuntimeSettings.vue": {
+      "template": 2
+    },
+    "components/SecurityApiKeys.vue": {
+      "template": 4
+    },
+    "components/SecuritySessions.vue": {
+      "template": 13
+    },
+    "components/SecurityStepUp.vue": {
+      "template": 19
+    },
+    "components/SecurityTwoFactor.vue": {
+      "template": 33
+    },
+    "components/shell/TopBar.vue": {
+      "template": 2
+    },
+    "components/StandalonePublicAccess.vue": {
+      "template": 33
+    },
+    "components/StepUpDialog.vue": {
+      "template": 14
+    },
+    "components/TeamMembers.vue": {
+      "template": 15
+    },
+    "components/TeamMonthlyUsage.vue": {
+      "template": 11
+    },
+    "components/WorkerApiTokens.vue": {
+      "template": 11
+    },
+    "components/WorkerAssetDirectory.vue": {
+      "template": 1
+    },
+    "components/WorkerModules.vue": {
+      "template": 4
+    },
+    "components/WorkerObservabilitySettings.vue": {
+      "template": 14
+    },
+    "components/WorkerQueueConsumers.vue": {
+      "template": 5
+    },
+    "components/WorkerRelatedContainers.vue": {
+      "template": 4
+    },
+    "components/WorkerTrafficSeries.vue": {
+      "template": 10
+    },
+    "components/WorkerVersionDiff.vue": {
+      "template": 2
+    },
+    "components/WorkerVersionSettings.vue": {
+      "template": 28
+    },
+    "components/WorkflowSettings.vue": {
+      "template": 13
+    },
+    "pages/alerts.vue": {
+      "template": 31
+    },
+    "pages/api-keys.vue": {
+      "template": 18
+    },
+    "pages/apps/[name].vue": {
+      "template": 11
+    },
+    "pages/apps/[name]/deployments.vue": {
+      "template": 27
+    },
+    "pages/apps/[name]/index.vue": {
+      "template": 13
+    },
+    "pages/apps/[name]/metrics.vue": {
+      "template": 2
+    },
+    "pages/apps/[name]/settings.vue": {
+      "template": 23
+    },
+    "pages/apps/[name]/volumes.vue": {
+      "template": 7
+    },
+    "pages/apps/registry-credentials.vue": {
+      "template": 22
+    },
+    "pages/audit.vue": {
+      "template": 3
+    },
+    "pages/binding-resources.vue": {
+      "template": 6
+    },
+    "pages/cells.vue": {
+      "template": 20
+    },
+    "pages/cli-auth.vue": {
+      "template": 13
+    },
+    "pages/containers/[...path].vue": {
+      "template": 13
+    },
+    "pages/durable-objects/index.vue": {
+      "template": 1
+    },
+    "pages/hyperdrive/[name].vue": {
+      "template": 1
+    },
+    "pages/kit/api.vue": {
+      "template": 5
+    },
+    "pages/observability/analytics.vue": {
+      "template": 35
+    },
+    "pages/observability/logs.vue": {
+      "template": 1
+    },
+    "pages/observability/metrics.vue": {
+      "template": 8
+    },
+    "pages/observability/operations.vue": {
+      "template": 1
+    },
+    "pages/projects/[project].vue": {
+      "template": 10
+    },
+    "pages/projects/index.vue": {
+      "template": 7
+    },
+    "pages/r2/index.vue": {
+      "template": 4
+    },
+    "pages/settings.vue": {
+      "template": 14
+    },
+    "pages/storage.vue": {
+      "template": 7
+    },
+    "pages/workers/[name]/deployments.vue": {
+      "template": 1
+    },
+    "pages/workflows/[name].vue": {
+      "template": 1
+    },
+    "pages/workspace.vue": {
+      "template": 10
+    }
+  }
+}

@@ -14,6 +14,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { secretContexts } from './secretContexts.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { testMetricsStore } from './metrics/testing.js'
 
@@ -49,7 +50,6 @@ class MemoryBundles implements BundleStore {
     }
   }
 }
-
 maybe('version-scoped fields', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
@@ -91,6 +91,7 @@ maybe('version-scoped fields', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
+      activationAckTimeoutMs: 0,
       assetStore: (() => {
         const assets = new MemoryAssetStore()
         assets.manifests.set(`${team}:${'a'.repeat(64)}`, new Uint8Array())
@@ -127,6 +128,20 @@ maybe('version-scoped fields', () => {
     })
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function completeStoragePurge(cellId: string, started: { status: number; body: any }) {
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(started.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
   }
 
   it('publishes every version-scoped field and fingerprints the full config', async () => {
@@ -218,7 +233,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     const created = await create(`v-${suffix}`)
     expect(created.status).toBe(201)
@@ -255,7 +270,7 @@ maybe('version-scoped fields', () => {
       `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
       {}
     )
-    expect(activation.status).toBe(200)
+    expect(activation.status).toBe(202)
 
     const published = await call('POST', `${base}/publish`, { cause: 'FIELDS' })
     expect(published.status).toBe(201)
@@ -497,7 +512,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     let rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
@@ -512,7 +527,7 @@ maybe('version-scoped fields', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
@@ -608,7 +623,7 @@ maybe('version-scoped fields', () => {
     const baseline = { cron: true, assets: true }
     await store.recordCellCapabilities(target, baseline)
     expect((await create('default', {})).status).toBe(201)
-    expect((await activate('default')).status).toBe(200)
+    expect((await activate('default')).status).toBe(202)
     expect((await create('cpu', { cpuMs: 25 })).status).toBe(409)
     expect((await create('zero', { subrequests: 0 })).status).toBe(201)
     await store.recordCellCapabilities(target, { ...baseline, quotas: true })
@@ -629,7 +644,7 @@ maybe('version-scoped fields', () => {
       quotasOutboundConnections: true,
     })
     const activatedOutbound = await activate('outbound')
-    expect(activatedOutbound.status).toBe(200)
+    expect(activatedOutbound.status).toBe(202)
     expect(activatedOutbound.body.data.deploymentState).toEqual({
       revision: activatedOutbound.body.data.revision,
       path: path + '/deployment-state?revision=' + activatedOutbound.body.data.revision,
@@ -659,7 +674,7 @@ maybe('version-scoped fields', () => {
         support: 'not_required',
       })
     )
-    expect((await activate('zero')).status).toBe(200)
+    expect((await activate('zero')).status).toBe(202)
     expect((await peek()).body.data.limits).toContainEqual(
       expect.objectContaining({ key: 'subrequests', value: 0, source: 'no_budget' })
     )
@@ -946,7 +961,7 @@ maybe('version-scoped fields', () => {
     expect(remove.status).toBe(201)
     expect((await detail()).jsonVars).toBeNull()
     const rollback = await call('POST', path + '/versions/' + candidateRowId + '/activate', {})
-    expect(rollback.status).toBe(200)
+    expect(rollback.status).toBe(202)
     expect(rollback.body.data.versionId).toBe(candidate)
     expect((await detail()).jsonVars).toEqual(vars)
     const missing = await call('POST', path + '/versions/' + randomUUID() + '/activate', {})
@@ -1137,8 +1152,14 @@ maybe('version-scoped fields', () => {
         modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
       })
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     // The cell has reported an R2 backend: null capabilities fail closed (#911).
-    await store.recordCellCapabilities(target, { cron: true, assets: true, r2: true })
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      r2: true,
+      storagePurge: true,
+    })
     await call('POST', '/api/v1/teams', { teamId: target, name: target })
     await call('POST', root + '/workers', { teamId: target, name: 'app' })
     const original = (await bucket()).body.data.bucket
@@ -1161,7 +1182,7 @@ maybe('version-scoped fields', () => {
     expect(await signedBucket(publish.body.data.revision)).toBe(original.bucket_id)
     expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(409)
     expect((await deploy()).status).toBe(201)
-    expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(200)
+    await completeStoragePurge(target, await call('DELETE', bucketPath + '/' + target))
     expect((await deploy(target)).status).toBe(409)
     const replacement = (await bucket()).body.data.bucket
     expect(replacement.bucket_id).not.toBe(original.bucket_id)
@@ -1173,13 +1194,232 @@ maybe('version-scoped fields', () => {
     expect(latest.body.data.version.versionId).not.toBe(version)
     expect(await signedBucket(latest.body.data.revision)).toBe(replacement.bucket_id)
     const legacyName = 'old-' + target
+    const legacyPhysicalId = 'of-' + sha256(legacyName).slice(0, 26)
     await pool.query(
       'insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id) values($1,$2,$3,$3)',
-      [legacyName, 'of-' + sha256(legacyName).slice(0, 26), target]
+      [legacyName, legacyPhysicalId, target]
     )
+    const legacyByPhysicalId = await deploy(legacyPhysicalId)
+    expect(legacyByPhysicalId.status).toBe(400)
+    expect(legacyByPhysicalId.body.error.message).toBe('R2 bucket is not declared')
     const legacy = await deploy(legacyName)
+    expect(legacy.status).toBe(201)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
   })
+  it('rejects missing and foreign KV/R2 binding targets at version creation', async () => {
+    const target = 'refs-' + suffix
+    const root = '/api/v1/cells/' + target
+    const workerPath = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    await store.recordCellCapabilities(target, { cron: true, assets: true, kv: true, r2: true })
+
+    const ownedKv = (
+      await call('POST', root + '/kv/namespaces', { teamId: target, title: 'owned-cache' })
+    ).body.data.namespace
+    const ownedBucket = (
+      await call('POST', root + '/r2/buckets', { teamId: target, bucketName: target })
+    ).body.data.bucket
+    const deploy = (bindings: readonly Record<string, unknown>[]) =>
+      call('POST', workerPath + '/deploy-source', {
+        bindings,
+        modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+      })
+
+    // Positive controls: the catalog spellings version insertion resolves
+    // today keep deploying, including the physical-id alias of a shared R2 bucket.
+    expect(
+      (await deploy([{ name: 'KV', type: 'KV', resourceId: ownedKv.namespaceId }])).status
+    ).toBe(201)
+    expect((await deploy([{ name: 'BUCKET', type: 'R2', resourceId: target }])).status).toBe(201)
+    expect(
+      (await deploy([{ name: 'BUCKET', type: 'R2', resourceId: ownedBucket.bucket_id }])).status
+    ).toBe(201)
+
+    const missingKv = await deploy([
+      { name: 'KV', type: 'KV', resourceId: sha256('missing-kv-' + suffix).slice(0, 26) },
+    ])
+    expect(missingKv.status).toBe(400)
+    expect(missingKv.body.error.message).toBe('KV namespace is not declared')
+    const missingR2 = await deploy([
+      { name: 'BUCKET', type: 'R2', resourceId: 'missing-' + target },
+    ])
+    expect(missingR2.status).toBe(400)
+    expect(missingR2.body.error.message).toBe('R2 bucket is not declared')
+
+    const foreignTeam = 'foreign-' + target
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: foreignTeam, name: foreignTeam })).status
+    ).toBe(201)
+    const foreignKv = (
+      await call('POST', root + '/kv/namespaces', { teamId: foreignTeam, title: 'foreign-cache' })
+    ).body.data.namespace
+    const foreignBucketName = 'foreign-' + target
+    const foreignBucket = (
+      await call('POST', root + '/r2/buckets', {
+        teamId: foreignTeam,
+        bucketName: foreignBucketName,
+      })
+    ).body.data.bucket
+
+    for (const [bindings, message] of [
+      [
+        [{ name: 'KV', type: 'KV', resourceId: foreignKv.namespaceId }],
+        'KV namespace is not declared',
+      ],
+      [
+        [{ name: 'BUCKET', type: 'R2', resourceId: foreignBucketName }],
+        'R2 bucket is not declared',
+      ],
+      [
+        [{ name: 'BUCKET', type: 'R2', resourceId: foreignBucket.bucket_id }],
+        'R2 bucket is not declared',
+      ],
+    ] as const) {
+      const rejected = await deploy(bindings)
+      expect(rejected.status).toBe(400)
+      expect(rejected.body.error.message).toBe(message)
+    }
+  })
+
+  it('rejects rollback to KV, D1, queue, hyperdrive, or R2 targets that disappeared', async () => {
+    const target = 'rb-targets-' + suffix
+    const root = '/api/v1/cells/' + target
+    const teamPath = root + '/teams/' + target
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await store.recordCellCapabilities(target, {
+      cron: true,
+      assets: true,
+      kv: true,
+      d1: true,
+      queue: true,
+      r2: true,
+      storagePurge: true,
+    })
+
+    const kv = (
+      await call('POST', root + '/kv/namespaces', { teamId: target, title: 'rollback-kv' })
+    ).body.data.namespace
+    const bucketName = 'rollback-r2-' + suffix
+    expect(
+      (
+        await call('POST', root + '/r2/buckets', {
+          teamId: target,
+          bucketName,
+        })
+      ).status
+    ).toBe(201)
+    const database = (
+      await call('POST', root + '/d1/databases', { teamId: target, name: 'rollback-db' })
+    ).body.data.database
+    const queue = (await call('POST', root + '/queues', { teamId: target, name: 'rollback-queue' }))
+      .body.data.queue
+    const hyperdriveId = sha256(`hyperdrive-${suffix}`).slice(0, 26)
+    await pool.query(
+      `insert into plane_hyperdrives
+         (hyperdrive_id, team_id, cluster_id, name, origin, caching, credential_user, credential_password)
+       values ($1,$2,$3,$4,$5,true,$6,$7)`,
+      [
+        hyperdriveId,
+        target,
+        target,
+        'rollback-hyperdrive',
+        'postgres://db.example.com:5432/app',
+        'hduser',
+        SECRETS.encrypt('hd-pass', secretContexts.hyperdriveCredentialPassword(hyperdriveId)),
+      ]
+    )
+
+    const cases = [
+      {
+        type: 'KV',
+        bindingName: 'KV_TARGET',
+        resourceId: kv.namespaceId as string,
+        label: 'KV namespace',
+        remove: async () => {
+          // KV/R2 deletion is an async purge: the catalog row stays until the
+          // cell acks completion, and activation refuses it meanwhile.
+          expect((await call('DELETE', `${root}/kv/namespaces/${kv.namespaceId}`)).status).toBe(202)
+        },
+      },
+      {
+        type: 'D1',
+        bindingName: 'D1_TARGET',
+        resourceId: database.database_id as string,
+        label: 'D1 database',
+        remove: async () => {
+          await pool.query('delete from plane_d1_databases where database_id=$1', [
+            database.database_id,
+          ])
+        },
+      },
+      {
+        type: 'QUEUE',
+        bindingName: 'QUEUE_TARGET',
+        resourceId: queue.queue_id as string,
+        label: 'Queue',
+        remove: async () => {
+          await pool.query('delete from plane_queues where queue_id=$1', [queue.queue_id])
+        },
+      },
+      {
+        type: 'HYPERDRIVE',
+        bindingName: 'HD_TARGET',
+        resourceId: `ofdb:${hyperdriveId}`,
+        label: 'Hyperdrive resource',
+        remove: async () => {
+          await pool.query('delete from plane_hyperdrives where hyperdrive_id=$1', [hyperdriveId])
+        },
+      },
+      {
+        type: 'R2',
+        bindingName: 'R2_TARGET',
+        resourceId: bucketName,
+        label: 'R2 bucket',
+        remove: async () => {
+          expect((await call('DELETE', `${root}/r2/buckets/${bucketName}`)).status).toBe(202)
+        },
+      },
+    ]
+
+    for (const [index, resource] of cases.entries()) {
+      const name = `app-${index}`
+      const workerPath = `${teamPath}/workers/${name}`
+      expect((await call('POST', root + '/workers', { teamId: target, name })).status).toBe(201)
+      const deploy = (bindings: unknown[], label: string) =>
+        call('POST', workerPath + '/deploy-source', {
+          bindings,
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: `export default {}//rollback-${suffix}-${index}-${label}`,
+            },
+          ],
+        })
+      const bound = await deploy(
+        [{ name: resource.bindingName, type: resource.type, resourceId: resource.resourceId }],
+        'bound'
+      )
+      expect(bound.status, JSON.stringify(bound.body)).toBe(201)
+      const boundVersion = bound.body.data.version.versionId
+      const unbound = await deploy([], 'unbound')
+      expect(unbound.status, JSON.stringify(unbound.body)).toBe(201)
+      const servingVersion = unbound.body.data.version.versionId
+
+      await resource.remove()
+      const rollback = await call('POST', `${workerPath}/versions/${boundVersion}/activate`, {})
+      expect(rollback.status, JSON.stringify(rollback.body)).toBe(409)
+      expect(rollback.body.error.message).toContain(resource.label)
+      expect(rollback.body.error.message).toContain(`binding "${resource.bindingName}"`)
+      expect(rollback.body.error.message).toContain(resource.resourceId)
+      const detail = await call('GET', workerPath)
+      expect(detail.body.data.worker.activeVersionId).toBe(servingVersion)
+    }
+  })
+
   it('refuses binding-carrying versions and templates on a cell with null capabilities (#911)', async () => {
     const target = 'nullcaps-' + suffix
     const owner = target
@@ -1295,11 +1535,18 @@ maybe('version-scoped fields', () => {
     const root = '/api/v1/cells/' + target
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates' })
     // Templates whose versions carry bindings need the cell capabilities for
     // them; null capabilities fail closed since #911, so this lifecycle suite
     // records the inventory its templates require.
-    await store.recordCellCapabilities(target, { kv: true, d1: true, cron: true, assets: true })
+    await store.recordCellCapabilities(target, {
+      kv: true,
+      d1: true,
+      cron: true,
+      assets: true,
+      storagePurge: true,
+    })
     const creation = { teamId: owner, name: 'shop', creationKey: randomUUID(), template: 'kv-d1' }
     const create = (overrides: Record<string, unknown> = {}) =>
       call('POST', root + '/workers', { ...creation, ...overrides })
@@ -1448,7 +1695,7 @@ maybe('version-scoped fields', () => {
       ],
     })
     expect(unbound.status).toBe(201)
-    expect((await call('DELETE', resource)).status).toBe(200)
+    await completeStoragePurge(target, await call('DELETE', resource))
     expect(
       (await call('POST', path + 'shop/versions/' + receipt.versionId + '/activate', {})).status
     ).toBe(409)
@@ -1464,6 +1711,12 @@ maybe('version-scoped fields', () => {
       'insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title) values($1,$2,$3,$4,$5)',
       [legacyId, 'ofkv_' + legacyId, owner, target, 'legacy-storage']
     )
+    const legacyByPhysicalId = await call('POST', path + 'shop/deploy-source', {
+      bindings: [{ name: 'KV', type: 'KV', resourceId: 'ofkv_' + legacyId }],
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(legacyByPhysicalId.status).toBe(400)
+    expect(legacyByPhysicalId.body.error.message).toBe('KV namespace is not declared')
     const legacy = await call('POST', path + 'shop/deploy-source', {
       bindings: [{ name: 'KV', type: 'KV', resourceId: legacyId }],
       modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
@@ -1507,6 +1760,7 @@ maybe('version-scoped fields', () => {
     const root = '/api/v1/cells/' + target
     const path = root + '/teams/' + owner + '/workers/'
     await call('POST', '/api/v1/cells', { cellId: target })
+    await provisionCellToken(target)
     await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates2' })
     await store.recordCellCapabilities(target, { cron: true, assets: true })
     const create = (body: Record<string, unknown>) => call('POST', root + '/workers', body)
@@ -1536,7 +1790,9 @@ maybe('version-scoped fields', () => {
     await store.recordCellCapabilities(target, {
       cron: true,
       assets: true,
+      kv: true,
       r2: true,
+      storagePurge: true,
       analyticsEngine: true,
     })
 
@@ -1553,7 +1809,7 @@ maybe('version-scoped fields', () => {
     const finishFiles = () =>
       call('POST', path + 'files/template-deployment', { attemptId: filesAttempt })
     const deployed = await finishFiles()
-    expect(deployed.status).toBe(201)
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
     const receipt = deployed.body.data
     const resumed = await create({
       teamId: owner,
@@ -1617,7 +1873,18 @@ maybe('version-scoped fields', () => {
     const takenDetail = (await call('GET', path + 'taken')).body.data
     expect(takenDetail.worker.activeVersionId).toBeNull()
     expect(takenDetail.worker.pendingTemplate.attemptId).toBe(takenAttempt)
-    expect((await call('DELETE', root + '/r2/buckets/taken-bucket')).status).toBe(200)
+    const removeTaken = await call('DELETE', root + '/r2/buckets/taken-bucket')
+    expect(removeTaken.status).toBe(202)
+    const removeTakenAck = await call('POST', `/api/internal/clusters/${target}/of/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(removeTaken.body.data.seq),
+          status: 'DONE',
+          result: { complete: true, deletedKeys: 0 },
+        },
+      ],
+    })
+    expect(removeTakenAck.status).toBe(200)
     expect(
       (await call('POST', path + 'taken/template-deployment', { attemptId: takenAttempt })).status
     ).toBe(201)

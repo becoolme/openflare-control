@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { OpOutcomeUnknownError, type OpInfo } from '~/composables/useConsoleApi'
 /** Real workflow detail: instances are created/inspected/driven through
  *  workflow ops (WF_CREATE/WF_GET/WF_ACTION/WF_DELETE). The engine runs
@@ -15,7 +16,7 @@ definePageMeta({
 const { t } = useI18n()
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const action = useAction()
 
 /* resolve workflow row through the services catalog */
@@ -25,6 +26,8 @@ interface WfRow {
   name: string
   className: string
   teamId: string
+  admissionMode: 'reject' | 'queue' | null
+  queueDepthLimit: number | null
 }
 const wf = ref<WfRow | null>(null)
 const notFound = ref(false)
@@ -41,6 +44,8 @@ async function resolveWf() {
   notFound.value = false
   loadError.value = null
   if (!activeCell.value) {
+    // The shell is still finding the cell: keep the skeleton, not an error.
+    if (cellResolving?.value) return
     loadError.value = t('workflowDetail.noCell')
     return
   }
@@ -59,7 +64,7 @@ async function resolveWf() {
     loadError.value = e instanceof Error ? e.message : String(e)
   }
 }
-watch(activeCell, () => { void resolveWf() }, { immediate: true })
+watch([activeCell, () => cellResolving?.value], () => { void resolveWf() }, { immediate: true })
 
 const wfBase = computed(() => {
   const w = workerRef.value
@@ -125,7 +130,7 @@ const {
   () => `wf-instances:${wfBase.value}:${observedStatus.value}`,
   () => wfBase.value ? consoleApi<{ instances: { id: string; status: string | null; lastSeen: string }[] }>(
     wfBase.value + '/instances' + (observedStatus.value ? '?status=' + encodeURIComponent(observedStatus.value) : '')
-  ) : Promise.resolve({ instances: [] })
+  ) : Promise.resolve(null)
 )
 async function sendEvent() {
   const id = inspecting.value?.id
@@ -154,6 +159,8 @@ function closeCreate() {
 }
 const instanceParams = ref('{}')
 const instanceParamsError = ref('')
+const instanceParamsDirty = computed(() => createOpen.value && instanceParams.value !== '{}')
+useDirtyGuard(instanceParamsDirty)
 const lastCreated = ref<string | null>(null)
 interface CreateOpState {
   opId: string
@@ -342,7 +349,7 @@ async function confirmTerminate() {
       <div style="min-width: 0; overflow-wrap: anywhere">
         <div class="gl" style="margin-bottom: 6px">{{ t('workflowDetail.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ wf.name }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink></p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink> · {{ t('workflowDetail.admissionMode') }} <span class="mono" style="color: var(--t2)">{{ wf.admissionMode ?? 'reject' }}</span><template v-if="wf.queueDepthLimit != null"> · {{ t('workflowDetail.queueDepthLimit') }} <span class="mono" style="color: var(--t2)">{{ wf.queueDepthLimit }}</span></template></p>
       </div>
       <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('workflowDetail.newInstance') }}</UiButton>
     </div>
@@ -351,7 +358,7 @@ async function confirmTerminate() {
     <section class="card" style="padding: 0">
       <div class="card-h">
         <span class="sec-t">{{ t('workflowDetail.recentlyObserved') }}</span>
-        <span class="mono dim" style="font-size: 12px">{{ recent?.instances?.length ?? 0 }}</span>
+        <span v-if="recent" class="mono dim" style="font-size: 12px">{{ recent.instances?.length ?? 0 }}</span>
         <div class="card-h-acts">
           <UiSelect v-model="observedStatus" :aria-label="t('workflowDetail.statusAria')" style="width: 150px"><option value="">{{ t('workflowDetail.allStatuses') }}</option><option v-for="status in ['queued','running','waiting','paused','errored','terminated','complete']" :key="status" :value="status">{{ t(`workflowDetail.status.${status}`) }}</option></UiSelect>
           <UiButton variant="secondary" size="sm" @click="refreshInstances()"><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton>

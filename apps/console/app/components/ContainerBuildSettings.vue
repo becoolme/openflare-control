@@ -5,6 +5,8 @@ import {
   type GitBuildVariable,
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
+import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
@@ -23,6 +25,8 @@ const props = withDefaults(
   { readonly: false }
 )
 const auth = useConsoleAuth()
+const { t } = useI18n()
+const confirmReloadOpen = ref(false)
 const variables = ref<GitBuildVariable[]>([])
 const savedVariables = ref<GitBuildVariable[]>([])
 const revision = ref('')
@@ -38,6 +42,7 @@ const effectiveReadonly = computed(
 const dirty = computed(
   () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
+useDirtyGuard(dirty)
 const path = computed(() => (props.apiPath ? `${props.apiPath}/build-environment` : ''))
 
 function messageOf(e: unknown): string {
@@ -68,9 +73,15 @@ async function load() {
 }
 
 function reload() {
-  if (dirty.value && !window.confirm('Reload build variables and discard the unsaved changes?')) {
+  if (dirty.value) {
+    confirmReloadOpen.value = true
     return
   }
+  void load()
+}
+
+function confirmReload() {
+  confirmReloadOpen.value = false
   void load()
 }
 
@@ -180,12 +191,11 @@ function edited() {
     <p v-else-if="effectiveReadonly" class="pnl-note" role="note">
       Build variables are read-only for your role.
     </p>
-    <p v-if="pending && !revision" class="muted" style="font-size: 12.5px; margin: 0">
-      Loading build variables…
-    </p>
+    <UiSkeleton v-if="pending && !revision" :lines="3" label="Loading build variables…" />
     <form class="cbs-form" @submit.prevent="save">
       <fieldset class="cbs-fields" :disabled="pending || effectiveReadonly || !revision"
         ><GitBuildVariables
+          v-if="revision || variables.length"
           v-model="variables"
           :readonly="effectiveReadonly"
           @update:model-value="edited"
@@ -207,6 +217,26 @@ function edited() {
         </div>
       </div>
     </form>
+    <UiDialog
+      :open="confirmReloadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="pending"
+      @close="confirmReloadOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('buildEnv.reloadDiscard') }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="pending" @click="confirmReloadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="pending" @click="confirmReload">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </section>
 </template>
 <style scoped>

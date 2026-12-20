@@ -46,7 +46,7 @@ describe('observability member API key team scope', () => {
 
   beforeAll(() => {
     logstore = testLogStore()
-    logstore.writeBatch('cell-1', 'boot-1', [record(TEAM_A, 'a'), record(TEAM_B, 'b')])
+    logstore.writeBatchInline('cell-1', 'boot-1', [record(TEAM_A, 'a'), record(TEAM_B, 'b')])
 
     const pool = {
       query: async (sql: string) => {
@@ -100,7 +100,7 @@ describe('observability member API key team scope', () => {
       headers: keyTeams === undefined ? {} : { 'x-member-key-teams': keyTeams },
     })
     const text = await res.text()
-    let body: any = null
+    let body: any
     try {
       body = JSON.parse(text)
     } catch {
@@ -187,7 +187,7 @@ describe('observability member API key team scope', () => {
   })
 
   it('rejects stats aggregation with too many distinct groups', async () => {
-    logstore.writeBatch(
+    logstore.writeBatchInline(
       'cell-1',
       'boot-1',
       Array.from({ length: MAX_STATS_GROUPS + 5 }, (_, i) => ({
@@ -250,7 +250,7 @@ describe('observability apps filter team scope', () => {
       meta: null,
       fields: null,
     })
-    logstore.writeBatch('cell-1', 'boot-1', [
+    logstore.writeBatchInline('cell-1', 'boot-1', [
       appRecord(TEAM_A, 'ctr-a'),
       appRecord(TEAM_B, 'ctr-b'),
       appRecord(TEAM_A, 'ctr-deleted'),
@@ -404,7 +404,7 @@ describe('observability internal poll rows', () => {
         fields: null,
         ...overrides,
       })
-      logstore.writeBatch('cell-1', 'boot-1', [
+      logstore.writeBatchInline('cell-1', 'boot-1', [
         at(1, {}),
         at(2, {
           tsMs: now + 1,
@@ -487,7 +487,7 @@ describe('observability client IP privacy', () => {
   it('does not return the raw client IP from stored log meta', async () => {
     const logstore = testLogStore({ clientIpMode: 'truncate' })
     try {
-      logstore.writeBatch('cell-1', 'boot-1', [
+      logstore.writeBatchInline('cell-1', 'boot-1', [
         {
           ...record(TEAM_A, 'a'),
           meta: {

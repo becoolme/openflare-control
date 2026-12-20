@@ -222,7 +222,7 @@ export function registerPasswordResets(app: Hono, deps: AdminDeps): void {
       )
       if (!user) throw invalid()
       const kind = platformKind(String(user.platform_role))
-      let apiKeysRevoked = 0
+      let apiKeysRevoked: number
       if (kind === 'member') {
         // A new random credential: the old `ofm_` and every session it
         // opened end, and so do grants derived from it.

@@ -3,6 +3,7 @@ import {
   orderedMethods,
   passkeyErrorMessage,
   passkeyProof,
+  passkeySetupLine,
   passkeySupport,
   passkeySupportText,
 } from '../app/utils/passkeys'
@@ -76,6 +77,28 @@ describe('passkeySupport', () => {
       'Passkeys are not configured on this control plane.'
     )
     expect(passkeySupportText({ ok: true }, (key) => translate('en', key))).toBe('')
+  })
+
+  it('suggests the missing origin only for an address that can hold passkeys', () => {
+    const missing = { available: false, unavailableReason: 'not_configured' }
+    expect(passkeySetupLine(missing, 'https://console.example.com')).toBe(
+      'CONSOLE_PUBLIC_ORIGIN=https://console.example.com'
+    )
+    expect(passkeySetupLine(missing, 'http://localhost:8788')).toBe(
+      'CONSOLE_PUBLIC_ORIGIN=http://localhost:8788'
+    )
+    for (const origin of [
+      'http://console.example.com',
+      'https://203.0.113.7',
+      'https://[::1]',
+      'https://console',
+      '',
+    ])
+      expect(passkeySetupLine(missing, origin)).toBeNull()
+    const invalid = { available: false, unavailableReason: 'invalid_origin' }
+    expect(passkeySetupLine(invalid, 'https://console.example.com')).toBeNull()
+    expect(passkeySetupLine({ available: true }, 'https://console.example.com')).toBeNull()
+    expect(passkeySetupLine(null, 'https://console.example.com')).toBeNull()
   })
 
   it('without a status, only checks the browser', () => {

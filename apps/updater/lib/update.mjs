@@ -1,20 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, open, readFile, rename, rm, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
   composeProfilesForEnv,
   composeProfilesForOverlays,
   OVERLAY_ENV_FLAGS,
-  convergenceState,
   ensureDaemonPathAlias,
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
   inspectDaemonMounts,
-  noRestartServicesFromComposeModel,
   observeRunningVersions,
-  oneShotServicesFromComposeModel,
   OPENFLARE_PULL_SERVICES,
   parseComposePs,
   profilesForExistingServices,
@@ -23,13 +20,22 @@ import {
   selectUpdateServices,
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
+import { assertExternalConfigLayout, pathWithin } from './configLayout.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import {
   DEFAULT_DOCKER_SOCKET_PATH,
   DOCKER_SOCKET_GID_ENV,
   resolveDockerSocketGid,
 } from './dockerSocket.mjs'
+import {
+  consolePasswordPreflightFailure,
+  preflightConsolePasswordAgainstTarget,
+} from './consolePasswordPreflight.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
+import { executeRolloutStages, PLANE_STABILITY_WINDOW_MS } from './rollout.mjs'
+import { UpdateFailed } from './updateErrors.mjs'
+import { sleep } from './timers.mjs'
+import { collectFailureDiagnostics } from './failureDiagnostics.mjs'
 import {
   assertPullableImageReference,
   inspectImageDigestEvidence,
@@ -109,10 +115,6 @@ function pgDumpTimeoutMsFromEnv(envText) {
 // links; applies to both `compose pull` and direct `docker pull` of
 // non-service evidence images (same operation class).
 const COMPOSE_PULL_TIMEOUT_MS = 600_000
-// A single staged `compose up -d`: container create/start is fast because
-// images are pre-pulled; health convergence is bounded separately by
-// verifyTimeoutMs inside the convergence loop.
-const COMPOSE_UP_TIMEOUT_MS = 300_000
 // git fetch/checkout/rev-parse/status/show against origin or the local
 // checkout; dominated by the network for fetch.
 const GIT_OPERATION_TIMEOUT_MS = 120_000
@@ -130,9 +132,11 @@ const CONTAINER_REMOVE_TIMEOUT_MS = 60_000
 // replaces the host file. Download plus keyless verification is normally
 // seconds; five minutes bounds a wedged registry/network path.
 const OFCTL_REFRESH_TIMEOUT_MS = 300_000
+// The rollback permission helper only fchown/fchmods the mounted config
+// root/env parent tree; a short bounded container run is generous.
+const ROLLBACK_PERMISSIONS_TIMEOUT_MS = 60_000
 const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const lines = (text) =>
   text
     .split('\n')
@@ -143,13 +147,6 @@ const profileList = (value) =>
     .split(',')
     .map((profile) => profile.trim())
     .filter(Boolean)
-
-function pathWithin(child, parent) {
-  const childPath = resolve(child)
-  const parentPath = resolve(parent)
-  const prefix = parentPath.endsWith(sep) ? parentPath : `${parentPath}${sep}`
-  return childPath === parentPath || childPath.startsWith(prefix)
-}
 
 function helperConfigMountDirs(configRoot, envFile) {
   const candidates = [...new Set([resolve(configRoot), resolve(dirname(envFile))])].sort(
@@ -293,55 +290,6 @@ async function assertStandaloneTrustRequirements({ envText, execTextImpl, timeou
   }
 }
 
-async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
-  if (!isAbsolute(envFile)) {
-    throw new Error(`OPENFLARE_ENV_FILE must be an absolute path, got ${envFile}`)
-  }
-  if (!isAbsolute(configRoot)) {
-    throw new Error(`OPENFLARE_CONFIG_ROOT must be an absolute path, got ${configRoot}`)
-  }
-  if (resolve(configRoot) === '/') {
-    throw new Error('OPENFLARE_CONFIG_ROOT must not be the filesystem root')
-  }
-  if (pathWithin(envFile, repoDir)) {
-    throw new Error(
-      `authoritative env file ${envFile} is inside the release checkout ${repoDir}; migrate it outside the checkout (normally /var/lib/openflare/.env) before updating`
-    )
-  }
-  if (pathWithin(configRoot, repoDir)) {
-    throw new Error(
-      `OPENFLARE_CONFIG_ROOT ${configRoot} is inside the release checkout ${repoDir}; move generated configuration outside the checkout before updating`
-    )
-  }
-
-  let envInfo
-  try {
-    envInfo = await lstat(envFile)
-  } catch (error) {
-    throw new Error(
-      `authoritative env file is not accessible at ${envFile}; mount the config root at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`
-    )
-  }
-  if (envInfo.isSymbolicLink()) {
-    throw new Error(`refusing symlink authoritative env file: ${envFile}`)
-  }
-  if (!envInfo.isFile()) {
-    throw new Error(`authoritative env path is not a regular file: ${envFile}`)
-  }
-
-  let rootInfo
-  try {
-    rootInfo = await lstat(configRoot)
-  } catch (error) {
-    throw new Error(
-      `OPENFLARE_CONFIG_ROOT is not accessible at ${configRoot}; mount it at the same host path in the updater container (${error instanceof Error ? error.message : String(error)})`
-    )
-  }
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-    throw new Error(`OPENFLARE_CONFIG_ROOT must be a real directory, got ${configRoot}`)
-  }
-}
-
 function validateDeclaredLocations({ envText, envFile, configRoot }) {
   const declaredEnvFile = readEnvValue(envText, 'OPENFLARE_ENV_FILE')
   if (declaredEnvFile !== null) {
@@ -366,6 +314,74 @@ function validateDeclaredLocations({ envText, envFile, configRoot }) {
       )
     }
   }
+}
+
+const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+
+/** Whether the checked-out release ships storage-init (#2000), whose reconcile
+ *  hook accepts the state-group config modes. */
+async function releaseShipsStorageInit(repo) {
+  try {
+    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
+/** Restore the legacy config ownership/modes a pre-#2000 release's reconcile
+ *  hook validates before rollback runs it. A pre-#2000 reconcile refuses the
+ *  storage-init group modes (0640 files, 0770/0750 directories) and requires
+ *  config directories owned by the current updater uid, which the
+ *  unprivileged updater cannot change itself. Run the same narrow one-shot
+ *  root helper pattern as the self-refresh handoff. */
+async function restoreRollbackConfigPermissions({
+  hostname,
+  execTextImpl,
+  configRoot,
+  envFile,
+  log,
+}) {
+  const selfImage = (
+    await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname], {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+  ).stdout.trim()
+  if (!selfImage) {
+    throw new Error('could not resolve updater container image for the rollback permissions helper')
+  }
+  const helperArgs = [
+    'run',
+    '--rm',
+    // The helper only mutates mounted filesystem metadata; no network is
+    // needed. Root is required to restore ownership/modes on root-owned host
+    // bind mounts the updater uid cannot change itself.
+    '--network',
+    'none',
+    '--user',
+    '0:0',
+    '--entrypoint',
+    'node',
+  ]
+  for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
+    helperArgs.push('-v', `${mountDir}:${mountDir}`)
+  }
+  const updaterUid = typeof process.getuid === 'function' ? process.getuid() : 1000
+  helperArgs.push(
+    '-e',
+    `OPENFLARE_ROLLBACK_CONFIG_ROOT=${configRoot}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_ENV_FILE=${envFile}`,
+    '-e',
+    `OPENFLARE_ROLLBACK_UID=${updaterUid}`,
+    selfImage,
+    '/app/lib/rollbackPermissionsHelper.mjs'
+  )
+  const result = await execTextImpl('docker', helperArgs, {
+    timeoutMs: ROLLBACK_PERMISSIONS_TIMEOUT_MS,
+  })
+  const summary = lines(result.stdout ?? '').at(-1)
+  await log(`rollback: ${summary ?? 'restored legacy config permissions'}`)
 }
 
 async function runReconcileHook({
@@ -393,7 +409,8 @@ async function runReconcileHook({
       return false
     }
     throw new Error(
-      `${label}: required reconcile hook ${reconcile.script} is not present in the checked-out release`
+      `${label}: required reconcile hook ${reconcile.script} is not present in the checked-out release`,
+      { cause: error }
     )
   }
   if (scriptInfo.isSymbolicLink() || !scriptInfo.isFile()) {
@@ -465,249 +482,18 @@ async function readComposeModelWith(compose, composeEnv) {
     })
   } catch (error) {
     if (error instanceof Error && error.code === 'EXEC_TIMEOUT') {
-      throw new Error('unable to resolve the compose model: docker compose config timed out')
+      throw new Error('unable to resolve the compose model: docker compose config timed out', {
+        cause: error,
+      })
     }
     const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
-    throw new Error(`unable to resolve the compose model${exit}`)
+    throw new Error(`unable to resolve the compose model${exit}`, { cause: error })
   }
   try {
     return JSON.parse(rendered.stdout)
   } catch {
     throw new Error('docker compose config --format json did not return valid JSON')
   }
-}
-
-/** Plan the fixed control -> edge -> runtime -> console stages. Every service in a
- *  stage's up set is convergence-gated — not just a hardcoded allowlist:
- *  edge/ingress and infrastructure services (traefik, postgres, redis,
- *  git-runner, plane-loopback, ...) are recreated by the same `compose up`
- *  and a crash-looping one must fail the rollout exactly like a core
- *  service. Services absent from the up set (disabled optional profiles)
- *  are naturally absent from the gate. Long-running services converge by
- *  running (+ healthy when a healthcheck exists); one-shot init services by
- *  clean exit.
- *
- *  The control stage names postgres alongside plane even though postgres is
- *  a third-party image outside the release train: the plane applies its
- *  schema at boot, so postgres must be started (fresh/disaster-recovery
- *  installs) and gated before the plane — naming it explicitly is what lets
- *  every stage run with `--no-deps` (see executeRolloutStages) without
- *  losing that ordering. Postgres stays in the runtime set as well, so a
- *  postgres that dies between the control and runtime stages still fails
- *  the runtime gate. */
-const EDGE_ROUTER_SERVICE = 'cell-router'
-
-export function rolloutStagePlan(services, composeModel) {
-  const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
-  const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
-  const runtimeServices = services.filter(
-    (service) => service !== 'plane' && service !== 'console' && service !== EDGE_ROUTER_SERVICE
-  )
-  const controlServices = services.includes('plane')
-    ? ['postgres', 'plane'].filter((service) => services.includes(service))
-    : []
-  const stages = [
-    { name: 'control', upServices: controlServices },
-    // The edge router is replaced on its own, BEFORE the runtime chain. Its
-    // short restart is covered by Traefik's tenant-upgrade-hold retry while
-    // the old of-host keeps serving; the new router then holds tenant
-    // requests (EDGE_UPSTREAM_HOLD_MS) while the runtime stage recreates
-    // of-host. Recreating both in one `compose up` would stop the router
-    // exactly while it holds requests for the of-host being replaced.
-    {
-      name: 'edge',
-      upServices: services.includes(EDGE_ROUTER_SERVICE) ? [EDGE_ROUTER_SERVICE] : [],
-    },
-    { name: 'runtime', upServices: runtimeServices },
-    { name: 'console', upServices: services.includes('console') ? ['console'] : [] },
-  ]
-  return stages
-    .filter((stage) => stage.upServices.length > 0)
-    .map((stage) => ({
-      ...stage,
-      oneShotServices: oneShotServices.filter((service) => stage.upServices.includes(service)),
-      noRestartServices: noRestartServices.filter((service) => stage.upServices.includes(service)),
-      waitServices: [...stage.upServices],
-    }))
-}
-
-async function waitForServiceConvergence({
-  compose,
-  composeEnv,
-  services,
-  oneShotServices,
-  noRestartServices = [],
-  label,
-  step,
-  verifyTimeoutMs,
-  pollIntervalMs,
-}) {
-  const deadline = Date.now() + verifyTimeoutMs
-  for (;;) {
-    const ps = await compose(['ps', '--all', '--format', 'json'], {
-      env: composeEnv,
-      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-    })
-    const state = convergenceState(parseComposePs(ps.stdout), services, {
-      oneShotServices,
-      noRestartServices,
-    })
-    if (state.done) return state
-    // An exited/dead long-running service — or a one-shot init service that
-    // exited non-zero — does not recover by waiting. Fail fast so rollback
-    // starts seconds earlier.
-    if (state.failed.length) {
-      throw new UpdateFailed(
-        step,
-        `${label}: services failed convergence: ${state.failed.join(', ')}`
-      )
-    }
-    if (Date.now() > deadline) {
-      throw new UpdateFailed(
-        step,
-        `${label}: timed out waiting for service convergence: ${JSON.stringify(state)}`
-      )
-    }
-    await sleep(pollIntervalMs)
-  }
-}
-
-function stageMessage(rollback, stage, phase) {
-  if (rollback) {
-    const messages = {
-      control: {
-        start: 'rollback control: restoring plane',
-        success: 'rollback control: plane verified healthy on the rollback version',
-      },
-      edge: {
-        start: 'rollback edge: restoring cell-router',
-        success: 'rollback edge: cell-router verified healthy on the rollback version',
-      },
-      runtime: {
-        start: 'rollback runtime: restoring the worker runtime chain',
-        success: 'rollback runtime: runtime chain verified healthy; tenant traffic restored',
-      },
-      console: {
-        start: 'rollback console: restoring console',
-        success: 'rollback console: console verified healthy on the rollback version',
-      },
-    }
-    return messages[stage][phase]
-  }
-  const messages = {
-    control: {
-      start: 'control: updating plane (tenant traffic is not affected by this stage)',
-      success: 'control: plane is healthy on the target version',
-    },
-    edge: {
-      start: 'edge: updating cell-router (requests are retried at the gateway while it restarts)',
-      success: 'edge: cell-router is healthy on the target version',
-    },
-    runtime: {
-      start:
-        'runtime: updating the worker runtime chain — tenant requests are held at cell-router until it is back (bounded by EDGE_UPSTREAM_HOLD_MS)',
-      success: 'runtime: runtime chain healthy; tenant traffic restored',
-    },
-    console: {
-      start: 'console: updating console',
-      success: 'console: console is healthy on the target version',
-    },
-  }
-  return messages[stage][phase]
-}
-
-/** Execute the fixed control -> edge -> runtime -> console rollout and health gates.
- *  Upgrade and rollback deliberately share this helper so rollback is verified
- *  with the same convergence semantics instead of merely requested. */
-async function executeRolloutStages({
-  compose,
-  composeEnv,
-  services,
-  composeModel,
-  verifyTimeoutMs,
-  pollIntervalMs,
-  log,
-  rollback = false,
-  onStage = null,
-}) {
-  const stages = rolloutStagePlan(services, composeModel)
-  const verifiedServices = []
-  const oneShotServices = [...new Set(stages.flatMap((stage) => stage.oneShotServices))]
-  const noRestartServices = [...new Set(stages.flatMap((stage) => stage.noRestartServices))]
-  for (const stage of stages) {
-    await onStage?.(stage)
-    const label = rollback ? `rollback ${stage.name}` : stage.name
-    await log(stageMessage(rollback, stage.name, 'start'))
-    // Edge and runtime services depend on a healthy plane (cell-init renders
-    // through it; cell-router, backup-runner, git-runner and build-runner
-    // wait on it), but plane belongs to the control stage, not this one. Re-check
-    // it through the updater's own polling gate before touching the runtime
-    // chain: a plane that is transiently restarting (pending, never a
-    // failure verdict) is waited out for the full verify window instead of
-    // aborting the stage. This replaces the dependency check `--no-deps`
-    // removes below, without compose's one-shot snapshot of dependency
-    // health (issue #805: a transiently unhealthy plane aborted the whole
-    // runtime `up`, leaving a half-recreated chain and a rollback).
-    if ((stage.name === 'edge' || stage.name === 'runtime') && services.includes('plane')) {
-      await waitForServiceConvergence({
-        compose,
-        composeEnv,
-        services: ['plane'],
-        oneShotServices: [],
-        noRestartServices: [],
-        label,
-        step: rollback ? 'rollback' : stage.name,
-        verifyTimeoutMs,
-        pollIntervalMs,
-      })
-    }
-    // --no-deps on every staged up, matching the edge-mode and scale-to-zero
-    // restarts: the stage's up set is explicit and complete, so compose must
-    // never expand it through depends_on to containers outside the stage.
-    // Expansion is what pulled console (via traefik) and the plane health
-    // gate into the runtime stage in issue #805. Dependencies *within* the
-    // named set still order the starts — one-shot init services complete
-    // before their dependents run — and health is enforced by the polling
-    // convergence gate below, not by compose's dependency snapshot.
-    await compose(['up', '-d', '--no-deps', ...stage.upServices], {
-      env: composeEnv,
-      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-    })
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: stage.waitServices,
-      oneShotServices: stage.oneShotServices,
-      noRestartServices: stage.noRestartServices,
-      label,
-      step: rollback ? 'rollback' : stage.name,
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
-    await log(stageMessage(rollback, stage.name, 'success'))
-    verifiedServices.push(...stage.waitServices)
-  }
-  // Final all-services gate: a service verified in an early stage (plane,
-  // postgres) that dies while a later stage recreates its neighbours must
-  // still fail the rollout. With --no-deps nothing re-checks out-of-stage
-  // dependencies during the later `up` calls, so this poll is the only
-  // remaining verdict over the whole train — and it tolerates the same
-  // transient restarting states as every stage gate.
-  const allVerifiedServices = [...new Set(verifiedServices)]
-  if (allVerifiedServices.length) {
-    await waitForServiceConvergence({
-      compose,
-      composeEnv,
-      services: allVerifiedServices,
-      oneShotServices,
-      noRestartServices,
-      label: rollback ? 'rollback final' : 'final',
-      step: rollback ? 'rollback' : 'verify',
-      verifyTimeoutMs,
-      pollIntervalMs,
-    })
-  }
-  return { verifiedServices: allVerifiedServices, oneShotServices }
 }
 
 // Retired/target-only container cleanup is best-effort at the call sites (a
@@ -1039,6 +825,7 @@ async function restoreRelease({
   execTextImpl,
   compose,
   composeEnv,
+  hostname,
   hostRepo,
   envFile,
   configRoot,
@@ -1049,6 +836,7 @@ async function restoreRelease({
   activeProfiles,
   verifyTimeoutMs,
   pollIntervalMs,
+  planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
   sleepImpl = sleep,
 }) {
   const log = (line) => store.appendLog(job, line)
@@ -1074,6 +862,25 @@ async function restoreRelease({
     await log(
       `rollback: generated missing shared secret(s) in ${envFile}: ${detail.join(', ')}; existing values were not overwritten`
     )
+  }
+  // Older reconcile hooks require the legacy owner-only modes and directory
+  // ownership restored by a root one-shot before they run in this
+  // unprivileged container. Only a release predating #2000 needs that: a
+  // release that ships storage-init accepts the group modes and normalizes
+  // the tree again on compose up, so handing the operator's config tree to
+  // the updater uid there would only take it away from the operator.
+  if (await releaseShipsStorageInit(hostRepo)) {
+    await log(
+      `rollback: ${previousVersion} ships storage-init; legacy config permission restore not needed`
+    )
+  } else {
+    await restoreRollbackConfigPermissions({
+      hostname,
+      execTextImpl,
+      configRoot,
+      envFile,
+      log,
+    })
   }
   await runReconcileHook({
     repo: hostRepo,
@@ -1155,10 +962,14 @@ async function restoreRelease({
   const rollbackRollout = await executeRolloutStages({
     compose,
     composeEnv,
+    execTextImpl,
+    dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
     services: rollbackServices,
     composeModel: rollbackComposeModel,
     verifyTimeoutMs,
     pollIntervalMs,
+    stabilityWindowMs: planeStabilityWindowMs,
+    sleepImpl,
     log,
     rollback: true,
   })
@@ -1179,13 +990,9 @@ async function restoreRelease({
   }
 }
 
-export class UpdateFailed extends Error {
-  constructor(step, message, cause = undefined) {
-    super(message)
-    this.step = step
-    this.cause = cause
-  }
-}
+export { UpdateFailed } from './updateErrors.mjs'
+
+export { rolloutStagePlan } from './rollout.mjs'
 
 /** Typed preflight refusal for desired-vs-observed version divergence. The
  *  code is part of the durable job error text so the UI and operator can key
@@ -1215,6 +1022,7 @@ export async function performUpdate(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
     updateChannel = 'stable',
     sigstore = sigstoreConfigFromEnv(),
     sleepImpl = sleep,
@@ -1249,16 +1057,16 @@ export async function performUpdate(job, store, config) {
   let previousVersion = null
   let checkoutDone = false
   let updateServices = []
-  let targetRequirements = null
+  let targetRequirements
   let configRoot = explicitConfigRoot ?? dirname(envFile)
-  let digestRecordPath = null
+  let digestRecordPath
   let rollbackState = null
-  let pullOnlyImages = []
-  let releaseDigestEvidence = null
+  let pullOnlyImages
+  let releaseDigestEvidence
   let expectedOfctlSha256 = null
-  let backupAgeRecipients = []
-  let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
-  let dockerSocketGid = null
+  let backupAgeRecipients
+  let pgDumpTimeoutMs
+  let dockerSocketGid
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -1308,7 +1116,7 @@ export async function performUpdate(job, store, config) {
    *  Images already carrying usable digest evidence are left untouched. */
   const ensurePullOnlyDigestEvidenceImages = async (images) => {
     for (const image of [...new Set(images)]) {
-      let inspectError = null
+      let inspectError
       try {
         await inspectImageDigestEvidence([image], execTextImpl, {
           timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
@@ -1329,7 +1137,8 @@ export async function performUpdate(job, store, config) {
         const inspectMessage =
           inspectError instanceof Error ? inspectError.message : String(inspectError)
         throw new Error(
-          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`
+          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`,
+          { cause: error }
         )
       }
     }
@@ -1745,11 +1554,47 @@ export async function performUpdate(job, store, config) {
       }
     }
 
+    const currentComposeModel = await readComposeModel()
+
+    // A password can be long enough for the old plane and still be refused by
+    // the target plane's boot validator. Run that validator from the signed
+    // target image before backup/checkout/env mutation; the password itself
+    // only crosses the probe container's stdin and is never logged.
+    const consolePasswordCheck = await preflightConsolePasswordAgainstTarget({
+      envText,
+      composeModel: currentComposeModel,
+      releaseDigestEvidence,
+      execTextImpl,
+      composeEnv,
+      pullTimeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+      log,
+    })
+    if (consolePasswordCheck.status === 'unavailable') {
+      throw new UpdateFailed(
+        step,
+        'the target plane image does not expose its console-password boot validator, so the updater cannot prove CONSOLE_AUTH_PASSWORD will be accepted; refusing to mutate the deployment'
+      )
+    }
+    if (consolePasswordCheck.status === 'problem') {
+      throw new UpdateFailed(
+        step,
+        consolePasswordPreflightFailure({
+          target,
+          envFile,
+          problem: consolePasswordCheck.problem,
+        })
+      )
+    }
+    await log(
+      consolePasswordCheck.status === 'skipped'
+        ? 'preflight: CONSOLE_AUTH_PASSWORD is not configured; target plane console-password check skipped'
+        : 'preflight: CONSOLE_AUTH_PASSWORD passes the target plane boot check'
+    )
+
     // Capture the rollback point before any mutation. This evidence is
     // inspected from the local Docker daemon rather than trusting the prior
     // canonical file, so it describes the images actually available to the
     // automatic rollback path.
-    const currentComposeModel = await readComposeModel()
     const currentDigestServices = Object.keys(currentComposeModel.services ?? {}).filter(
       (service) => existingServices.includes(service)
     )
@@ -2045,10 +1890,14 @@ export async function performUpdate(job, store, config) {
     const rollout = await executeRolloutStages({
       compose,
       composeEnv,
+      execTextImpl,
+      dockerQueryTimeoutMs: DOCKER_QUERY_TIMEOUT_MS,
       services: updateServices,
       composeModel: targetComposeModel,
       verifyTimeoutMs,
       pollIntervalMs,
+      stabilityWindowMs: planeStabilityWindowMs,
+      sleepImpl,
       log,
       onStage: async (stage) => {
         step = stage.name
@@ -2210,6 +2059,38 @@ export async function performUpdate(job, store, config) {
       )
     })
 
+    // Diagnostics come after the failure verdict and before rollback starts:
+    // rollback may recreate or remove the very containers whose logs explain
+    // the failure, and the diagnostic line budget keeps these entries newer
+    // than anything the JobStore 500-line trim can evict. Collection is
+    // best-effort and must never mask the original failure.
+    try {
+      const diagnosticLines = await collectFailureDiagnostics({
+        error: failure,
+        compose,
+        composeEnv,
+        execTextImpl,
+        redact: redactSecrets,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+      for (const line of diagnosticLines) {
+        try {
+          await store.appendLog(job, line)
+        } catch (logError) {
+          console.error(
+            '[openflare-updater] update diagnostics log persistence failed (non-fatal):',
+            logError instanceof Error ? logError.message : logError
+          )
+          break
+        }
+      }
+    } catch (diagnosticError) {
+      console.error(
+        '[openflare-updater] update diagnostics collection failed (non-fatal):',
+        diagnosticError instanceof Error ? diagnosticError.message : diagnosticError
+      )
+    }
+
     // Best-effort automatic rollback. The old images are immutable local tags
     // (never pruned by this workflow) and the old compose/templates are
     // restored by the same git mechanism that applied the upgrade. Generated
@@ -2237,6 +2118,7 @@ export async function performUpdate(job, store, config) {
           execTextImpl,
           compose,
           composeEnv,
+          hostname,
           hostRepo: composeEnvHostRepo,
           envFile,
           configRoot,
@@ -2247,6 +2129,7 @@ export async function performUpdate(job, store, config) {
           activeProfiles: profiles,
           verifyTimeoutMs,
           pollIntervalMs,
+          planeStabilityWindowMs,
           sleepImpl,
         })
         digestEvidence.rollback = {
@@ -2503,6 +2386,7 @@ export async function performRollback(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    planeStabilityWindowMs = PLANE_STABILITY_WINDOW_MS,
     updateChannel = 'stable',
     sourceJob = null,
     sleepImpl = sleep,
@@ -2520,11 +2404,11 @@ export async function performRollback(job, store, config) {
   }
 
   let step = 'preflight'
-  let compose = null
+  let compose
   let composeEnv = process.env
-  let configRoot = explicitConfigRoot ?? dirname(envFile)
-  let targetServices = []
-  let updateServices = []
+  let configRoot
+  let targetServices
+  let updateServices
   let backupFile = null
 
   try {
@@ -2737,6 +2621,7 @@ export async function performRollback(job, store, config) {
       execTextImpl,
       compose,
       composeEnv,
+      hostname,
       hostRepo: repo,
       envFile,
       configRoot,
@@ -2747,6 +2632,7 @@ export async function performRollback(job, store, config) {
       activeProfiles: profiles,
       verifyTimeoutMs,
       pollIntervalMs,
+      planeStabilityWindowMs,
       sleepImpl,
     })
     const completedAt = new Date().toISOString()

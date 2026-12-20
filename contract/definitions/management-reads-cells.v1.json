@@ -143,7 +143,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "cells",
       "basis": {
@@ -321,6 +322,7 @@
         "vectorize[].metric",
         "vectorize[].name",
         "vectorize[].teamId",
+        "workflows[].admissionMode",
         "workflows[].bindingName",
         "workflows[].className",
         "workflows[].concurrencyLimit",
@@ -328,6 +330,7 @@
         "workflows[].errorRetentionMs",
         "workflows[].limitsSteps",
         "workflows[].name",
+        "workflows[].queueDepthLimit",
         "workflows[].serviceWorkerId",
         "workflows[].successRetentionMs",
         "workflows[].teamId",
@@ -348,6 +351,7 @@
         "createdAt",
         "databaseId",
         "error",
+        "errorCode",
         "expiresAt",
         "id",
         "kind",

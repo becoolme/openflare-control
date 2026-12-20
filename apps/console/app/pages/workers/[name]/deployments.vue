@@ -21,6 +21,9 @@ const sortedVersions = computed(() =>
   [...(detail.value?.versions ?? [])].sort((a, b) => b.createdAt?.localeCompare?.(a.createdAt ?? '') ?? 0)
 )
 const activeId = computed(() => {
+  // Every split member is flagged active; the worker pointer names the primary.
+  const worker = detail.value?.worker
+  if (worker?.trafficSplit?.length && worker.activeVersionId) return worker.activeVersionId
   const explicit = sortedVersions.value.find((version) => version.isActive === true)?.versionId
   if (explicit) return explicit
   if (sortedVersions.value.some((version) => typeof version.isActive === 'boolean')) return null
@@ -39,6 +42,7 @@ const versions = computed(() =>
 /* Compare dialog: what activating `compareWith` would change relative to
  * the active version (or the newest other version when none is active). */
 const compareWith = ref<VersionInfo | null>(null)
+const activateTarget = ref<VersionInfo | null>(null)
 const previewVersion = ref<string | null>(null)
 const compareFrom = computed(() => {
   const target = compareWith.value?.versionId
@@ -46,27 +50,230 @@ const compareFrom = computed(() => {
   if (activeId.value && activeId.value !== target) return activeId.value
   return versions.value.find((v) => v.versionId !== target)?.versionId ?? null
 })
-async function activateFromCompare() {
+function activateFromCompare() {
   const v = compareWith.value
   compareWith.value = null
-  if (v) await activate(v)
+  if (!v) return
+  action.error.value = null
+  activateTarget.value = v
 }
 
-async function activate(v: VersionInfo) {
+function cancelActivate() {
+  if (action.pending.value) return
+  activateTarget.value = null
+}
+
+async function confirmActivate() {
+  const v = activateTarget.value
   const w = detail.value?.worker
-  if (!w) return
+  if (!v || !w || action.pending.value) return
   const done = await action.run(
     () =>
-      consoleApi(
+      consoleApi<{ activated?: boolean }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(v.versionId)}/activate`,
         { method: 'POST' }
       ),
-    { success: t('deployments.activated', { version: v.versionId, name: w.name }) }
+    {
+      // 202: the cell has not confirmed the switch yet, so do not claim it.
+      success: (result) =>
+        t(
+          result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
+          { version: v.versionId, name: w.name }
+        ),
+    }
   )
-  if (done !== undefined) await Promise.all([refresh(), refreshPublications()])
+  if (done === undefined) return
+  activateTarget.value = null
+  await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString() : '—'
+
+/* Gradual deployments: the persisted weighted set (null = the worker serves
+ * one version at 100%). Members all carry isActive on the row; the weights
+ * here are the traffic share the cell routes to each. */
+const trafficSplit = computed(() => detail.value?.worker.trafficSplit ?? null)
+const splitWeight = computed(() => {
+  const m = new Map<string, number>()
+  for (const entry of trafficSplit.value ?? []) m.set(entry.versionId, entry.percentage)
+  return m
+})
+const primarySplitVersion = computed(() => {
+  let best: { versionId: string; percentage: number } | null = null
+  for (const entry of trafficSplit.value ?? [])
+    if (!best || entry.percentage > best.percentage) best = entry
+  return best?.versionId ?? null
+})
+
+/* Per-version error rates next to the split weights: the logstore stats
+ * aggregation already attributes every invocation outcome to its script
+ * version, so one grouped query over the trailing hour yields the canary vs
+ * stable comparison without any plane-side addition. Best-effort: the split
+ * banner is meaningful without it (no logs yet, logstore offline). */
+interface SplitStatsBucket {
+  startMs: number
+  total: number
+  groups: Record<string, number>
+}
+const splitStats = ref<Map<string, { requests: number; errors: number }> | null>(null)
+const splitStatsWindowMs = 3_600_000
+async function refreshSplitStats() {
+  const split = trafficSplit.value
+  const w = detail.value?.worker
+  if (!split?.length || !w) {
+    splitStats.value = null
+    return
+  }
+  const until = Date.now()
+  const encode = (errorsOnly: boolean) => {
+    const p = new URLSearchParams({
+      team: w.teamId,
+      workers: w.workerId,
+      kind: 'outcome',
+      groupBy: 'scriptVersion',
+      since: String(until - splitStatsWindowMs),
+      until: String(until),
+      interval: String(splitStatsWindowMs),
+    })
+    if (errorsOnly) p.append('where', 'outcome != ok')
+    return p.toString()
+  }
+  try {
+    const [totals, errors] = await Promise.all([
+      consoleApi<{ buckets: SplitStatsBucket[] }>(
+        `/api/v1/observability/logs/stats?${encode(false)}`
+      ),
+      consoleApi<{ buckets: SplitStatsBucket[] }>(
+        `/api/v1/observability/logs/stats?${encode(true)}`
+      ),
+    ])
+    const sum = (buckets: SplitStatsBucket[]) => {
+      const m = new Map<string, number>()
+      for (const bucket of buckets ?? [])
+        for (const [key, count] of Object.entries(bucket.groups ?? {}))
+          m.set(key, (m.get(key) ?? 0) + count)
+      return m
+    }
+    const totalByVersion = sum(totals.buckets)
+    const errorsByVersion = sum(errors.buckets)
+    const out = new Map<string, { requests: number; errors: number }>()
+    for (const entry of split)
+      out.set(entry.versionId, {
+        requests: totalByVersion.get(entry.versionId) ?? 0,
+        errors: errorsByVersion.get(entry.versionId) ?? 0,
+      })
+    splitStats.value = out
+  } catch {
+    // ignore: error rates are optional; the split banner shows weights alone when log stats are unavailable.
+    splitStats.value = null
+  }
+}
+const splitErrorRate = (versionId: string) => {
+  const stat = splitStats.value?.get(versionId)
+  if (!stat || stat.requests === 0) return null
+  return { rate: (stat.errors / stat.requests) * 100, ...stat }
+}
+/* Banner rows: weight plus the trailing-hour error rate when the logstore
+ * has seen traffic for the version. */
+const splitView = computed(() =>
+  (trafficSplit.value ?? []).map((entry) => ({
+    ...entry,
+    errors: splitErrorRate(entry.versionId),
+  }))
+)
+watch(trafficSplit, () => void refreshSplitStats(), { immediate: true })
+
+/* Split editor: one row per weighted member. Opening from an inactive
+ * version's row starts a canary split on it (10% suggested, taken off the
+ * largest member); opening from the banner adjusts the live weights. */
+const splitOpen = ref(false)
+const splitEntries = ref<{ versionId: string; percentage: number }[]>([])
+const splitSum = computed(() =>
+  splitEntries.value.reduce(
+    (total, entry) => total + (Number.isInteger(entry.percentage) ? entry.percentage : 0),
+    0
+  )
+)
+const splitValid = computed(
+  () =>
+    splitEntries.value.length >= 2 &&
+    splitSum.value === 100 &&
+    splitEntries.value.every(
+      (entry) => Number.isInteger(entry.percentage) && entry.percentage >= 1 && entry.percentage <= 99
+    )
+)
+
+function openSplitEditor() {
+  if (!trafficSplit.value) return
+  splitEntries.value = trafficSplit.value.map((entry) => ({ ...entry }))
+  splitOpen.value = true
+}
+
+function openSplitFor(v: VersionInfo) {
+  const base = trafficSplit.value?.length
+    ? trafficSplit.value.map((entry) => ({ ...entry }))
+    : activeId.value
+      ? [{ versionId: activeId.value, percentage: 100 }]
+      : []
+  if (base.length === 0) return
+  if (base.some((entry) => entry.versionId === v.versionId)) {
+    splitEntries.value = base
+  } else {
+    // Suggest a small canary share off the largest member; the operator can
+    // type any distribution — submit is validated against the sum.
+    const largest = base.reduce((a, b) => (b.percentage > a.percentage ? b : a))
+    const share = Math.min(10, Math.max(1, largest.percentage - 1))
+    largest.percentage -= share
+    splitEntries.value = [...base, { versionId: v.versionId, percentage: share }]
+  }
+  splitOpen.value = true
+}
+
+async function submitSplit() {
+  const w = detail.value?.worker
+  if (!w || !splitValid.value) return
+  const primary = splitEntries.value.reduce((a, b) => (b.percentage > a.percentage ? b : a))
+  // A failure keeps the dialog open with the server error inline (the
+  // configuration-mismatch guidance is the actionable part).
+  const done = await action.run(
+    () =>
+      consoleApi<{ activated?: boolean }>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(primary.versionId)}/activate`,
+        {
+          method: 'POST',
+          body: {
+            strategy: 'percentage',
+            versions: splitEntries.value.map((entry) => ({
+              versionId: entry.versionId,
+              percentage: entry.percentage,
+            })),
+          },
+        }
+      ),
+    {
+      success: (result) =>
+        t(result.activated === false ? 'deployments.splitPending' : 'deployments.splitUpdated', {
+          name: w.name,
+        }),
+    }
+  )
+  if (done === undefined) return
+  splitOpen.value = false
+  await Promise.all([refresh(), refreshPublications()])
+}
+
+/* Rollback out of a split is plain activation of one version — the plane
+ * clears the weighted set in the same transaction. It goes through the
+ * same confirmation dialog as every other activation. The embedded
+ * version list is capped, so the primary may not have a row here;
+ * activation only needs the versionId. */
+function endSplit() {
+  const w = detail.value?.worker
+  const primary = primarySplitVersion.value
+  if (!w || !primary) return
+  action.error.value = null
+  activateTarget.value = { versionId: primary } as VersionInfo
+}
 
 /* Rollout facts are separate from control-plane activation truth: the row's
  * isActive flag is the worker's serving selection, while the publication
@@ -191,6 +398,36 @@ useVisiblePolling(
     >
       {{ t('deployments.unavailable', { error: publicationsError }) }}
     </div>
+    <div
+      v-if="trafficSplit"
+      role="status"
+      :aria-label="t('deployments.splitLabel')"
+      style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--ok, #059669) 7%, transparent)"
+    >
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        <strong style="font-size: 13px">{{ t('deployments.splitTitle') }}</strong>
+        <span
+          v-for="entry in splitView"
+          :key="entry.versionId"
+          class="mono"
+          style="font-size: 12px"
+        >{{ entry.versionId }} · {{ entry.percentage }}%<template v-if="entry.errors"> · <span
+          :style="{ color: entry.errors.rate > 5 ? 'var(--err, #dc2626)' : 'inherit' }"
+          :title="t('deployments.splitErrorDetail', { errors: entry.errors.errors, requests: entry.errors.requests })"
+        >{{ t('deployments.splitErrorRate', { rate: entry.errors.rate.toFixed(1) }) }}</span></template></span>
+        <div style="flex: 1"></div>
+        <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="openSplitEditor">{{ t('deployments.splitAdjust') }}</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="endSplit">{{ t('deployments.splitEnd') }}</UiButton>
+      </div>
+      <div style="display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 8px; background: var(--b1)">
+        <div
+          v-for="(entry, i) in trafficSplit"
+          :key="entry.versionId"
+          :style="{ width: entry.percentage + '%', background: i === 0 ? 'var(--ok, #059669)' : 'var(--accent, #2563eb)' }"
+        ></div>
+      </div>
+      <div class="muted sm" style="margin-top: 6px">{{ t('deployments.splitNote') }}</div>
+    </div>
     <table class="tbl">
       <thead><tr><th>{{ t('common.version') }}</th><th>{{ t('common.bundle') }}</th><th>{{ t('common.created') }}</th><th>{{ t('common.status') }}</th><th>{{ t('common.publication') }}</th><th></th></tr></thead>
       <tbody>
@@ -202,14 +439,15 @@ useVisiblePolling(
           <td class="sm">{{ fmtTime(v.createdAt) }}<div v-if="v.createdById" class="muted">{{ v.createdById }}</div></td>
           <td>
             <UiBadge v-if="v.isActive === true" tone="ok" dot>{{ t('deployments.active') }}</UiBadge>
-            <span v-else class="muted sm">{{ t('deployments.inactive') }}</span>
+            <span v-if="splitWeight.has(v.versionId)" class="mono sm"> {{ splitWeight.get(v.versionId) }}%</span>
+            <span v-else-if="v.isActive !== true" class="muted sm">{{ t('deployments.inactive') }}</span>
           </td>
           <td class="sm">
             <template v-if="pubByVersion.get(v.versionId)">
               {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
-            <span v-else-if="publicationsPending" class="muted">{{ t('deployments.loading') }}</span>
+            <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />
             <span v-else class="muted">—</span>
           </td>
           <td>
@@ -227,6 +465,13 @@ useVisiblePolling(
                 data-version-preview-open
                 @click="previewVersion = v.versionId"
               >{{ t('deployments.preview') }}</UiButton>
+              <UiButton
+                v-if="v.isActive !== true && activeId"
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="openSplitFor(v)"
+              >{{ t('deployments.splitStart') }}</UiButton>
             </div>
           </td>
         </tr>
@@ -253,6 +498,93 @@ useVisiblePolling(
             :disabled="action.pending.value"
             @click="activateFromCompare"
           >{{ t('deployments.activateVersion') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+    <UiDialog
+      :open="!!activateTarget"
+      :title="activateTarget ? t('deployments.activateTitle', { version: activateTarget.versionId }) : ''"
+      width="440px"
+      alert
+      :static="action.pending.value"
+      @close="cancelActivate"
+    >
+      <div v-if="activateTarget" class="dlg-body">
+        <p style="font-size: 13px; margin: 0">
+          {{
+            activeId
+              ? t('deployments.activateReplaces', {
+                  version: activateTarget.versionId,
+                  current: activeId,
+                })
+              : t('deployments.activateNoCurrent', { version: activateTarget.versionId })
+          }}
+        </p>
+        <p
+          v-if="action.error.value"
+          role="alert"
+          style="color: var(--err); font-size: 12.5px; margin: 0"
+        >
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="cancelActivate"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            :disabled="action.pending.value"
+            @click="confirmActivate"
+            >{{
+              action.pending.value ? t('deployments.activating') : t('deployments.activate')
+            }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
+    <UiDialog
+      :open="splitOpen"
+      :title="t('deployments.splitDialogTitle')"
+      width="min(560px, 100%)"
+      @close="splitOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted sm" style="margin-top: 0">{{ t('deployments.splitDialogNote') }}</p>
+        <table class="tbl">
+          <thead><tr><th>{{ t('common.version') }}</th><th style="width: 140px">{{ t('deployments.splitPercentage') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="entry in splitEntries" :key="entry.versionId">
+              <td class="mono sm">{{ entry.versionId }}</td>
+              <td>
+                <input
+                  v-model.number="entry.percentage"
+                  type="number"
+                  min="1"
+                  max="99"
+                  step="1"
+                  class="mono"
+                  style="width: 80px"
+                  :aria-label="t('deployments.splitPercentage')"
+                />
+                <span class="muted sm"> %</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="sm" style="margin-top: 6px" :style="{ color: splitSum === 100 ? 'var(--ok, #059669)' : 'var(--err, #dc2626)' }">
+          {{ t('deployments.splitSum', { sum: splitSum }) }}
+        </div>
+        <div v-if="action.error.value" role="alert" class="sm" style="margin-top: 6px; color: var(--err, #dc2626)">{{ action.error.value }}</div>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="splitOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton
+            variant="primary"
+            :disabled="!splitValid || action.pending.value"
+            @click="submitSplit"
+          >{{ t('deployments.splitApply') }}</UiButton>
         </div>
       </div>
     </UiDialog>

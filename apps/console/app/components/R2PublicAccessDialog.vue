@@ -29,16 +29,13 @@ watch(
   }
 )
 
-const domainPath = () =>
-  `/api/v1/cells/${encodeURIComponent(props.cell)}/r2/buckets/${encodeURIComponent(current.value.bucket_name)}/domains`
+const bucketBase = computed(
+  () =>
+    `/api/v1/cells/${encodeURIComponent(props.cell)}/r2/buckets/${encodeURIComponent(current.value.bucket_name)}`
+)
+const domainPath = () => `${bucketBase.value}/domains`
 const dns = useCloudflareDns(domainPath, refreshBucket)
 watch(() => current.value.bucket_id, dns.reset)
-function bucketApi<T = unknown>(path: string, init?: Record<string, unknown>) {
-  return consoleApi<T>(
-    `/api/v1/cells/${encodeURIComponent(props.cell)}/r2/buckets/${encodeURIComponent(current.value.bucket_name)}${path}`,
-    init
-  )
-}
 async function refreshBucket() {
   try {
     const result = await consoleApi<{ buckets: R2BucketInfo[] }>(
@@ -89,7 +86,7 @@ function closeDialog() {
 async function togglePublic(enabled: boolean) {
   confirmPublic.value = false
   const changed = await mutate(
-    () => bucketApi('/public-access', { method: 'PUT', body: { enabled } }),
+    () => consoleApi(`${bucketBase.value}/public-access`, { method: 'PUT', body: { enabled } }),
     enabled ? t('r2PublicAccess.enabled') : t('r2PublicAccess.disabled')
   )
   if (changed && !enabled) dns.reset()
@@ -99,7 +96,7 @@ async function addDomain() {
   const path = domainPath()
   const done = await mutate(
     async () => {
-      const result = await bucketApi<DnsAttachment>('/domains', {
+      const result = await consoleApi<DnsAttachment>(domainPath(), {
         method: 'POST',
         body,
       })
@@ -114,7 +111,10 @@ async function verifyDomain(hostname: string) {
   dns.pause(hostname)
   const path = domainPath()
   const done = await mutate(
-    () => bucketApi('/domains/' + encodeURIComponent(hostname) + '/verify', { method: 'POST' }),
+    () =>
+      consoleApi(domainPath() + '/' + encodeURIComponent(hostname) + '/verify', {
+        method: 'POST',
+      }),
     t('cf.verifiedToast', { hostname })
   )
   if (done && path === domainPath()) dns.clear(hostname)
@@ -124,7 +124,7 @@ async function removeDomain(hostname: string) {
   confirmDomain.value = null
   const path = domainPath()
   const removed = await mutate(
-    () => bucketApi(`/domains/${encodeURIComponent(hostname)}`, { method: 'DELETE' }),
+    () => consoleApi(`${domainPath()}/${encodeURIComponent(hostname)}`, { method: 'DELETE' }),
     t('r2PublicAccess.domainRemoved')
   )
   if (removed && path === domainPath()) dns.clear(hostname)

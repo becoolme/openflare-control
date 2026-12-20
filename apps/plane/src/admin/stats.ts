@@ -10,6 +10,7 @@ import { latestReportIntervalMs, sampleFreshness } from '../metrics/freshness.js
 import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
+import { isR2DataScope } from '../r2Scope.js'
 
 /**
  * Meter rollups are per-minute buckets, so the bucket interval is the
@@ -235,6 +236,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     // map (scraped from of-provider's own exposition via the cell's
     // meter_sources). Fold them per bucket with the same delta-sum semantics
     // as the sibling counters; a point with no binding traffic carries {}.
+    // Per-worker CPU milliseconds and cold-start counts are optional meter
+    // entry fields: summing only reported values keeps a bucket with none
+    // reported as null, distinct from a reported zero.
     // The team row bounds the window from below (as in teamUsage and the
     // quota evaluator): rollups key on the deterministic worker id with no
     // FK to plane_teams, so buckets from a previous owner of a recycled team
@@ -244,7 +248,8 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       deps,
       `with entries as materialized (
         select floor(extract(epoch from r.bucket_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
-          r.bucket_start,r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests
+          r.bucket_start,r.requests,r.errors,r.response_bytes,r.cron_invocations,r.subrequests,
+          r.cpu_ms,r.cold_starts
         from plane_meter_usage_rollups r
         join plane_teams t on t.team_id=$5
         where r.cell_id=$1 and r.worker_id=$3
@@ -254,7 +259,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         select start_ms,max(bucket_start) as last_bucket_start,
           sum(requests) as requests, sum(errors) as errors,
           sum(response_bytes) as response_bytes,
-          sum(cron_invocations) as crons
+          sum(cron_invocations) as crons,
+          case when count(cpu_ms) > 0 then sum(cpu_ms) end as cpu_ms,
+          case when count(cold_starts) > 0 then sum(cold_starts) end as cold_starts
         from entries group by 1
       ), calls as (
         select start_ms,k,sum(v::numeric) as total from entries
@@ -263,7 +270,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         select start_ms,jsonb_object_agg(k,total) as subrequests from calls group by 1
       )
       select totals.start_ms,totals.last_bucket_start,requests,errors,response_bytes,crons,
-        coalesce(kinds.subrequests,'{}') as subrequests
+        coalesce(kinds.subrequests,'{}') as subrequests,cpu_ms,cold_starts
       from totals left join kinds using(start_ms) order by 1`,
       [cellId, windowMs, workerId(teamId, name), stepMs, teamId]
     )
@@ -286,6 +293,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           subrequests: Object.fromEntries(
             Object.entries(row.subrequests ?? {}).map(([k, v]) => [k, Number(v)])
           ),
+          // Null means no meter entry in this bucket reported the measurement
+          // (an older runtime, or a bucket before instrumentation); 0 is a
+          // reported zero.
+          cpuMs: row.cpu_ms === null ? null : Number(row.cpu_ms),
+          coldStarts: row.cold_starts === null ? null : Number(row.cold_starts),
         })),
       },
     })
@@ -444,7 +456,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         cell,
       ])
       const caps = (cellRow?.capabilities ?? {}) as Record<string, unknown>
-      if (caps.r2 === true) {
+      if (caps.r2 === true && !isR2DataScope(String(bucket.team_id), String(bucket.bucket_id))) {
+        opError =
+          'bucket identity is not supported by this cell runtime; migrate or recreate the bucket'
+      } else if (caps.r2 === true) {
         // Coalesce concurrent refreshes: wait on an in-flight op instead of
         // enqueueing one scan per console request. The pending-select and the
         // insert must be one critical section — separate awaits let every
@@ -465,13 +480,15 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             if (pendingOp) return pendingOp.id
             const created = randomUUID()
             await client.query(
-              `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds')`,
+              `insert into plane_cell_ops
+                 (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id)
+               values ($1,$2,'',$3,'R2_STATS',$4, now() + interval '30 seconds', $5)`,
               [
                 created,
                 cell,
                 bucket.bucket_id,
                 { tenantId: bucket.team_id, bucketId: bucket.bucket_id },
+                bucket.team_id,
               ]
             )
             return created
@@ -615,6 +632,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       data: {
         queueId: id,
         deliveryDelaySeconds: queue.delivery_delay_seconds,
+        messageRetentionMs: stats?.messageRetentionMs ?? null,
         consumers: consumerWorkers.length,
         producers: producerWorkers.length,
         consumerWorkers,

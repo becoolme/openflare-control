@@ -8,6 +8,7 @@ const bindingTypeByEntry = {
   queue: 'QUEUE',
   vectorize: 'VECTORIZE',
   service: 'SERVICE',
+  mtlsCertificate: 'MTLS_CERTIFICATE',
 }
 
 export function loadSurface(root) {

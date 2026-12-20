@@ -11,7 +11,7 @@ import {
   signAndRecordCellPublication,
   ofDesiredAckSchema,
 } from 'openflare-control'
-import { collectRenderInputs } from '../renderInputs.js'
+import { createRenderInputsCache, loadRenderInputs } from '../renderInputsCache.js'
 import { ifNoneMatchMatches } from '../httpCache.js'
 import { MAX_BODY, readJson } from '../requestJson.js'
 import { readBoundedStream } from '../admin/context.js'
@@ -26,6 +26,7 @@ import {
   registerCellOpsReadRoutes,
 } from './cellOpsRoutes.js'
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
+import { isD1SessionToken } from '../d1Session.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -326,11 +327,23 @@ export function registerInternalCellRoutes(
     }
   })
 
+  // Render inputs contain every worker and container secret of the cell;
+  // changes are rare, while the cell polls every 10s. Cache the serialized
+  // snapshot per cell behind the database invalidation watermark (see the
+  // plane_render_inputs_dirty triggers in schema.sql) and honor
+  // conditional-fetch like `/desired` does.
+  const renderInputsCache = createRenderInputsCache()
   app.get('/api/internal/clusters/:clusterId/of/render-inputs', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const inputs = await collectRenderInputs(deps.pool, cellId, deps.secrets)
-      return c.body(JSON.stringify(inputs), 200, { 'Content-Type': 'application/json' })
+      const snapshot = await loadRenderInputs(renderInputsCache, deps.pool, cellId, deps.secrets)
+      if (ifNoneMatchMatches(c.req.header('if-none-match'), snapshot.etag)) {
+        return c.body(null, 304, { ETag: snapshot.etag })
+      }
+      return c.body(snapshot.body, 200, {
+        'Content-Type': 'application/json',
+        ETag: snapshot.etag,
+      })
     } catch (error) {
       return respondError(c, error)
     }
@@ -374,6 +387,17 @@ export function registerInternalCellRoutes(
                      end
                    ) as worker
                   where worker -> 'activeVersion' ->> 'artifactDigest' = $2
+                     or exists (
+                       select 1
+                         from jsonb_array_elements(
+                           case
+                             when jsonb_typeof(worker -> 'trafficSplit') = 'array'
+                               then worker -> 'trafficSplit'
+                             else '[]'::jsonb
+                           end
+                         ) as split_member
+                        where split_member ->> 'artifactDigest' = $2
+                     )
                )
             )
           limit 1`,
@@ -561,7 +585,13 @@ export function registerInternalCellRoutes(
         }
       }
       for (const raw of acks.slice(0, 500)) {
-        const ack = raw as { seq?: unknown; status?: unknown; result?: unknown; error?: unknown }
+        const ack = raw as {
+          seq?: unknown
+          status?: unknown
+          result?: unknown
+          error?: unknown
+          bookmark?: unknown
+        }
         const seq = Number(ack.seq)
         const status = ack.status
         if (
@@ -573,6 +603,17 @@ export function registerInternalCellRoutes(
           continue
         }
         const pending = pendingOps.get(seq)
+        let bookmark: string | null = null
+        if (ack.bookmark !== undefined && ack.bookmark !== null) {
+          if (typeof ack.bookmark !== 'string' || !isD1SessionToken(ack.bookmark)) {
+            malformed++
+            continue
+          }
+          // Only a DONE EXECUTE response carries a session bookmark. Other op
+          // kinds may reuse the cell's bookmark-enabled execute client but do
+          // not participate in D1 sessions.
+          if (status === 'DONE' && pending?.kind === 'EXECUTE') bookmark = ack.bookmark
+        }
         if (pending?.kind === 'PROMOTE' && status === 'DONE') {
           if (!signing) {
             console.warn('[openflare-plane] PROMOTE ack refused: signing is not configured')
@@ -593,6 +634,7 @@ export function registerInternalCellRoutes(
               status,
               result: ack.result ?? null,
               error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+              bookmark,
             })
             if (!op) return { acked: false, published: false }
             if (status !== 'DONE' || op.kind !== 'PROMOTE') {

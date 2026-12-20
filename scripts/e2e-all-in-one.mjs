@@ -23,6 +23,7 @@ import { verifyD1Metrics } from './verify-d1-metrics.mjs'
 import { verifyD1TimeTravelMigrations } from './verify-d1-time-travel-migrations.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { verifyR2 } from './verify-r2.mjs'
+import { verifyKvPurge } from './verify-kv-purge.mjs'
 import { verifyR2Public } from './verify-r2-public.mjs'
 import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
@@ -691,7 +692,37 @@ await verifyWorkerCompatibility({
   team,
   name: 'compat-' + suffix,
 })
-await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyQueueRoundtrip({
+  api,
+  waitFor,
+  ingress,
+  cell: CELL,
+  team,
+  name: 'q-' + suffix,
+  // Prove the DROP against of-sql's own local queue store, not the op result:
+  // queues live under /data/queues/<shard>/<id> in the of-sql container.
+  queueStorageExists: (queueId) => {
+    const found = execFileSync(
+      'docker',
+      [
+        'compose',
+        ...composeArgs,
+        'exec',
+        '-T',
+        'of-sql',
+        'find',
+        '/data/queues',
+        '-type',
+        'd',
+        '-name',
+        queueId,
+        '-print',
+      ],
+      { encoding: 'utf8' }
+    )
+    return found.trim().length > 0
+  },
+})
 await verifyBrowserRun({ api, waitFor, ingress, cell: CELL, team, name: 'br-' + suffix })
 await verifyHyperdrive({
   api,
@@ -763,6 +794,15 @@ await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: A
 await verifyCronRun({ api, waitFor, ingress, cell: CELL, team, name: 'cr-' + suffix })
 // Vectorize restarts of-provider for its persistence proof; keep it last so
 // that backend restart cannot perturb any other verifier's in-flight state.
+await verifyKvPurge({
+  api,
+  waitFor,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: `kv-purge-${suffix}`,
+})
+
 await verifyVectorize({
   api,
   waitFor,
@@ -774,5 +814,5 @@ await verifyVectorize({
 })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + cron manual run exactness + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + queue DROP store check + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + cron manual run exactness + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
 )

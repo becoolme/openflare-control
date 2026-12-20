@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { browserRunRunnerSource } from './admin/browserRunner.js'
 
 const runnerEntry = `data:text/javascript;base64,${Buffer.from(browserRunRunnerSource).toString(
@@ -113,7 +113,13 @@ class FakeCdpSocket {
       url: string
       resourceType?: string
     },
-    private readonly output: { html?: string; screenshot?: string; pdf?: string } = {}
+    private readonly output: {
+      html?: string
+      screenshot?: string
+      pdf?: string
+      cdpError?: { method: string; message: string }
+      navigationError?: string
+    } = {}
   ) {}
 
   addEventListener(type: string, listener: (event: { data: string }) => void) {
@@ -133,7 +139,12 @@ class FakeCdpSocket {
     const message = JSON.parse(raw) as FakeCdpMessage
     this.sent.push(message)
     queueMicrotask(() => {
-      this.emit({ id: message.id, result: this.resultFor(message) })
+      const cdpError = this.output.cdpError
+      if (cdpError && cdpError.method === message.method) {
+        this.emit({ id: message.id, error: { message: cdpError.message } })
+      } else {
+        this.emit({ id: message.id, result: this.resultFor(message) })
+      }
       if (message.method === 'Fetch.enable' && this.paused) {
         this.emit({
           method: 'Fetch.requestPaused',
@@ -152,6 +163,9 @@ class FakeCdpSocket {
   private resultFor(message: FakeCdpMessage): Record<string, unknown> {
     if (message.method === 'Target.createTarget') return { targetId: 'target-1' }
     if (message.method === 'Target.attachToTarget') return { sessionId: 'session-1' }
+    if (message.method === 'Page.navigate' && this.output.navigationError) {
+      return { errorText: this.output.navigationError }
+    }
     if (message.method === 'Page.getFrameTree') {
       return { frameTree: { frame: { id: 'frame-1' } } }
     }
@@ -181,7 +195,13 @@ async function runEmbeddedQuickAction(
   input: Record<string, unknown>,
   paused?: { url: string; resourceType?: string },
   action: 'content' | 'screenshot' | 'pdf' = 'content',
-  output: { html?: string; screenshot?: string; pdf?: string } = {}
+  output: {
+    html?: string
+    screenshot?: string
+    pdf?: string
+    cdpError?: { method: string; message: string }
+    navigationError?: string
+  } = {}
 ) {
   const token = 'browser-run-token-0123456789abcdef'
   const socket = new FakeCdpSocket(paused, output)
@@ -284,6 +304,56 @@ describe('browser-run runner egress guard', () => {
     expect(result.response.status).toBe(200)
     expect(result.sent.some((message) => message.method === 'Fetch.failRequest')).toBe(true)
     expect(result.sent.some((message) => message.method === 'Fetch.continueRequest')).toBe(false)
+  })
+})
+
+describe('browser-run runner error boundary', () => {
+  it('returns generic text for unexpected browser errors and logs the cause', async () => {
+    const sensitive = 'browser backend dial 10.23.4.5:9222 refused'
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let result
+    try {
+      result = await runEmbeddedQuickAction(
+        { url: 'https://public.example/' },
+        undefined,
+        'content',
+        {
+          cdpError: { method: 'Target.createTarget', message: sensitive },
+        }
+      )
+      const logLine = String(logSpy.mock.calls[0]?.[0])
+      expect(logLine).toContain('browser-run action failed')
+      expect(logLine).toContain(sensitive)
+    } finally {
+      logSpy.mockRestore()
+    }
+
+    expect(result.response.status).toBe(502)
+    expect(result.payload).toEqual({ error: 'browser run failed' })
+    expect(JSON.stringify(result.payload)).not.toContain('10.23.4.5')
+  })
+
+  it('logs the browser error code of a failed navigation without returning it', async () => {
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let result
+    let logged
+    try {
+      result = await runEmbeddedQuickAction(
+        { url: 'https://public.example/' },
+        undefined,
+        'content',
+        { navigationError: 'net::ERR_NAME_NOT_RESOLVED' }
+      )
+      logged = logSpy.mock.calls.map((call) => String(call[0]))
+    } finally {
+      logSpy.mockRestore()
+    }
+
+    expect(result.response.status).toBe(502)
+    expect(result.payload).toEqual({ error: 'navigation failed' })
+    expect(logged).toEqual([
+      'browser-run action failed: navigation failed: net::ERR_NAME_NOT_RESOLVED',
+    ])
   })
 })
 

@@ -300,6 +300,78 @@ export const BackupDestination = named(
     'legacy endpoint userinfo is masked.'
 )
 
+export const MtlsCertificate = named(
+  'MtlsCertificate',
+  z.looseObject({
+    certificateId: z.string().regex(/^[a-z0-9]{26}$/),
+    name: z.string(),
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    subject: z.string(),
+    issuer: z.string(),
+    serialNumber: z.string(),
+    chainCertificates: z.number().int(),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    status: z.enum(['not-yet-valid', 'active', 'expired']),
+    revision: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'Metadata for one team mTLS client certificate. The certificate chain and private key are never returned; expiry is explicit through `notAfter` and `status`.'
+)
+
+export const LogExportDestination = named(
+  'LogExportDestination',
+  z.union([
+    z.looseObject({
+      type: z.literal('webhook'),
+      url: z.string(),
+      secretConfigured: z.literal(true),
+    }),
+    z.looseObject({
+      type: z.literal('s3'),
+      endpoint: z.string(),
+      bucket: z.string(),
+      accessKeyId: z.string(),
+      region: z.string(),
+      prefix: z.string(),
+      secretAccessKeyConfigured: z.literal(true),
+    }),
+  ]),
+  'Public destination metadata. Webhook URLs are masked when they carry query credentials; signing secrets and object-store secret keys are write-only.'
+)
+
+export const LogExport = named(
+  'LogExport',
+  z.looseObject({
+    exportId: z.string(),
+    teamId: z.string(),
+    workerId: z.string().nullable(),
+    workerName: z.string().nullable(),
+    name: z.string(),
+    enabled: z.boolean(),
+    destination: LogExportDestination,
+    format: z.literal('ndjson'),
+    batchIntervalMs: z.number().int(),
+    batchSize: z.number().int(),
+    startAtMs: z.number().int(),
+    cursor: z.string().nullable(),
+    cursorTsMs: z.number().int().nullable(),
+    nextAttemptAt: timestamp,
+    leaseExpiresAt: timestamp,
+    consecutiveFailures: z.number().int(),
+    lastError: z.string().nullable(),
+    lastErrorAt: timestamp,
+    lastSuccessAt: timestamp,
+    lastDeliveryId: z.string().nullable(),
+    lastBatchRecords: z.number().int().nullable(),
+    lastBatchBytes: z.number().int().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'One team-owned batched worker-log export and its operator-visible delivery state.'
+)
+
 export const RegistryCredential = named(
   'RegistryCredential',
   z.looseObject({
@@ -578,37 +650,7 @@ export const DeploymentStatePointer = named(
   'Pointer to the publication/readiness poll for a deployment mutation.'
 )
 
-export const WorkerPendingTemplate = named(
-  'WorkerPendingTemplate',
-  z.looseObject({
-    name: z.string(),
-    attemptId: z.string(),
-    deploy: z.looseObject({
-      method: z.literal('POST'),
-      path: z.string().describe('Concrete template-deployment URL for this Worker.'),
-      body: z.looseObject({ attemptId: z.string() }),
-    }),
-  }),
-  'Stored template creation attempt and the exact call required to finish it.'
-)
-
-export const Worker = named(
-  'Worker',
-  z.looseObject({
-    workerId: z.string(),
-    teamId: z.string(),
-    clusterId: z.string(),
-    name: z.string(),
-    runtime: z.string(),
-    status: z.enum(['ACTIVE', 'PENDING_TEMPLATE', 'SUSPENDED', 'DELETED']),
-    activeVersionId: z.string().nullable(),
-    entrypoint: z.string(),
-    compatibilityDate: z.string(),
-    statusReason: z.string().nullable(),
-    deployedAt: timestamp,
-    pendingTemplate: WorkerPendingTemplate.optional(),
-  })
-)
+export { Worker, WorkerPendingTemplate } from './workerSchema.js'
 
 export const WorkerVersion = named(
   'WorkerVersion',
@@ -631,6 +673,7 @@ export const WorkerVersion = named(
     status: z.enum(['UPLOADED', 'ACTIVE', 'SUPERSEDED', 'FAILED']),
     statusReason: z.string().nullable(),
     createdAt: z.string(),
+    keepVars: z.boolean().optional(),
     bindings: z.array(z.looseObject({})),
   }),
   'An immutable Worker version. Additional configuration fields are returned verbatim.'
@@ -866,21 +909,7 @@ export const D1Insight = named(
   'One normalized query shape aggregated over the requested window.'
 )
 
-export const Queue = named(
-  'Queue',
-  z.looseObject({
-    queue_id: z.string(),
-    team_id: z.string(),
-    cluster_id: z.string(),
-    name: z.string(),
-    delivery_delay_seconds: z.number().int().nullable(),
-    http_pull: z.boolean(),
-    http_max_retries: z.number().int(),
-    http_dead_letter_queue: z.string().nullable(),
-    http_dead_letter_queue_id: z.string().nullable(),
-    created_at: z.string(),
-  })
-)
+export { Queue } from './queueSchema.js'
 
 export const Hyperdrive = named(
   'Hyperdrive',

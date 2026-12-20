@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
@@ -30,6 +31,7 @@ const route = useRoute()
 const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
 const { activeCell } = useCellSelection()
+const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
 
@@ -103,6 +105,9 @@ async function load(background = false) {
 function isCurrent(cell: string, queueId: string) {
   return activeCell.value === cell && queue.value?.queue_id === queueId
 }
+/** Before the first snapshot there is nothing to report: neither zeros nor
+ *  "not reported". */
+const statsLoading = computed(() => !stats.value && !loadError.value)
 async function loadStats(seq = loadSeq) {
   const target = queue.value
   if (!target) return
@@ -170,6 +175,9 @@ const deadLetterTarget = computed(() => {
 const editing = ref(false)
 const delayInput = ref<number | ''>(0)
 const delayValid = computed(() => intInRange(delayInput.value, 0, 86400))
+const delayDirty = computed(
+  () => editing.value && delayInput.value !== (queue.value?.delivery_delay_seconds ?? 0)
+)
 function startEdit() {
   delayInput.value = queue.value?.delivery_delay_seconds ?? 0
   editing.value = true
@@ -187,6 +195,78 @@ async function saveDelay() {
   )
   if (done !== undefined) {
     editing.value = false
+    await load(true)
+  }
+}
+
+/* ---- message retention: desired catalog value plus ordered QUEUE_CONFIG op ---- */
+const DEFAULT_RETENTION_SECONDS = 345_600
+const retentionEditing = ref(false)
+const retentionInput = ref<number | ''>(DEFAULT_RETENTION_SECONDS)
+const configuredRetentionSeconds = computed(
+  () => queue.value?.message_retention_period_seconds ?? DEFAULT_RETENTION_SECONDS
+)
+const effectiveRetentionSeconds = computed(() =>
+  stats.value?.messageRetentionMs == null ? null : Math.round(stats.value.messageRetentionMs / 1000)
+)
+const retentionValid = computed(() => intInRange(retentionInput.value, 60, 1_209_600))
+const retentionDirty = computed(
+  () => retentionEditing.value && retentionInput.value !== configuredRetentionSeconds.value
+)
+const retentionSupported = computed(() => cellHasCapability('queueMessageRetention'))
+const retentionUnsupported = computed(() => !capsResolving.value && !retentionSupported.value)
+const effectiveRetentionDiffers = computed(
+  () =>
+    effectiveRetentionSeconds.value != null &&
+    effectiveRetentionSeconds.value !== configuredRetentionSeconds.value
+)
+function startRetentionEdit() {
+  retentionInput.value = configuredRetentionSeconds.value
+  retentionEditing.value = true
+}
+async function saveRetention() {
+  const target = queue.value
+  if (!target || !retentionValid.value || retentionUnsupported.value) return
+  const seconds = retentionInput.value as number
+  const cell = activeCell.value
+  const done = await action.run(
+    async () => {
+      const updated = await consoleApi<{ configOp?: { opId: string } }>(
+        base() + '/' + encodeURIComponent(target.queue_id),
+        {
+          method: 'PATCH',
+          body: { messageRetentionPeriodSeconds: seconds },
+        }
+      )
+      const opId = updated.configOp?.opId
+      if (!opId) throw new Error(t('queueDetail.retention.opMissing'))
+      let op
+      try {
+        op = await waitForOp(cell, opId, 8000)
+      } catch (e) {
+        if (e instanceof OpOutcomeUnknownError)
+          throw new Error(t('queueDetail.operationOutcomeUnknown', { op: e.opId }))
+        throw e
+      }
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        throw new Error(
+          t('queueDetail.retention.failed', {
+            error: op.error ?? op.status,
+            op: op.id,
+          })
+        )
+      }
+      return op.status
+    },
+    {
+      success: (status) =>
+        status === 'DONE'
+          ? t('queueDetail.retention.saved', { seconds })
+          : t('queueDetail.retention.pending', { seconds }),
+    }
+  )
+  if (done !== undefined) {
+    retentionEditing.value = false
     await load(true)
   }
 }
@@ -231,6 +311,7 @@ const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
 )
 const canSend = computed(() => !!sendBody.value.trim() && !sendError.value && sendDelayValid.value)
+const sendDirty = computed(() => showSend.value && sendBody.value !== '')
 /** Idempotency key for the send intent in the open dialog. Kept across an
  *  unknown outcome so pressing Publish again (or a later retry with the
  *  same body) replays the original op instead of delivering twice; dropped
@@ -378,7 +459,7 @@ interface OpOutcome {
   opId: string
 }
 async function queueOperation(
-  endpoint: string,
+  endpoint: 'consumer/http' | 'messages/pull' | 'messages/ack',
   body: Record<string, unknown>,
   waitMs = 12000
 ): Promise<OpOutcome> {
@@ -407,12 +488,26 @@ async function queueOperation(
 const maxRetries = ref<number | ''>(3)
 const deadLetterQueue = ref('')
 const configDirty = ref(false)
+const configBaseline = ref({ maxRetries: 3 as number | '', deadLetterQueue: '' })
 watch(queue, (value, old) => {
   if (configDirty.value && value?.queue_id === old?.queue_id) return
   maxRetries.value = value?.http_max_retries ?? 3
   deadLetterQueue.value = value?.http_dead_letter_queue ?? ''
+  configBaseline.value = {
+    maxRetries: maxRetries.value,
+    deadLetterQueue: deadLetterQueue.value,
+  }
   configDirty.value = false
 })
+const pullConfigDirty = computed(
+  () =>
+    configDirty.value &&
+    (maxRetries.value !== configBaseline.value.maxRetries ||
+      deadLetterQueue.value !== configBaseline.value.deadLetterQueue)
+)
+useDirtyGuard(
+  computed(() => delayDirty.value || retentionDirty.value || pullConfigDirty.value || sendDirty.value)
+)
 const dlqName = computed(() => deadLetterQueue.value.trim())
 const dlqError = computed(() => {
   if (!dlqName.value) return ''
@@ -679,17 +774,17 @@ watch(
       <div class="q-metrics">
         <UiMetricCard :label="t('queueDetail.metric.backlog')"
           ><template #value
-            ><span v-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.backlog" /></template
           ><UiMetricFoot
             ><template v-if="stats?.backlogBytes != null"
               ><UiNum :value="stats.backlogBytes" kind="bytes" /></template
-            ><template v-else>{{ t('queueDetail.metric.sizeNotReported') }}</template></UiMetricFoot
+            ><template v-else-if="stats">{{ t('queueDetail.metric.sizeNotReported') }}</template><template v-else>{{ statsLoading ? t('common.loading') : t('common.unavailable') }}</template></UiMetricFoot
           ></UiMetricCard
         >
         <UiMetricCard :label="t('queueDetail.metric.inFlight')"
           ><template #value
-            ><span v-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.inFlight" /></template
           ><UiMetricFoot v-if="stats?.visible != null || stats?.delayed != null"
             ><UiNum :value="stats?.visible" /> {{ t('queueDetail.metric.visible') }} ·
@@ -698,7 +793,7 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.oldestMessage')"
           ><template #value
-            ><span v-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
               stats.backlog === 0 ? t('queueDetail.metric.queueEmpty') : t('queueDetail.notReported')
             }}</span
             ><UiNum v-else :value="stats?.oldestMessageAgeMs" kind="duration" /></template
@@ -706,7 +801,7 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.deadLetter')"
           ><template #value
-            ><span v-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.deadLetterDepth" /></template
           ><UiMetricFoot
             ><NuxtLink v-if="deadLetterTarget" :to="queuePath(deadLetterTarget)" class="q-link"
@@ -716,9 +811,23 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.acknowledged')"
           ><template #value
-            ><span v-if="stats?.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
-            ><UiNum v-else :value="stats.delivered" /></template
-          ><UiMetricFoot>{{ sampledLabel }}</UiMetricFoot></UiMetricCard
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiNum v-else :value="stats?.delivered" /></template
+          ><UiMetricFoot>{{ statsLoading ? t('common.loading') : sampledLabel }}</UiMetricFoot></UiMetricCard
+        >
+        <UiMetricCard :label="t('queueDetail.retention.metric')"
+          ><template #value
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.messageRetentionMs == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiNum v-else :value="stats?.messageRetentionMs" kind="duration" /></template
+          ><UiMetricFoot
+            >{{ t('queueDetail.retention.configured') }}
+            {{ localizedSecondsHint(configuredRetentionSeconds) }}<template v-if="queue.message_retention_period_seconds == null">
+              ({{ t('queueDetail.retention.default') }})</template
+            ><template v-if="effectiveRetentionDiffers">
+              · {{ t('queueDetail.retention.effective') }}
+              {{ localizedSecondsHint(effectiveRetentionSeconds) }}</template
+            ></UiMetricFoot
+          ></UiMetricCard
         >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{
@@ -769,6 +878,61 @@ watch(
             <UiButton variant="secondary" size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
           </template>
         </form>
+        <UiBanner v-if="retentionUnsupported" tone="info" icon="info" style="margin-top: 12px">
+          {{ t('queueDetail.retention.unsupported') }}</UiBanner
+        >
+        <form class="q-row" style="font-size: 13px; margin-top: 10px" @submit.prevent="saveRetention">
+          <span class="muted">{{ t('queueDetail.retention.label') }}</span>
+          <template v-if="retentionEditing">
+            <input
+              v-model.number="retentionInput"
+              class="inp"
+              type="number"
+              min="60"
+              max="1209600"
+              step="1"
+              required
+              :aria-label="t('queueDetail.retention.aria')"
+              style="width: 110px"
+              :aria-invalid="!retentionValid"
+            />
+            <span class="muted"
+              >{{ t('queueDetail.seconds') }}{{
+                retentionValid && (retentionInput as number) >= 60
+                  ? ' · ' + localizedSecondsHint(retentionInput as number)
+                  : ''
+              }}</span
+            >
+            <UiButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              :disabled="action.pending.value || !retentionValid || retentionUnsupported"
+              >{{ t('common.save') }}</UiButton
+            >
+            <UiButton variant="secondary" size="sm" @click="retentionEditing = false">{{ t('common.cancel') }}</UiButton>
+            <span v-if="!retentionValid" class="q-err">{{ t('queueDetail.retention.range') }}</span>
+          </template>
+          <template v-else>
+            <span class="num">{{ localizedSecondsHint(configuredRetentionSeconds) }}</span>
+            <span v-if="queue.message_retention_period_seconds == null" class="muted"
+              >({{ t('queueDetail.retention.default') }})</span
+            >
+            <span v-if="effectiveRetentionDiffers" class="muted"
+              >· {{ t('queueDetail.retention.effective') }}
+              {{ localizedSecondsHint(effectiveRetentionSeconds) }}</span
+            >
+            <UiSkeleton v-if="capsResolving" width="64px" height="22px" />
+            <UiButton
+              v-else
+              variant="secondary"
+              size="sm"
+              :disabled="retentionUnsupported"
+              @click="startRetentionEdit"
+              >{{ t('common.edit') }}</UiButton
+            >
+          </template>
+        </form>
       </section>
 
       <section class="card" style="padding: 16px">
@@ -776,9 +940,11 @@ watch(
         <div class="q-cols">
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.producers') }} <span class="muted">· {{ producerWorkers.length }}</span></h3
+              >{{ t('queueDetail.producers') }} <span v-if="stats" class="muted">· {{ producerWorkers.length }}</span></h3
             >
-            <p v-if="!producerWorkers.length" class="muted q-empty"
+            <UiSkeleton v-if="statsLoading" :lines="2" />
+            <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
+            <p v-else-if="!producerWorkers.length" class="muted q-empty"
               >{{ t('queueDetail.noProducers') }}</p
             >
             <ul v-else class="q-list">
@@ -794,9 +960,11 @@ watch(
           </div>
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.workerConsumers') }} <span class="muted">· {{ consumerWorkers.length }}</span></h3
+              >{{ t('queueDetail.workerConsumers') }} <span v-if="stats" class="muted">· {{ consumerWorkers.length }}</span></h3
             >
-            <p v-if="!consumerWorkers.length" class="muted q-empty"
+            <UiSkeleton v-if="statsLoading" :lines="2" />
+            <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
+            <p v-else-if="!consumerWorkers.length" class="muted q-empty"
               >{{ t('queueDetail.noConsumers') }}
               {{ queue.http_pull ? t('queueDetail.httpPullDelivers') : '' }}</p
             >

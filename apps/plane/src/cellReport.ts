@@ -204,6 +204,10 @@ const queueStatsSchema = z
     backlog: z.number().int(),
     backlogBytes: z.number().int(),
     oldestMessageTimestampMs: z.number().int().nullable(),
+    // Effective per-queue retention in milliseconds. Optional because the
+    // pinned runtime may predate the queue-retention report field; absent
+    // means unknown, never a fabricated four-day default.
+    messageRetentionMs: z.number().int().min(60_000).max(1_209_600_000).multipleOf(1000).optional(),
     visible: z.number().int(),
     inFlight: z.number().int(),
     delayed: z.number().int(),

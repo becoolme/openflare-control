@@ -1,7 +1,12 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, watch, computed } from 'vue'
 import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
+import { en } from '~/locales/en'
+import { useI18n } from '~/composables/useI18n'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -55,10 +60,13 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     .findAll('button')
     .find((b) => b.text().includes('New rule'))!
     .trigger('click')
+  expect(dirtyGuardActive.value).toBe(false)
   await w.get('input[maxlength="80"]').setValue('Test')
+  expect(dirtyGuardActive.value).toBe(true)
   await w.get('select').setValue('web')
   await w.get('form').trigger('submit')
   await flushPromises()
+  expect(dirtyGuardActive.value).toBe(false)
   expect(api.mock.calls[1]?.[1]).toMatchObject({
     method: 'PUT',
     body: {
@@ -71,6 +79,87 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     },
   })
   w.unmount()
+})
+
+it('labels path templates with the canonical matching warning in the chooser and editor', async () => {
+  for (const [k, v] of Object.entries({ ref, watch, computed })) vi.stubGlobal(k, v)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  vi.stubGlobal('useAction', () => ({
+    pending: ref(false),
+    error: ref(null),
+    run: (fn: () => unknown) => fn(),
+  }))
+  const api = vi.fn().mockResolvedValue(securityView())
+  vi.stubGlobal('consoleApi', api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  const warning = en['edge.pathWarning']
+  expect(warning).toMatch(/percent-encoded/i)
+  expect(warning).toMatch(/percent-decoded once/i)
+  expect(warning).toMatch(/duplicate slashes/i)
+  expect(warning).toMatch(/dot segments/i)
+  expect(warning).toMatch(/malformed encoding/i)
+  expect(warning).toContain('not complete sensitive-file protection')
+  expect(warning).toMatch(/case-sensitive/i)
+  expect(warning).not.toMatch(/raw path/i)
+  expect(w.find('[role="note"]').text()).toBe(warning)
+  const formConditions = () => ({
+    values: w
+      .findAll('form input[maxlength="256"]')
+      .map((el) => (el.element as HTMLInputElement).value),
+    operators: w
+      .findAll('form select[aria-label="Operator"]')
+      .map((el) => (el.element as HTMLSelectElement).value),
+  })
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Sensitive files')!
+    .trigger('click')
+  expect(w.find('form [role="note"]').text()).toBe(warning)
+  expect(formConditions()).toEqual({
+    values: ['/.env', '/.git/', '/.git'],
+    operators: ['is', 'prefix', 'is'],
+  })
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Cancel')!
+    .trigger('click')
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Admin paths')!
+    .trigger('click')
+  expect(w.find('form [role="note"]').text()).toBe(warning)
+  expect(formConditions()).toEqual({
+    values: ['/admin', '/admin/'],
+    operators: ['is', 'prefix'],
+  })
+  w.unmount()
+})
+
+it('documents canonical path and query matching in the edge-security guide', () => {
+  const docs = readFileSync(join(process.cwd(), '../../docs/edge-security.md'), 'utf8')
+  const text = docs.replace(/\s+/g, ' ')
+  expect(text).toMatch(/condition values may be written decoded or percent-encoded/i)
+  expect(text).toMatch(/percent-decoded once/i)
+  expect(text).toMatch(/duplicate slash/i)
+  expect(text).toMatch(/dot segment/i)
+  expect(text).toMatch(/up to three canonical forms/i)
+  expect(text).toMatch(/malformed percent triplet/i)
+  expect(text).toMatch(/matches every condition on that field/i)
+  expect(text).toContain('/%2eenv')
+  expect(text).toContain('/%2egit/config')
+  expect(text).toContain('/admin/../admin')
+  expect(text).toContain('/%2561dmin')
+  expect(text).toMatch(/not complete sensitive-file protection/i)
+  expect(text).toMatch(/upstream rewrites/i)
+  expect(text).not.toMatch(/without URL decoding/i)
+  expect(text).not.toMatch(/raw request path/i)
 })
 
 it('discards stale team responses, filters app ports by host and clears data on permission loss', async () => {
@@ -667,4 +756,50 @@ it('protects referenced rules from deletion or moving before a Skip', async () =
   await w.get('input[max="10000"]').setValue(101)
   expect(w.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
   w.unmount()
+})
+
+it('renders list entry counts through the edge.ip label and event times in the active locale', async () => {
+  const original = en['edge.ip']
+  ;(en as Record<string, string>)['edge.ip'] = 'IP / CIDR localized probe'
+  useI18n().setLocale('en')
+  const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
+  try {
+    const view = securityView({
+      lists: [{ id: 'list-1', name: 'Office', entries: ['192.0.2.5/24'] }],
+      events: [
+        {
+          time: 1_700_000_000_000,
+          action: 'block',
+          simulate: false,
+          rule: 'r1',
+          resource: '',
+          host: 'app.example.test',
+          country: null,
+          asn: null,
+        },
+      ],
+    })
+    const api = vi.fn().mockResolvedValue(view)
+    stubSecurityGlobals(api)
+    const w = mount(EdgeSecurity, {
+      props: { team: 'alpha' },
+      global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+    })
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Events')!
+      .trigger('click')
+    expect(dateSpy.mock.calls.some((call) => call[0] === 'en')).toBe(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'IP lists')!
+      .trigger('click')
+    expect(w.text()).toContain('1 IP / CIDR localized probe')
+    w.unmount()
+  } finally {
+    ;(en as Record<string, string>)['edge.ip'] = original
+    dateSpy.mockRestore()
+    useI18n().setLocale('en')
+  }
 })

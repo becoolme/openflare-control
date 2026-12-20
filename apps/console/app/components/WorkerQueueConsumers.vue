@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { QueueInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import type { QueueInfo } from '~/composables/queueApiTypes'
 interface Consumer {
   queueId: string
   queueName: string
@@ -17,6 +18,7 @@ const props = defineProps<{
   disabled: boolean
 }>()
 const emit = defineEmits<{ change: [consumers: Consumer[]] }>()
+const { t } = useI18n()
 const options = ref<QueueInfo[]>([])
 const form = ref<Partial<Consumer>>({})
 const error = ref('')
@@ -122,7 +124,9 @@ function save() {
           <UiSelect
             :value="form.queueId || ''"
             @change="choose(($event.target as HTMLSelectElement).value)"
-            ><option disabled value="">Choose queue</option
+            ><option disabled value="">{{
+              loading && !options.length ? t('common.loading') : 'Choose queue'
+            }}</option
             ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
               q.name
             }}</option></UiSelect

@@ -7,6 +7,7 @@ import { consoleApi } from '~/composables/useConsoleApi'
 import { useAction } from '~/composables/useAction'
 import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import {
   presentAccountLink,
   type ConsoleUser,
@@ -63,6 +64,15 @@ const inviteForm = reactive({
   teamRole: 'viewer' as 'deployer' | 'viewer',
 })
 const shownLink = ref<ShownLink | null>(null)
+const inviteDirty = computed(
+  () =>
+    inviteDialogOpen.value &&
+    (inviteForm.email !== '' ||
+      inviteForm.platformRole !== 'member' ||
+      inviteForm.teamId !== '' ||
+      inviteForm.teamRole !== 'viewer')
+)
+useDirtyGuard(inviteDirty, { contextSensitive: false })
 
 const openInvites = computed(() => invites.value.filter((invite) => invite.status === 'pending'))
 const teamName = (teamId: string | null) =>
@@ -229,7 +239,7 @@ function inviteRoleLabel(invite: InviteInfo) {
       </div>
     </div>
 
-    <UiSkeletonRows v-if="loading" :rows="6" :cols="7" />
+    <UiSkeleton v-if="loading" :lines="6" />
 
     <template v-else>
       <section class="users-section" data-test="users-table">
@@ -379,6 +389,9 @@ function inviteRoleLabel(invite: InviteInfo) {
             >{{ t('users.invites.team')
             }}<UiSelect v-model="inviteForm.teamId">
               <option value="">{{ t('users.invites.noTeam') }}</option>
+              <option v-if="loading && !teams.length" value="__loading" disabled>{{
+                t('common.loading')
+              }}</option>
               <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{
                 team.name
               }}</option>

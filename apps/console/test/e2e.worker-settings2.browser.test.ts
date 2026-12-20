@@ -211,8 +211,13 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       const alert = panel.getByRole('alert').filter({ hasText: /Active version changed/ })
       await alert.waitFor()
       // Reloading over the unsaved local edit asks before discarding it.
-      page.once('dialog', (d) => void d.accept())
       await alert.getByRole('button', { name: 'Reload variables' }).click()
+      const discardDialog = page.getByRole('alertdialog')
+      await expect
+        .poll(() => discardDialog.textContent())
+        .toContain('Reloading discards the unsaved JSON edits.')
+      await discardDialog.getByRole('button', { name: 'Reload variables', exact: true }).click()
+      await discardDialog.waitFor({ state: 'detached' })
       await alert.waitFor({ state: 'detached' })
       await expect
         .poll(async () => (await rowText('ALPHA').locator('pre').textContent())!.replace(/\s/g, ''))
@@ -358,10 +363,18 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
     try {
       const card = page.locator('section.environments')
       await card.getByRole('button', { name: 'Assign environment' }).click()
-      await card.getByLabel('Project').fill('shop')
-      await card.getByLabel('Environment').fill('staging')
+      // Projects and existing environments are selectors; a new environment
+      // name is typed only after the explicit create-new choice.
+      await card.getByLabel('Project').selectOption('shop')
+      await card.getByLabel('Environment').selectOption('__create_new__')
+      await card.getByLabel('New environment name').fill('staging')
       expect(await card.getByRole('button', { name: 'Unlink Worker' }).count()).toBe(0)
-      await card.getByRole('button', { name: 'Save', exact: true }).click()
+      await card.getByRole('button', { name: 'Review create and move' }).click()
+      // The create-new path must be confirmed explicitly before anything is created.
+      // The confirmation is a modal teleported to the document body.
+      await page.getByText('Create the missing project or environment?').waitFor()
+      expect((await ok('GET', wpath(here) + '/environment')).project).toBeNull()
+      await page.getByRole('button', { name: 'Create and move', exact: true }).click()
       await card.getByText('shop / staging').waitFor()
       await card.getByLabel('Project').waitFor({ state: 'detached' })
       const view = await ok('GET', wpath(here) + '/environment')
@@ -385,7 +398,9 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
 
       // Unlink
       await card.getByRole('button', { name: 'Edit', exact: true }).click()
-      expect(await card.getByLabel('Project').inputValue()).toBe('shop')
+      expect(
+        await card.getByLabel('Project').evaluate((el) => (el as HTMLSelectElement).value)
+      ).toBe('shop')
       await card.getByRole('button', { name: 'Unlink Worker' }).click()
       await card.getByText('Unlink this worker from shop/staging?').waitFor()
       expect((await ok('GET', wpath(here) + '/environment')).project).toBe('shop')

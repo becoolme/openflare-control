@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import LogsExplorer from '~/components/observability/LogsExplorer.vue'
+import { translate, useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('computed', computed)
@@ -20,7 +23,8 @@ vi.stubGlobal('useRouter', () => ({
   push,
   resolve: (value: { fullPath?: string }) => ({ fullPath: value.fullPath ?? '' }),
 }))
-vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref('team-1') }))
+const activeTeam = ref('team-1')
+vi.stubGlobal('useTeamSelection', () => ({ activeTeam }))
 
 const stubs = {
   UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
@@ -29,7 +33,8 @@ const stubs = {
   UiSegment: { template: '<button v-bind="$attrs"><slot /></button>' },
   UiSelect: { template: '<select v-bind="$attrs"><slot /></select>' },
   UiIcon: { template: '<i />' },
-  UiSkeleton: { template: '<span />' },
+  UiSkeleton: { template: '<span data-skeleton />' },
+  UiSkeletonRows: { template: '<tr data-skeleton-rows><td /></tr>' },
   NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
 }
 
@@ -80,6 +85,7 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
 describe('observability logs URL state', () => {
   beforeEach(() => {
     route.query = {}
+    activeTeam.value = 'team-1'
     api.mockReset()
     push.mockReset().mockResolvedValue(undefined)
     api.mockImplementation((path: string) => {
@@ -261,7 +267,7 @@ describe('observability logs URL state', () => {
     await flush()
     await wrapper.find('tbody tr').trigger('click')
     await flush()
-    return wrapper.find('[aria-label="Invocation detail"]')
+    return wrapper.find('.inv-drawer')
   }
 
   it('renders a captured JSON body with masked values marked and summarized', async () => {
@@ -306,6 +312,41 @@ describe('observability logs URL state', () => {
     expect(text).toContain('user')
     expect(text).toContain('amy')
     expect(drawer.findAll('mark.rb-redacted')).toHaveLength(1)
+  })
+
+  it('localizes a request body copy failure in the active locale', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const drawer = await mountDrawer({
+        contentType: 'application/json',
+        size: 64,
+        truncated: false,
+        captured: true,
+        body: JSON.stringify({ user: 'amy' }),
+      })
+      expect(drawer.exists()).toBe(true)
+      const clipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard')
+      try {
+        const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
+        Object.defineProperty(window.navigator, 'clipboard', {
+          value: { writeText },
+          configurable: true,
+        })
+        await buttonByText(
+          drawer,
+          translate('zh-CN', 'logsExplorer.requestBody.copyBody')
+        )!.trigger('click')
+        await flush()
+        expect(writeText).toHaveBeenCalled()
+        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
+        expect(drawer.text()).not.toContain('Copy failed')
+      } finally {
+        if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard)
+        else Reflect.deleteProperty(window.navigator, 'clipboard')
+      }
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('explains each not-captured reason with a worker settings link', async () => {
@@ -531,6 +572,104 @@ describe('observability logs URL state', () => {
     expect(target.query).toMatchObject({ q: 'end', since: '1700000000000', until: '1700003599999' })
   })
 
+  it('reloads structured field suggestions when the active team changes', async () => {
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        const team = new URLSearchParams(path.split('?')[1]).get('team')
+        return Promise.resolve({ fields: team === 'team-2' ? ['cacheStatus'] : ['oldField'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldField')
+
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(calls('/fields')).toHaveLength(2)
+    expect(calls('/fields').at(-1)).toContain('team=team-2')
+    expect(wrapper.text()).toContain('fields.cacheStatus')
+    expect(wrapper.text()).not.toContain('fields.oldField')
+  })
+
+  it('reloads structured field suggestions when the locked worker changes', async () => {
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        const workers = new URLSearchParams(path.split('?')[1]).get('workers')
+        return Promise.resolve({ fields: [workers === 'team-1:two' ? 'newWorker' : 'oldWorker'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer({ lockedWorkerId: 'team-1:one' })
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldWorker')
+
+    await wrapper.setProps({ lockedWorkerId: 'team-1:two' })
+    await flush()
+    expect(calls('/fields')).toHaveLength(2)
+    expect(calls('/fields').at(-1)).toContain('workers=team-1%3Atwo')
+    expect(wrapper.text()).toContain('fields.newWorker')
+    expect(wrapper.text()).not.toContain('fields.oldWorker')
+  })
+
+  it('drops previous team suggestions when the fields reload fails', async () => {
+    let fieldsCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        fieldsCalls++
+        if (fieldsCalls === 1) return Promise.resolve({ fields: ['oldField'] })
+        return Promise.reject(new Error('fields down'))
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('fields.oldField')
+
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(wrapper.text()).not.toContain('fields.oldField')
+    expect(wrapper.text()).toContain("Couldn't load structured fields.")
+  })
+
+  it('ignores a late structured fields response for a previous team', async () => {
+    let resolveFirst!: (value: unknown) => void
+    let fieldsCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) {
+        fieldsCalls++
+        if (fieldsCalls === 1)
+          return new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        return Promise.resolve({ fields: ['newField'] })
+      }
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    activeTeam.value = 'team-2'
+    await flush()
+    expect(wrapper.text()).toContain('fields.newField')
+
+    resolveFirst({ fields: ['staleField'] })
+    await flush()
+    expect(wrapper.text()).toContain('fields.newField')
+    expect(wrapper.text()).not.toContain('fields.staleField')
+  })
+
   it('ignores a slower response for an earlier filter', async () => {
     let resolveFirst!: (value: unknown) => void
     let logCalls = 0
@@ -560,6 +699,41 @@ describe('observability logs URL state', () => {
     await flush()
     expect(wrapper.text()).toContain('new filter row')
     expect(wrapper.text()).not.toContain('old filter row')
+  })
+
+  it('starts the rows and stats requests concurrently', async () => {
+    const started: string[] = []
+    let resolveRows!: (value: unknown) => void
+    let resolveStats!: (value: unknown) => void
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) {
+        started.push('stats')
+        return new Promise((resolve) => {
+          resolveStats = resolve
+        })
+      }
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        started.push('rows')
+        return new Promise((resolve) => {
+          resolveRows = resolve
+        })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+
+    expect(started).toHaveLength(2)
+    expect(started).toEqual(expect.arrayContaining(['rows', 'stats']))
+
+    resolveRows({ logs: [logRow({ message: 'concurrent row' })], nextCursor: null })
+    await flush()
+    expect(wrapper.text()).not.toContain('concurrent row')
+
+    resolveStats({ buckets: [] })
+    await flush()
+    expect(wrapper.text()).toContain('concurrent row')
   })
 
   it('keeps loaded rows visible with a stale banner and Retry when a refresh fails', async () => {
@@ -600,6 +774,49 @@ describe('observability logs URL state', () => {
     expect(wrapper.text()).toContain('refreshed row')
     expect(wrapper.text()).not.toContain('loaded row')
     expect(wrapper.text()).not.toContain('showing the last loaded results')
+  })
+
+  it('keeps loaded rows and stats when the rows refresh fails', async () => {
+    route.query = { since: '1699999000000', until: '1700002000000' }
+    let phase = 0
+    const originalBucket = {
+      startMs: 1_699_999_980_000,
+      total: 2,
+      groups: { info: 2 },
+      levels: { info: 2 },
+    }
+    const replacementBucket = {
+      startMs: 1_700_000_280_000,
+      total: 9,
+      groups: { error: 9 },
+      levels: { error: 9 },
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats'))
+        return Promise.resolve({ buckets: [phase === 0 ? originalBucket : replacementBucket] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/logs?')) {
+        if (phase === 1) return Promise.reject(new Error('logs down'))
+        return Promise.resolve({ logs: [logRow({ message: 'original row' })], nextCursor: null })
+      }
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+    const originalHistogram = wrapper
+      .findAll('[data-hist-bucket]')
+      .map((bucket) => bucket.attributes('data-hist-bucket'))
+    expect(originalHistogram).toHaveLength(1)
+
+    phase = 1
+    await buttonByText(wrapper, 'Refresh')!.trigger('click')
+    await flush()
+    expect(wrapper.text()).toContain('original row')
+    expect(wrapper.text()).toContain('showing the last loaded results')
+    expect(
+      wrapper.findAll('[data-hist-bucket]').map((bucket) => bucket.attributes('data-hist-bucket'))
+    ).toEqual(originalHistogram)
   })
 
   it('does not replace rows when the stats fetch fails', async () => {
@@ -892,5 +1109,98 @@ describe('observability logs URL state', () => {
     await flush()
     expect(wrapper.find('[aria-label="Invocation detail"]').exists()).toBe(false)
     expect(document.activeElement).toBe(opener.element)
+  })
+})
+
+describe('observability logs loading states', () => {
+  const never = () => new Promise(() => {})
+  beforeEach(() => {
+    route.query = {}
+    activeTeam.value = 'team-1'
+    api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('shows placeholders instead of empty states until the first response', async () => {
+    api.mockImplementation(never)
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="volume-skeleton"]').exists()).toBe(true)
+    expect(wrapper.find('aside [data-skeleton]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No events in the selected window')
+    expect(wrapper.text()).not.toContain('No structured fields seen')
+    expect(wrapper.text()).not.toContain('No log events match')
+  })
+
+  it('shows placeholder rows in the invocations view', async () => {
+    route.query = { view: 'invocations' }
+    api.mockImplementation(never)
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No invocations match')
+  })
+
+  it('reports failed volume and fields requests instead of claiming they are empty', async () => {
+    api.mockImplementation(() => Promise.reject(new Error('down')))
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[data-skeleton-rows]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Log volume is unavailable.')
+    expect(wrapper.text()).toContain("Couldn't load structured fields.")
+    expect(wrapper.text()).not.toContain('No events in the selected window')
+    expect(wrapper.text()).not.toContain('No structured fields seen')
+  })
+
+  it('stops the drawer placeholder when an invocation has no logs', async () => {
+    route.query = { invocation: 'inv-1' }
+    let resolveInvocation!: (value: unknown) => void
+    api.mockImplementation((path: string) =>
+      path.includes('/invocations/inv-1')
+        ? new Promise((resolve) => (resolveInvocation = resolve))
+        : never()
+    )
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('[role="dialog"] [data-skeleton]').exists()).toBe(true)
+    resolveInvocation({ logs: [] })
+    await flush()
+    expect(wrapper.find('[role="dialog"] [data-skeleton]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No logs were recorded for this invocation.')
+  })
+
+  it('asks for buckets that suit the window', async () => {
+    api.mockImplementation(never)
+    mountExplorer()
+    await flush()
+    expect(calls('/logs/stats')[0]).toContain('interval=60000')
+    route.query = { since: '1700000000000', until: '1700604800000' }
+    await flush()
+    expect(calls('/logs/stats').at(-1)).toContain('interval=7200000')
+  })
+})
+
+describe('observability logs narrow filter grid', () => {
+  it('spans the where clause across two columns only at 420px and wider', async () => {
+    route.query = {}
+    api.mockReset()
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      return Promise.resolve({ logs: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    const where = wrapper.get('input.logs-where')
+    expect(where.attributes('style')).toBeUndefined()
+    const source = readFileSync(
+      join(process.cwd(), 'app/components/observability/LogsExplorer.vue'),
+      'utf8'
+    )
+    expect(source).not.toMatch(/style="grid-column: span 2"/)
+    expect(source).toMatch(
+      /@media \(min-width: 420px\) \{\s*\.logs-where \{\s*grid-column: span 2;/
+    )
   })
 })

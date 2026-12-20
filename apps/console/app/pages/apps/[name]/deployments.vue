@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { paramText } from '~/utils/routeParam'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import GitStageLogs from '~/components/GitStageLogs.vue'
 import {
   IMAGE_BUILD_SETTINGS_PATH,
@@ -37,6 +38,9 @@ const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
 const buildsKnown = computed(
   () => !buildSettingsPending.value && !buildSettingsError.value && buildSettings.value != null
 )
+const uploadBusy = ref(false)
+const uploadPackedContext = ref(false)
+useDirtyGuard(computed(() => uploadPackedContext.value && !uploadBusy.value))
 const auth = useConsoleAuth()
 const deployments = ref<StandaloneDeployment[]>([])
 const loading = ref(false)
@@ -344,7 +348,7 @@ onBeforeUnmount(() => {
       Could not verify write access for this team: {{ memberRoleError }}
       <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">Retry</UiButton>
     </p>
-    <p v-else-if="memberRolePending" class="csf-hint" data-member-role-checking>Checking write access…</p>
+    <p v-else-if="memberRolePending" class="csf-hint" role="status" aria-busy="true" data-member-role-checking>Checking write access…</p>
     <template v-if="canWrite">
       <div v-if="buildSettingsError" role="alert" data-upload-deploy-error class="csf-hint" style="color: var(--err)">
         Could not load image build settings: {{ buildSettingsError.message }}
@@ -357,9 +361,11 @@ onBeforeUnmount(() => {
         :app-name="name"
         mode="deploy"
         :max-upload-bytes="buildSettings?.maxUploadBytes"
+        @busy-change="uploadBusy = $event"
+        @packed-context-change="uploadPackedContext = $event"
         @deployed="load()"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" data-upload-deploy-checking>Checking image build availability…</p>
+      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-deploy-checking>Checking image build availability…</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
         Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
         so upload deployments are refused.

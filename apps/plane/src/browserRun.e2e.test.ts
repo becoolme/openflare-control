@@ -78,6 +78,7 @@ maybe('browser-run management API', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('browser-run-signing-secret-0123456789abcdef'),
       secrets,
+      activationAckTimeoutMs: 0,
       browserRunArtifactStore: artifactStore,
       browserRunDnsLookup: async (hostname) => {
         if (hostname === 'private-resolution.example.com') {
@@ -265,7 +266,7 @@ maybe('browser-run management API', () => {
     await expectLiveVars(beforeRemove)
 
     const rollback = await call('POST', `${path}/versions/${originalVersion}/activate`, {})
-    expect(rollback.status, JSON.stringify(rollback.body)).toBe(200)
+    expect(rollback.status, JSON.stringify(rollback.body)).toBe(202)
     await expectLiveVars({
       KEEP_ME: 'yes',
       ATTACH_DELETE: 'attach',

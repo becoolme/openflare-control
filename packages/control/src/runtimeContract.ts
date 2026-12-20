@@ -122,6 +122,11 @@ export const OF_CONTROL_ONLY_LIMITS: readonly OfControlOnlyLimit[] = [
     reason: 'plane intake nesting bound for JSON vars; the pinned runtime has no matching limit',
   },
   {
+    control: 'OF_MAX_TRAFFIC_SPLIT_VERSIONS',
+    reason:
+      'control-plane intake bound on weighted version sets; stricter than the runtime MAX_TRAFFIC_SPLIT_VERSIONS (16)',
+  },
+  {
     control: 'OF_MAX_WORKER_ENV_ENTRIES',
     reason: 'request-side var/secret count; the runtime sees resolved bindings, not this budget',
   },

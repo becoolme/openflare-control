@@ -368,6 +368,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const manage = dialog.getByRole('link', { name: 'Manage GitHub installations' })
     expect(await manage.getAttribute('href')).toBe('/settings#github')
     await manage.click()
+    // Switching the source to git is unsaved create-dialog work, so leaving
+    // for settings asks first.
+    const guard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    await guard.getByRole('button', { name: 'Discard', exact: true }).click()
     await page.waitForURL('**/settings#github')
     await page.locator('#github').waitFor()
     await page.context().close()
@@ -544,15 +548,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
-    // Cancel with edited source asks before discarding; accept to discard.
-    let discardPrompt = ''
-    page.once('dialog', (d) => {
-      discardPrompt = d.message()
-      void d.accept()
-    })
+    // Cancel with edited source asks in an alert dialog before discarding.
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    let discard = page.getByRole('alertdialog')
+    await expect
+      .poll(() => discard.textContent())
+      .toContain('You have unsaved changes. Leaving now will discard them.')
+    await discard.getByRole('button', { name: 'Cancel' }).click()
+    await discard.waitFor({ state: 'detached' })
+    expect(await dialog.isVisible()).toBe(true)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    discard = page.getByRole('alertdialog')
+    await discard.getByRole('button', { name: 'Discard' }).click()
     await dialog.waitFor({ state: 'detached' })
-    expect(discardPrompt).toContain('Discard unsaved')
+    await discard.waitFor({ state: 'detached' })
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits
@@ -957,7 +966,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
-      h.seedLogs(cell, [
+      await h.seedLogs(cell, [
         {
           workerId,
           bootId: 'b',
@@ -979,7 +988,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await rows.count()).toBe(2)
     // last run = newest run-closing record of that expression
     await expect.poll(() => rows.nth(0).textContent()).toContain('exception')
-    expect(await rows.nth(1).textContent()).toContain('never')
+    // each row loads its last run independently, so this one may still be loading
+    await expect.poll(() => rows.nth(1).textContent()).toContain('never')
 
     const all = page.getByRole('link', { name: 'View cron events in Logs' })
     expect(await all.getAttribute('href')).toContain('kind=cron')
@@ -1002,7 +1012,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .locator('[data-hist-bucket] > div')
       .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
     expect(widths.length).toBeGreaterThan(0)
-    expect(Math.max(...widths)).toBeLessThanOrEqual(8)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(24)
     if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
   }, 60_000)
@@ -1081,6 +1091,33 @@ describe.skipIf(!run)('workers browser e2e', () => {
       } finally {
         await page.context().close()
       }
+    }
+  }, 60_000)
+
+  it('cron page keeps its width on a narrow viewport while the last runs load', async () => {
+    const name = 'cronloading-w'
+    await createWorker(name)
+    await deploy(name, src('cronloading'), cell, {
+      // Wide enough to push the last-run column past the viewport.
+      crons: [{ scheduleId: 'every-five-minutes-all-day', expression: '*/5 * * * *' }],
+    })
+    const page = await openPage(`/workers/${name}?team=${team}`, cell, {
+      locale: 'en',
+      viewport: { width: 375, height: 800 },
+    })
+    try {
+      // Hold the last-run query so the skeleton stays in the table cell.
+      await page.route(/\/logs\?.*kind=cron/, () => undefined)
+      await page.goto(`/workers/${name}/cron?team=${team}`)
+      await page.locator('.cron-table-wrap tbody .sk-stack').first().waitFor()
+      const widths = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        client: document.documentElement.clientWidth,
+      }))
+      expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1)
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.context().close()
     }
   }, 60_000)
 

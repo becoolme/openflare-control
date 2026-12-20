@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { formatBytes, formatCount, formatDuration } from '~/utils/format'
 
@@ -100,8 +101,15 @@ function niceCeil(v: number): number {
   return 10 * exp
 }
 const top = computed(() => niceCeil(Math.max(0, ...points.value.map((p) => value(p) ?? 0)) * 1.15))
-const t0 = computed(() => points.value[0]?.startMs ?? 0)
-const span = computed(() => Math.max(1, (points.value.at(-1)?.startMs ?? 0) - t0.value))
+const domain = computed(() => {
+  const first = points.value[0]?.startMs ?? 0
+  const last = points.value.at(-1)?.startMs ?? first
+  // A single bucket gets a span of one step either side so it sits mid-chart.
+  if (last <= first) return { t0: first - 60_000, span: 120_000 }
+  return { t0: first, span: last - first }
+})
+const t0 = computed(() => domain.value.t0)
+const span = computed(() => domain.value.span)
 const x = (t: number) => ((t - t0.value) / span.value) * W
 const y = (v: number) => PAD_T + (1 - Math.min(v, top.value) / top.value) * (H - PAD_T - PAD_B)
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -138,21 +146,61 @@ const areaPath = computed(() =>
 )
 const dots = computed(() => runs.value.filter((r) => r.length === 1).map((r) => r[0]!))
 
-/* hover: nearest interval to the pointer */
+/* hover / keyboard inspection: nearest interval */
 const plot = ref<HTMLElement | null>(null)
 const hover = ref<number | null>(null)
+const keyboardInspect = ref(false)
+const readoutId = `rh-values-${useId()}`
+const instructionsId = `${readoutId}-instructions`
 function onMove(e: PointerEvent) {
+  keyboardInspect.value = false
   const el = plot.value
   if (!el || points.value.length === 0) return
   const box = el.getBoundingClientRect()
+  if (box.width <= 0) return
   const t = t0.value + ((e.clientX - box.left) / box.width) * span.value
   let best = 0
   for (let i = 1; i < points.value.length; i++)
     if (Math.abs(points.value[i]!.startMs - t) < Math.abs(points.value[best]!.startMs - t)) best = i
   hover.value = best
 }
+function onLeave() {
+  keyboardInspect.value = false
+  hover.value = null
+}
+function onKeydown(event: KeyboardEvent) {
+  const count = points.value.length
+  if (!count) return
+  if (event.key === 'Escape') {
+    if (hover.value !== null) {
+      event.preventDefault()
+      event.stopPropagation()
+      keyboardInspect.value = false
+      hover.value = null
+    }
+    return
+  }
+  const from = hover.value === null ? null : Math.min(hover.value, count - 1)
+  let next: number | null = null
+  if (event.key === 'ArrowLeft') next = from === null ? count - 1 : Math.max(0, from - 1)
+  else if (event.key === 'ArrowRight') next = from === null ? 0 : Math.min(count - 1, from + 1)
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = count - 1
+  if (next === null) return
+  event.preventDefault()
+  keyboardInspect.value = true
+  hover.value = next
+}
 const hovered = computed(() => (hover.value === null ? null : (points.value[hover.value] ?? null)))
 const pct = (t: number) => (100 * x(t)) / W + '%'
+const readout = computed(() => {
+  const current = hover.value === null || !keyboardInspect.value ? null : hovered.value
+  if (!current) return ''
+  return t('resourceHistory.keyboardReadout', {
+    time: utc(current.startMs) + ' UTC',
+    value: label(current),
+  })
+})
 </script>
 
 <template>
@@ -196,9 +244,11 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
     </div>
     <template v-else>
       <p v-if="error" role="alert"
-        >Couldn't refresh history — showing the last loaded chart.
+        >{{ t('resourceHistory.refreshError') }}
         {{ error.message }}
-        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
+          t('common.retry')
+        }}</UiButton></p
       >
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
@@ -207,7 +257,26 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
         }}</span></div
       >
       <div class="rh-chart">
-        <div ref="plot" class="rh-plot" @pointermove="onMove" @pointerleave="hover = null">
+        <div
+          ref="plot"
+          class="rh-plot"
+          tabindex="0"
+          role="group"
+          :aria-label="
+            t('resourceHistory.interactiveAria', {
+              metric: options.find(([k]) => k === selected)?.[1] ?? selected,
+            })
+          "
+          :aria-describedby="`${instructionsId} ${readoutId}`"
+          @pointermove="onMove"
+          @pointerleave="onLeave"
+          @blur="onLeave"
+          @keydown="onKeydown"
+        >
+          <span :id="instructionsId" class="sr-only">{{
+            t('resourceHistory.keyboardInstructions')
+          }}</span>
+          <span :id="readoutId" class="sr-only" aria-live="polite">{{ readout }}</span>
           <svg
             :viewBox="`0 0 ${W} ${H}`"
             preserveAspectRatio="none"
@@ -342,6 +411,10 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
   position: relative;
   height: 120px;
   cursor: crosshair;
+}
+.rh-plot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .rh-svg {
   display: block;

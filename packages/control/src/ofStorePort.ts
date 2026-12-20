@@ -87,6 +87,8 @@ export interface OfStoreVersion {
   readonly cache?: OfCacheDesired | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars: Readonly<Record<string, unknown>> | null
+  /** Activation keeps remote-only text vars when true; absent on legacy rows. */
+  readonly keepVars?: boolean
   readonly quotas: {
     cpuMs: number
     memoryMb: number
@@ -202,6 +204,8 @@ export interface OfCreateVersionInput {
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
+  /** Activation merge policy for worker-level text vars (absent ⇒ replace). */
+  readonly keepVars?: boolean
   /** CF `[observability]`: gates + sampling (absent ⇒ defaults). */
   readonly observability?: OfObservability | null
   /** Workers Cache (absent/`enabled:false` ⇒ disabled, no wire field). */
@@ -337,8 +341,22 @@ export interface OfCellTx {
    * omits it. */
   recordContainerDeletionDelivery?(revision: number, deletionIds: readonly number[]): Promise<void>
   /** Activate `versionId` for `workerId`: supersede the worker's other ACTIVE
-   * versions and point `workers.activeOfVersionId` at it. */
+   * versions and point `workers.activeOfVersionId` at it. Single-version
+   * activation always clears any weighted traffic split — rollback from a
+   * mid-rollout split is this one operation. */
   activateVersion(workerId: string, versionId: string): Promise<void>
+  /** Gradual deployment: activate a weighted set of versions (percentages
+   * already validated to total 100, 2+ entries) for `workerId`. Every
+   * member version becomes ACTIVE, the worker's other ACTIVE versions are
+   * superseded, the persisted split is stored on the worker row and
+   * `workers.activeOfVersionId` points at the primary member (the
+   * highest-percentage entry, input order breaking ties) — the version
+   * whose worker-level config the snapshot renders, which is
+   * configuration-identical across the set by admission rule. */
+  activateVersionSet(
+    workerId: string,
+    entries: readonly { versionId: string; percentage: number }[]
+  ): Promise<void>
   /** P3c-1: apply DO class migrations to `workerId`'s rowset inside
    * the cell transaction — atomic with activation; a failed publish
    * mutates nothing (the old version keeps its exact class set). */
@@ -486,6 +504,7 @@ export interface OfCellTx {
     status: string
     result: unknown
     error: string | null
+    bookmark?: string | null
   }): Promise<{ databaseId: string; kind: string; payload: unknown } | null>
   /** Monotonic writer update for a D1 database. Returns false for an older or
    * equal epoch, so a late ACK can never roll a newer promotion back. */

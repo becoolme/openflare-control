@@ -22,7 +22,8 @@
  * pushes are reclaimed by the registry's own GC, not by this accounting,
  * which only counts blobs a manifest actually references.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import type { Dirent } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isBuildRegistryTeamId } from './buildRegistryCredentials.js'
 
@@ -32,6 +33,8 @@ export const DEFAULT_BUILD_REGISTRY_TEAM_QUOTA_BYTES = 10 * 1024 * 1024 * 1024
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/
 /** Hard bound on the storage walk so a pathological tree cannot stall pushes. */
 const MAX_WALK_ENTRIES = 200_000
+const WALK_CONCURRENCY = 16
+const USAGE_CACHE_TTL_MS = 1_000
 
 export interface DeclaredBlob {
   digest: string
@@ -85,71 +88,104 @@ function blobsRoot(storageDir: string): string {
 }
 
 /**
- * Collect the blob digests linked from one team's repositories. A link file
- * lives at `<repo>/_layers/sha256/<digest>/link` (or the `_manifests`
- * equivalent) and contains `sha256:<digest>`. Any other layout is ignored.
- */
-export function teamLinkedDigests(storageDir: string, teamId: string): Set<string> {
-  return walkTeamStorage(storageDir, teamId).digests
-}
-
-/**
  * One bounded pass over a team's repositories: the digests its link files
  * reference, plus the bytes of in-progress uploads
  * (`<repo>/_uploads/<uuid>/data`) that are not linked to anything yet.
  */
-function walkTeamStorage(
+async function walkTeamStorage(
   storageDir: string,
   teamId: string
-): { digests: Set<string>; uploadBytes: number } {
+): Promise<{ digests: Set<string>; uploadBytes: number }> {
   const digests = new Set<string>()
   let uploadBytes = 0
   if (!isBuildRegistryTeamId(teamId)) return { digests, uploadBytes }
   const teamRoot = join(repositoriesRoot(storageDir), teamId)
   let budget = MAX_WALK_ENTRIES
-  const walk = (dir: string): void => {
+  const queue: Array<() => Promise<void>> = []
+  let active = 0
+  let finished = false
+  let resolveFinished!: () => void
+  const completion = new Promise<void>((resolve) => {
+    resolveFinished = resolve
+  })
+
+  const pump = (): void => {
+    while (!finished && active < WALK_CONCURRENCY && queue.length > 0) {
+      const task = queue.pop() as () => Promise<void>
+      active += 1
+      void task()
+        .catch(() => undefined)
+        .finally(() => {
+          active -= 1
+          pump()
+        })
+    }
+    if (!finished && active === 0 && queue.length === 0) {
+      finished = true
+      resolveFinished()
+    }
+  }
+
+  const enqueue = (task: () => Promise<void>): void => {
+    if (finished) return
+    queue.push(task)
+    pump()
+  }
+
+  const scanDirectory = async (dir: string): Promise<void> => {
     if (budget <= 0) return
-    let entries: string[]
+    let entries: Dirent[]
     try {
-      entries = readdirSync(dir)
+      entries = await readdir(dir, { withFileTypes: true })
     } catch {
       // ignore: a directory removed mid-GC only narrows this usage pass
       return
     }
     for (const entry of entries) {
-      if (budget <= 0) return
+      if (budget <= 0) break
       budget -= 1
-      const path = join(dir, entry)
-      if (entry === 'link') {
+      const path = join(dir, entry.name)
+      if (entry.name === 'link') {
         try {
-          const content = readFileSync(path, 'utf8').trim()
+          const content = (await readFile(path, 'utf8')).trim()
           if (DIGEST_PATTERN.test(content)) digests.add(content)
         } catch {
           // ignore: a vanished link mid-GC only narrows this usage pass
         }
         continue
       }
-      if (entry === 'data' && basename(dirname(dir)) === '_uploads') {
+      if (entry.name === 'data' && basename(dirname(dir)) === '_uploads') {
         try {
-          uploadBytes += statSync(path).size
+          uploadBytes += (await stat(path)).size
         } catch {
           // ignore: an upload committed or purged mid-walk only narrows this usage pass
         }
         continue
       }
-      walk(path)
+      if (!entry.isFile()) enqueue(() => scanDirectory(path))
     }
   }
-  walk(teamRoot)
+
+  enqueue(() => scanDirectory(teamRoot))
+  await completion
   return { digests, uploadBytes }
 }
 
-function blobSizeBytes(storageDir: string, digest: string): number {
+/**
+ * Collect the blob digests linked from one team's repositories. A link file
+ * lives at `<repo>/_layers/sha256/<digest>/link` (or the `_manifests`
+ * equivalent) and contains `sha256:<digest>`. Any other layout is ignored.
+ */
+export async function teamLinkedDigests(storageDir: string, teamId: string): Promise<Set<string>> {
+  return (await walkTeamStorage(storageDir, teamId)).digests
+}
+
+async function blobSizeBytes(storageDir: string, digest: string): Promise<number> {
   const hex = digest.slice('sha256:'.length)
   try {
     // Real layout: blobs/sha256/<first two hex>/<bare hex>/data — the blob
     // directory is the bare hex digest, not the `sha256:`-prefixed form.
-    return statSync(join(blobsRoot(storageDir), hex.slice(0, 2), hex, 'data')).size
+    return (await stat(join(blobsRoot(storageDir), hex.slice(0, 2), hex, 'data'))).size
   } catch {
     // ignore: a blob missing from storage contributes no bytes
     return 0
@@ -164,12 +200,82 @@ export interface TeamStorageUsage {
   uploadBytes: number
 }
 
-/** Current bytes the team references through repository links. */
-export function teamStorageUsage(storageDir: string, teamId: string): TeamStorageUsage {
-  const { digests, uploadBytes } = walkTeamStorage(storageDir, teamId)
+async function blobSizesBytes(storageDir: string, digests: readonly string[]): Promise<number[]> {
+  const sizes = new Array<number>(digests.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(WALK_CONCURRENCY, digests.length) }, async () => {
+    for (;;) {
+      const index = next
+      next += 1
+      if (index >= digests.length) return
+      sizes[index] = await blobSizeBytes(storageDir, digests[index] as string)
+    }
+  })
+  await Promise.all(workers)
+  return sizes
+}
+
+async function scanTeamStorageUsage(storageDir: string, teamId: string): Promise<TeamStorageUsage> {
+  const { digests, uploadBytes } = await walkTeamStorage(storageDir, teamId)
   let bytes = 0
-  for (const digest of digests) bytes += blobSizeBytes(storageDir, digest)
+  for (const size of await blobSizesBytes(storageDir, [...digests])) bytes += size
   return { bytes, digests, uploadBytes }
+}
+
+interface UsageCacheEntry {
+  promise: Promise<TeamStorageUsage>
+  expiresAt: number
+  timeout: NodeJS.Timeout | null
+}
+
+const usageCache = new Map<string, UsageCacheEntry>()
+
+function usageCacheKey(storageDir: string, teamId: string): string {
+  return `${storageDir}\0${teamId}`
+}
+
+function deleteUsageCacheEntry(key: string): void {
+  const entry = usageCache.get(key)
+  if (entry?.timeout) clearTimeout(entry.timeout)
+  usageCache.delete(key)
+}
+
+export function invalidateTeamStorageUsageCache(storageDir: string, teamId: string): void {
+  deleteUsageCacheEntry(usageCacheKey(storageDir, teamId))
+}
+
+/** Current bytes the team references through repository links. */
+export async function teamStorageUsage(
+  storageDir: string,
+  teamId: string
+): Promise<TeamStorageUsage> {
+  const key = usageCacheKey(storageDir, teamId)
+  const cached = usageCache.get(key)
+  if (cached) {
+    if (cached.expiresAt > Date.now()) return cached.promise
+    deleteUsageCacheEntry(key)
+  }
+  const promise = scanTeamStorageUsage(storageDir, teamId)
+  const entry: UsageCacheEntry = {
+    promise,
+    expiresAt: Number.POSITIVE_INFINITY,
+    timeout: null,
+  }
+  usageCache.set(key, entry)
+  void promise.then(
+    () => {
+      if (usageCache.get(key) !== entry) return
+      entry.expiresAt = Date.now() + USAGE_CACHE_TTL_MS
+      entry.timeout = setTimeout(() => {
+        if (usageCache.get(key) === entry) usageCache.delete(key)
+      }, USAGE_CACHE_TTL_MS)
+      entry.timeout.unref()
+    },
+    () => {
+      if (usageCache.get(key) === entry) deleteUsageCacheEntry(key)
+    }
+  )
+  return promise
 }
 
 export interface TeamUploadAllowance {
@@ -189,11 +295,11 @@ export interface TeamUploadAllowance {
  * against concurrent uploads; it bounds a single request to the team's
  * remaining quota.
  */
-export function teamUploadAllowance(input: {
+export async function teamUploadAllowance(input: {
   storageDir: string
   teamId: string
   quotaBytes: number
-}): TeamUploadAllowance {
+}): Promise<TeamUploadAllowance> {
   if (input.quotaBytes <= 0) {
     return {
       allowed: true,
@@ -202,7 +308,7 @@ export function teamUploadAllowance(input: {
       quotaBytes: input.quotaBytes,
     }
   }
-  const usage = teamStorageUsage(input.storageDir, input.teamId)
+  const usage = await teamStorageUsage(input.storageDir, input.teamId)
   const usageBytes = usage.bytes + usage.uploadBytes
   const remainingBytes = Math.max(0, input.quotaBytes - usageBytes)
   // A team exactly at its quota may still finish an upload whose bytes are
@@ -229,13 +335,13 @@ export interface TeamQuotaDecision {
  * 0 disables the registry-side check (the plane-side quota still applies);
  * operators should treat that as an explicit opt-out, not a default.
  */
-export function checkTeamStorageQuota(input: {
+export async function checkTeamStorageQuota(input: {
   storageDir: string
   teamId: string
   quotaBytes: number
   declared: readonly DeclaredBlob[]
-}): TeamQuotaDecision {
-  const usage = teamStorageUsage(input.storageDir, input.teamId)
+}): Promise<TeamQuotaDecision> {
+  const usage = await teamStorageUsage(input.storageDir, input.teamId)
   let newBytes = 0
   for (const blob of input.declared) {
     if (!usage.digests.has(blob.digest)) newBytes += blob.size

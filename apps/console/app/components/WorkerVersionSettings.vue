@@ -11,6 +11,7 @@ const props = defineProps<{
 }>()
 const edits = defineModel<Record<string, unknown>>({ required: true })
 const invalid = defineModel<boolean>('invalid', { required: true })
+const emit = defineEmits<{ dirty: [value: boolean] }>()
 const fieldInvalid = ref(false)
 const containerInvalid = ref(false)
 const fields = [
@@ -37,6 +38,7 @@ onMounted(() => {
 })
 const input = ref('')
 const error = ref('')
+const jsonEditorDirty = ref(false)
 const defaults: Record<string, unknown> = {
   quotas: null,
   jsonVars: {},
@@ -56,6 +58,7 @@ interface CompatibilityPolicy {
 }
 const {
   data: policy,
+  pending: policyPending,
   error: policyError,
   refresh: reloadPolicy,
 } = useAsyncData('worker-compatibility-policy', () =>
@@ -82,6 +85,8 @@ const conflicts = computed(() => {
   }
   return result
 })
+const localDirty = computed(() => jsonEditorDirty.value || !!error.value)
+watchEffect(() => emit('dirty', localDirty.value))
 const compatibilityError = computed(() => {
   if (!date.value) return 'Choose a compatibility date'
   const p = policy.value
@@ -183,7 +188,8 @@ const catalogs = {
   HYPERDRIVE: 'hyperdrive',
   K2: 'k2',
 } as const
-type CatalogType = keyof typeof catalogs | 'DO' | 'SERVICE' | 'SECRETS_STORE' | 'FLAGSHIP'
+type CatalogType =
+  keyof typeof catalogs | 'DO' | 'SERVICE' | 'SECRETS_STORE' | 'FLAGSHIP' | 'MTLS_CERTIFICATE'
 const runtimeTypes = [
   'RATELIMIT',
   'ANALYTICS_ENGINE',
@@ -209,6 +215,7 @@ const types: BindingType[] = [
   'SERVICE',
   'SECRETS_STORE',
   'FLAGSHIP',
+  'MTLS_CERTIFICATE',
   ...runtimeTypes,
 ]
 const type = ref<BindingType>('KV')
@@ -265,6 +272,17 @@ async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
       base + '/teams/' + team + '/flagship/apps'
     )
     return apps.map(({ appId }) => ({ label: appId, binding: { type: kind, resourceId: appId } }))
+  }
+  if (kind === 'MTLS_CERTIFICATE') {
+    // Team-scoped certificates live outside the cell-scoped service catalog:
+    // fetch them from their own lifecycle API, metadata only.
+    const { certificates } = await consoleApi<{
+      certificates: { certificateId: string; name: string; status: string }[]
+    }>('/api/v1/teams/' + team + '/mtls-certificates')
+    return certificates.map(({ certificateId, name, status }) => ({
+      label: `${name} (${certificateId})${status === 'active' ? '' : ' · ' + status}`,
+      binding: { type: kind, resourceId: certificateId },
+    }))
   }
   const catalog = await consoleApi<
     Record<
@@ -537,6 +555,7 @@ function addBinding() {
               >Could not load flags.
               <UiButton size="sm" type="button" @click="reloadPolicy()">Retry</UiButton></div
             >
+            <UiSkeleton v-if="policyPending && !policy" :lines="3" />
             <template v-if="policy">
               <input
                 v-model="filterFlags"
@@ -575,6 +594,7 @@ function addBinding() {
             :values="jsonValues"
             @change="edits = { ...edits, jsonVars: $event }"
             @editing="fieldInvalid = $event"
+            @dirty="jsonEditorDirty = $event"
           />
           <WorkerExecutionLimits
             v-else-if="field === 'quotas'"

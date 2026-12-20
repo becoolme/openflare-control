@@ -16,8 +16,11 @@ import {
 } from './context.js'
 import { filterOpsForApiKey, requireApiKeyOp, reauthorizeApiKeyAfterWait } from './apiKeys.js'
 import { assertNoPendingD1Work, withD1OpTransaction } from './services/d1Ops.js'
+import { d1SessionConstraint } from '../d1Session.js'
 
 const expires = opExpiresAt
+/** Maximum rows returned by either generic op ledger; callers get `truncated`. */
+export const CELL_OPS_LIST_LIMIT = 200
 
 // Kinds the generic endpoint accepts. Destructive DROP is intentionally
 // absent: it must go through the resource DELETE lifecycle so reference
@@ -95,7 +98,7 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
 async function findOp(deps: AdminDeps, cell: string, id: string) {
   const [d1] = await rows(
     deps,
-    `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
+    `select id, seq, database_id, kind, status, result, error, bookmark, expires_at, created_at, delivered_at
        from plane_d1_ops where cell_id=$1 and id=$2`,
     [cell, id]
   )
@@ -123,6 +126,9 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/d1-ops', async (c) => {
     const cell = c.req.param('cellId')
     const body = parse(d1OpsInput, await readJson(c))
+    if (body.kind === 'EXECUTE' && body.payload.session !== undefined) {
+      parse(d1SessionConstraint, body.payload.session)
+    }
     const id = randomUUID()
     // Same serialization as the dedicated per-resource endpoints: the row
     // lock plus the pending-work assertion run in one transaction, so an
@@ -163,14 +169,18 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const status = c.req.query('status')
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at, delivered_at
+      `select id, seq, database_id, kind, status, result, error, bookmark, expires_at, created_at, delivered_at
          from plane_d1_ops where cell_id=$1 and ($2::text is null or (case
            when status='PENDING' and delivered_at is null and expires_at is not null
              and expires_at <= now() then 'EXPIRED' else status end)=$2)
-        order by seq limit 200`,
-      [c.req.param('cellId'), status ?? null]
+        order by seq limit $3`,
+      [c.req.param('cellId'), status ?? null, CELL_OPS_LIST_LIMIT + 1]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
+    const truncated = list.length > CELL_OPS_LIST_LIMIT
+    const page = truncated ? list.slice(0, CELL_OPS_LIST_LIMIT) : list
+    return c.json({
+      data: { ops: filterOpsForApiKey(c, 'd1', page).map(mapOp), truncated },
+    })
   })
 
   app.post('/api/v1/cells/:cellId/cell-ops', async (c) => {
@@ -182,18 +192,32 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(400, `payload.${key} is server-managed — use the scoped endpoint`)
       }
     }
+    // `team_id` is the owning team of the target worker verified on this
+    // cell. When `workerId` is absent it stays NULL: generic workflow/cron
+    // ops resolve their worker cell-side from the signed desired state, and
+    // `payload`/`resourceKey` are caller-supplied, not ownership evidence, so
+    // the plane deliberately records no team rather than guessing one. A
+    // supplied `workerId` that does not resolve fails the lookup with 404 and
+    // never mints a row.
+    let teamId: string | null = null
     if (body.workerId !== undefined) {
       const [worker] = await rows(
         deps,
-        'select 1 from plane_workers where id=$1 and cluster_id=$2',
+        'select team_id from plane_workers where id=$1 and cluster_id=$2',
         [body.workerId, cell]
       )
       if (!worker) throw new OfControlError(404, 'Worker not found')
+      teamId = String(worker.team_id)
     }
     const id = randomUUID()
+    // Same durable attribution as the per-resource op inserts: the op row
+    // carries the authenticated principal, not only the audit log entry.
+    const submitter = opSubmitter(c)
     await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'))`,
+      `insert into plane_cell_ops
+         (id, cell_id, worker_id, resource_key, kind, payload, expires_at,
+          team_id, submitter_kind, submitter_id, submitter_label)
+       values ($1,$2,$3,$4,$5,$6,coalesce(to_timestamp($7::double precision), now() + interval '1 hour'),$8,$9,$10,$11)`,
       [
         id,
         cell,
@@ -202,6 +226,8 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         body.kind,
         body.payload,
         body.expiresAt ?? null,
+        teamId,
+        ...opSubmitterValues(submitter),
       ]
     )
     const [op] = await rows(deps, 'select seq from plane_cell_ops where id=$1', [id])
@@ -227,10 +253,14 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
          from plane_cell_ops where cell_id=$1 and ($2::text is null or (case
            when status='PENDING' and delivered_at is null and expires_at is not null
              and expires_at <= now() then 'EXPIRED' else status end)=$2)
-        order by seq limit 200`,
-      [c.req.param('cellId'), status ?? null]
+        order by seq limit $3`,
+      [c.req.param('cellId'), status ?? null, CELL_OPS_LIST_LIMIT + 1]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
+    const truncated = list.length > CELL_OPS_LIST_LIMIT
+    const page = truncated ? list.slice(0, CELL_OPS_LIST_LIMIT) : list
+    return c.json({
+      data: { ops: filterOpsForApiKey(c, 'cell', page).map(mapOp), truncated },
+    })
   })
 
   // Unified op lookup, optionally waiting for a terminal state. Data-plane

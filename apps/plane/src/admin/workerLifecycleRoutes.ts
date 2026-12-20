@@ -20,11 +20,17 @@ import {
 } from '../workerTemplates.js'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { assertWorkerCompatibility, OfControlError, missingCapabilities } from 'openflare-control'
+import {
+  assertWorkerCompatibility,
+  OfControlError,
+  missingCapabilities,
+  parseStoredTrafficSplit,
+} from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
+import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
@@ -409,10 +415,19 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
     const servingVersionId = worker.status === 'ACTIVE' ? activeVersionId : null
-    const versions = await deps.store.listVersions(id, {
-      limit: 50,
+    const versionLimit = 50
+    // Fetch two rows beyond the embedded page so one sentinel and an active
+    // version appended outside the window can both be accounted for.
+    const loadedVersions = await deps.store.listVersions(id, {
+      limit: versionLimit + 2,
       alwaysIncludeVersionId: activeVersionId,
     })
+    const versions = [...loadedVersions.slice(0, versionLimit)]
+    if (activeVersionId && !versions.some((version) => version.versionId === activeVersionId)) {
+      const active = loadedVersions.find((version) => version.versionId === activeVersionId)
+      if (active) versions.push(active)
+    }
+    const versionsTruncated = loadedVersions.length > versions.length
     const activeVersion = activeVersionId
       ? await deps.store.getVersionByVersionId(id, activeVersionId)
       : null
@@ -427,11 +442,20 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       [id]
     )
     const hostnames = await listWorkerHostnames(deps, id)
+    // Gradual deployment: every weighted member is actively serving,
+    // not only the primary active_version_id pointer.
+    const split = servingVersionId ? parseStoredTrafficSplit(worker.traffic_split) : null
     return c.json({
       data: {
         worker: mapWorker(worker),
-        versions: versions.map((version) => workerVersionWire(version, servingVersionId)),
+        versions: versions.map((version) => {
+          const wire = workerVersionWire(version, servingVersionId)
+          if (split) wire.isActive = split.some((entry) => entry.versionId === version.versionId)
+          return wire
+        }),
+        versionsTruncated,
         vars,
+        varsRevision: Number(worker.vars_revision ?? 0),
         activeCompatibility: activeVersion
           ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }
           : null,
@@ -604,6 +628,15 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       purgeWorkerMetrics(deps.metrics, cell, id)
     } catch (error) {
       console.warn('worker metrics cleanup failed', { cell, worker: id, error })
+    }
+    // Log rows key on the same deterministic worker id (`team:name`): left
+    // behind, a same-name recreation would interleave the dead instance's
+    // retained logs with its own. The delete transaction queued the purge; a
+    // failure keeps that queue record for the retention sweep to retry.
+    try {
+      await purgeQueuedWorkerLogs(deps, cell, id)
+    } catch (error) {
+      console.warn('worker logs cleanup failed', { cell, worker: id, error })
     }
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })

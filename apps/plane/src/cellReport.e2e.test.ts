@@ -85,6 +85,7 @@ maybe('cell report e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('cell-report-signing-secret-0123456789abcdef'),
       metrics: metricsStore,
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -237,7 +238,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // An inactive version must not inflate the queue consumer count.
     expect(
       (
@@ -278,7 +279,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // A pending migration is real control-plane state (not in the report).
     expect(
       (
@@ -710,6 +711,33 @@ maybe('cell report e2e', () => {
       stale: false,
     })
 
+    // A pre-rename physical id cannot be addressed by the current cell. The
+    // read reports the migration gap instead of enqueueing a scan that can
+    // only fail with "invalid bucket scope".
+    const legacyName = `legacy-${suffix}`
+    const legacyId = `vrt-${'a'.repeat(26)}`
+    await pool.query(
+      `insert into plane_r2_buckets (bucket_name,bucket_id,team_id,cluster_id)
+       values ($1,$2,$3,$4)`,
+      [legacyName, legacyId, team, cell]
+    )
+    const legacyStats = await call(
+      'GET',
+      `${base}/r2/buckets/${legacyName}/stats?refresh=1&waitMs=100`
+    )
+    expect(legacyStats.status).toBe(200)
+    expect(legacyStats.body.data).toMatchObject({
+      objects: null,
+      sizeBytes: null,
+      pending: false,
+    })
+    expect(legacyStats.body.data.error).toContain('not supported by this cell runtime')
+    const { rows: legacyOps } = await pool.query(
+      "select count(*)::int as n from plane_cell_ops where resource_key=$1 and kind='R2_STATS'",
+      [legacyId]
+    )
+    expect(legacyOps[0].n).toBe(0)
+
     // Class A/B counters are a 24h window, not all-time.
     await pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, status, created_at)
@@ -1119,14 +1147,21 @@ maybe('cell report e2e', () => {
   })
   it('falls back to logs before the first report arrives', async () => {
     const other = `logs-${suffix}`
+    const logTeam = `logs-team-${suffix}`
+    const logWorker = `${logTeam}:w`
     expect((await call('POST', '/api/v1/cells', { cellId: other })).status).toBe(201)
     await provisionCellToken(other)
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [logTeam, logTeam])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [logWorker, logTeam, other, 'w']
+    )
     await call('POST', `/api/internal/clusters/${other}/of/logs`, {
       podId: 'p',
       bootId: 'b',
       records: [
-        { seq: 1, workerId: 'team:w', tsMs: Date.now(), kind: 'request', outcome: 'ok' },
-        { seq: 2, workerId: 'team:w', tsMs: Date.now(), kind: 'request', outcome: 'exception' },
+        { seq: 1, workerId: logWorker, tsMs: Date.now(), kind: 'request', outcome: 'ok' },
+        { seq: 2, workerId: logWorker, tsMs: Date.now(), kind: 'request', outcome: 'exception' },
       ],
     })
     const metrics = await call('GET', `/api/v1/cells/${other}/metrics`)

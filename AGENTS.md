@@ -7,6 +7,19 @@ restarting services. Keep deployment wiring, bootstrap secrets, and hard
 safety limits in deployment configuration. Document any unavoidable restart
 and the reason. See [configuration inventory](docs/runtime-settings.md).
 
+## Console loading states
+
+Every console view that reads data shows `UiSkeleton`, `UiSkeletonRows` or
+`UiButton :loading` until the first answer arrives. "Empty" and "select a …"
+appear only once the answer is known; return `null`, not an empty list, from a
+read that has nothing selected. A refresh keeps the current rows on screen.
+
+Two unit tests in `apps/console/test` enforce this. `loading-sweep.test.ts` mounts
+every page with unanswered requests; `loading-guard.test.ts` checks the source of
+every component, and follows reads through helpers and composables in `.ts` files.
+Both find new files by themselves. An exemption needs a reason.
+Content behind a click is covered only by the source check, so test it yourself.
+
 ## CLI direction (decided 2026-11-28)
 
 The `of` CLI stays in **Rust** — extend `of-local/src/bin/of.rs` in becool/openflare,
@@ -41,6 +54,12 @@ For resource, API, binding, Runtime protocol, or public statistics changes, foll
   and reuse `scripts/lib/metric-endpoints.mjs` for endpoint identities. Preserve
   real environment blockers explicitly; never count blocked or missing evidence
   as passed.
+- Register every new `OF_*` error code literal under `apps/**` or `packages/**`
+  in `contract/error-codes.v1.json` with a non-empty `meaning` and a `stability`
+  classification (`contract`, `internal` or `undecided`); run
+  `pnpm check:error-codes`. Blank meanings are only for grandfathered legacy
+  entries, and the same check warns on `*_UNKNOWN` / `*_NOT_FOUND` stem
+  collisions.
 - For cross-repository changes, update the Runtime schema/tests and the Control
   catalog together; pin the committed Runtime revision through the existing
   `OPENFLARE_CONTRACT_REV` process. CI must use that revision, not local patches.

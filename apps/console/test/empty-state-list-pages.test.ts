@@ -10,7 +10,7 @@ const cases = [
   { file: 'hyperdrive/index.vue', empty: 'items.length === 0', colspan: 8 },
   { file: 'queues/index.vue', empty: 'items.length === 0', colspan: 4 },
   { file: 'r2/index.vue', empty: 'items.length === 0', colspan: 4 },
-  { file: 'workflows/index.vue', empty: 'workflows.length === 0', colspan: 9 },
+  { file: 'workflows/index.vue', empty: 'workflows.length === 0', colspan: 10 },
 ] as const
 
 describe('filtered resource-list empty states', () => {

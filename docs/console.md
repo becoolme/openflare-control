@@ -56,7 +56,34 @@ reason they have no schema.
 
 There is no generated operation client: the Console server proxies calls and
 `useConsoleApi.ts` owns the request paths and bodies, so
-`pnpm contract:console-types` regenerates only the schema types.
+`pnpm contract:console-types` regenerates only the schema types. The retired
+`plane-openapi-client.v1.ts` artifact must not be reintroduced unless the
+client is actually adopted; the generated-directory check rejects orphaned
+files there.
+
+Path drift is checked mechanically instead. `pnpm check:console-api-paths`
+parses the TypeScript and Vue script blocks under `app/`, constant-folds local
+string concatenation, template literals and local path helpers, and compares
+each construction with `docs/openapi.json` segment by segment. Dynamic scalar
+parameters must occupy complete path segments and are normally written through
+`encodeURIComponent`/`enc`; when one runtime value intentionally expands to
+several segments (for example a composite key), split and encode those
+segments at the construction site rather than interpolating the composite as
+one segment. Adjacent dynamic values without a separator are rejected because
+the runtime segment count is unknown. Shared base paths must be prefixes of a
+published operation. When a shared component receives only a pre-built base
+path, the check anchors the remaining static suffix against OpenAPI path
+endings; the base itself is checked where it is constructed. Query strings do
+not take part in operation matching.
+
+`/api/update/*` is the deliberate exception: those browser-facing routes are
+proxied by the Console server to the updater sidecar rather than published as
+Plane management operations. Every such exemption is listed with its reason
+and server-side evidence in `scripts/lib/console-api-paths.mjs`; adding a new
+updater route requires an explicit entry there. A path literal that is
+deliberately displayed as unavailable, rather than requested, needs a
+reasoned non-request exemption in the same file; an actual request to that
+path is still checked.
 
 ## Sign-in and sessions
 
@@ -226,20 +253,25 @@ Members manage personal automation keys in Workspace → Security → **API keys
 Creation asks for the current member credential when the member has no second
 factor; with a factor it requires a verified session and may ask for the shared
 step-up confirmation. The plaintext `ofp_` key is shown once. Keys require an
-expiry and can be restricted to a subset of the member's teams and resource
-scopes. They never become broader than the member's current access, and
-revoking a key, removing a team, changing a role or disabling/resetting the
-member takes effect immediately.
+expiry and can be restricted to a subset of the member's teams and the
+member-usable resource scopes (see
+[management-api.md](management-api.md#member-api-keys)). They never become
+broader than the member's current access, and revoking a key, removing a team,
+changing a role or disabling/resetting the member takes effect immediately.
 
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 
-A passkey is bound to one site. Set `CONSOLE_PUBLIC_ORIGIN` on the control
-plane to the console's origin exactly as the browser's address bar shows it,
-for example `https://console.example.com` (no path). Its
+A passkey is bound to one site: `CONSOLE_PUBLIC_ORIGIN` on the control plane,
+the console's origin exactly as the browser's address bar shows it, for
+example `https://console.example.com` (no path). The all-in-one deployment
+defaults it to `https://<OPENFLARE_CONSOLE_HOST>`; set it yourself when
+browsers open the console at another address. It is never taken from the
+request, which a forged host header could steer. Its
 host is the WebAuthn relying party ID, and the plane accepts passkey
 responses only from that origin. It must be `https://`, or `http://localhost`
 (and `*.localhost`) for development; IP addresses cannot hold passkeys. When
-it is unset, Settings and the sign-in screen hide passkeys and say why; when
+it is unset, Settings and the sign-in screen hide passkeys and say why, and
+Settings shows the line to add for the address the page is open at; when
 it is set but invalid, the plane refuses to start. The console also hides
 passkeys, with a reason, on a page that is not a secure context, in a browser
 without WebAuthn, or when it is opened at another address than
@@ -442,8 +474,11 @@ see [statistic semantics and rollout](runtime-live-statistics.md).
 
 ## Remaining intentional gaps (visible in `/kit/api`)
 
-- Per-worker CPU/cold starts: the runtime reports CPU per tenant process and
-  launches per pod, so a worker view is `null` rather than fake precision.
+- Per-worker CPU/cold starts: the usage series accepts optional meter
+  `cpuMs`/`coldStarts` fields and renders unreported buckets as `—`, but the
+  pinned runtime reports CPU per tenant process and launches per pod rather
+  than per worker, so those fields remain `null` until Runtime instrumentation
+  lands.
 - User identity/profile (`/me`) — the shell team/user chrome is still static.
 
 Adding an endpoint should be paired with replacing the corresponding static
@@ -505,8 +540,8 @@ tenant Worker with application-controlled authentication.
 
 ## Localization
 
-The console ships in English and Simplified Chinese. Message catalogs live in
-`apps/console/app/locales/`, the language choice is saved in localStorage, and
+The console ships in English, Simplified Chinese and Traditional Chinese
+(Taiwan). Message catalogs live in `apps/console/app/locales/`, the language choice is saved in localStorage, and
 the first visit follows the browser language. See
 [console localization](console-i18n.md) for the architecture, the English-only
 source policy and the steps to add a locale.

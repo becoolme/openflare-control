@@ -24,7 +24,7 @@ interface WriterDetail {
   promotions: PromotionRow[]
 }
 
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 // ?db= preselects a database (linked from the D1 detail settings tab)
 const selected = ref(String(useRoute().query.db ?? ''))
 const {
@@ -39,9 +39,13 @@ const {
       ? consoleApi<{ databases: D1DatabaseInfo[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
         )
-      : Promise.resolve({ databases: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
+// A database id belongs to one cell: never query it on the next one.
+watch(activeCell, (_cell, previous) => {
+  if (previous) selected.value = ''
+})
 watch(
   [activeCell, databases],
   () => {
@@ -64,7 +68,9 @@ const { data: detail, pending, error, refresh } = useLazyAsyncData(
 </script>
 
 <template>
+  <div v-if="cellResolving" class="wrap"><UiSkeletonPage :tiles="4" :cards="1" /></div>
   <D1WriterView
+    v-else
     v-model:selected="selected"
     :active-cell="activeCell"
     :databases="databases?.databases"

@@ -716,6 +716,10 @@ export interface GitRedeployDeployHook {
 
 export interface GitRedeployOptions {
   deployHook?: GitRedeployDeployHook
+  /** Extra validation/locking inside the queue transaction before the new
+   * row is written. Deploy hooks use this to bind their credential check to
+   * the exact worker incarnation the queue row will target. */
+  beforeEnqueue?: (client: PoolClient) => Promise<void>
 }
 
 /**
@@ -766,6 +770,7 @@ async function redeployGitTarget(
       targetId: target.id,
     })
     await lockGitDeploymentQueue(client, target)
+    if (options.beforeEnqueue) await options.beforeEnqueue(client)
     const bindingResult = await client.query(
       `select b.*, coalesce(i.status, gc.status) as installation_status
          from plane_git_repositories b

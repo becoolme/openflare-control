@@ -9,7 +9,8 @@
     "rootDir": "src",
     "outDir": "dist",
     "types": ["node"],
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["src/**/*"],
   "exclude": ["dist"]

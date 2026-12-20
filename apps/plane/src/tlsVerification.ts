@@ -259,7 +259,7 @@ export async function withTlsHostnameLock<T>(
   try {
     return { acquired: true, value: await fn(client) }
   } finally {
-    let destroy = false
+    let destroy: boolean
     try {
       const res = await client.query<{ unlocked: boolean }>(
         'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',

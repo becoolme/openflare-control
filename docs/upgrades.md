@@ -249,6 +249,19 @@ job fails in `preflight` with each missing key/path enumerated. It does not
 start the database backup, checkout, env write, pull or service recreate.
 Secret values are never printed.
 
+After the signed target image evidence is verified, preflight also evaluates
+`CONSOLE_AUTH_PASSWORD` with the target plane image's own boot validator. The
+updater pulls the signed plane digest from the registry mirror already used by
+the installation, runs the validator in a network-isolated read-only container,
+and passes the password only on stdin. A rejection names
+`CONSOLE_AUTH_PASSWORD` and explains how to replace it, but never prints the
+current value. This happens before the backup, checkout, env mutation and every
+service recreate; the only Docker-visible change is the pulled target plane
+image itself. Installations without a console password skip the probe. Older updaters
+cannot perform this check retroactively: use the release notes for the target
+version and repair a weak password before upgrading, then let subsequent
+upgrades be protected by the newer updater.
+
 A release that introduces a new required compose input must update this
 manifest in the same release commit. Otherwise the gate cannot protect that
 input.
@@ -391,24 +404,35 @@ control boundary because their `of-host.toml` is node-local.
 
 ## The upgrade state machine
 
-| step        | what happens                                                                                                                                                                                                                                                                                         | service impact                                                                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, target release digest-evidence download, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                               |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume, streamed through age when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set                                                                                                                                                                  | none                                                                               |
-| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                                                          | none                                                                               |
-| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                                                                | none                                                                               |
-| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                                                                | none                                                                               |
-| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                                                                    | none                                                                               |
-| `pull`      | pull only the OpenFlare release-train images, then fail closed unless post-pull digests match the target release asset (third-party images are never blindly upgraded)                                                                                                                               | none                                                                               |
-| `control`   | recreate **plane alone**, gate on healthy                                                                                                                                                                                                                                                            | management API only — **tenants unaffected**                                       |
-| `edge`      | recreate cell-router alone, gate on healthy; Traefik retries the dial meanwhile (`tenant-upgrade-hold`, 30s cap)                                                                                                                                                                                     | tenant requests **held** at Traefik, not failed (seconds)                          |
-| `runtime`   | recreate the of-* chain, gate on healthy; cell-router holds new requests until of-host listens (`EDGE_UPSTREAM_HOLD_MS`)                                                                                                                                                                             | **tenant traffic interruption window** — new requests held, in-flight requests cut |
-| `console`   | recreate console, gate on healthy                                                                                                                                                                                                                                                                    | management UI only                                                                 |
-| `verify`    | confirm configured version                                                                                                                                                                                                                                                                           | none                                                                               |
-| —           | updater self-refresh via a detached helper container                                                                                                                                                                                                                                                 | updater only                                                                       |
+| step        | what happens                                                                                                                                                                                                                                                                                                                                                                                                             | service impact                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, target release digest-evidence download/signature verification, target-plane console-password boot validation (pulling only the signed target plane digest), rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                               |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume, streamed through age when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set                                                                                                                                                                                                                                                                                      | none                                                                               |
+| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                                                                                                                                                                              | none                                                                               |
+| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                                                                                                                                                                                    | none                                                                               |
+| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                                                                                                                                                                                    | none                                                                               |
+| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                                                                                                                                                                                        | none                                                                               |
+| `pull`      | pull only the OpenFlare release-train images, then fail closed unless post-pull digests match the target release asset (third-party images are never blindly upgraded)                                                                                                                                                                                                                                                   | none                                                                               |
+| `control`   | recreate **plane alone**, gate on healthy and stable across a short restart-count/start-time window                                                                                                                                                                                                                                                                                                                      | management API only — **tenants unaffected**                                       |
+| `edge`      | recreate cell-router alone, gate on healthy; Traefik retries the dial meanwhile (`tenant-upgrade-hold`, 30s cap)                                                                                                                                                                                                                                                                                                         | tenant requests **held** at Traefik, not failed (seconds)                          |
+| `runtime`   | recreate the of-* chain, gate on healthy; cell-router holds new requests until of-host listens (`EDGE_UPSTREAM_HOLD_MS`)                                                                                                                                                                                                                                                                                                 | **tenant traffic interruption window** — new requests held, in-flight requests cut |
+| `console`   | recreate console, gate on healthy                                                                                                                                                                                                                                                                                                                                                                                        | management UI only                                                                 |
+| `verify`    | confirm configured version                                                                                                                                                                                                                                                                                                                                                                                               | none                                                                               |
+| —           | updater self-refresh via a detached helper container                                                                                                                                                                                                                                                                                                                                                                     | updater only                                                                       |
 
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.
+
+### Failure diagnostics
+
+When a stage fails, the updater appends the failing command's captured stderr
+and the last 50 log lines of every exited or restarting service in that stage
+to the job log before automatic rollback starts. The output passes through the
+existing env-file secret redaction, is capped at 120 lines and 64 KiB, and puts
+failed or restarting containers before cleanly completed one-shots. That keeps
+the diagnostics, the rollback section and the failure verdict together inside
+the 500-line job journal instead of letting compose's progress output or a
+noisy init task evict the useful evidence.
 
 ### Release digest admission
 
@@ -583,7 +607,8 @@ automatic rollback:
    preflight — the **observed** running container version, not the env pin;
    upgrades refuse to start without one);
 2. external env re-pinned to the previous version, again atomically;
-3. previous release reconcile hook and requirements validation;
+3. a root one-shot restores the legacy config ownership/modes when needed,
+   then the previous release reconcile hook and requirements are validated;
 4. reconcile onto the previous images, which are immutable local tags and
    were never pruned.
 
@@ -910,6 +935,14 @@ that window.
 named key/file below `/var/lib/openflare`, then retry. The job intentionally
 made no mutation.
 
+**If preflight rejects `CONSOLE_AUTH_PASSWORD`:** replace only that value in
+`/var/lib/openflare/.env` with a unique random password at least 16 characters
+long, for example `openssl rand -hex 16`, and keep it different from
+`PLANE_ADMIN_TOKEN`. Then retry the upgrade; its recreate applies the new value
+to plane and console. If the current installation must use the new password
+before the upgrade, recreate those two services after editing. The updater does
+not print the old value.
+
 **If the job fails with rollback succeeded:** services are on the old
 release. Read the job log in the UI, fix the cause (often environmental —
 disk, network), and retry when ready.
@@ -1010,7 +1043,7 @@ the updater automates exactly this sequence with gates around it.
 `scripts/updater-drill.sh` rehearses the entire mechanism end-to-end against
 real Docker — no mocks for the machinery under test:
 
-- a local registry hosts tiny nginx-based images tagged as four fake releases
+- a local registry hosts tiny node-based images tagged as four fake releases
   of every release-train role;
 - a real git remote provides the release tags; the deployment checkout is a
   real dirty-check-sensitive git repo on a host-owned path (exercising the
@@ -1028,7 +1061,11 @@ real Docker — no mocks for the machinery under test:
 - scenario 2 upgrades to `v1.2.0` whose of-host image crashes on boot, and
   asserts: job `FAILED` at runtime, automatic rollback restoring `v1.1.0`
   content/health/env pin, and rollback reconcile restoring generated state;
-- scenario 3 makes `v1.3.0` declare a missing required env key and config
+- scenario 3 retries `v1.2.0` with a console password the target plane's real
+  boot validator rejects, and asserts the preflight refusal names the setting
+  and remediation without the value, with no backup, checkout, env write or
+  running-service mutation;
+- scenario 4 makes `v1.3.0` declare a missing required env key and config
   file, and asserts preflight failure with no backup, checkout, env write,
   generated-file creation or running-service mutation.
 
@@ -1049,6 +1086,7 @@ real release-to-release upgrade:
 
 ```sh
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --rollback
 ```
 
 It installs the baseline release from its published images, seeds data only
@@ -1066,7 +1104,13 @@ and API-key credentials, secret ciphertext, KV/D1/R2 values, the Worker ingress
 response, row counts/checksums of the seeded tables, and audit-log continuity.
 It also asserts that every release-train container converged to the candidate
 image digest and that the updater left a Postgres backup/rollback point under
-its `/state/backups` volume.
+its `/state/backups` volume. With `--rollback`, it then requests the operator
+rollback through `POST /v1/rollback`, waits for the rollback job to converge,
+re-checks the seeded-data snapshot, baseline image digests and restored
+legacy config permissions when the baseline predates #2000, and verifies the
+rollback survived without data loss. If the plane schema changed between the
+two releases, it records the intentional `ROLLBACK_REQUIRES_BACKUP` refusal
+instead of treating the rollback as available.
 
 Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
 a replay uses the exact compose model, configuration manifest, env template and
@@ -1076,7 +1120,8 @@ the tagged checkout plus `image-digests.txt`; see
 
 `.github/workflows/upgrade-e2e.yml` runs on successful release publication and
 nightly on `main`, upgrading the two previous stable releases to the newest
-stable release. Releases are read from the GitHub releases API: only published,
+stable release, plus one `--rollback` leg from the closest previous release.
+Releases are read from the GitHub releases API: only published,
 non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
 or baselines, so an unpublished tag never becomes a test leg. Release-image runs
 for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad

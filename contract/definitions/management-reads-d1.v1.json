@@ -9,6 +9,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/d1-ops",
       "fields": [
+        "ops[].bookmark",
         "ops[].createdAt",
         "ops[].databaseId",
         "ops[].error",
@@ -19,7 +20,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {
@@ -46,6 +48,7 @@
         "applied[].appliedAt",
         "applied[].name",
         "applied[].opId",
+        "failed[].bookmark",
         "failed[].createdAt",
         "failed[].databaseId",
         "failed[].error",
@@ -57,6 +60,7 @@
         "failed[].seq",
         "failed[].status",
         "failed[].workerId",
+        "pending[].bookmark",
         "pending[].createdAt",
         "pending[].databaseId",
         "pending[].error",
@@ -80,6 +84,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
       "fields": [
+        "ops[].bookmark",
         "ops[].createdAt",
         "ops[].databaseId",
         "ops[].error",
@@ -90,7 +95,8 @@
         "ops[].result",
         "ops[].seq",
         "ops[].status",
-        "ops[].workerId"
+        "ops[].workerId",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {
@@ -117,7 +123,8 @@
         "writer.addr",
         "writer.epoch",
         "writer.lsn",
-        "writer.updatedAt"
+        "writer.updatedAt",
+        "truncated"
       ],
       "owner": "d1",
       "basis": {

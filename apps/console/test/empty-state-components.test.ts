@@ -16,6 +16,7 @@ import ResourceMetricHistory from '~/components/ResourceMetricHistory.vue'
 import SecretReferences from '~/components/SecretReferences.vue'
 import WorkerDependencies from '~/components/WorkerDependencies.vue'
 import NoMatchesRow from '~/components/ui/NoMatchesRow.vue'
+import { translate, useI18n } from '~/composables/useI18n'
 
 const api = vi.fn()
 
@@ -193,5 +194,40 @@ describe('ResourceMetricHistory empty period', () => {
     await nextTick()
 
     expect(api.mock.calls.some(([path]) => String(path).includes('history=7d'))).toBe(true)
+  })
+
+  it('localizes the failed-refresh notice and retry action', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      vi.stubGlobal('useLazyAsyncData', () => ({
+        data: shallowRef({
+          points: [
+            {
+              startMs: 1_700_000_000_000,
+              sampledAtMs: 1_700_000_000_000,
+              values: { sizeBytes: 2048 },
+              partial: false,
+            },
+          ],
+        }),
+        error: ref(new Error('history service unavailable')),
+        status: ref('error'),
+        refresh: vi.fn(),
+      }))
+      const wrapper = mount(ResourceMetricHistory, {
+        props: { kind: 'd1', path: '/api/v1/d1/db/stats' },
+        global,
+      })
+      const text = wrapper.text()
+      expect(text).toContain(translate('zh-CN', 'resourceHistory.refreshError'))
+      expect(text).not.toContain("Couldn't refresh history")
+      expect(
+        wrapper
+          .findAll('button')
+          .some((button) => button.text() === translate('zh-CN', 'common.retry'))
+      ).toBe(true)
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 })

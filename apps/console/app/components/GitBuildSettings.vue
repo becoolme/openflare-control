@@ -2,6 +2,7 @@
 import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
@@ -14,7 +15,9 @@ const savedVariables = ref<GitBuildVariable[]>([])
 const dirty = computed(
   () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
+useDirtyGuard(dirty)
 const revision = ref('')
+const confirmReloadOpen = ref(false)
 const pending = ref(false)
 const error = ref('')
 const conflict = ref('')
@@ -86,9 +89,15 @@ async function request(write = false) {
   }
 }
 function reload() {
-  if (dirty.value && !window.confirm(t('gitBuild.confirmReloadDiscard'))) {
+  if (dirty.value) {
+    confirmReloadOpen.value = true
     return
   }
+  void request()
+}
+
+function confirmReload() {
+  confirmReloadOpen.value = false
   void request()
 }
 
@@ -122,7 +131,10 @@ watch(
     >
     <form class="gbs-form" @submit.prevent="request(true)">
       <fieldset class="gbs-fields" :disabled="pending || !revision"
-        ><GitBuildVariables v-model="variables" @update:model-value="saved = false"
+        ><UiSkeleton v-if="!revision && !variables.length && !error" :lines="3" /><GitBuildVariables
+          v-else-if="revision || variables.length"
+          v-model="variables"
+          @update:model-value="saved = false"
       /></fieldset>
       <div class="gbs-foot">
         <span v-if="conflict" role="alert" data-test="git-build-conflict">{{ conflict }}</span><span
@@ -142,6 +154,28 @@ watch(
         </div>
       </div>
     </form>
+    <UiDialog
+      :open="confirmReloadOpen"
+      :title="t('common.discardUnsavedTitle')"
+      width="420px"
+      alert
+      :static="pending"
+      @close="confirmReloadOpen = false"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{
+          t('gitBuild.confirmReloadDiscard')
+        }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="pending" @click="confirmReloadOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="pending" @click="confirmReload">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </details>
 </template>
 <style scoped>

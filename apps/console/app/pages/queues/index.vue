@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
+import { intInRange } from '~/utils/queueMessage'
 
 definePageMeta({
   nav: 'Queues',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'queues' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
@@ -17,7 +18,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   () =>
     activeCell.value
       ? consoleApi<{ queues: QueueInfo[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues`)
-      : Promise.resolve({ queues: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.queues ?? [])
@@ -31,6 +32,10 @@ const filtered = computed(() => {
 
 const createOpen = ref(false)
 const createName = ref('')
+const createRetention = ref<number | ''>('')
+const createRetentionValid = computed(
+  () => createRetention.value === '' || intInRange(createRetention.value, 60, 1_209_600)
+)
 
 const createError = ref<string | null>(null)
 async function submitCreate() {
@@ -40,13 +45,25 @@ async function submitCreate() {
     createError.value = 'Lowercase letters, digits and dashes.'
     return
   }
-  const done = await action.run(() => apiCreateQueue(activeCell.value, activeTeam.value, name), { success: `queue created` })
+  if (!createRetentionValid.value) {
+    createError.value = t('queues.retentionRange')
+    return
+  }
+  const retention = createRetention.value
+  const done = await action.run(
+    () =>
+      apiCreateQueue(activeCell.value, activeTeam.value, name, {
+        ...(retention === '' ? {} : { messageRetentionPeriodSeconds: retention }),
+      }),
+    { success: `queue created` }
+  )
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
+    createRetention.value = ''
 
     await refresh()
-  } else createError.value = 'Create failed — the name may already exist in this team.'
+  } else createError.value = action.error.value ?? t('queues.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: QueueInfo | null }>({ open: false, x: 0, y: 0, item: null })
@@ -99,13 +116,13 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('queues.filterPlaceholder')" :aria-label="t('queues.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
+          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
@@ -122,6 +139,20 @@ async function submitDelete() {
       <template #title>{{ t('queues.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('queues.queueName') }} <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
+            <label
+              >{{ t('queues.retention') }}
+              <input
+                v-model.number="createRetention"
+                class="inp mono"
+                type="number"
+                min="60"
+                max="1209600"
+                step="1"
+                :placeholder="t('queues.retentionDefault')"
+                :aria-invalid="!createRetentionValid"
+            /></label>
+            <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
+            <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>

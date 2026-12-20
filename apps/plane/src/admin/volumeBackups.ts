@@ -133,6 +133,8 @@ const restoreStageIdShape = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$
  * listing. Both must stay bounded so a poll cannot grow with every volume or
  * backup the plane has ever recorded. */
 const VOLUME_BACKUP_LIST_LIMIT = 2000
+/** Row cap for one volume's staged restore history; `truncated` reports overflow. */
+const VOLUME_RESTORE_LIST_LIMIT = 100
 
 export const volumeRestorePrepareInput = z
   .object({
@@ -215,8 +217,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                        where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null)
         order by v.team_id, c.name, v.name
         limit $1`,
-      [VOLUME_BACKUP_LIST_LIMIT]
+      [VOLUME_BACKUP_LIST_LIMIT + 1]
     )
+    const volumesTruncated = volumes.length > VOLUME_BACKUP_LIST_LIMIT
+    if (volumesTruncated) volumes.length = VOLUME_BACKUP_LIST_LIMIT
     const volumeIds = volumes.map((r) => String(r.volume_id))
     // Only the listed volumes need their newest backup rows: an unfiltered
     // DISTINCT ON scans the whole history (up to retention_count rows per
@@ -259,8 +263,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                        where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null)
         order by b.volume_id, b.created_at desc, b.id desc
         limit $2`,
-      [volumeIds, VOLUME_BACKUP_LIST_LIMIT]
+      [volumeIds, VOLUME_BACKUP_LIST_LIMIT + 1]
     )
+    const orphansTruncated = orphanArchives.length > VOLUME_BACKUP_LIST_LIMIT
+    if (orphansTruncated) orphanArchives.length = VOLUME_BACKUP_LIST_LIMIT
     const known = new Set<string>()
     const out = volumes.map((r) => {
       const id = String(r.volume_id)
@@ -326,6 +332,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     return c.json({
       data: {
         volumes: out,
+        truncated: volumesTruncated || orphansTruncated,
         readiness: {
           encryption: (deps.backupAgeRecipients ?? []).length > 0,
           destinations: destinations.map((d) => ({ id: String(d.id), name: String(d.name) })),
@@ -587,9 +594,11 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     const list = await rows(
       deps,
       `select * from plane_volume_restores where volume_id=$1
-        order by created_at desc, id desc limit 100`,
+        order by created_at desc, id desc limit ${VOLUME_RESTORE_LIST_LIMIT + 1}`,
       [volumeId]
     )
+    const truncated = list.length > VOLUME_RESTORE_LIST_LIMIT
+    const page = truncated ? list.slice(0, VOLUME_RESTORE_LIST_LIMIT) : list
     if (list.length === 0) {
       const [exists] = await rows(
         deps,
@@ -598,7 +607,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       )
       if (!exists) throw new OfControlError(404, 'Volume not found', 'OF_VOLUME_NOT_FOUND')
     }
-    return c.json({ data: { restores: list.map(mapVolumeRestore) } })
+    return c.json({ data: { restores: page.map(mapVolumeRestore), truncated } })
   })
 
   app.get('/api/v1/backups/volumes/:volumeId/restores/:restoreId', async (c) => {

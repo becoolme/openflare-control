@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end drill of the in-panel update mechanism against real Docker.
 #
-# Simulates four releases of the all-in-one deployment using tiny nginx-based
+# Simulates four releases of the all-in-one deployment using tiny node-based
 # images in a local registry, then drives the REAL updater image through its
 # authenticated HTTP admission API:
 #   scenario 1: happy-path upgrade v1.0.0 -> v1.1.0 (HTTP auth/confirmation,
@@ -11,7 +11,9 @@
 #   scenario 2: runtime crash upgrade v1.1.0 -> v1.2.0 (of-host image exits
 #               immediately) expecting FAILED job + automatic rollback to
 #               v1.1.0 with services, env pin and generated config reconciled
-#   scenario 3: v1.3.0 declares a new required env key and config file that are
+#   scenario 3: a console password rejected by the target plane boot validator
+#               fails before backup, checkout, env write or service mutation
+#   scenario 4: v1.3.0 declares a new required env key and config file that are
 #               intentionally absent, expecting fail-closed preflight with no
 #               backup, checkout, env write or service mutation
 #
@@ -77,23 +79,59 @@ drill_rm_rf "$DRILL_ROOT" "$DRILL_AUX" "$DRILL_CONFIG_ROOT"
 mkdir -p "$DRILL_AUX/img"
 cd "$DRILL_AUX/img"
 
-cat > Dockerfile.v100 <<'EOF'
-FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
-RUN printf 'drill-version v1.0.0\n' > /usr/share/nginx/html/index.html
-EOF
-cat > Dockerfile.v110 <<'EOF'
-FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
-RUN printf 'drill-version v1.1.0\n' > /usr/share/nginx/html/index.html
-EOF
-cat > Dockerfile.v110crash <<'EOF'
-FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
-RUN printf 'drill-version v1.2.0-broken\n' > /usr/share/nginx/html/index.html
-CMD ["sh", "-c", "echo crashing-on-purpose >&2; exit 1"]
+# The target-plane preflight executes the image's own compiled boot validator.
+# Drill images therefore carry the real dependency-free TypeScript validator
+# files behind the same dist/auth/consolePasswordBoot.js contract as a
+# production plane image. Node's type stripping executes them unmodified apart
+# from the .js -> .ts fixture import rewrites below.
+sed 's/passwordPolicy\.js/passwordPolicy.ts/' \
+  "$CONTROL_REPO_ROOT/apps/plane/src/auth/consolePasswordBoot.ts" > consolePasswordBoot.ts
+sed 's/passwordStrength\.js/passwordStrength.ts/' \
+  "$CONTROL_REPO_ROOT/apps/plane/src/auth/passwordPolicy.ts" > passwordPolicy.ts
+cp "$CONTROL_REPO_ROOT/apps/plane/src/auth/passwordStrength.ts" passwordStrength.ts
+cat > server.js <<'EOF'
+const { createServer } = require('node:http')
+const { readFileSync } = require('node:fs')
+createServer((request, response) => {
+  response.writeHead(200, { 'content-type': 'text/plain' })
+  response.end(readFileSync('/version.txt', 'utf8'))
+}).listen(80)
 EOF
 
-docker build -q -f Dockerfile.v100 -t drill-app:v1.0.0 . >/dev/null
-docker build -q -f Dockerfile.v110 -t drill-app:v1.1.0 . >/dev/null
-docker build -q -f Dockerfile.v110crash -t drill-app-crash:v1.2.0 . >/dev/null
+cat > Dockerfile.release <<'EOF'
+FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+ARG VERSION
+COPY server.js /server.js
+COPY consolePasswordBoot.ts passwordPolicy.ts passwordStrength.ts /app/dist/auth/
+RUN printf "export { consolePasswordBootProblem } from './consolePasswordBoot.ts'\n" \
+      > /app/dist/auth/consolePasswordBoot.js \
+    && printf 'drill-version %s\n' "$VERSION" > /version.txt
+CMD ["node", "/server.js"]
+EOF
+cat > Dockerfile.legacy-validator <<'EOF'
+FROM drill-app:v1.0.0
+# v0.18.x target planes predate the dedicated boot-validator module but still
+# export consolePasswordProblem from dist/auth/password.js. The v1.2.0 plane
+# deliberately keeps that shape so the drill exercises the updater's fallback
+# against the same validation code and boot-length rule.
+RUN rm /app/dist/auth/consolePasswordBoot.js \
+    && printf "export { consolePasswordProblem } from './passwordPolicy.ts'\n" \
+      > /app/dist/auth/password.js
+EOF
+cat > Dockerfile.crash <<'EOF'
+FROM drill-app:v1.0.0
+RUN printf 'drill-version v1.2.0-broken\n' > /version.txt
+CMD ["sh", "-c", "echo crashing-on-purpose >&2; exit 1"]
+EOF
+cat > Dockerfile.release-check <<'EOF'
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+EOF
+
+docker build -q -f Dockerfile.release --build-arg VERSION=v1.0.0 -t drill-app:v1.0.0 . >/dev/null
+docker build -q -f Dockerfile.release --build-arg VERSION=v1.1.0 -t drill-app:v1.1.0 . >/dev/null
+docker build -q -f Dockerfile.legacy-validator -t drill-app-legacy-validator:v1.2.0 . >/dev/null
+docker build -q -f Dockerfile.crash -t drill-app-crash:v1.2.0 . >/dev/null
+docker build -q -f Dockerfile.release-check -t drill-release-check . >/dev/null
 
 say "starting local registry on :${REGISTRY_PORT}"
 docker run -d --name updater-drill-registry -p "${REGISTRY_PORT}:5000" registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
@@ -120,6 +158,8 @@ for role in $ROLES; do
   docker tag drill-app:v1.1.0 "${REGISTRY}/openflare-${role}:v1.1.0"
   if [ "$role" = "host" ]; then
     docker tag drill-app-crash:v1.2.0 "${REGISTRY}/openflare-${role}:v1.2.0"
+  elif [ "$role" = "plane" ]; then
+    docker tag drill-app-legacy-validator:v1.2.0 "${REGISTRY}/openflare-${role}:v1.2.0"
   else
     docker tag drill-app:v1.1.0 "${REGISTRY}/openflare-${role}:v1.2.0"
   fi
@@ -211,6 +251,13 @@ git config user.email drill@example.com
 # through the standard /openflare mount; the host never fetches.
 git remote add origin /openflare/origin.git
 printf '.env\n.updater-state/\norigin.git/\n' > .gitignore
+# Every drill release runs the current storage-init (mounted from this
+# checkout), so ship it in each tag like a post-#2000 release does. The
+# updater keys the legacy rollback permission helper off this file; without
+# it the drill would look like a pre-#2000 release and hand the config root
+# to the updater uid on rollback.
+mkdir -p deploy/docker/all-in-one
+cp "$CONTROL_REPO_ROOT/deploy/docker/all-in-one/storage-init.mjs" deploy/docker/all-in-one/storage-init.mjs
 
 render_compose() {
   local version="$1"
@@ -340,7 +387,7 @@ services:
 
   # Production shares of-host's network namespace for this forwarder. The
   # drill only needs the inventory/convergence shape, so the stub is an
-  # independent nginx container with the same service name and no healthcheck.
+  # independent HTTP fixture container with the same service name and no healthcheck.
   plane-loopback:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     depends_on:
@@ -560,9 +607,16 @@ git checkout -q --detach refs/tags/v1.0.0
 
 # Authoritative deployment state is deliberately outside the git checkout.
 mkdir -p "$DRILL_CONFIG_ROOT/generated" "$DRILL_AUX/drill-workspace" "$DRILL_AUX/drill-backups"
-DOCKER_SOCKET_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock)
-if [ -z "$DOCKER_SOCKET_GID" ]; then
-  fail "cannot determine docker socket gid"
+# macOS Docker Desktop/OrbStack present /var/run/docker.sock through a
+# compatibility layer whose ownership inside the Linux VM does not necessarily
+# match the host symlink or target socket. Stat it through a minimal container
+# in the same shape the updater uses; on Linux this is the host socket group,
+# and on macOS it is the effective group that container processes must join.
+DOCKER_SOCKET_GID=$(docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  --entrypoint stat drill-app:v1.1.0 -c '%g' /var/run/docker.sock 2>/dev/null || true)
+if [[ ! "$DOCKER_SOCKET_GID" =~ ^[0-9]+$ ]]; then
+  fail "cannot determine the container-visible docker socket gid"
 fi
 cat > "$DRILL_ENV_FILE" <<EOF
 # authoritative external drill env
@@ -854,7 +908,7 @@ docker run -d --name updater-drill-release-check \
   -v "$DRILL_CONFIG_ROOT/release-check-www:/usr/share/nginx/html:ro" \
   -v "$DRILL_CONFIG_ROOT/release-check-tls:/tls:ro" \
   -v "$DRILL_CONFIG_ROOT/release-check-nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
-  drill-app:v1.1.0 >/dev/null
+  drill-release-check >/dev/null
 
 FIXTURE_OK=0
 for i in $(seq 1 30); do
@@ -1053,6 +1107,8 @@ node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!/
   || fail "job error does not report a health-verified rollback to v1.1.0"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','of-sql','of-host','of-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.rollback?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(j.rollback?.verified!==true||missing.length){console.error('missing rollback verified services:',missing.join(','));process.exit(1)}" \
   || fail "job state does not record verified rollback convergence across the production-shaped inventory"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const log=j.log||[];if(!log.some(l=>l.includes('ships storage-init; legacy config permission restore not needed'))||log.some(l=>l.includes('rollback-permissions:')))process.exit(1)" \
+  || fail "rollback to a storage-init release ran the legacy config permission helper"
 
 # rollback restored the previous release content, health, env pin and
 # generated configuration. The last point matters: generated config is outside
@@ -1074,7 +1130,51 @@ fi
 echo "rollback ok: of-host=$(version_of of-host) plane=$(version_of plane), env/generated config/digests reverted"
 
 # ============================================================ scenario 3
-say "scenario 3: missing required env/config in v1.3.0 fails closed before mutation"
+say "scenario 3: target-rejected console password fails before mutation"
+BACKUP_COUNT_BEFORE=$(cexec find /state/backups -type f | wc -l | tr -d ' ')
+WEAK_CONSOLE_PASSWORD='openflare-console-2025'
+cexec sh -c "sed -i 's|^CONSOLE_AUTH_PASSWORD=.*|CONSOLE_AUTH_PASSWORD=$WEAK_CONSOLE_PASSWORD|' '$DRILL_ENV_FILE'" \
+  || fail "could not write the scenario 3 console password fixture"
+ENV_HASH_BEFORE=$(cexec sh -c "sha256sum '$DRILL_ENV_FILE' | cut -d' ' -f1" | tr -d '\r')
+[ -n "$ENV_HASH_BEFORE" ] || fail "cannot hash the scenario 3 env fixture"
+PLANE_CONTAINER_BEFORE=$(docker inspect -f '{{.Id}}' updater-drill-plane-1 2>/dev/null || echo missing)
+[ "$PLANE_CONTAINER_BEFORE" != "missing" ] || fail "cannot inspect the scenario 3 plane container"
+post_update v1.2.0 "$DRILL_ROOT/api-update-v120-weak-password.json" correct v1.2.0 \
+  || fail "could not start the weak-password v1.2.0 update over HTTP"
+[ "$(json_field "$DRILL_ROOT/api-update-v120-weak-password.json" status)" = "202" ] \
+  || { cat "$DRILL_ROOT/api-update-v120-weak-password.json"; fail "weak-password v1.2.0 update was not accepted with HTTP 202"; }
+JOB=$(json_field "$DRILL_ROOT/api-update-v120-weak-password.json" body.data.job.id)
+[ -n "$JOB" ] || { cat "$DRILL_ROOT/api-update-v120-weak-password.json"; fail "accepted weak-password response did not include a job id"; }
+JOB=$(wait_job_http 135 "$JOB") || fail "weak-password preflight job $JOB did not reach a terminal state"
+JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
+cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
+STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
+[ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 3 expected FAILED, got $STATUS"; }
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(j.step!=='preflight')process.exit(1)" \
+  || fail "weak-password refusal did not fail at preflight"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j.error.includes('CONSOLE_AUTH_PASSWORD is not accepted by the target plane v1.2.0'))process.exit(1)" \
+  || fail "weak-password preflight error does not name the setting and target plane"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j.error.includes('openssl rand -hex 16'))process.exit(1)" \
+  || fail "weak-password preflight error does not explain how to replace it"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(JSON.stringify(j).includes(process.argv[1]))process.exit(1)" "$WEAK_CONSOLE_PASSWORD" \
+  || fail "weak console password leaked into durable job state"
+BACKUP_COUNT_AFTER=$(cexec find /state/backups -type f | wc -l | tr -d ' ')
+[ "$BACKUP_COUNT_BEFORE" = "$BACKUP_COUNT_AFTER" ] || fail "weak-password preflight created a backup"
+[ "$(git -C "$DRILL_ROOT" describe --tags --exact-match HEAD 2>/dev/null)" = "v1.1.0" ] \
+  || fail "weak-password preflight changed the git checkout"
+cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" \
+  || fail "weak-password preflight changed the env pin"
+[ "$(cexec sh -c "sha256sum '$DRILL_ENV_FILE' | cut -d' ' -f1" | tr -d '\r')" = "$ENV_HASH_BEFORE" ] \
+  || fail "weak-password preflight rewrote the authoritative env file"
+[ "$(docker inspect -f '{{.Id}}' updater-drill-plane-1 2>/dev/null)" = "$PLANE_CONTAINER_BEFORE" ] \
+  || fail "weak-password preflight recreated the plane container"
+[ "$(version_of plane)" = "v1.1.0" ] || fail "weak-password preflight mutated running services"
+cexec sh -c "sed -i 's|^CONSOLE_AUTH_PASSWORD=.*|CONSOLE_AUTH_PASSWORD=drill-console-password|' '$DRILL_ENV_FILE'" \
+  || fail "could not restore the drill console password"
+echo "target console-password preflight ok: rejection named, remediation shown, secret withheld, no backup/checkout/env/service mutation"
+
+# ============================================================ scenario 4
+say "scenario 4: missing required env/config in v1.3.0 fails closed before mutation"
 BACKUP_COUNT_BEFORE=$(cexec find /state/backups -type f | wc -l | tr -d ' ')
 render_release_fixture v1.3.0
 post_update v1.3.0 "$DRILL_ROOT/api-update-v130.json" correct v1.3.0 || fail "could not start the v1.3.0 update over HTTP"
@@ -1086,9 +1186,9 @@ JOB=$(wait_job_http 135 "$JOB") || fail "preflight job $JOB did not reach a term
 JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
 cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
-[ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 3 expected FAILED, got $STATUS"; }
+[ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 4 expected FAILED, got $STATUS"; }
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(j.step!=='preflight')process.exit(1)" \
-  || fail "scenario 3 did not fail at preflight"
+  || fail "scenario 4 did not fail at preflight"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j.error.includes('DRILL_MISSING_ENV'))process.exit(1)" \
   || fail "preflight error does not name the missing env key"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j.error.includes('missing-config.yml'))process.exit(1)" \
@@ -1107,4 +1207,5 @@ echo "fail-closed preflight ok: no backup, checkout, env, generated-config or se
 say "DRILL PASSED"
 echo "scenario 1: v1.0.0 -> v1.1.0 HTTP-admitted external-env upgrade, reconcile, backup and self-refresh verified"
 echo "scenario 2: v1.1.0 -> v1.2.0 broken runtime detected, rollback restored services/env/generated config"
-echo "scenario 3: v1.3.0 missing required env/config was refused before any mutation"
+echo "scenario 3: v1.2.0 target plane rejected CONSOLE_AUTH_PASSWORD before any mutation"
+echo "scenario 4: v1.3.0 missing required env/config was refused before any mutation"

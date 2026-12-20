@@ -76,7 +76,7 @@ describe('Browser Run page zh-CN actions', () => {
       errorDetail: ref(null),
       run: async (fn: () => Promise<unknown>) => fn(),
     }))
-    vi.stubGlobal('useAsyncData', () => ({
+    vi.stubGlobal('useLazyAsyncData', () => ({
       data: ref(overview),
       pending: ref(false),
       error: ref(null),

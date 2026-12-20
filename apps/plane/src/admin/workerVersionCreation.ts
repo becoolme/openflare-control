@@ -24,7 +24,10 @@ import type { VersionBody } from './workerVersionSchemas.js'
 import { type AdminDeps, sha256 } from './context.js'
 import { assertContainerCredentialScopes } from './registryCredentials.js'
 import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
+import { assertWorkerVarsRevision } from '../workerVarsRevision.js'
+import { assertVersionBindingTargets } from '../versionBindingTargets.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
+import { sourceMapUploadError } from '../sourceMaps.js'
 import {
   claimTeamBundle,
   consumeTeamBundleClaimProof,
@@ -110,6 +113,10 @@ export async function createVersionInTransaction(
 ): Promise<CreateVersionResult> {
   assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
   assertSecretsStoreBindings(body.bindings)
+  if (body.sourceMap) {
+    const error = sourceMapUploadError(body.sourceMap.text)
+    if (error) throw new OfControlError(400, `Invalid sourceMap: ${error}`)
+  }
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
     (await client.query(sql, params)).rows as Record<string, unknown>[]
   const store = deps.store as unknown as TransactionalVersionStore
@@ -145,6 +152,9 @@ export async function createVersionInTransaction(
     workerId,
   ])) as { team_id: string; cluster_id: string }[]
   if (!owner) throw new OfControlError(404, 'Worker not found')
+  if (body.expectedVarsRevision !== undefined) {
+    await assertWorkerVarsRevision(client, workerId, body.expectedVarsRevision)
+  }
   // Charge the bundle against the owning team's quota before registering
   // it: this is the single admission point every version-creating route
   // funnels through (/deploy, /versions, deploy-source, git artifact
@@ -204,17 +214,36 @@ export async function createVersionInTransaction(
     jsonVars[name] = value
   }
 
-  const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
-  if (
-    kvIds.length &&
-    (
-      await qrows(
-        'select 1 from plane_retired_kv_namespaces where team_id=$1 and cluster_id=$2 and namespace_id=any($3::text[]) limit 1',
-        [owner.team_id, owner.cluster_id, kvIds]
-      )
-    ).length
-  )
-    throw new OfControlError(409, 'KV namespace no longer exists')
+  let effectiveJsonVars = jsonVars
+  if (body.keepVars) {
+    const [active] = await qrows(
+      `select v.row->'jsonVars' as json_vars
+         from plane_workers w
+         left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+        where w.id=$1`,
+      [workerId]
+    )
+    const activeJsonVars =
+      active?.json_vars !== null &&
+      typeof active?.json_vars === 'object' &&
+      !Array.isArray(active.json_vars)
+        ? (active.json_vars as Record<string, unknown>)
+        : {}
+    effectiveJsonVars = Object.create(null)
+    for (const [name, value] of Object.entries(activeJsonVars)) {
+      if (!Object.hasOwn(body.vars, name)) effectiveJsonVars[name] = value
+    }
+    for (const [name, value] of Object.entries(jsonVars)) effectiveJsonVars[name] = value
+  }
+
+  await assertVersionBindingTargets({
+    client,
+    teamId: owner.team_id,
+    clusterId: owner.cluster_id,
+    bindings: body.bindings,
+    phase: 'creation',
+    types: ['KV', 'R2'],
+  })
 
   for (const binding of body.bindings) {
     if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
@@ -249,46 +278,14 @@ export async function createVersionInTransaction(
     if (deleting) throw new OfControlError(400, `${label} deletion is pending`)
   }
 
-  for (const binding of body.bindings) {
-    if (binding.type !== 'D1' || typeof binding.resourceId !== 'string') continue
-    const [database] = await qrows(
-      `select 1 from plane_d1_databases
-        where database_id=$1 and team_id=$2 and cluster_id=$3`,
-      [binding.resourceId, owner.team_id, owner.cluster_id]
-    )
-    if (!database) throw new OfControlError(400, 'D1 database is not declared')
-    await assertNoPendingDrop('d1', binding.resourceId, 'D1 database')
-  }
-
-  for (const binding of body.bindings) {
-    if (binding.type !== 'QUEUE' || typeof binding.resourceId !== 'string') continue
-    const [queue] = await qrows(
-      `select 1 from plane_queues
-        where queue_id=$1 and team_id=$2 and cluster_id=$3`,
-      [binding.resourceId, owner.team_id, owner.cluster_id]
-    )
-    if (!queue) throw new OfControlError(400, 'Queue is not declared')
-    await assertNoPendingDrop('queue', binding.resourceId, 'Queue')
-  }
-
-  for (const binding of body.bindings) {
-    if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
-    const targetId = binding.resourceId.startsWith('ofdb:')
-      ? binding.resourceId.slice('ofdb:'.length)
-      : ''
-    if (!/^[0-9a-f]{26}$/.test(targetId)) {
-      throw new OfControlError(400, 'Hyperdrive binding must reference a plane hyperdrive resource')
-    }
-    const [hyperdrive] = await qrows(
-      `select credential_user, credential_password from plane_hyperdrives
-        where hyperdrive_id=$1 and team_id=$2 and cluster_id=$3`,
-      [targetId, owner.team_id, owner.cluster_id]
-    )
-    if (!hyperdrive) throw new OfControlError(400, 'Hyperdrive resource is not declared')
-    if (!hyperdrive.credential_user || !hyperdrive.credential_password) {
-      throw new OfControlError(400, 'Hyperdrive credential is not configured')
-    }
-  }
+  await assertVersionBindingTargets({
+    client,
+    teamId: owner.team_id,
+    clusterId: owner.cluster_id,
+    bindings: body.bindings,
+    phase: 'creation',
+    types: ['D1', 'QUEUE', 'HYPERDRIVE', 'MTLS_CERTIFICATE'],
+  })
 
   for (const binding of body.bindings) {
     if (binding.type !== 'PG' || typeof binding.resourceId !== 'string') continue
@@ -614,7 +611,8 @@ export async function createVersionInTransaction(
     const name = binding?.name
     if (typeof name === 'string') claimEnvName(name, 'binding')
   }
-  for (const name of Object.keys(body.vars)) claimEnvName(name, 'var')
+  const versionVarNames = new Set([...Object.keys(body.vars), ...Object.keys(effectiveJsonVars)])
+  for (const name of versionVarNames) claimEnvName(name, 'var')
   if (body.versionMetadata) claimEnvName(body.versionMetadata, 'versionMetadata')
   const existingSecrets = await qrows('select key from plane_secrets where worker_id=$1', [
     workerId,
@@ -625,7 +623,7 @@ export async function createVersionInTransaction(
   // Version activation replaces the worker text-var table wholesale. Validate
   // the version's complete env namespace up front: text vars + JSON vars +
   // persistent worker secrets share the same Cloudflare-compatible budget.
-  if (Object.keys(body.vars).length + existingSecrets.length > OF_MAX_WORKER_ENV_ENTRIES) {
+  if (versionVarNames.size + existingSecrets.length > OF_MAX_WORKER_ENV_ENTRIES) {
     throw new OfControlError(
       409,
       `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
@@ -681,7 +679,8 @@ export async function createVersionInTransaction(
       versionMetadata: body.versionMetadata ?? null,
       observability: body.observability ?? null,
       cache: body.cache ?? null,
-      jsonVars,
+      jsonVars: effectiveJsonVars,
+      ...(body.keepVars ? { keepVars: true } : {}),
       assetsRouting: body.assetsRouting ?? null,
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
       assetsBasePath,
@@ -718,7 +717,8 @@ export async function createVersionInTransaction(
     versionMetadata: body.versionMetadata ?? null,
     observability: body.observability ?? null,
     cache: body.cache ?? null,
-    jsonVars: Object.keys(jsonVars).length > 0 ? jsonVars : null,
+    jsonVars: Object.keys(effectiveJsonVars).length > 0 ? effectiveJsonVars : null,
+    ...(body.keepVars ? { keepVars: true } : {}),
     assetsRouting: body.assetsRouting ?? null,
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
     assetsBasePath,
@@ -740,6 +740,40 @@ export async function createVersionInTransaction(
     (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
   )
   const result = await store.createVersionWithBindings(input, client)
+  if (!body.keepVars && (body.expectedVarsRevision !== undefined || !result.created)) {
+    // A two-step deploy can create the version now and activate it later.
+    // Pin the creation-time revision on keepVars=false versions so activation
+    // refuses to overwrite text variables written in between. An identical
+    // version is reused, so a request without a revision must also clear the
+    // one an earlier request recorded.
+    const marked = await client.query(
+      `update plane_versions set expected_vars_revision=$3
+        where worker_id=$1 and version_id=$2`,
+      [workerId, result.version.versionId, body.expectedVarsRevision ?? null]
+    )
+    if ((marked.rowCount ?? 0) !== 1) {
+      throw new OfControlError(500, 'Version record was not persisted')
+    }
+  }
+  if (body.sourceMap) {
+    const sourceMap = body.sourceMap.text
+    await client.query(
+      `insert into plane_bundle_source_maps
+         (worker_id, bundle_sha256, sha256, bytes, source_map)
+       values ($1,$2,$3,$4,$5)
+       on conflict (worker_id, bundle_sha256) do update
+         set sha256=excluded.sha256, bytes=excluded.bytes,
+             source_map=excluded.source_map, created_at=now()
+         where plane_bundle_source_maps.sha256 <> excluded.sha256`,
+      [
+        workerId,
+        body.bundleSha256,
+        sha256(sourceMap),
+        Buffer.byteLength(sourceMap, 'utf8'),
+        sourceMap,
+      ]
+    )
+  }
   if (result.created && bundleQuota === null) {
     await invalidateTeamBundleBackfill(client, owner.team_id)
   }

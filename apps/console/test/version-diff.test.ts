@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffVersions, publicationFailure } from '~/utils/versionDiff'
+import { diffVersions, publicationFailure, sameVersionValue } from '~/utils/versionDiff'
 
 const versions = [
   {
@@ -39,6 +39,11 @@ describe('versionDiff', () => {
     expect(rows.find((row) => row.key === 'bindings')?.summary).toContain('QUEUE')
     expect(rows.find((row) => row.key === 'varValues')?.summary).toBe('API_URL → API_URL, MODE')
     expect(rows.find((row) => row.key === 'bundleSha256')?.summary).toContain('aaaaaaaaaaaaaaaa…')
+  })
+
+  it('compares config values independent of object key order', () => {
+    expect(sameVersionValue({ a: 1, b: [2] }, { b: [2], a: 1 })).toBe(true)
+    expect(sameVersionValue({ a: 1 }, { a: 2 })).toBe(false)
   })
 
   it('returns no rows when the versions are identical or missing', () => {

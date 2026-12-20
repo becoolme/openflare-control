@@ -369,6 +369,7 @@ export async function writeArtifactFixture(dir, options = {}) {
       'sendEmail',
       'ratelimit',
       'service',
+      'flagship',
       'analyticsEngine',
     ]) {
       const value = deploymentBindings[key]
@@ -399,7 +400,12 @@ export async function writeArtifactFixture(dir, options = {}) {
     deployment: {
       varCount: Object.keys(/** @type {Record<string, unknown>} */ (deployment.vars)).length,
       secretBindingCount: /** @type {string[]} */ (deployment.secretBindings).length,
-      resourceBindingCount: countLogical() + (withAssets ? 1 : 0),
+      resourceBindingCount:
+        countLogical() +
+        (Array.isArray(deployment.durableObjectBindings)
+          ? deployment.durableObjectBindings.length
+          : 0) +
+        (withAssets ? 1 : 0),
       cronCount: /** @type {unknown[]} */ (deployment.crons).length,
       queueConsumerCount: /** @type {unknown[]} */ (deployment.queueConsumers).length,
       tailConsumerCount: /** @type {unknown[]} */ (deployment.tailConsumers).length,

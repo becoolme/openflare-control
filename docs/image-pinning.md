@@ -216,6 +216,7 @@ Current shipped pins:
 | `ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3` (TLS e2e)   | `sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c` |
 | `registry:2` (drill helper)                                  | `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373` |
 | `nginx:alpine` (drill helper base)                           | `sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae` |
+| `node:26-alpine` (drill release-fixture base)                | `sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3` |
 | `cloudflare/proxy-everything` (container egress interceptor) | `sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608` |
 
 These are registry manifest/index digests, not locally computed config-object
@@ -292,7 +293,7 @@ for the refresh branch and pull request, and revokes it when the job ends.
 
 | image                                     | pinned digest                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
-| `debian:bookworm-slim`                    | `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` |
+| `debian:bookworm-slim`                    | `sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c` |
 | `golang:1.19-bookworm`                    | `sha256:da9da58d86d106a5dda2ce249b00cf3b31cdd626ea41597e476de7b4eebad8c4` |
 | `golang:1.20-bookworm`                    | `sha256:9fa9101141c01e9440216d32eb2b380b3c3079bea07aeab3546020cc91b3662c` |
 | `golang:1.21-bookworm`                    | `sha256:c6a5b9308b3f3095e8fde83c8bf4d68bd101fce606c1a0a1394522542509dda9` |
@@ -304,14 +305,14 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:16-bookworm-slim`                   | `sha256:89061680359f5d9103d24f0066e2c96a8018c24d5c4fe8eb8d59d16dd4ab64ba` |
 | `node:18-bookworm-slim`                   | `sha256:f9ab18e354e6855ae56ef2b290dd225c1e51a564f87584b9bd21dd651838830e` |
 | `node:20-bookworm-slim`                   | `sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0` |
-| `node:22-bookworm-slim`                   | `sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070` |
-| `node:24-bookworm-slim`                   | `sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8` |
-| `node:26-bookworm-slim`                   | `sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f` |
+| `node:22-bookworm-slim`                   | `sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e` |
+| `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
+| `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
-| `python:3.11-slim`                        | `sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` |
-| `python:3.12-slim`                        | `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` |
-| `python:3.13-slim`                        | `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7` |
-| `python:3.14-slim`                        | `sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e` |
+| `python:3.11-slim`                        | `sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf` |
+| `python:3.12-slim`                        | `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` |
+| `python:3.13-slim`                        | `sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534` |
+| `python:3.14-slim`                        | `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76` |
 | `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
 
 ## Updating a third-party image pin
@@ -338,7 +339,9 @@ unit is **upstream reference + digest + tests/docs**:
 
 Dependabot (`.github/dependabot.yml`) proposes third-party pin updates for
 Dockerfiles, compose files, GitHub Actions and npm dependencies (grouped
-weekly at the repository root, with Node major updates ignored). A dependabot
+weekly at the repository root, with Node major updates ignored and
+`@peculiar/x509` major 3 ignored until `@simplewebauthn/server` moves off the
+x509 2 line). A dependabot
 bump is only part of the update unit above: land it together with the inventory
 table and test-map changes, or the regression test correctly rejects the drift.
 

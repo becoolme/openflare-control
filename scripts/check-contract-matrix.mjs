@@ -13,6 +13,12 @@ import {
 } from '../contract/lib/surface.mjs'
 
 import { compileResources, loadResourceInputs } from '../contract/lib/resources.mjs'
+import {
+  ERROR_CODES_FILE,
+  scanErrorCodes,
+  summarizeErrorCodes,
+  validateErrorCodeRegistry,
+} from '../contract/lib/error-codes.mjs'
 import { checkBasisDocs } from './lib/basis-docs.mjs'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 
@@ -54,6 +60,7 @@ if (!existsSync(generated) || readFileSync(generated, 'utf8') !== renderPlan(mat
 const surfaceFile = path.join(root, 'contract/generated/surface.json')
 let surfaceSummary = null
 let resourceSummary = null
+let errorCodesSummary = null
 if (!existsSync(surfaceFile)) {
   fail('contract/generated/surface.json is stale or missing; run pnpm contract:matrix:generate')
 } else {
@@ -169,8 +176,29 @@ for (const [schema, description] of [
   ['patchQueueInput', 'queue patch delay bound'],
 ]) {
   const match = queueSource.match(new RegExp(`export const ${schema} = z([\\s\\S]*?)\\n\\n`))
-  if (!match?.[0].includes('.min(0).max(86_400)')) {
-    fail(`${description} missing or drifted in ${schema}`)
+  if (!match?.[0].includes('deliveryDelaySeconds')) {
+    fail(`${description} field missing or drifted in ${schema}`)
+  }
+  if (!match?.[0].includes('messageRetentionPeriodSeconds')) {
+    fail(`${description.replace('delay', 'retention')} field missing or drifted in ${schema}`)
+  }
+}
+// The bounds live in shared zod objects both queue write schemas reference;
+// drift here must fail even when the field wiring above still matches.
+for (const { bound, descriptions } of [
+  {
+    bound: 'const deliveryDelaySeconds = z.number().int().min(0).max(86_400)',
+    descriptions: ['queue create delay bound', 'queue patch delay bound'],
+  },
+  {
+    bound: 'const messageRetentionPeriodSeconds = z.number().int().min(60).max(1_209_600)',
+    descriptions: ['queue create retention bound', 'queue patch retention bound'],
+  },
+]) {
+  if (!queueSource.includes(bound)) {
+    for (const description of descriptions) {
+      fail(`${description} missing or drifted in apps/plane/src/admin/services/queues.ts`)
+    }
   }
 }
 anchorInAny('.min(1).max(1536)', 'vectorize dimensions control-plane bound')
@@ -378,6 +406,29 @@ let metricsSummary = null
   }
 }
 
+// OF_* error codes live in a reviewed registry. New codes must be registered
+// with a non-empty meaning; legacy blank meanings are grandfathered.
+{
+  const registryPath = path.join(root, ERROR_CODES_FILE)
+  if (!existsSync(registryPath)) {
+    fail(`${ERROR_CODES_FILE} missing; run node scripts/check-error-codes.mjs --init and review it`)
+  } else {
+    try {
+      const discovered = scanErrorCodes(root)
+      const registry = JSON.parse(readFileSync(registryPath, 'utf8'))
+      const checked = validateErrorCodeRegistry(registry, discovered.codes)
+      errors.push(...checked.errors)
+      warnings.push(...checked.warnings)
+      errorCodesSummary = {
+        ...summarizeErrorCodes(registry, discovered.codes),
+        sourcesScanned: discovered.filesScanned,
+      }
+    } catch (error) {
+      fail(`error code registry validation failed: ${error.message}`)
+    }
+  }
+}
+
 const report = {
   schemaVersion: 1,
   ok: errors.length === 0,
@@ -391,6 +442,7 @@ const report = {
   surface: surfaceSummary,
   resources: resourceSummary,
   metrics: metricsSummary,
+  errorCodes: errorCodesSummary,
   errors,
   warnings,
 }

@@ -139,6 +139,68 @@ describe('compute.desired builder', () => {
       { tenantId: 't1', workerId: 'w1', classKey: 'c'.repeat(64), revision: 9 },
     ])
   })
+  it('emits trafficSplit only for split workers and validates the weight set', () => {
+    const digestA = 'a'.repeat(64)
+    const digestB = 'b'.repeat(64)
+    const splitWorker = view({
+      trafficSplit: [
+        { versionId: 'v1', artifactDigest: digestA, percentage: 95 },
+        { versionId: 'v-canary', artifactDigest: digestB, percentage: 5 },
+      ],
+    })
+    const built = build([splitWorker, view({ workerId: 'w2', name: 'unsplit', hostnames: [] })])
+    expect(built.excluded).toEqual([])
+    const workers = built.payload.tenants[0]!.workers
+    expect(workers[0]!.trafficSplit).toEqual([
+      { versionId: 'v1', artifactDigest: digestA, percentage: 95 },
+      { versionId: 'v-canary', artifactDigest: digestB, percentage: 5 },
+    ])
+    // Unsplit workers carry no key at all — old cells deny unknown fields,
+    // so even an empty array would make every snapshot unverifiable.
+    expect('trafficSplit' in workers[1]!).toBe(false)
+
+    // Weight corruption excludes exactly the poisoned worker; siblings keep
+    // serving (T9/M5 isolation).
+    for (const poison of [
+      // sum != 100
+      [
+        { versionId: 'v1', artifactDigest: digestA, percentage: 90 },
+        { versionId: 'v-canary', artifactDigest: digestB, percentage: 5 },
+      ],
+      // the primary pointer is not a member
+      [
+        { versionId: 'v-other', artifactDigest: digestA, percentage: 100 - 1 },
+        { versionId: 'v-x', artifactDigest: digestB, percentage: 1 },
+      ].map((entry) => ({ ...entry })),
+      // duplicate version
+      [
+        { versionId: 'v1', artifactDigest: digestA, percentage: 50 },
+        { versionId: 'v1', artifactDigest: digestA, percentage: 50 },
+      ],
+      // digest of the primary member does not match activeVersion
+      [
+        { versionId: 'v1', artifactDigest: digestB, percentage: 50 },
+        { versionId: 'v-canary', artifactDigest: digestB, percentage: 50 },
+      ],
+      // a single member is not a split
+      [{ versionId: 'v1', artifactDigest: digestA, percentage: 100 }],
+      // non-integer weight
+      [
+        { versionId: 'v1', artifactDigest: digestA, percentage: 99.5 },
+        { versionId: 'v-canary', artifactDigest: digestB, percentage: 0.5 },
+      ],
+    ]) {
+      const rejected = build([
+        view({ trafficSplit: poison }),
+        view({ workerId: 'w2', name: 'ok', hostnames: [] }),
+      ])
+      expect(rejected.excluded.map((e) => e.workerId)).toEqual(['w1'])
+      expect(
+        rejected.payload.tenants[0]!.workers.map((w) => w.workerId),
+        `split ${JSON.stringify(poison)} must exclude the worker`
+      ).toEqual(['w2'])
+    }
+  })
 })
 
 describe('compute.desired validation and eviction', () => {
@@ -398,7 +460,7 @@ describe('durable-object fixpoint resolution', () => {
 
     const findSpy = vi.spyOn(Array.prototype, 'find')
     let built!: ReturnType<typeof build>
-    let findCalls = 0
+    let findCalls: number
     try {
       built = build(workers)
     } finally {
@@ -508,7 +570,7 @@ describe('durable-object fixpoint resolution', () => {
 
     const findIndexSpy = vi.spyOn(Array.prototype, 'findIndex')
     let built!: ReturnType<typeof build>
-    let findIndexCalls = 0
+    let findIndexCalls: number
     try {
       built = build(workers)
     } finally {
@@ -639,6 +701,64 @@ describe('cross-worker workflow uniqueness fixpoint', () => {
     expect(survivors).toEqual(['def', 'w000'])
     expect(built.excluded).toHaveLength(254)
     expect(built.excluded[0]!.reason).toContain('collides')
+  })
+})
+
+describe('workflow queue admission wire emission', () => {
+  const workflow = (over: Record<string, unknown> = {}) => ({
+    name: 'order-flow',
+    binding: 'ORDER_FLOW',
+    className: 'OrderFlow',
+    uniqueKey: 'b'.repeat(64),
+    ...over,
+  })
+
+  it('omits admission fields when absent so legacy declarations stay byte-identical', () => {
+    const built = build([view({ workflows: [workflow()] as never })])
+    const emitted = built.payload.tenants[0]!.workers[0]!.workflows![0]!
+    expect(emitted).toEqual({
+      name: 'order-flow',
+      binding: 'ORDER_FLOW',
+      className: 'OrderFlow',
+      uniqueKey: 'b'.repeat(64),
+    })
+    expect(emitted).not.toHaveProperty('admissionMode')
+    expect(emitted).not.toHaveProperty('queueDepthLimit')
+  })
+
+  it('emits admissionMode and queueDepthLimit with runtime bounds', () => {
+    const built = build([
+      view({
+        workflows: [
+          workflow({ admissionMode: 'queue', queueDepthLimit: 100_000, limitsSteps: 50 }),
+        ] as never,
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.workflows![0]).toEqual({
+      name: 'order-flow',
+      binding: 'ORDER_FLOW',
+      className: 'OrderFlow',
+      uniqueKey: 'b'.repeat(64),
+      limitsSteps: 50,
+      admissionMode: 'queue',
+      queueDepthLimit: 100_000,
+    })
+  })
+
+  it('rejects invalid admission values by excluding the poisoned worker', () => {
+    for (const bad of [
+      { admissionMode: 'sometimes' },
+      { admissionMode: 1 },
+      { queueDepthLimit: 0 },
+      { queueDepthLimit: 100_001 },
+      { queueDepthLimit: 1.5 },
+    ]) {
+      const built = build([view({ workflows: [workflow(bad)] as never })])
+      expect(built.excluded, JSON.stringify(bad)).toEqual([
+        expect.objectContaining({ workerId: 'w1' }),
+      ])
+    }
   })
 })
 

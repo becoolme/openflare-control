@@ -605,6 +605,13 @@
           "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
+          "path": "messageRetentionMs",
+          "status": "runtime-gap",
+          "owner": "queues",
+          "reason": "the runtime cell report does not forward of-sql's per-queue messageRetentionMs yet; becoolme/openflare#1294 tracks the report field, and the pin must move past it before this entry can be promoted with real evidence",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "nextExpectedSampleAt",
           "status": "covered-observation",
           "owner": "queues",
@@ -1121,6 +1128,20 @@
           "coveredBy": "metrics.worker.actual-use-window-series"
         },
         {
+          "path": "points[].coldStarts",
+          "status": "runtime-gap",
+          "owner": "metering",
+          "reason": "Pinned Runtime meter batches do not emit per-worker cold-start counts yet; Control folds and exposes the optional field with null for unreported buckets. The live scenario accepts null until the Runtime reports it.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "points[].cpuMs",
+          "status": "runtime-gap",
+          "owner": "metering",
+          "reason": "Pinned Runtime meter batches do not emit per-worker CPU milliseconds yet; Control folds and exposes the optional field with null for unreported buckets. The live scenario accepts null until the Runtime reports it.",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "points[].subrequests",
           "status": "covered-real",
           "owner": "metering",
@@ -1204,6 +1225,14 @@
           "status": "covered-real",
           "owner": "workflows",
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "truncated",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
           "coveredBy": "metrics.workflow.operations-and-storage"
         }

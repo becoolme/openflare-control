@@ -71,7 +71,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
-  OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
+  OF_PORT WORKERS_DNS_PORT OF_TLS_BIND CONSOLE_PUBLIC_ORIGIN OPENFLARE_BACKUP_AGE_RECIPIENTS
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
   OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
@@ -382,6 +382,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OF_PORT OF_PORT
   reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
   reconfigure_load_env_key OF_TLS_BIND OF_TLS_BIND
+  reconfigure_load_env_key CONSOLE_PUBLIC_ORIGIN CONSOLE_PUBLIC_ORIGIN
 }
 
 installer_legacy_env_key_is_supported() {
@@ -1323,6 +1324,11 @@ render_env_content() {
   # gateway must be able to bind per-environment bridge gateways on :80.
   if [[ -n ${OF_TLS_BIND:-} ]]; then
     content+="OF_TLS_BIND=$OF_TLS_BIND"$'\n'
+  fi
+  # Optional override. Absent by default: compose derives
+  # https://<OPENFLARE_CONSOLE_HOST>, so a console host change follows.
+  if [[ -n ${CONSOLE_PUBLIC_ORIGIN:-} ]]; then
+    content+="CONSOLE_PUBLIC_ORIGIN=$CONSOLE_PUBLIC_ORIGIN"$'\n'
   fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty makes backup-runner fail every backup

@@ -157,6 +157,97 @@ describe('claimHostname', () => {
     })
   })
 
+  const conflictingClaim = (overrides: Record<string, unknown> = {}) => ({
+    id: 'held',
+    hostname: 'held.example.com',
+    worker_id: 'team:owner',
+    container_id: null,
+    container_port: null,
+    status: 'VERIFIED',
+    kind: 'CUSTOM',
+    team_id: 'team',
+    expired: false,
+    ...overrides,
+  })
+
+  const conflictClient = (row: Record<string, unknown>, claimantTeam: string | null) => {
+    const query = vi.fn()
+    gateClean(query)
+    query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [{ team_id: claimantTeam }] })
+    return { query, client: { query } as unknown as PoolClient }
+  }
+
+  it('names the owning worker when the conflicting claim is in the same team', async () => {
+    const { client } = conflictClient(conflictingClaim(), 'team')
+
+    await expect(
+      claimHostname(client, { workerId: 'team:claimant', hostname: 'held.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_HOSTNAME_TAKEN',
+      message: "Hostname already claimed by worker 'team:owner'",
+    })
+  })
+
+  it('resolves a container claimant before naming a same-team worker owner', async () => {
+    const { query, client } = conflictClient(conflictingClaim(), 'team')
+
+    await expect(
+      claimHostname(client, { containerId: 'claimant-container', hostname: 'held.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_HOSTNAME_TAKEN',
+      message: "Hostname already claimed by worker 'team:owner'",
+    })
+    expect(query.mock.calls[4]?.[1]).toEqual([null, 'claimant-container'])
+  })
+
+  it('names the owning container when the conflicting claim is in the same team', async () => {
+    const { client } = conflictClient(
+      conflictingClaim({ worker_id: null, container_id: 'container-1', container_port: 'web' }),
+      'team'
+    )
+
+    await expect(
+      claimHostname(client, { workerId: 'team:claimant', hostname: 'held.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_HOSTNAME_TAKEN',
+      message: "Hostname already claimed by container 'container-1'",
+    })
+  })
+
+  it('keeps cross-team conflicts byte-identical to the opaque public error', async () => {
+    const { client } = conflictClient(conflictingClaim(), 'other-team')
+
+    await expect(
+      claimHostname(client, { workerId: 'other-team:claimant', hostname: 'held.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_HOSTNAME_TAKEN',
+      message: 'Hostname already claimed',
+    })
+  })
+
+  it.each([
+    ['owner team is null', null, 'team'],
+    ['claimant team is null', 'team', null],
+    ['team ids differ only by case', 'Team', 'team'],
+  ])('keeps the opaque error when %s', async (_label, ownerTeam, claimantTeam) => {
+    const { client } = conflictClient(conflictingClaim({ team_id: ownerTeam }), claimantTeam)
+
+    await expect(
+      claimHostname(client, { workerId: 'team:claimant', hostname: 'held.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_HOSTNAME_TAKEN',
+      message: 'Hostname already claimed',
+    })
+  })
+
   it('canonicalizes before taking the claim lock and inserting', async () => {
     const query = vi.fn()
     gateClean(query)

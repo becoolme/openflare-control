@@ -251,7 +251,7 @@ maybe('cell delete cleanup e2e', () => {
         referencing old table as old_rows
         for each statement execute function plane_cell_delete_test_batch_limit()`)
     }
-    let deleteStatus = 0
+    let deleteStatus: number
     try {
       deleteStatus = (await call('DELETE', `/api/v1/cells/${batchCell}`)).status
     } finally {

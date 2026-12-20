@@ -3,6 +3,7 @@
  * server, which forwards them to the plane with the browser's session (the
  * session token lives in an HttpOnly cookie; the page never holds it).
  */
+import type { QueueInfo } from './queueApiTypes'
 import type { WorkerHostname } from '~/utils/hostnames'
 import {
   SECOND_FACTOR_REQUIRED_CODE,
@@ -17,6 +18,7 @@ import {
   requestStepUp,
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
+import { defaultCellId } from '~/utils/cellSelection'
 import {
   deployHookPath,
   type CreatedDeployHookToken,
@@ -55,18 +57,7 @@ export interface CellInfo {
   endpointsUpdatedAt?: string | null
 }
 
-export interface WorkerInfo {
-  pendingTemplate?: { name: string; attemptId: string }
-  workerId: string
-  teamId: string
-  name: string
-  status: string
-  activeVersionId: string | null
-  entrypoint: string
-  compatibilityDate: string
-  statusReason: string | null
-  deployedAt: string | null
-}
+export type WorkerInfo = import('~/types/worker').WorkerInfo
 
 export type GitDeploymentStatus =
   | 'QUEUED'
@@ -310,28 +301,6 @@ export interface KvNamespaceInfo {
   createdAt: string
 }
 
-export interface QueueInfo {
-  http_pull: boolean
-  http_max_retries: number
-  http_dead_letter_queue: string | null
-  queue_id: string
-  team_id: string
-  cluster_id: string
-  name: string
-  delivery_delay_seconds: number | null
-  created_at: string
-}
-
-export interface WorkflowInfo {
-  workflow_id: string
-  worker_id: string
-  team_id: string
-  cluster_id: string
-  name: string
-  class_name: string
-  created_at: string
-}
-
 export interface ServiceCatalog {
   d1: { databaseId: string; teamId: string; name: string; binding: Record<string, unknown> }[]
   r2: { bucketName: string; bucketId: string; teamId: string; binding: Record<string, unknown> }[]
@@ -357,6 +326,8 @@ export interface ServiceCatalog {
     successRetentionMs: number | null
     errorRetentionMs: number | null
     concurrencyLimit: number | null
+    admissionMode: 'reject' | 'queue' | null
+    queueDepthLimit: number | null
     workerId: string
     name: string
     className: string
@@ -505,41 +476,6 @@ export interface R2StatsInfo {
   stale: boolean | null
   pending: boolean
   error: string | null
-  note: string
-}
-
-export interface QueueStatsInfo {
-  queueId: string
-  consumers: number
-  producers: number
-  backlog: number | null
-  backlogBytes: number | null
-  visible: number | null
-  inFlight: number | null
-  delayed: number | null
-  oldestMessageAgeMs: number | null
-  deadLetterDepth: number | null
-  delivered: number | null
-  sampledAt: string | null
-  sampleIntervalMs: number | null
-  nextExpectedSampleAt: string | null
-  note: string
-}
-
-export interface WorkflowStatsInfo {
-  runningInstances: number | null
-  waitingInstances: number | null
-  completedInstances: number | null
-  erroredInstances: number | null
-  workflow: string
-  className: string
-  ops: number
-  pendingOps: number
-  failedOps: number
-  instances: number | null
-  storageBytes: number | null
-  truncated: boolean | null
-  sampledAt: string | null
   note: string
 }
 
@@ -770,6 +706,7 @@ export function useCellSelection() {
   const pending = useState('openflare-cells-pending', () => false)
   const error = useState<string | null>('openflare-cells-error', () => null)
   const activeRequests = useState('openflare-cells-active-requests', () => 0)
+  const loaded = useState('openflare-cells-loaded', () => false)
 
   async function refresh() {
     activeRequests.value += 1
@@ -779,9 +716,9 @@ export function useCellSelection() {
       const data = await consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
       cells.value = data.cells
       error.value = null
-      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value)) {
-        cellId.value = data.cells[0]?.cellId ?? null
-      }
+      loaded.value = true
+      if (!cellId.value || !data.cells.some((c) => c.cellId === cellId.value))
+        cellId.value = defaultCellId(data.cells)
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
     } finally {
@@ -790,19 +727,11 @@ export function useCellSelection() {
     }
   }
 
-  const activeCell = computed(() => cellId.value ?? cells.value[0]?.cellId ?? '')
-  return { cellId, activeCell, cells, pending, error, refresh }
-}
-
-/** Capabilities the active cell reported; `has(key)` is true only for an
- *  explicit `true`. Opt-in features (containers) are shown only then: a
- *  cell that has not reported capabilities does not count as enabled. */
-export function useCellCapabilities() {
-  const { activeCell, cells, pending, error, refresh } = useCellSelection()
-  const caps = computed(
-    () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
-  )
-  return { caps, pending, error, refresh, has: (key: string) => caps.value?.[key] === true }
+  const activeCell = computed(() => cellId.value ?? defaultCellId(cells.value) ?? '')
+  /** No cell is known yet and the list that picks the default is still on its
+   *  way: pages show a placeholder instead of "select a cell" or an empty list. */
+  const resolving = computed(() => !activeCell.value && !loaded.value && !error.value)
+  return { cellId, activeCell, cells, pending, error, loaded, resolving, refresh }
 }
 
 /** The op was accepted but polling it failed until the wait deadline, so
@@ -1638,10 +1567,20 @@ export function apiCreateKv(cell: string, teamId: string, title: string) {
   })
 }
 
+export interface ResourceDeleteResponse {
+  deleted?: boolean
+  opId?: string
+  status?: string
+  statusUrl?: string
+}
+
 export function apiDeleteKv(cell: string, namespaceId: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/kv/namespaces/${enc(namespaceId)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
 export function apiCreateR2(
@@ -1657,15 +1596,23 @@ export function apiCreateR2(
 }
 
 export function apiDeleteR2(cell: string, bucketName: string) {
-  return consoleApi(`/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`, {
-    method: 'DELETE',
-  })
+  return consoleApi<ResourceDeleteResponse>(
+    `/api/v1/cells/${enc(cell)}/r2/buckets/${enc(bucketName)}`,
+    {
+      method: 'DELETE',
+    }
+  )
 }
 
-export function apiCreateQueue(cell: string, teamId: string, name: string) {
+export function apiCreateQueue(
+  cell: string,
+  teamId: string,
+  name: string,
+  options: { messageRetentionPeriodSeconds?: number } = {}
+) {
   return consoleApi<{ queue: QueueInfo }>(`/api/v1/cells/${enc(cell)}/queues`, {
     method: 'POST',
-    body: { teamId, name },
+    body: { teamId, name, ...options },
   })
 }
 
@@ -1771,7 +1718,9 @@ export function useTeamSelection() {
   }
 
   const activeTeam = computed(() => teamId.value ?? teams.value[0]?.teamId ?? '')
-  return { teamId, activeTeam, teams, pending, error, loaded, refresh }
+  /** No team is known yet and the list is still on its way (see useCellSelection). */
+  const resolving = computed(() => !activeTeam.value && !loaded.value && !error.value)
+  return { teamId, activeTeam, teams, pending, error, loaded, resolving, refresh }
 }
 
 /** Worker detail aggregate — one call returns everything the tabs need. */

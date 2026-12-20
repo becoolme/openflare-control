@@ -320,8 +320,9 @@ export function reportToPoints(report: CellReport, now = Date.now()): BucketPoin
  * This synchronous variant blocks the event loop for the whole report. It is
  * retained for tests and small/internal reports; the production ingest path
  * (`storeCellReport`) uses `ingestCellReportAsync`, which chunks bucket
- * writes and yields between chunks so a large (schema-bounded) report
- * cannot starve plane requests and health checks. */
+ * writes, runs those writes in the SQLite writer worker, and yields between
+ * chunks so a large (schema-bounded) report cannot starve plane requests
+ * and health checks. */
 export function ingestCellReport(store: MetricsStore, report: CellReport): { deduped: boolean } {
   const dedupeKey = `${report.cellId}:${report.sampledAtMs}`
   const buckets = reportToPoints(report)
@@ -333,9 +334,9 @@ export function ingestCellReport(store: MetricsStore, report: CellReport): { ded
   return { deduped }
 }
 
-/** Points per `store.write` in the async ingest path. Each chunk is one
- * synchronous SQLite transaction, so this bounds how long one chunk can
- * stall the event loop before the next yield. */
+/** Points per writer-worker call in the async ingest path. Each chunk is
+ * one SQLite transaction, so this bounds the payload and commit size queued
+ * behind one durable acknowledgement. */
 export const CELL_REPORT_INGEST_CHUNK_SIZE = 1_000
 
 const yieldToEventLoop = (): Promise<void> =>
@@ -375,7 +376,7 @@ export async function ingestCellReportAsync(
   for (let bucketIndex = 0; bucketIndex < buckets.length; bucketIndex += 1) {
     const { bucket, points } = buckets[bucketIndex]!
     if (points.length === 0) {
-      if (!store.write(bucket, points, { dedupeKey }).deduped) deduped = false
+      if (!(await store.writeAsync(bucket, points, { dedupeKey })).deduped) deduped = false
     } else {
       for (
         let offset = 0, chunkIndex = 0;
@@ -383,7 +384,7 @@ export async function ingestCellReportAsync(
         offset += chunkSize, chunkIndex += 1
       ) {
         const chunk = points.slice(offset, offset + chunkSize)
-        const result = store.write(bucket, chunk, {
+        const result = await store.writeAsync(bucket, chunk, {
           dedupeKey: `${dedupeKey}:${bucket}:${chunkIndex}`,
         })
         if (!result.deduped) deduped = false

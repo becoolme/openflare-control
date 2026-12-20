@@ -64,6 +64,17 @@ function bundleDigestReferencePredicate(digestExpression: string): string {
                   end
                 ) as worker
                where worker -> 'activeVersion' ->> 'artifactDigest' = ${digestExpression}
+                  or exists (
+                    select 1
+                      from jsonb_array_elements(
+                        case
+                          when jsonb_typeof(worker -> 'trafficSplit') = 'array'
+                            then worker -> 'trafficSplit'
+                          else '[]'::jsonb
+                        end
+                      ) as split_member
+                     where split_member ->> 'artifactDigest' = ${digestExpression}
+                  )
             )
          )
       )
@@ -111,6 +122,11 @@ export async function pruneVersions(
                   where w.id = v.worker_id and w.active_version_id = v.version_id
                )
                and not exists (
+                 select 1 from plane_workers w
+                  where w.id = v.worker_id
+                    and w.traffic_split @> jsonb_build_array(jsonb_build_object('versionId', v.version_id))
+               )
+               and not exists (
                  select 1 from plane_publications p
                   where p.version_id = v.version_id
                     and p.ack_status not in ('APPLIED','REJECTED')
@@ -123,6 +139,11 @@ export async function pruneVersions(
           and not exists (
             select 1 from plane_workers w
              where w.id = v.worker_id and w.active_version_id = v.version_id
+          )
+          and not exists (
+            select 1 from plane_workers w
+             where w.id = v.worker_id
+               and w.traffic_split @> jsonb_build_array(jsonb_build_object('versionId', v.version_id))
           )
           and not exists (
             select 1 from plane_publications p
@@ -231,7 +252,7 @@ async function deleteBundleObject(
   failures: ByteDeleteFailures
 ): Promise<boolean> {
   return withBundleMutationLock(pool, async (client) => {
-    let queuedBytes = false
+    let queuedBytes: boolean
     let inTransaction = false
     try {
       await client.query('begin')
@@ -398,7 +419,7 @@ async function reconcileOrphanedBundleClaims(
       await withBundleMutationLock(pool, async (client) => {
         const state = await bundleDigestState(client, row.digest)
         if (state.registered || state.referenced) return
-        let queuedBytes = false
+        let queuedBytes: boolean
         let inTransaction = false
         try {
           await client.query('begin')

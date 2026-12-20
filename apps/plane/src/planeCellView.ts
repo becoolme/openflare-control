@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import {
   OfControlError,
+  parseStoredTrafficSplit,
   type OfBindingRecord,
   type OfCellCapabilities,
   type OfCellWorkerView,
@@ -60,6 +61,20 @@ export async function buildPlaneCellView(
       insights: row.query_insights === true,
     })
   }
+  // mTLS certificate rotation fences: the signed binding carries the
+  // certificate row's live revision, so a rotation changes the signed bytes
+  // and republishes every referencing Worker. Keyed by team+certificate —
+  // certificates are team-scoped and never shared across teams.
+  const mtlsRevisions = new Map<string, number>()
+  for (const row of await queryRows(
+    `select certificate_id, team_id, revision from plane_mtls_certificates
+      where team_id in (select distinct team_id from plane_workers where cluster_id=$1)`,
+    [clusterId]
+  ))
+    mtlsRevisions.set(
+      `${String(row.team_id)}\u0000${String(row.certificate_id)}`,
+      Number(row.revision)
+    )
   // SERVICE bindings to a same-environment standalone container become
   // CONTAINER_SERVICE (admission already refused cross-environment ones).
   const containerTargets = new Map<string, string>()
@@ -75,6 +90,7 @@ export async function buildPlaneCellView(
     )
   const hydrateBindings = (
     workerId: string,
+    teamId: string,
     environmentId: string | null,
     bindings: readonly OfBindingRecord[],
     kvRoutes: Record<string, string>,
@@ -94,6 +110,21 @@ export async function buildPlaneCellView(
             ...(typeof entrypoint === 'string' && entrypoint ? { portName: entrypoint } : {}),
           }
         }
+      }
+      if (binding.type === 'MTLS_CERTIFICATE') {
+        const revision = mtlsRevisions.get(`${teamId}\u0000${binding.resourceId}`)
+        // Admission, activation and delete-refusal all pin the certificate
+        // under the team lock, so a missing row here means corruption or a
+        // write that bypassed the lifecycle routes. Signing a wrong revision
+        // would fail the binding closed provider-side anyway — refuse the
+        // publication loudly instead of serving a broken generation.
+        if (revision === undefined) {
+          throw new OfControlError(
+            409,
+            `mTLS certificate ${binding.resourceId} referenced by binding ${binding.name} no longer exists`
+          )
+        }
+        return { ...binding, certificateRevision: revision }
       }
       if (binding.type === 'VAR' || binding.type === 'SECRET')
         return { ...binding, resourceId: workerEnvRef(workerId, binding.resourceId) }
@@ -135,7 +166,8 @@ export async function buildPlaneCellView(
     }
     for (const row of await queryRows(
       `select worker_id, name, binding, class_name, unique_key, limits_steps, service_worker_id,
-              success_retention_ms, error_retention_ms, concurrency_limit
+              success_retention_ms, error_retention_ms, concurrency_limit,
+              admission_mode, queue_depth_limit
          from plane_workflows
         where worker_id = any($1::text[]) and binding is not null and unique_key is not null
         order by worker_id, name`,
@@ -158,6 +190,48 @@ export async function buildPlaneCellView(
       doClassesByWorker.set(wid, doClasses)
     }
   }
+  // Gradual deployments: resolve every split member's artifact digest in
+  // one lateral batch. The control plane signs digests it looked up itself
+  // — a client-supplied or stored digest on the worker row is never trusted.
+  const splitsByWorker = new Map<
+    string,
+    { versionId: string; artifactDigest: string; percentage: number }[]
+  >()
+  if (workerIds.length > 0) {
+    const memberCount = new Map<string, number>()
+    for (const row of await queryRows(
+      `select w.id as worker_id, entry.value->>'versionId' as version_id,
+              (entry.value->>'percentage')::int as percentage, entry.ordinality as ord,
+              v.row as version_row
+         from plane_workers w
+         cross join lateral jsonb_array_elements(
+           case when jsonb_typeof(w.traffic_split) = 'array' then w.traffic_split else '[]'::jsonb end
+         ) with ordinality as entry(value, ordinality)
+         join plane_versions v on v.worker_id=w.id and v.version_id=entry.value->>'versionId'
+        where w.id = any($1::text[])
+        order by w.id, entry.ordinality`,
+      [workerIds]
+    )) {
+      const wid = String(row.worker_id)
+      const members = splitsByWorker.get(wid) ?? []
+      members.push({
+        versionId: String(row.version_id),
+        artifactDigest: String((row.version_row as OfStoreVersion).bundleSha256),
+        percentage: Number(row.percentage),
+      })
+      splitsByWorker.set(wid, members)
+      memberCount.set(wid, (memberCount.get(wid) ?? 0) + 1)
+    }
+    // A member version row gone missing (manual database damage — the write
+    // path validates membership in the activation transaction) must never
+    // silently publish a partial weight set: drop the split projection and
+    // serve the primary version whole instead of misrouting traffic.
+    const rowsById = new Map(rows.map((r) => [String(r.id), r]))
+    for (const wid of [...splitsByWorker.keys()]) {
+      const declared = parseStoredTrafficSplit(rowsById.get(wid)?.traffic_split)
+      if (!declared || declared.length !== (memberCount.get(wid) ?? 0)) splitsByWorker.delete(wid)
+    }
+  }
   const out: OfCellWorkerView[] = []
   for (const r of rows) {
     const version = r.version_row as OfStoreVersion
@@ -172,8 +246,43 @@ export async function buildPlaneCellView(
         `Worker ${r.id} requires cell capability jsonBindings`,
         'OF_CELL_CAPABILITY_MISSING'
       )
+
+    // Same fail-closed shape as jsonBindings: a cell that predates the
+    // mtlsCertificate wire variant rejects the whole snapshot on parse, so
+    // publishing must refuse rather than poison every tenant on the cell.
+    if (
+      (version.bindings ?? []).some((binding) => binding.type === 'MTLS_CERTIFICATE') &&
+      (r.capabilities as OfCellCapabilities | null)?.mtlsCertificates !== true
+    )
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability mtlsCertificates`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    const trafficSplit = splitsByWorker.get(String(r.id))
+    if (
+      trafficSplit &&
+      (r.capabilities as OfCellCapabilities | null)?.versionTrafficSplits !== true
+    )
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability versionTrafficSplits`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
     const hostnames = hostnamesByWorker.get(String(r.id)) ?? []
     const workflows = workflowsByWorker.get(String(r.id)) ?? []
+    if (
+      workflows.some(
+        (workflow) => workflow.admission_mode != null || workflow.queue_depth_limit != null
+      ) &&
+      (r.capabilities as OfCellCapabilities | null)?.workflowsQueueAdmission !== true
+    ) {
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability workflowsQueueAdmission`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    }
     const doClasses = doClassesByWorker.get(String(r.id)) ?? []
     const declared = new Set(
       (version.bindings ?? []).map((b) => b.name).filter((n): n is string => typeof n === 'string')
@@ -211,6 +320,7 @@ export async function buildPlaneCellView(
       compatibilityFlags: version.compatibilityFlags,
       bindings: hydrateBindings(
         String(r.id),
+        String(r.team_id),
         (r.environment_id as string | null) ?? null,
         [...(version.bindings ?? []), ...synthesized],
         r.kv_binding_routes as Record<string, string>,
@@ -228,6 +338,8 @@ export async function buildPlaneCellView(
         successRetentionMs: w.success_retention_ms == null ? null : Number(w.success_retention_ms),
         errorRetentionMs: w.error_retention_ms == null ? null : Number(w.error_retention_ms),
         concurrencyLimit: w.concurrency_limit == null ? null : Number(w.concurrency_limit),
+        admissionMode: w.admission_mode == null ? null : String(w.admission_mode),
+        queueDepthLimit: w.queue_depth_limit == null ? null : Number(w.queue_depth_limit),
         serviceWorkerId: (w.service_worker_id as string | null) ?? null,
       })),
       durableObjectClasses: doClasses.map((c) => ({
@@ -249,6 +361,7 @@ export async function buildPlaneCellView(
       assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
       assetsBasePath: version.assetsBasePath ?? null,
       ...(version.containers?.length ? { containers: version.containers } : {}),
+      ...(trafficSplit ? { trafficSplit } : {}),
       changedAt: r.version_created_at as Date,
     } as OfCellWorkerView)
   }

@@ -124,7 +124,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
     OPENFLARE_TRUST_MODE \
-    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND CONSOLE_PUBLIC_ORIGIN OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -194,6 +194,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  CONSOLE_PUBLIC_ORIGIN=''
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
@@ -2559,6 +2560,7 @@ test_redaction_strips_terminal_controls() {
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
+  use_isolated_install_paths dotenv-secrets
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   local existing='existingtoken12345678901234567890123456789012'
   printf 'PLANE_ADMIN_TOKEN=%s\n' "$existing" >"$OPENFLARE_ENV_FILE"
@@ -2774,6 +2776,39 @@ EOF
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
   reconfigure_load_existing_nonsecrets
   assert_eq explicit.example "$OPENFLARE_BASE_DOMAIN" 'explicit input wins over stored state' || return 1
+}
+
+test_console_public_origin_override() {
+  test_begin 'an explicit console origin is validated and survives reconfigure'
+  set_valid_inputs
+  use_isolated_install_paths console-origin
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content origin
+  content=$(render_env_content)
+  if grep -q '^CONSOLE_PUBLIC_ORIGIN=' <<<"$content"; then
+    test_fail 'the derived default must stay out of the env file'
+    return 1
+  fi
+
+  printf '%s\nCONSOLE_PUBLIC_ORIGIN=https://admin.example.net:8443\n' "$content" >"$OPENFLARE_ENV_FILE"
+  validate_existing_env_keys_or_die
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  validate_console_public_origin_or_die
+  content=$(render_env_content)
+  assert_content_line "$content" 'CONSOLE_PUBLIC_ORIGIN=https://admin.example.net:8443' || return 1
+
+  for origin in https://console.example.com http://localhost:8788 https://a-b.c1.example.co/; do
+    CONSOLE_PUBLIC_ORIGIN=$origin
+    validate_console_public_origin_or_die
+  done
+  for origin in http://console.example.com https://203.0.113.7 https://console \
+    https://console.example.com/settings https://user@console.example.com https:// console.example.com; do
+    CONSOLE_PUBLIC_ORIGIN=$origin
+    expect_failure_with 'E_CONSOLE_ORIGIN' validate_console_public_origin_or_die || return 1
+  done
 }
 
 run_mocked_release_guard_configure_flow() {
@@ -8104,6 +8139,26 @@ EOF_DOCTOR
   DOCTOR_TEST_MEMINFO="$TEST_TMP/$name/meminfo"
   printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
 
+  DOCTOR_TEST_CELL_CONFIG_DIR="$TEST_TMP/$name/cell-config"
+  mkdir -p "$DOCTOR_TEST_CELL_CONFIG_DIR"
+  cat >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml" <<'EOF_DOCTOR_HOST'
+cellId = "local"
+listenAddr = "0.0.0.0:8080"
+
+[ingress.clientIp]
+trustedCidrs = ["172.31.42.250/32", "172.31.42.248/32"]
+EOF_DOCTOR_HOST
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-provider.toml"
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/of-sql.toml"
+  : >"$DOCTOR_TEST_CELL_CONFIG_DIR/cell-controller.toml"
+  local doctor_template_dir="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/config"
+  mkdir -p "$doctor_template_dir"
+  : >"$doctor_template_dir/of-host.toml"
+  : >"$doctor_template_dir/of-provider.toml"
+  : >"$doctor_template_dir/of-sql.toml"
+  : >"$doctor_template_dir/cell-controller.toml"
+  touch -t 202001010000 "$doctor_template_dir"/*.toml
+
   DOCTOR_TEST_PS='postgres|oa-postgres-1|running|Up 2 hours (healthy)
 plane|oa-plane-1|running|Up 2 hours (healthy)
 console|oa-console-1|running|Up 2 hours (healthy)
@@ -8120,6 +8175,8 @@ cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
   DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":42,"ackStatus":"ACKED","issuedAt":"2026-12-05T11:55:00.000Z"}]}}'
   DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b2","kind":"scheduled","status":"done","requestedAt":"2026-12-05T06:00:00.000Z","finishedAt":"2026-12-05T06:01:00.000Z","uploads":[{"destinationId":"d1","name":"r2","status":"done"}]},{"id":"b1","status":"done","requestedAt":"2026-12-04T06:00:00.000Z","finishedAt":"2026-12-04T06:01:00.000Z","uploads":[]}]}}'
   DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[{"id":"d1","name":"r2","type":"s3","endpoint":"https://***@r2.example.com","bucket":"of-backups","accessKey":"AKIAEXAMPLE","enabled":true}]}}'
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[]}}'
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[]}}'
   DOCTOR_TEST_PLANE_PROBE_RC=0
 }
 
@@ -8157,7 +8214,19 @@ doctor_test_run() {
           fi
           ;;
         inspect)
-          printf 'running\n'
+          if [[ $* == *NetworkSettings.Networks* ]]; then
+            case $* in
+              *oa-cell-router-1*) printf '%s\n' "${DOCTOR_TEST_ROUTER_IP:-172.31.42.248}" ;;
+              *oa-traefik-1*) printf '%s\n' "${DOCTOR_TEST_TRAEFIK_IP:-172.31.42.250}" ;;
+            esac
+          else
+            printf 'running\n'
+          fi
+          ;;
+        volume)
+          if [[ $* == *cell-config* ]]; then
+            printf '%s\n' "$DOCTOR_TEST_CELL_CONFIG_DIR"
+          fi
           ;;
         port)
           printf '127.0.0.1:8787\n'
@@ -8189,7 +8258,9 @@ doctor_test_run() {
       case $url in
         https://openflare-doctor-probe.example.com/) printf '404 page not found\n' >"$out"; printf 404 ;;
         */api/v1/cells/local/publications*) printf '%s' "$DOCTOR_TEST_PUBLICATIONS" >"$out"; printf 200 ;;
+        */api/v1/cells/local/r2/buckets*) printf '%s' "$DOCTOR_TEST_BUCKETS" >"$out"; printf 200 ;;
         */api/v1/cells) printf '{"data":{"cells":[{"cellId":"local","status":"ACTIVE"}]}}' >"$out"; printf 200 ;;
+        */api/v1/observability/operations*) printf '%s' "$DOCTOR_TEST_R2_STATS" >"$out"; printf 200 ;;
         */api/v1/backups) printf '%s' "$DOCTOR_TEST_BACKUPS" >"$out"; printf 200 ;;
         */api/v1/backup-destinations) printf '%s' "$DOCTOR_TEST_DESTINATIONS" >"$out"; printf 200 ;;
         *) printf 'unexpected url %s\n' "$url" >&2; return 7 ;;
@@ -8380,6 +8451,13 @@ test_doctor_healthy_install_passes() {
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs pin the live cell-router IP 172\.31\.42\.248/32' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs trust the live Traefik IP 172\.31\.42\.250' || return 1
+  doctor_test_expect_line '^PASS  cell-render +rendered trustedCidrs include pinned OF_TRUSTED_CIDR entries \[172\.31\.42\.250/32\]' || return 1
+  doctor_test_expect_line '^PASS  cell-render +trustedCidrs contain no entries beyond the pinned proxies' || return 1
+  doctor_test_expect_line '^PASS  cell-render +cellId local matches OF_CELL_ID' || return 1
+  doctor_test_expect_line '^PASS  cell-render +listenAddr 0\.0\.0\.0:8080 matches the base compose endpoint' || return 1
+  doctor_test_expect_line '^PASS  render-mtime +rendered configs are no older than the checkout templates' || return 1
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
@@ -8389,6 +8467,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  tls +api api.example.com: valid until' || return 1
   doctor_test_expect_line '^PASS  edge-cell ' || return 1
   doctor_test_expect_line '^PASS  plane-api ' || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 0 buckets' || return 1
   doctor_test_expect_line '^PASS  cell-plane +cell local acknowledged revision 42' || return 1
   doctor_test_expect_line '^PASS  runner-plane +backup-runner reaches' || return 1
   doctor_test_expect_line '^PASS  runner-plane +git-runner reaches' || return 1
@@ -8409,6 +8488,131 @@ test_doctor_healthy_install_passes() {
     test_fail 'doctor issued a POST'
     return 1
   fi
+}
+
+test_doctor_reports_r2_stats() {
+  test_begin 'doctor surfaces persistent R2 stats failures and legacy bucket identities'
+  local physical='of-aaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+  doctor_test_fixture doctor-r2-stats-healthy
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "R2 stats healthy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  r2-stats +no unresolved R2 stats failures across 1 buckets' || return 1
+
+  doctor_test_fixture doctor-r2-stats-auth
+  DOCTOR_TEST_BUCKETS="{\"data\":{\"buckets\":[{\"bucket_name\":\"media\",\"bucket_id\":\"$physical\",\"team_id\":\"team\",\"cluster_id\":\"local\"}]}}"
+  DOCTOR_TEST_R2_STATS='{"data":{"operations":[{"id":"op-1","kind":"R2_STATS","status":"FAILED","error":"R2_PROVIDER_AUTH","resource":{"type":"r2","id":"media","name":"media"}}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats auth exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket media: R2 provider credentials were rejected \(R2_PROVIDER_AUTH\)' || return 1
+  doctor_test_expect_line '-> update the bucket backend credentials' || return 1
+
+  doctor_test_fixture doctor-r2-stats-legacy
+  DOCTOR_TEST_BUCKETS='{"data":{"buckets":[{"bucket_name":"old-media","bucket_id":"vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa","team_id":"team","cluster_id":"local"}]}}'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats legacy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  r2-stats +bucket old-media uses legacy physical id vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa' || return 1
+}
+
+test_doctor_rendered_cell_config_drift() {
+  test_begin 'doctor detects rendered cell config drift against the live topology'
+
+  # CIDR membership must compare the masked network bits, not the raw host
+  # bits modulo the prefix width. Broad-but-valid persisted ranges (the
+  # renderer accepts any prefix from /1) must still contain the proxy.
+  doctor_ipv4_cidr_contains '172.31.42.0/24' '172.31.42.250' || {
+    test_fail 'a /24 did not contain an address in its subnet'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '128.0.0.0/1' '200.0.0.0' || {
+    test_fail 'a /1 did not contain an address in its half of the space'
+    return 1
+  }
+  doctor_ipv4_cidr_contains '0.0.0.0/0' '203.0.113.10' || {
+    test_fail 'a /0 did not contain an arbitrary address'
+    return 1
+  }
+  if doctor_ipv4_cidr_contains '172.31.42.0/25' '172.31.42.250'; then
+    test_fail 'a /25 contained an address outside its subnet'
+    return 1
+  fi
+
+  # The incident shape: the rendered list still trusts pinned/stale addresses,
+  # but none of its CIDRs contains the router address Docker actually assigned.
+  doctor_test_fixture doctor-render-router-drift
+  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.251\/32/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "router drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.251/32\] do not pin the live cell-router IP 172\.31\.42\.248/32' || return 1
+  doctor_test_expect_line '-> re-run cell-init with the container' || return 1
+
+  # Exactness matters as well as reachability. Appending the live router /32
+  # must not hide a stale proxy or an over-broad subnet that cell-init would
+  # never render, since either one would still be trusted as a client-IP hop.
+  doctor_test_fixture doctor-render-router-cidr
+  sed -i.bak 's/172\.31\.42\.248\/32/172.31.42.248\/32", "172.31.42.251\/32", "172.31.42.0\/24/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "extra trusted CIDR doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs contain entries cell-init would not render: \[172\.31\.42\.251/32,172\.31\.42\.0/24\]' || return 1
+
+  # The persisted pinned proxy CIDR must survive cell-init's render exactly;
+  # trusting only the router would hide a stale or hand-edited Traefik entry.
+  doctor_test_fixture doctor-render-pinned-drift
+  printf 'OF_TRUSTED_CIDR=198.51.100.10/32\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "pinned CIDR drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.250/32,172\.31\.42\.248/32\] lack pinned OF_TRUSTED_CIDR entries \[198\.51\.100\.10/32\]' || return 1
+
+  # The pinned Traefik hop is part of the same trust chain: removing its
+  # address makes client identity stop at the wrong proxy even when the
+  # cell-router itself is trusted.
+  doctor_test_fixture doctor-render-traefik-drift
+  sed -i.bak 's/"172\.31\.42\.250\/32", //' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "Traefik drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered trustedCidrs \[172\.31\.42\.248/32\] do not contain the live Traefik IP 172\.31\.42\.250' || return 1
+
+  # Cell identity is compose-resolved from OF_CELL_ID (default local) and must
+  # match the of-host config cell-init rendered.
+  doctor_test_fixture doctor-render-cell-drift
+  sed -i.bak 's/cellId = "local"/cellId = "stale-cell"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "cell id drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered cellId stale-cell does not match OF_CELL_ID local' || return 1
+
+  # With Containers on, of-host must bind the compose-resolved gateway and
+  # port. The defaults are not hard-coded into the assertion: custom persisted
+  # values are part of the expected endpoint.
+  doctor_test_fixture doctor-render-listen-drift
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF_RENDER_CONTAINERS'
+OPENFLARE_ENABLE_CONTAINERS=1
+OF_CONTAINERS_HOST_ADDR=172.31.42.10
+OF_CONTAINERS_HOST_PORT=19001
+EOF_RENDER_CONTAINERS
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "listen drift doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  cell-render +rendered listenAddr 0\.0\.0\.0:8080 does not match the Containers overlay endpoint 172\.31\.42\.10:19001' || return 1
+
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.10:19001"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "correct containers listen doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  cell-render +listenAddr 172\.31\.42\.10:19001 matches the Containers overlay endpoint' || return 1
+
+  # A template newer than the rendered output is the staleness signal: the
+  # checkout moved forward but cell-init never re-ran. Use a non-of-host file
+  # so the test covers the whole rendered set, not just the file parsed above.
+  doctor_test_fixture doctor-render-stale
+  touch -t 201901010000 "$DOCTOR_TEST_CELL_CONFIG_DIR/cell-controller.toml"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "stale render doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  render-mtime +rendered config is older than checkout templates: cell-controller\.toml \(' || return 1
+  doctor_test_expect_line '-> re-run cell-init with the container' || return 1
 }
 
 test_doctor_failures_exit_nonzero() {
@@ -8476,6 +8680,8 @@ test_doctor_containers_overlay_retires_plane_loopback() {
   sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
   rm -f "$OPENFLARE_ENV_FILE.bak"
   printf 'OPENFLARE_ENABLE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.1:18080"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
   DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\nplane-loopback|oa-plane-loopback-1|running|Up 2 hours'/}
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "retired plane-loopback must not fail doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
@@ -8543,6 +8749,8 @@ OF_STANDALONE_RUNTIME=runsc
 OF_STANDALONE_ENFORCE_DISK_QUOTA=1
 EOF
   rm -f "$OPENFLARE_ENV_FILE.bak"
+  sed -i.bak 's/listenAddr = "0\.0\.0\.0:8080"/listenAddr = "172.31.42.1:18080"/' "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml"
+  rm -f "$DOCTOR_TEST_CELL_CONFIG_DIR/of-host.toml.bak"
   local mounts="$TEST_TMP/doctor-trust.mounts"
   cat >"$mounts" <<'EOF'
 /dev/root / ext4 rw,relatime 0 0
@@ -11152,6 +11360,7 @@ INSTALLER_TESTS=(
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
+  test_console_public_origin_override
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets
   test_legacy_checkout_env_migration_precedence
@@ -11211,6 +11420,8 @@ INSTALLER_TESTS=(
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_r2_stats
+  test_doctor_rendered_cell_config_drift
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
   test_doctor_failures_exit_nonzero

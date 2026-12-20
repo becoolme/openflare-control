@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{
   team: string
   resource?: string
   hostname?: string
   domains?: { hostname: string; portName: string }[]
 }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const tr = (key: string) => t('edge.' + key)
+const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
   t('edge.' + key, params)
 const fields = [
@@ -82,7 +84,9 @@ const tabs = computed(() =>
     : ['firewall', 'limits', 'lists', 'events', 'analytics']
 )
 const edit = ref<Rule>()
+const editBaseline = ref('')
 const list = ref<List>()
+const listBaseline = ref('')
 const addresses = ref('')
 const removing = ref('')
 const failed = ref(false)
@@ -100,6 +104,12 @@ const events = computed(
 )
 const selectedPort = computed(
   () => props.domains?.find((d) => d.hostname === selectedHost.value)?.portName
+)
+const editsPathOrQuery = computed(
+  () =>
+    edit.value?.groups.some((group) =>
+      group.some((m) => m.field === 'path' || m.field === 'query')
+    ) ?? false
 )
 const rules = computed(
   () =>
@@ -225,7 +235,9 @@ function newId() {
 function close(force = false) {
   if (action.pending.value && !force) return
   edit.value = undefined
+  editBaseline.value = ''
   list.value = undefined
+  listBaseline.value = ''
   removing.value = ''
   action.error.value = null
 }
@@ -297,6 +309,7 @@ function start(rule?: Rule) {
     draft.countBy ??= 'ip'
     draft.mitigationSeconds ??= 0
   }
+  editBaseline.value = ruleDraft(draft)
 }
 function editList(item?: List) {
   if (action.pending.value) return
@@ -305,6 +318,7 @@ function editList(item?: List) {
     ? { id: item.id, name: item.name, entries: [...item.entries] }
     : { id: newId(), name: '', entries: [] }
   addresses.value = item?.entries.join('\n') ?? ''
+  listBaseline.value = listDraft(list.value)
 }
 function ruleDraft(rule: Rule | undefined) {
   return rule ? JSON.stringify(rule) : ''
@@ -312,6 +326,12 @@ function ruleDraft(rule: Rule | undefined) {
 function listDraft(item: List | undefined) {
   return item ? JSON.stringify({ item, addresses: addresses.value }) : ''
 }
+const dirty = computed(
+  () =>
+    (edit.value !== undefined && ruleDraft(edit.value) !== editBaseline.value) ||
+    (list.value !== undefined && listDraft(list.value) !== listBaseline.value)
+)
+useDirtyGuard(dirty)
 function condition(): Match {
   return { field: 'path', op: 'prefix', value: '', name: '' }
 }
@@ -424,7 +444,7 @@ function cancelRemove() {
         >
         <span class="grow" />
         <select
-          v-if="current?.hosts.length && !edit"
+          v-if="current?.hosts.length && !edit && !list"
           v-model="selectedHost"
           :aria-label="tr('host')"
           :disabled="action.pending.value"
@@ -456,18 +476,24 @@ function cancelRemove() {
         >
       </div>
       <p v-if="failed" role="alert">{{ tr('failed') }}</p>
-      <p v-else-if="loading" role="status">{{ tr('loading') }}</p>
+      <UiSkeleton v-else-if="loading" :lines="4" :label="tr('loading')" />
       <template v-else-if="data">
-        <div v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')" class="row">
-          <span class="muted">{{ tr('templates') }}</span>
-          <UiButton
-            v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
-            :key="key"
-            size="sm"
-            :disabled="action.pending.value"
-            @click="template(key)"
-            >{{ tr(key) }}</UiButton
-          >
+        <div
+          v-if="!edit && !list && (tab === 'firewall' || tab === 'limits')"
+          class="path-templates"
+        >
+          <div class="row">
+            <span class="muted">{{ tr('templates') }}</span>
+            <UiButton
+              v-for="key in tab === 'limits' ? ['login'] : ['sensitive', 'adminPath']"
+              :key="key"
+              size="sm"
+              :disabled="action.pending.value"
+              @click="template(key)"
+              >{{ tr(key) }}</UiButton
+            >
+          </div>
+          <p class="muted path-warning" role="note">{{ tr('pathWarning') }}</p>
         </div>
         <form v-if="edit" @submit.prevent="publish(edit)">
           <div class="row">
@@ -586,6 +612,9 @@ function cancelRemove() {
               >+ {{ tr(edit.groups.length ? 'or' : 'field') }}</UiButton
             ></div
           >
+          <p v-if="editsPathOrQuery" class="muted path-warning" role="note">
+            {{ tr('pathWarning') }}
+          </p>
           <div class="row">
             <template v-if="edit.action === 'limit'">
               <label
@@ -748,7 +777,7 @@ function cancelRemove() {
         <template v-else-if="tab === 'events'">
           <p v-if="!events.length" class="muted">{{ tr('empty') }}</p>
           <div v-for="(e, i) in events" :key="i" class="row line">
-            <span class="muted">{{ new Date(e.time).toLocaleString() }}</span>
+            <span class="muted">{{ fmtTime(e.time) }}</span>
             <strong>{{ data.rules.find((r) => r.id === e.rule)?.name || e.rule }}</strong>
             <span class="grow">{{ e.host }}</span><span
               >{{ e.country }} {{ e.asn ? 'AS' + e.asn : '' }}</span
@@ -787,7 +816,7 @@ function cancelRemove() {
                 )
               }}</UiBadge>
             </template>
-            <span v-else>{{ item.entries.length }} IP / CIDR</span>
+            <span v-else>{{ item.entries.length }} {{ tr('ip') }}</span>
             <template v-if="!resource || ('resource' in item && item.resource === resource)">
               <template v-if="removing === item.id">
                 <UiButton
@@ -848,6 +877,13 @@ function cancelRemove() {
 }
 .grow {
   flex: 1;
+}
+.path-templates {
+  display: grid;
+  gap: 8px;
+}
+.path-warning {
+  margin: 0;
 }
 [aria-pressed='true'] {
   font-weight: 650;

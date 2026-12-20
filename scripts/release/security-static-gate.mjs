@@ -41,6 +41,27 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'scripts/restore-volume.sh',
+    why: 'container volume archives validate to ordinary files/directories before extraction, extract without archive ownership or raw permission control, and keep the fallback decryption identity out of the networked package-install container',
+    tokens: [
+      'validate_volume_archive',
+      '--no-same-owner',
+      '--no-same-permissions',
+      'member path traversal',
+      'not a regular file or directory',
+      'MAX_EXTENDED_HEADER_BYTES',
+      'sparse archive member',
+      'format=tarfile.GNU_FORMAT',
+      'find /restore -mindepth 1 ! -type f ! -type d -print -quit',
+      '--network none --read-only',
+      '--cap-drop=ALL',
+      '--cap-add=DAC_OVERRIDE',
+      '--security-opt=no-new-privileges',
+      'the identity key is not mounted in this networked step',
+      '-v "$identity_abs":/identity:ro "$TOOL_IMAGE"',
+    ],
+  },
+  {
     file: 'scripts/install/lib/restorearchive.sh',
     why: 'backup archives extract as bounded ordinary files/directories inside the backup contract without archive ownership, permission, link, traversal or expansion control',
     tokens: [
@@ -107,10 +128,25 @@ const requiredTokens = [
       // Worker PR previews and standalone app previews each carry these.
       { token: 'pr.isFork && approvedSha !== pr.headSha', min: 2 },
       { token: 'buildEnvironment: null', min: 2 },
-      'PREVIEW_SAFE_BINDING_TYPES',
       'OF_PREVIEW_HEAD_CHANGED',
-      'OF_PREVIEW_BINDING_DENIED',
+      // The binding policy itself is checked in previewArtifactPolicy.ts below.
+      "from './previewArtifactPolicy.js'",
     ],
+  },
+  {
+    file: 'apps/plane/src/previewArtifactPolicy.ts',
+    why: 'preview deployments cannot bind shared resources unless opted in, and never declare workflows, hostnames or Flagship apps',
+    tokens: [
+      'PREVIEW_SAFE_BINDING_TYPES.has(binding.type) || policy.allowResourceBindings',
+      'PREVIEW_SAFE_RESOLVE_FAMILIES.has(family)',
+      'OF_PREVIEW_BINDING_DENIED',
+      { token: 'if (declarationDenial) previewDenied(declarationDenial)', min: 2 },
+    ],
+  },
+  {
+    file: 'apps/plane/src/admin/gitDeploymentResources.ts',
+    why: 'resource resolution for preview Workers passes the preview binding gate before any lookup or create',
+    tokens: ['assertPreviewResolveAllowed('],
   },
   {
     file: 'apps/plane/src/gitProviders/shared.ts',

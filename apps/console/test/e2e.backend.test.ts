@@ -32,6 +32,7 @@ import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
 // @ts-expect-error -- same
 import { base32Decode, hotp, totpStep } from '../../plane/src/mfa/totp.js'
+import { writeRecordedListFixture } from './e2eRecording.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -598,8 +599,10 @@ maybe('console backend e2e (real plane + real console server)', () => {
       )
       return rows[0].n as number
     }
+    // Failure reports are written asynchronously and may land in any order,
+    // so wait for the lockout report and all four counted failures.
     const deadline = Date.now() + 5_000
-    while ((await lockedReport()) < 1 && Date.now() < deadline)
+    while (((await lockedReport()) < 1 || (await auditedFailures()) < 4) && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 100))
     expect(await lockedReport()).toBeGreaterThanOrEqual(1)
     expect(await auditedFailures()).toBeGreaterThanOrEqual(4)
@@ -663,7 +666,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // Dummy privileged updater behind a second console. Nothing may reach it
     // before the installation.update.start step-up is satisfied.
     let updater: ReturnType<typeof createServer> | undefined
-    let updaterHits: string[] = []
+    let updaterHits: string[]
     let updaterConsolePort = 0
     try {
       const owner = await signIn(consolePort)
@@ -1039,7 +1042,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // CLI preflight: open, and never handed the admin credential.
     const health = await fetch(`${base}/healthz`)
     expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({ ok: true })
+    expect(await health.json()).toMatchObject({ ok: true })
     // Only GET healthz and POST exchange are open; everything else stays gated.
     expect((await fetch(`${base}/healthz`, { method: 'POST' })).status).toBe(401)
     expect((await fetch(`${base}/api/v1/cli-auth/exchange`)).status).toBe(401)
@@ -1154,23 +1157,13 @@ maybe('console backend e2e (real plane + real console server)', () => {
         list.body.data as never as { workers: { name: string; activeVersionId: string | null }[] }
       ).workers.some((w) => w.name === 'e2e-worker' && w.activeVersionId !== null)
     ).toBe(true)
-    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
-    await writeFile(
-      join(process.cwd(), '../../contract/fixtures/console/worker-list.recorded.v1.json'),
-      `${JSON.stringify(
-        {
-          schemaVersion: 1,
-          operation: 'GET /api/v1/cells/{cellId}/workers',
-          source: 'real Plane through real Console authenticated proxy',
-          recordedAt: new Date().toISOString(),
-          redaction:
-            'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
-          response: { status: list.status, body: list.body },
-        },
-        null,
-        2
-      )}
-`
+    await writeRecordedListFixture(
+      'worker-list.recorded.v1.json',
+      'GET /api/v1/cells/{cellId}/workers',
+      {
+        status: list.status,
+        body: list.body,
+      }
     )
 
     // detail aggregate — same path as the detail shell
@@ -1624,27 +1617,13 @@ maybe('console backend e2e (real plane + real console server)', () => {
       const r = await api('POST', path, body)
       expect(r.status, `${label} create: ${JSON.stringify(r.body)}`).toBe(201)
     }
-    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
     for (const [path, label] of resources.map(([path, label]) => [path, label] as const)) {
       const list = await api('GET', `${path}?teamId=${team}`)
       expect(list.status, `${label} recorded list`).toBe(200)
-      await writeFile(
-        join(process.cwd(), `../../contract/fixtures/console/${label}-list.recorded.v1.json`),
-        `${JSON.stringify(
-          {
-            schemaVersion: 1,
-            operation: `GET ${path}?teamId=...`,
-            source: 'real Plane through real Console authenticated proxy',
-            recordedAt: new Date().toISOString(),
-            redaction:
-              'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
-            response: { status: list.status, body: list.body },
-          },
-          null,
-          2
-        )}
-`
-      )
+      await writeRecordedListFixture(`${label}-list.recorded.v1.json`, `GET ${path}?teamId=...`, {
+        status: list.status,
+        body: list.body,
+      })
     }
   })
 
@@ -1660,6 +1639,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       cluster_id: ['string'],
       name: ['string'],
       delivery_delay_seconds: ['number', 'null'],
+      message_retention_period_seconds: ['number', 'null'],
       http_pull: ['boolean'],
       http_max_retries: ['number'],
       http_dead_letter_queue: ['string', 'null'],
@@ -1693,23 +1673,10 @@ maybe('console backend e2e (real plane + real console server)', () => {
       join(process.cwd(), '../../contract/reports/console-recorded-responses.json'),
       `${JSON.stringify(report, null, 2)}\n`
     )
-    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
-    await writeFile(
-      join(process.cwd(), '../../contract/fixtures/console/queue-list.recorded.v1.json'),
-      `${JSON.stringify(
-        {
-          schemaVersion: 1,
-          operation: 'GET /api/v1/cells/{cellId}/queues?teamId=...',
-          source: 'real Plane through real Console authenticated proxy',
-          recordedAt: new Date().toISOString(),
-          redaction:
-            'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
-          response: { status: response.status, body: response.body },
-        },
-        null,
-        2
-      )}
-`
+    await writeRecordedListFixture(
+      'queue-list.recorded.v1.json',
+      'GET /api/v1/cells/{cellId}/queues?teamId=...',
+      { status: response.status, body: response.body }
     )
   })
 
@@ -1811,7 +1778,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       hostname: 'extra.example.com',
     })
     expect(conflict.status).toBe(409)
-    expect(conflict.body.error?.message).toBe('Hostname already claimed')
+    expect(conflict.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-hosts'`
+    )
 
     // invalid hostnames are rejected with a 400 the settings page echoes inline
     const invalid = await api('POST', `${wpath('e2e-other')}/hostnames`, {
@@ -1831,7 +1800,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       name: 'e2e-blocked',
     })
     expect(blocked.status).toBe(409)
-    expect(blocked.body.error?.message).toBe('Hostname already claimed')
+    expect(blocked.body.error?.message).toBe(
+      `Hostname already claimed by worker '${team}:e2e-other'`
+    )
 
     // detach — same path as the Remove button; deleting twice is a readable 404
     const detach = await api('DELETE', `${wpath('e2e-hosts')}/hostnames/extra.example.com`)

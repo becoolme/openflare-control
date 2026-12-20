@@ -7,6 +7,8 @@
  * Origin modules re-export them so existing imports keep working.
  */
 
+import type { OfWorkflowAdmissionMode } from './workflowConstants.js'
+
 /** Binding row shape shared by the control store implementations. */
 export interface OfBindingRecord {
   readonly name: string
@@ -35,6 +37,7 @@ export interface OfBindingRecord {
     | 'BROWSER'
     | 'AI'
     | 'CONTAINER_SERVICE'
+    | 'MTLS_CERTIFICATE'
   readonly resourceId: string
   readonly permissionRead: boolean
   readonly permissionWrite: boolean
@@ -72,6 +75,12 @@ export interface OfBindingRecord {
   /** CONTAINER_SERVICE only: target port name on the standalone container
    * (`resourceId` is the containerId). Absent = first http port. */
   readonly portName?: string
+  /** MTLS_CERTIFICATE only: rotation fence injected from
+   * `plane_mtls_certificates` during publication (never trusted from a
+   * deploy request — same injection shape as the D1 writer epoch). The
+   * signed revision must match the render-inputs credential payload or the
+   * provider fails the binding closed. */
+  readonly certificateRevision?: number
 }
 
 /** P3c-1: a DO class DECLARED by the worker — the rowset member the
@@ -181,6 +190,8 @@ export interface OfWorkflowView {
   readonly successRetentionMs?: number | null
   readonly errorRetentionMs?: number | null
   readonly concurrencyLimit?: number | null
+  readonly admissionMode?: OfWorkflowAdmissionMode | null
+  readonly queueDepthLimit?: number | null
   /** Emitted only when the workflow is defined by another worker —
    * `WorkerDesired.serviceWorkerId` (absent ⇒ same-worker, keeps
    * pre-W7 snapshots byte-identical). */
@@ -242,6 +253,16 @@ export interface OfCellWorkerView {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
+  /** Gradual deployment: the weighted versions sharing this worker's
+   * traffic, digests resolved at publication time. Absent ⇒ 100% of
+   * traffic serves `versionId` (the single-active-version model). When
+   * present the set always contains `versionId` — the primary pointer
+   * remains the compatibility fallback for the worker-level config. */
+  readonly trafficSplit?: readonly {
+    readonly versionId: string
+    readonly artifactDigest: string
+    readonly percentage: number
+  }[]
 }
 
 // --- store rows / mutation inputs -------------------------------------------
@@ -254,6 +275,8 @@ export interface OfWorkflowInput {
   readonly successRetentionMs?: number
   readonly errorRetentionMs?: number
   readonly concurrencyLimit?: number
+  readonly admissionMode?: OfWorkflowAdmissionMode
+  readonly queueDepthLimit?: number
   /** W7 wrangler `script_name` — a worker NAME resolved server-side
    * (never a client-supplied id). */
   readonly scriptName?: string
@@ -269,6 +292,8 @@ export interface OfWorkflowRow {
   readonly successRetentionMs: number | null
   readonly errorRetentionMs: number | null
   readonly concurrencyLimit: number | null
+  readonly admissionMode?: OfWorkflowAdmissionMode | null
+  readonly queueDepthLimit?: number | null
   /** Resolved defining-worker id (`script_name`); null = own worker. */
   readonly serviceWorkerId: string | null
 }

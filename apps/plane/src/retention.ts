@@ -30,6 +30,8 @@ import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1Tran
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
 import { pruneVersionHistory } from './bundleRetention.js'
+import { retryQueuedWorkerLogPurges } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import { pruneGitHistory } from './gitRetention.js'
 import {
   pruneBuildImages,
@@ -331,7 +333,7 @@ export async function pruneAuditEventsBatched(
   let deleted = 0
   for (;;) {
     const client = await pool.connect()
-    let count = 0
+    let count: number
     try {
       await client.query('begin')
       await client.query("select set_config('openflare.audit_prune', 'on', true)")
@@ -491,6 +493,9 @@ export async function pruneRetention(
     bundleStore?: BundleStore
     /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
     buildImages?: BuildImageGcDeps
+    /** SQLite log store for durable worker-log purge retries; absent leaves
+     * queued purges for a sweep that can also clean the logstore. */
+    logstore?: Pick<LogStore, 'deleteWorkerRows'>
   } = {}
 ): Promise<RetentionReport> {
   return runRetentionPass(JSON.stringify(cfg), () =>
@@ -520,6 +525,7 @@ async function pruneRetentionPass(
     bundleStore?: BundleStore
     /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
     buildImages?: BuildImageGcDeps
+    logstore?: Pick<LogStore, 'deleteWorkerRows'>
   } = {}
 ): Promise<RetentionReport> {
   // Per-table time budget: one hot table hitting its budget reports truncated
@@ -838,11 +844,25 @@ async function pruneRetentionPass(
     batched
   )
   if (buildImages.truncated) truncatedTables.push('plane_image_builds')
-  emitImageBuildMetrics(
-    options.metrics,
-    imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
-  )
-  emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
+  // Queued worker-log purges are repair work, not retention-policy decisions:
+  // they run even when log retention is disabled and always use both stores.
+  // A purge that keeps failing fails the pass, but not before the metrics of
+  // the steps that already finished are emitted.
+  try {
+    if (options.logstore) {
+      const queuedPurges = await retryQueuedWorkerLogPurges(
+        { pool, logstore: options.logstore },
+        batched
+      )
+      if (queuedPurges.truncated) truncatedTables.push('plane_worker_log_deletions')
+    }
+  } finally {
+    emitImageBuildMetrics(
+      options.metrics,
+      imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
+    )
+    emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
+  }
   return {
     logsDeleted,
     gitStageLogsDeleted,

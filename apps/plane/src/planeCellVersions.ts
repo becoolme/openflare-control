@@ -8,10 +8,31 @@ import {
 } from 'openflare-control'
 import { quotaNeeds } from './workerLimits.js'
 import type { Row } from './storeRows.js'
+import { assertVersionBindingTargets } from './versionBindingTargets.js'
 
 async function queryRows(client: PoolClient, sql: string, params: unknown[] = []): Promise<Row[]> {
   const res = await client.query(sql, params)
   return res.rows as Row[]
+}
+
+async function assertSingleActivationRow(
+  result: { rowCount?: number | null },
+  subject: 'worker' | 'version'
+): Promise<void> {
+  if ((result.rowCount ?? 0) === 0) {
+    throw new OfControlError(
+      404,
+      subject === 'worker' ? 'Worker not found' : 'Version not found',
+      subject === 'worker' ? 'OF_WORKER_NOT_FOUND' : 'OF_VERSION_NOT_FOUND'
+    )
+  }
+  if ((result.rowCount ?? 0) !== 1) {
+    throw new OfControlError(
+      500,
+      `${subject} activation did not update exactly one row`,
+      'OF_ACTIVATION_ROW_COUNT_INVALID'
+    )
+  }
 }
 
 export async function planeCellActivateVersion(
@@ -19,38 +40,61 @@ export async function planeCellActivateVersion(
   workerId: string,
   versionId: string
 ): Promise<void> {
+  // Single-version activation is also the rollback operation out of a
+  // mid-rollout split: the weighted set is always cleared here, so one
+  // call restores 100% stable regardless of the previous split state.
   const worker = await client.query(
-    'update plane_workers set active_version_id=$2 where id=$1 returning id',
+    'update plane_workers set active_version_id=$2, traffic_split=null where id=$1 returning id',
     [workerId, versionId]
   )
-  if ((worker.rowCount ?? 0) === 0) {
-    throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
-  }
-  if ((worker.rowCount ?? 0) !== 1) {
-    throw new OfControlError(
-      500,
-      'worker activation did not update exactly one row',
-      'OF_ACTIVATION_ROW_COUNT_INVALID'
-    )
-  }
+  await assertSingleActivationRow(worker, 'worker')
   await client.query(
     `update plane_versions set status='SUPERSEDED'
       where worker_id=$1 and version_id<>$2 and status='ACTIVE'`,
     [workerId, versionId]
   )
   const version = await client.query(
-    `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
+    `update plane_versions
+        set status='ACTIVE', expected_vars_revision=null
+      where worker_id=$1 and version_id=$2 returning version_id`,
     [workerId, versionId]
   )
-  if ((version.rowCount ?? 0) === 0) {
+  await assertSingleActivationRow(version, 'version')
+}
+
+/** Gradual deployment: point the worker at a weighted set of versions.
+ * `entries` is pre-validated by the caller (2+ entries, unique versionIds,
+ * integer percentages totalling 100). The primary member — highest
+ * percentage, input order breaking ties — becomes `active_version_id`,
+ * the pointer every worker-level consumer (bindings, crons, quotas, DO
+ * classes) follows; members are configuration-identical by admission
+ * rule, so the choice only decides which version a split-unaware reader
+ * would consider "the" active one. */
+export async function planeCellActivateVersionSet(
+  client: PoolClient,
+  workerId: string,
+  entries: readonly { versionId: string; percentage: number }[]
+): Promise<void> {
+  let primary = entries[0]!
+  for (const entry of entries) if (entry.percentage > primary.percentage) primary = entry
+  const memberIds = entries.map((entry) => entry.versionId)
+  const worker = await client.query(
+    'update plane_workers set active_version_id=$2, traffic_split=$3 where id=$1 returning id',
+    [workerId, primary.versionId, JSON.stringify(entries)]
+  )
+  await assertSingleActivationRow(worker, 'worker')
+  await client.query(
+    `update plane_versions set status='SUPERSEDED'
+      where worker_id=$1 and not (version_id = any($2::text[])) and status='ACTIVE'`,
+    [workerId, memberIds]
+  )
+  const versions = await client.query(
+    `update plane_versions set status='ACTIVE', expected_vars_revision=null
+      where worker_id=$1 and version_id = any($2::text[]) returning version_id`,
+    [workerId, memberIds]
+  )
+  if ((versions.rowCount ?? 0) !== memberIds.length) {
     throw new OfControlError(404, 'Version not found', 'OF_VERSION_NOT_FOUND')
-  }
-  if ((version.rowCount ?? 0) !== 1) {
-    throw new OfControlError(
-      500,
-      'version activation did not update exactly one row',
-      'OF_ACTIVATION_ROW_COUNT_INVALID'
-    )
   }
 }
 
@@ -77,9 +121,10 @@ export type PlaneCellVersionReferenceInput = {
   readonly containers?: readonly OfContainerView[] | null
 }
 
-/** Reference-plane-only: revalidate queue/tail references against the
- * current rows while holding share locks, so a concurrent delete/suspend
- * cannot race activation. Kept off OfCellTx (reference-only hardening). */
+/** Reference-plane-only: revalidate catalog-backed binding targets plus
+ * queue/tail references against the current rows while holding share locks, so
+ * a concurrent delete/suspend cannot race activation. Kept off OfCellTx
+ * (reference-only hardening). */
 export async function planeCellAssertVersionReferences(
   client: PoolClient,
   clusterId: string,
@@ -87,34 +132,25 @@ export async function planeCellAssertVersionReferences(
   workerIdToActivate: string,
   version: PlaneCellVersionReferenceInput
 ): Promise<void> {
-  if (version.bindings?.some((b) => b.type === 'KV')) {
-    const [missing] = await queryRows(
-      client,
-      `select r.key from plane_versions v
-        cross join lateral jsonb_each_text(v.kv_binding_routes) r
-        where v.worker_id=$1 and v.version_id=$2 and not exists (
-          select 1 from plane_kv_namespaces n where n.team_id=$3 and n.cluster_id=$4
-          and n.namespace_id=r.key and n.physical_id=r.value) limit 1`,
-      [workerIdToActivate, version.versionId, teamId, clusterId]
-    )
-    if (missing) throw new OfControlError(409, 'KV namespace for this version no longer exists')
-  }
-  if (version.bindings?.some((b) => b.type === 'R2')) {
-    const [missing] = await queryRows(
-      client,
-      `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
-         where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
-         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))) limit 1`,
-      [workerIdToActivate, version.versionId, teamId, clusterId]
-    )
-    if (missing)
-      throw new OfControlError(409, 'R2 bucket for this version no longer exists or is not ready')
-  }
+  await assertVersionBindingTargets({
+    client,
+    teamId,
+    clusterId,
+    bindings: version.bindings ?? [],
+    phase: 'activation',
+    workerId: workerIdToActivate,
+    versionId: version.versionId,
+  })
   const needs = quotaNeeds(version.quotas)
   const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
   const containerNeeds = containerCapabilityNeeds(version.containers)
+  // mTLS certificate bindings fail the WHOLE snapshot on a cell that
+  // predates the wire variant, so activation re-gates them exactly like
+  // admission does — a rollback must never re-sign what the cell rejects.
+  const hasMtls = (version.bindings ?? []).some((binding) => binding.type === 'MTLS_CERTIFICATE')
   if (
     hasJson ||
+    hasMtls ||
     containerNeeds.containersDeclared ||
     version.versionMetadata ||
     needs.quotaDeviation ||
@@ -130,6 +166,12 @@ export async function planeCellAssertVersionReferences(
       throw new OfControlError(
         409,
         'Cell lacks capability: jsonBindings',
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+    if (hasMtls && caps?.mtlsCertificates !== true)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: mtlsCertificates',
         'OF_CELL_CAPABILITY_MISSING'
       )
     if (caps) {
@@ -260,6 +302,34 @@ export async function planeCellWorkerSecretCount(
     [workerId]
   )
   return Number(row?.count ?? 0)
+}
+
+export type PlaneCellWorkerEnvState = {
+  readonly vars: Readonly<Record<string, string>>
+  readonly secretKeys: readonly string[]
+  readonly workflowBindings: readonly string[]
+}
+
+export async function planeCellWorkerEnvState(
+  client: PoolClient,
+  workerId: string
+): Promise<PlaneCellWorkerEnvState> {
+  const vars = await queryRows(client, 'select key, value from plane_vars where worker_id=$1', [
+    workerId,
+  ])
+  const secrets = await queryRows(client, 'select key from plane_secrets where worker_id=$1', [
+    workerId,
+  ])
+  const workflows = await queryRows(
+    client,
+    'select binding from plane_workflows where worker_id=$1 and binding is not null',
+    [workerId]
+  )
+  return {
+    vars: Object.fromEntries(vars.map((row) => [String(row.key), String(row.value)])),
+    secretKeys: secrets.map((row) => String(row.key)),
+    workflowBindings: workflows.map((row) => String(row.binding)),
+  }
 }
 
 /** Reference-plane-only: replace the worker's render-input vars with the

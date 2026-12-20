@@ -155,6 +155,11 @@ export interface WebhookRequest {
   eventType: string
   deliveryId: string
   timestamp?: number
+  /** Notification JSON is the historical default; batched logs use NDJSON. */
+  contentType?: string
+  /** Transport-specific hard body cap. Defaults to the notification cap. */
+  maxRequestBytes?: number
+  userAgent?: string
 }
 
 function classifyStatus(status: number): DeliveryResult {
@@ -197,8 +202,13 @@ export function sendWebhook(
       resolve(result)
     }
     const bodyBytes = Buffer.byteLength(req.body, 'utf8')
-    if (bodyBytes > WEBHOOK_MAX_REQUEST_BYTES) {
-      finish({ ok: false, permanent: true, error: 'payload exceeds 64 KiB' })
+    const maxRequestBytes = req.maxRequestBytes ?? WEBHOOK_MAX_REQUEST_BYTES
+    if (bodyBytes > maxRequestBytes) {
+      finish({
+        ok: false,
+        permanent: true,
+        error: `payload exceeds ${Math.floor(maxRequestBytes / 1024)} KiB`,
+      })
       return
     }
     let url: URL
@@ -254,9 +264,9 @@ export function sendWebhook(
           agent: false,
           lookup,
           headers: {
-            'content-type': 'application/json',
+            'content-type': req.contentType ?? 'application/json',
             'content-length': String(bodyBytes),
-            'user-agent': 'openflare-notifications/1',
+            'user-agent': req.userAgent ?? 'openflare-notifications/1',
             [EVENT_HEADER]: req.eventType,
             [DELIVERY_HEADER]: req.deliveryId,
             ...(req.secret

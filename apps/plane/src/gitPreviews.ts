@@ -47,12 +47,15 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
+import { purgeQueuedWorkerLogs } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 import { previewTokenSha256, previewWorkerName } from './previewNaming.js'
+import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -747,7 +750,6 @@ async function upsertAppPreview(
       return { outcome: 'PREVIEW_BLOCKED', previewId, deploymentId: null, supersededIds: [] }
     }
     created = result.created
-    live = await readLive()
   }
 
   const previewContainerId =
@@ -1311,6 +1313,10 @@ export interface PreviewTeardownDeps {
    * with it so a later preview reusing the deterministic worker id does not
    * inherit them. Callers that hold no store simply skip the purge. */
   metrics?: MetricsStore
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
+  logstore?: LogStore
   /** Only resume needs the cipher, to re-prove a retained deployment's
    * registry credential scope before it runs again. */
   secrets?: SecretsCipher
@@ -1431,6 +1437,14 @@ async function deleteAppPreviewContainerRows(
       where container_id=$1 and deleted_at is null`,
     [input.containerId]
   )
+  // Preview containers accept the ordinary app deploy-hook management routes
+  // while they are live. Their teardown is still the target deletion, so the
+  // bearer URLs die in the same transaction rather than surviving as orphans.
+  await client.query(
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='app' and target_id=$1 and revoked_at is null`,
+    [input.containerId]
+  )
   await client.query('delete from plane_hostnames where container_id=$1', [input.containerId])
   await client.query('delete from plane_hostname_challenges where container_id=$1', [
     input.containerId,
@@ -1526,10 +1540,7 @@ export async function teardownPreview(
         // A cell that never received a publication has no state row; nothing
         // was ever served, so the plain row delete is the whole teardown.
         if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-        await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-          workerId,
-          cellId,
-        ])
+        await deleteWorkerRowAndRevokeDeployHooks(deps.pool, workerId, cellId)
       }
       // Same post-commit metrics purge as the worker delete route: the
       // preview worker id is deterministic (pr-<n>--<worker>), so its
@@ -1543,6 +1554,18 @@ export async function teardownPreview(
           error,
         })
       }
+    }
+    // Purge even when the worker row is already gone: a retried teardown
+    // after a crash between worker deletion and this step must still remove
+    // leftover log rows; ensureQueued covers an older row already gone.
+    try {
+      await purgeQueuedWorkerLogs(deps, cellId, workerId, { ensureQueued: true })
+    } catch (error) {
+      console.warn('preview worker logs cleanup failed', {
+        cell: cellId,
+        worker: workerId,
+        error,
+      })
     }
   }
   await deps.pool.query(
@@ -1997,118 +2020,13 @@ export async function previewForWorker(
   }
 }
 
-/**
- * Binding types a preview Worker may always carry: configuration that comes
- * from the preview itself (vars, preview secrets, its own assets and Durable
- * Objects) or that touches no shared state. Everything else (KV, R2, D1,
- * queues, service bindings, email, ...) could reach production data and needs
- * the project's explicit `allowResourceBindings` opt-in.
- */
-export const PREVIEW_SAFE_BINDING_TYPES: ReadonlySet<string> = new Set([
-  'VAR',
-  'SECRET',
-  'ASSETS',
-  'DO',
-  'RATELIMIT',
-  'WORKER_LOADER',
-  'UNSAFE_EVAL',
-])
-
-/** Artifact binding families the resolver may translate for a preview. */
-export const PREVIEW_SAFE_RESOLVE_FAMILIES: ReadonlySet<string> = new Set([
-  'ratelimit',
-  'workerLoaders',
-  'unsafeEvals',
-  'versionMetadata',
-])
-
-export interface PreviewDeployPolicy {
-  live: boolean
-  allowResourceBindings: boolean
-}
-
-function previewDenied(message: string): never {
-  throw new OfControlError(409, message, 'OF_PREVIEW_BINDING_DENIED')
-}
-
-const nonEmpty = (value: unknown): boolean =>
-  Array.isArray(value)
-    ? value.length > 0
-    : value !== null && typeof value === 'object' && Object.keys(value).length > 0
-
-/**
- * Deploy-time gate for a preview Worker version. Crons, queue/tail consumers
- * and containers are refused outright (a preview must not consume production
- * work or schedule jobs); resource bindings need the project opt-in; a Durable
- * Object binding may only point at the preview's own classes.
- */
-export function assertPreviewVersionAllowed(
-  policy: PreviewDeployPolicy | null,
-  workerId: string,
-  version: {
-    bindings: readonly { type: string; name: string; resourceId?: unknown }[]
-    crons?: readonly unknown[]
-    queueConsumers?: readonly unknown[]
-    tailConsumers?: readonly unknown[]
-    streamingTailConsumers?: readonly unknown[]
-    containers?: readonly unknown[]
-  }
-): void {
-  if (!policy) return
-  if (!policy.live) previewDenied('preview has been closed; refusing to deploy')
-  if (nonEmpty(version.crons)) previewDenied('preview deployments cannot declare cron triggers')
-  if (nonEmpty(version.queueConsumers) || nonEmpty(version.tailConsumers)) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (nonEmpty(version.streamingTailConsumers)) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (nonEmpty(version.containers)) previewDenied('preview deployments cannot run containers')
-  for (const binding of version.bindings) {
-    if (binding.type === 'DO') {
-      const target = typeof binding.resourceId === 'string' ? binding.resourceId : ''
-      const sep = target.lastIndexOf(':')
-      if (sep <= 0 || target.slice(0, sep) !== workerId) {
-        previewDenied(
-          `preview Durable Object binding ${binding.name} must reference the preview's own classes`
-        )
-      }
-      continue
-    }
-    if (PREVIEW_SAFE_BINDING_TYPES.has(binding.type) || policy.allowResourceBindings) continue
-    previewDenied(
-      `preview deployments cannot bind ${binding.type} resources (${binding.name}); enable allowResourceBindings in the project's preview settings to opt in`
-    )
-  }
-}
-
-/** Resolve-time gate: refuse before any named resource is looked up or created. */
-export function assertPreviewResolveAllowed(
-  policy: PreviewDeployPolicy | null,
-  body: {
-    bindings: Record<string, unknown>
-    queueConsumers: readonly unknown[]
-    tailConsumers: readonly unknown[]
-    streamingTailConsumers: readonly unknown[]
-  }
-): void {
-  if (!policy) return
-  if (!policy.live) previewDenied('preview has been closed; refusing to resolve resources')
-  if (
-    nonEmpty(body.queueConsumers) ||
-    nonEmpty(body.tailConsumers) ||
-    nonEmpty(body.streamingTailConsumers)
-  ) {
-    previewDenied('preview deployments cannot consume queues or tail other Workers')
-  }
-  if (policy.allowResourceBindings) return
-  for (const [family, value] of Object.entries(body.bindings)) {
-    if (PREVIEW_SAFE_RESOLVE_FAMILIES.has(family) || !nonEmpty(value)) continue
-    previewDenied(
-      `preview deployments cannot bind '${family}' resources; enable allowResourceBindings in the project's preview settings to opt in`
-    )
-  }
-}
+export {
+  PREVIEW_SAFE_BINDING_TYPES,
+  PREVIEW_SAFE_RESOLVE_FAMILIES,
+  assertPreviewResolveAllowed,
+  assertPreviewVersionAllowed,
+  type PreviewDeployPolicy,
+} from './previewArtifactPolicy.js'
 
 /** Binding row joined with its preview settings, as `upsertPreview` expects. */
 export const PREVIEW_BINDING_SELECT = `select b.*, ${PREVIEW_SETTINGS_COLUMNS}

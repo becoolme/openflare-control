@@ -1357,6 +1357,21 @@ export type D1Insight = {
   lastSeenMs: number
 }
 
+export type D1OperationRecord = {
+  id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
+  kind: string
+  status: string
+  result: unknown
+  error: string | null
+  expiresAt: string | null
+  createdAt: string
+  bookmark?: string | null
+}
+
 export type DeployHookParams = {
   env: string | null
   build: 'latest' | 'current'
@@ -1647,6 +1662,49 @@ export type LogEntry = {
   truncated: boolean
 }
 
+export type LogExport = {
+  exportId: string
+  teamId: string
+  workerId: string | null
+  workerName: string | null
+  name: string
+  enabled: boolean
+  destination: LogExportDestination
+  format: 'ndjson'
+  batchIntervalMs: number
+  batchSize: number
+  startAtMs: number
+  cursor: string | null
+  cursorTsMs: number | null
+  nextAttemptAt: string | null
+  leaseExpiresAt: string | null
+  consecutiveFailures: number
+  lastError: string | null
+  lastErrorAt: string | null
+  lastSuccessAt: string | null
+  lastDeliveryId: string | null
+  lastBatchRecords: number | null
+  lastBatchBytes: number | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export type LogExportDestination =
+  | {
+      type: 'webhook'
+      url: string
+      secretConfigured: true
+    }
+  | {
+      type: 's3'
+      endpoint: string
+      bucket: string
+      accessKeyId: string
+      region: string
+      prefix: string
+      secretAccessKeyConfigured: true
+    }
+
 export type LogPage = {
   logs: Array<LogEntry>
   hasMore: boolean
@@ -1729,6 +1787,22 @@ export type MetricsAggregate = {
   }>
 }
 
+export type MtlsCertificate = {
+  certificateId: string
+  name: string
+  fingerprint: string
+  subject: string
+  issuer: string
+  serialNumber: string
+  chainCertificates: number
+  notBefore: string
+  notAfter: string
+  status: 'not-yet-valid' | 'active' | 'expired'
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
 export type NotificationChannel = {
   id: string
   teamId: string | null
@@ -1781,8 +1855,10 @@ export type Op = {
   status: string
   result: unknown
   error: string | null
+  errorCode: string | null
   expiresAt: string | null
   createdAt: string | null
+  bookmark?: string | null
 }
 
 export type OperationRecord = {
@@ -1934,6 +2010,7 @@ export type Queue = {
   cluster_id: string
   name: string
   delivery_delay_seconds: number | null
+  message_retention_period_seconds: number | null
   http_pull: boolean
   http_max_retries: number
   http_dead_letter_queue: string | null
@@ -2277,6 +2354,12 @@ export type Worker = {
   runtime: string
   status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
+  trafficSplit: Array<{
+    versionId: string
+    percentage: number
+  }> | null
+  projectName: string | null
+  environmentName: string | null
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null
@@ -2460,6 +2543,13 @@ export type WorkerBinding =
       permissionRead?: boolean
       permissionWrite?: boolean
     }
+  | {
+      name: string
+      type: 'MTLS_CERTIFICATE'
+      resourceId: string
+      permissionRead?: boolean
+      permissionWrite?: boolean
+    }
 
 export type WorkerGitBinding = {
   hasBuildEnvironment?: boolean
@@ -2601,6 +2691,7 @@ export type WorkerVersion = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
 }
 
@@ -2617,6 +2708,7 @@ export type WorkerVersionState = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
   isActive: boolean
 }
@@ -2635,6 +2727,8 @@ export type Workflow = {
   success_retention_ms: string | number | null
   error_retention_ms: string | number | null
   concurrency_limit: number | null
+  admission_mode: 'reject' | 'queue' | null
+  queue_depth_limit: number | null
   created_at: string
   config_etag: string
 }

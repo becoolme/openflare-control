@@ -177,10 +177,12 @@ jobs:
         with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm check:input-schemas
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
-      - run: node scripts/check-console-i18n.mjs
+      - run: pnpm check:console-i18n
       - run: pnpm check:catch-audit
+      - run: pnpm check:file-size
       - run: pnpm check:audit-surface-gaps
       - run: pnpm check:version
       - run: pnpm run typecheck
@@ -199,6 +201,8 @@ jobs:
         env:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-matrix
+      - name: Error code registry
+        run: pnpm check:error-codes
       - name: Preserve matrix pilot evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -413,6 +417,7 @@ jobs:
       # launches. Firefox and WebKit also cover entry-walk vs File fallbacks.
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium firefox webkit
       - run: pnpm check:console-contract
+      - run: pnpm check:console-api-paths
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 
@@ -424,8 +429,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The drill drives the real updater image through its authenticated HTTP
-      # admission API in happy-path, rollback and fail-closed required-config
-      # scenarios against real Docker.
+      # admission API in happy-path, rollback, target console-password and
+      # fail-closed required-config scenarios against real Docker.
       - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
       - run: bash scripts/updater-drill.sh
 
@@ -615,7 +620,10 @@ jobs:
     needs: [changes, quality]
     if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The first run after an OPENFLARE_CONTRACT_REV bump has no layer cache and
+    # compiles every Rust image here, which takes close to an hour. Warm runs
+    # take a few minutes.
+    timeout-minutes: 90
     env:
       PLANE_ADMIN_TOKEN: ctr-e2e-admin-token-0123456789abcdef
       PLANE_SIGNING_SECRET: ctr-e2e-signing-secret-0123456789ab

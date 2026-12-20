@@ -14,9 +14,15 @@ import { z } from 'zod'
 export const bundleDigestSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
 /** Walk one stored envelope JSON → the artifact digests its
- * `tenants[].workers[].activeVersion` references. */
+ * `tenants[].workers[].activeVersion` and weighted `trafficSplit` members
+ * reference. */
 export function bundleDigestsInEnvelope(envelope: unknown): Set<string> {
   const out = new Set<string>()
+  const addDigest = (digest: unknown) => {
+    if (typeof digest === 'string' && bundleDigestSchema.safeParse(digest).success) {
+      out.add(digest)
+    }
+  }
   const tenants = (envelope as { payload?: { tenants?: unknown } } | null)?.payload?.tenants
   if (!Array.isArray(tenants)) return out
   for (const tenant of tenants) {
@@ -25,10 +31,14 @@ export function bundleDigestsInEnvelope(envelope: unknown): Set<string> {
     if (!Array.isArray(workers)) continue
     for (const worker of workers) {
       if (worker === null || typeof worker !== 'object') continue
-      const digest = (worker as { activeVersion?: { artifactDigest?: unknown } }).activeVersion
-        ?.artifactDigest
-      if (typeof digest === 'string' && bundleDigestSchema.safeParse(digest).success) {
-        out.add(digest)
+      addDigest(
+        (worker as { activeVersion?: { artifactDigest?: unknown } }).activeVersion?.artifactDigest
+      )
+      const trafficSplit = (worker as { trafficSplit?: unknown }).trafficSplit
+      if (!Array.isArray(trafficSplit)) continue
+      for (const member of trafficSplit) {
+        if (member === null || typeof member !== 'object') continue
+        addDigest((member as { artifactDigest?: unknown }).artifactDigest)
       }
     }
   }

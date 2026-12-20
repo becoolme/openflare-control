@@ -30,7 +30,7 @@ If a cell does not advertise `jsonBindings`, the console only lets you save JSON
 - **Config:** `[[kv_namespaces]]` with `binding` and `id`.
 - **Create:** `of kv namespace create <title>`, the console resources area, or the API.
 - **Data operations:** `of kv key list|get|put|delete`, `of kv bulk put|delete`.
-- **Limits:** control-plane values up to 1 MiB; `expirationTtl` at least 60 s; bulk 1-1000 items, 8 MiB total, not atomic.
+- **Limits:** control-plane values up to 1 MiB; `expirationTtl` at least 60 s and `expiration` at least 60 s in the future, not combined with each other; bulk 1-1000 items, 8 MiB total, not atomic.
 
 Together that looks like this — create the namespace first, then reference its title as the `id`:
 
@@ -130,7 +130,7 @@ Status: **Partial**. Secrets Store is implemented (a `SECRETS_STORE` binding typ
 
 - **Config:** `[[workflows]]`; `of deploy` upserts declarations.
 - **Manage:** `of workflows list|upsert|delete|stats|instances`, `of wfop`.
-- **Limits:** `limits.steps` at most 100,000. Workflow tenants never freeze.
+- **Limits:** `limits.steps` at most 100,000. `admission_mode = "queue"` (default `reject`) queues instances over `concurrency_limit` up to `queue_depth_limit` (1–100,000; default 10,000); queue-full creates fail with `workflow.queue_full`. Cells must report `workflowsQueueAdmission` for either admission field. Workflow tenants never freeze.
 
 ## Other bindings
 
@@ -140,7 +140,7 @@ Service bindings (with `entrypoint` and `props`), worker loaders, version metada
 
 ## K2
 
-Streams are created with `of k2 create <stream>`. Workers produce through the `k2` binding (`env.STREAM.send(records)`), exactly as on Cloudflare. Consumption is subscription-based through the management API and CLI:
+Streams are created with `of k2 create <stream>`. Workers produce through the `k2` binding (`env.STREAM.send(records)`), exactly as on Cloudflare. Consumption is subscription-based through the management API. **Unreleased CLI:** the corresponding convenience commands below are merged on OpenFlare main but are not in `of-v0.1.21` (which only has `of k2 list|create|get|delete`):
 
 ```sh
 of k2 subscribe orders ingest --start-at earliest
@@ -149,7 +149,7 @@ of k2 consume orders <subscription-id> --worker consumer-1 --max-records 100
 of k2 ack orders <subscription-id> <batch-id>
 ```
 
-`consume` leases a batch to `--worker` for five minutes (at-least-once: `nack` or lease expiry redelivers with a new batch id). Use `of k2 nack …` to release a batch early and `of k2 extend … --worker <id>` to renew a lease. `of k2 config <stream>` reads retention; `of k2 configure <stream> --retention-seconds <n>` sets it (1 hour to 30 days). Record content in consume responses is base64, matching Cloudflare. The same operations exist as `POST|GET|DELETE .../k2/streams/{id}/subscriptions…` and `.../batches/{batchId}/ack|nack|extend` in the [Management API](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
+`consume` leases a batch to `--worker` for five minutes (at-least-once: `nack` or lease expiry redelivers with a new batch id). Use `of k2 nack …` to release a batch early and `of k2 extend … --worker <id>` to renew a lease. `of k2 config <stream>` reads retention; `of k2 configure <stream> --retention-seconds <n>` sets it (1 hour to 30 days). Record content in consume responses is base64, matching Cloudflare. Until those commands appear in a numbered `of` release, use the equivalent `POST|GET|DELETE .../k2/streams/{id}/subscriptions…` and `.../batches/{batchId}/ack|nack|extend` operations in the [Management API](/guides/management-api/#trigger-a-redeploy-with-a-deploy-hook).
 
 ## Next steps
 

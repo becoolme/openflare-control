@@ -57,6 +57,7 @@ Through the control plane, uploads are further limited to 8192 files, 8 MiB per 
 | --- | --- |
 | KV value via control plane / CLI | 1 MiB |
 | KV `expirationTtl` | at least 60 s, not combined with `expiration` |
+| KV `expiration` | at least 60 s in the future, not combined with `expirationTtl` |
 | KV bulk | 1-1000 items, 8 MiB total, not atomic |
 | R2 object via control-plane op | 4 MiB at the cell; 1 MiB JSON request at the plane, so less in practice |
 | R2 bulk delete | 1000 keys |
@@ -64,6 +65,7 @@ Through the control plane, uploads are further limited to 8192 files, 8 MiB per 
 | D1 migrations per apply | 512, each at most 256 KiB |
 | Queue message | 1 byte to 128 KiB, UTF-8 |
 | Workflow `limits.steps` | at most 100,000 |
+| Workflow `queue_depth_limit` | 1–100,000 (default 10,000 with `admission_mode = "queue"`) |
 | Worker loader | 32 live workers per loader |
 | Tail consumers | at most 16, same tenant |
 

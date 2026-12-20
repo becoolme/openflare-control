@@ -35,9 +35,18 @@ Rule conditions and list networks are not copied into audit details.
    mode, send test traffic, and refresh **Events** after a collection cycle.
 4. Clear **Simulate** and publish to enforce. Disable the rule to roll back.
 
-The built-in templates are editable examples. The sensitive-file template
-covers /.env, /.git and /.git/ descendants. Review the paths your upstream
-actually serves before enforcing any template.
+The built-in templates are editable examples, not complete sensitive-file
+protection. Their path and query conditions use the canonical matching
+described below, so condition values may be written decoded or
+percent-encoded. The Sensitive files template covers exact `/.env`, exact
+`/.git` and prefixes under `/.git/`; the Admin paths template covers exact
+`/admin` and prefixes under `/admin/`. Encoded and normalized variants such as
+`/%2eenv`, `/%2egit/config`, `/admin/../admin` and duplicate slashes match
+those same conditions, and a request with malformed percent-encoding matches
+every condition on that field. Matching is still case-sensitive, only the
+canonical forms listed below are checked, and upstream rewrites are not
+considered. Review the exact paths your upstream serves before enforcing any
+template, and do not rely on them as complete protection.
 
 ## Rule order and exceptions
 
@@ -60,11 +69,41 @@ its exception. Simulated Skip records the match and enforces all targets.
   to its resource. An unrelated resource claiming that host does not inherit
   the former owner's resource rule. Remove obsolete rules before reusing IDs.
 - A group requires every condition. Any matching group qualifies. No groups
-  matches all requests in scope. Match paths and queries as received by
-  of-host, without URL decoding or upstream rewrites. Header names are
-  case-insensitive. String comparisons are case-sensitive. Use uppercase
-  two-letter country codes and decimal ASNs. Use Unknown or missing to
-  match unavailable data explicitly. Negative comparisons exclude unknowns.
+  matches all requests in scope. Path and query condition values may be
+  written decoded or percent-encoded: the request value and the condition
+  value are each percent-decoded once before comparison. Only one layer is
+  decoded, and a condition value that is not valid percent encoding is taken
+  literally. Matching is case-sensitive and does not consider upstream
+  rewrites.
+  - **Query:** the query string is percent-decoded once. Query parameter
+    order, repeated keys and `+` characters are left unchanged. For example,
+    condition `token=secret` matches `?token=%73ecret`, and condition
+    `q=a b` matches `?q=a%20b`.
+  - **Path:** duplicate slashes are collapsed, dot segments are resolved and
+    the path is percent-decoded once. Because upstreams resolve ambiguous
+    paths differently, a path may have up to three canonical forms: the URL
+    parser form (backslash treated as a segment separator, dot segments
+    including `%2e` spellings removed, then percent-decoding and duplicate
+    slash collapsing), that form with dot segments revealed by decoding
+    removed, and the form produced by percent-decoding, collapsing duplicate
+    slashes and then resolving dot segments. A path condition is checked
+    against each form and matches when any form satisfies the operator. The
+    asterisk-form request target `*` is compared literally. Path condition
+    values have backslashes converted to `/`, are percent-decoded once and
+    have duplicate slashes collapsed, while dot segments written in a
+    condition value are left as written. For example, exact `/admin` matches
+    `/%61dmin`, `/admin/../admin`, `/admin//` and `/%2fadmin`; exact `/.env`
+    matches `/%2eenv` and `/.git/../.env`; condition `/%61dmin` matches
+    `/admin`; and `/%2561dmin` does not match `/admin` because only one layer
+    is decoded.
+  - **Malformed encoding:** a path or query with a malformed percent triplet
+    or invalid UTF-8 after decoding has no canonical form and matches every
+    condition on that field, including `not` and `missing`, so rules fail
+    closed.
+- Header names are case-insensitive. Other string comparisons are
+  case-sensitive. Use uppercase two-letter country codes and decimal ASNs.
+  Use Unknown or missing to match unavailable data explicitly. Negative
+  comparisons exclude unknowns.
 - Client identity uses the configured trusted proxy policy. The existing
   merged GeoIP database fills missing country and ASN data. Verify the
   proxy configuration and database on each node. A missing client identity

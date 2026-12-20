@@ -1,0 +1,134 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { computed, defineComponent, h, onMounted, reactive, ref, watch, type Ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import WorkersPage from '~/pages/workers/index.vue'
+import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import type { CellInfo } from '~/composables/useConsoleApi'
+
+let activeCell: Ref<string>
+let cells: Ref<CellInfo[]>
+
+const DialogStub = defineComponent({
+  props: { open: { type: Boolean, default: false } },
+  setup(props, { slots }) {
+    return () => (props.open ? h('div', { class: 'dialog-stub' }, slots.default?.()) : null)
+  },
+})
+const ButtonStub = defineComponent({
+  props: { disabled: { type: Boolean, default: false } },
+  setup(props, { attrs, slots }) {
+    return () => h('button', { ...attrs, disabled: props.disabled }, slots.default?.())
+  },
+})
+
+function cell(cellId: string, workerCount: number): CellInfo {
+  return {
+    cellId,
+    clusterId: 'cluster-1',
+    revision: 1,
+    capabilities: {},
+    workerCount,
+    status: 'ACTIVE',
+  }
+}
+
+beforeEach(() => {
+  useI18n().setLocale('en')
+  activeCell = ref('cell-1')
+  cells = ref([cell('cell-1', 0), cell('local', 14)])
+  const activeTeam = ref('team-1')
+  const overlayState = reactive<Record<string, boolean>>({})
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    reactive,
+    watch,
+    onMounted,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useOverlays: () => ({
+      isOpen: (key: string) => Boolean(overlayState[key]),
+      toggle: (key: string) => {
+        overlayState[key] = !overlayState[key]
+      },
+      close: (key: string) => {
+        overlayState[key] = false
+      },
+    }),
+    useCellSelection: () => ({ activeCell, cells, pending: ref(false) }),
+    useTeamSelection: () => ({
+      activeTeam,
+      teams: ref([{ teamId: 'team-1', name: 'Team' }]),
+      pending: ref(false),
+      error: ref(null),
+      loaded: ref(true),
+      refresh: vi.fn(),
+    }),
+    useCellCapabilities: () => ({ has: () => false }),
+    useCopy: () => ({ copy: vi.fn() }),
+    useRouter: () => ({ push: vi.fn() }),
+    navigateTo: vi.fn(async () => undefined),
+    useLazyAsyncData: () => ({
+      data: ref(null),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(async () => undefined),
+    }),
+    consoleApi: vi.fn(async () => ({ workers: [] })),
+    apiCreateWorker: vi.fn(),
+    apiDeployTemplate: vi.fn(),
+    formatCount: (value: number | undefined) => String(value ?? 0),
+    formatSampleInterval: (value: number | undefined) => `${value ?? 0}ms`,
+    canonicalHostname: () => null,
+    workerUrl: (host: string) => `https://${host}`,
+  }))
+    vi.stubGlobal(name, value)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  useI18n().setLocale('en')
+})
+
+async function mountWorkersPage() {
+  const wrapper = mount(WorkersPage, {
+    global: {
+      stubs: {
+        UiDialog: DialogStub,
+        UiButton: ButtonStub,
+      },
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+describe('workers empty state across cells', () => {
+  it('mentions work on other cells when the active cell is empty', async () => {
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
+    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('14 workers on other cells.')
+  })
+
+  it('counts only other cells and uses the singular form for one worker', async () => {
+    cells.value = [cell('cell-1', 3), cell('local', 1)]
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('1 worker on other cells.')
+  })
+
+  it('keeps the plain empty state when no other cell has workers', async () => {
+    cells.value = [cell('cell-1', 0), cell('local', 0)]
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
+    expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
+  })
+
+  it('does not claim other cells have work before any cell is selected', async () => {
+    activeCell.value = ''
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.text()).toContain('Team team-1 has no workers on no cell selected')
+    expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
+  })
+})

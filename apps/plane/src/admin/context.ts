@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import {
   OfControlError,
+  parseStoredTrafficSplit,
   type BundleStore,
   type SnapshotSigningContext,
   type OfControlStore,
@@ -103,9 +104,14 @@ export interface AdminDeps {
   /** Test-only S3 transport override for plane-dialed backup requests.
       Production uses the pinned `private-network` lookup at connect time. */
   backupS3Transport?: import('../s3Client.js').S3TransportOptions
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('../logExport/config.js').LogExportTransportConfig
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
+  /** Bounded wait for the cell controller's publication ACK after version
+      activation (PLANE_ACTIVATION_ACK_TIMEOUT_MS, default 10 seconds). */
+  activationAckTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
@@ -736,10 +742,17 @@ export const mapWorker = (r: Row) => {
     runtime: s(r.runtime),
     status: pendingTemplate ? 'PENDING_TEMPLATE' : s(r.status),
     activeVersionId: nullableString(r.active_version_id),
+    projectName: nullableString(r.project_name),
+    environmentName: nullableString(r.environment_name),
     entrypoint: s(r.entrypoint),
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
+    // Gradual deployment: the weighted versions sharing this worker's
+    // traffic; null in the single-active-version model. Write paths
+    // validate the shape inside the activation transaction, so an
+    // unparsable row means manual database damage and is not trusted.
+    trafficSplit: parseStoredTrafficSplit(r.traffic_split),
     ...(pendingTemplate ? { pendingTemplate } : {}),
   }
 }
@@ -827,8 +840,27 @@ export const opWireStatus = (r: Row): string => {
   return Number.isFinite(expiresMs) && expiresMs <= Date.now() ? 'EXPIRED' : status
 }
 
+/** Extract a typed engine/facade error code (for example
+ * `workflow.queue_full` or `instance.create_unconfirmed`) from a cell-op
+ * error string. Unknown prose errors stay null so no arbitrary text is
+ * promoted into a machine-readable code. */
+export function opErrorCode(error: string | null): string | null {
+  if (!error) return null
+  const normalized = error.replace(/^engine:\s*/, '')
+  const match =
+    /^\(([a-z][a-z0-9_.-]{0,63})\)/.exec(normalized) ??
+    /^([a-z][a-z0-9_.-]{0,63})(?::|$)/.exec(normalized)
+  const code = match?.[1]
+  if (!code || !/[._]/.test(code)) return null
+  return code
+}
+
 export const mapOp = (r: Row) => {
   const status = opWireStatus(r)
+  const error =
+    status === 'EXPIRED' && s(r.status) === 'PENDING'
+      ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
+      : nullableString(r.error)
   return {
     id: s(r.id),
     seq: n(r.seq),
@@ -838,10 +870,9 @@ export const mapOp = (r: Row) => {
     kind: s(r.kind),
     status,
     result: decodeKvResult(s(r.kind), r.result),
-    error:
-      status === 'EXPIRED' && s(r.status) === 'PENDING'
-        ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)
-        : nullableString(r.error),
+    ...('bookmark' in r ? { bookmark: nullableString(r.bookmark) } : {}),
+    error,
+    errorCode: opErrorCode(error),
     expiresAt: iso(r.expires_at),
     createdAt: iso(r.created_at),
   }

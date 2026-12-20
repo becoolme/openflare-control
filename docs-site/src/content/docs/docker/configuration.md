@@ -192,6 +192,7 @@ These apply to the `tls` profile and are written by the installer.
 | `OPENFLARE_BASE_DOMAIN` | Base domain. |
 | `OPENFLARE_WORKER_BASE_DOMAIN` | Worker base domain (same value as `WORKERS_DOMAIN`). |
 | `OPENFLARE_CONSOLE_HOST`, `CONSOLE_HOST` | Console hostname (same value in both keys). |
+| `CONSOLE_PUBLIC_ORIGIN` | Console origin as browsers open it, used for passkeys and emailed links. Default `https://<OPENFLARE_CONSOLE_HOST>`; set it only when browsers use another address. Changing it invalidates registered passkeys. |
 | `OPENFLARE_API_HOST`, `PLANE_API_HOST` | Optional API hostname. |
 | `OPENFLARE_PUBLIC_IPV4` | Public IPv4 address detected or supplied. |
 | `OPENFLARE_ACME_EMAIL`, `OF_TLS_EMAIL` | Certificate contact address. |

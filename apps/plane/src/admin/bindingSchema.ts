@@ -156,6 +156,18 @@ export const bindingRecordSchema = z.discriminatedUnion('type', [
       ...permissions,
     })
     .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('MTLS_CERTIFICATE'),
+      // `resourceId` IS the team certificate id — server-minted 26 lowercase
+      // alnum, same alphabet as D1/queue/vectorize ids. The rotation
+      // revision is never client input: the publication projection reads it
+      // from the certificate row.
+      resourceId: z.string().regex(/^[a-z0-9]{26}$/),
+      ...permissions,
+    })
+    .strict(),
 ])
 
 export const bindingsSchema = z.array(bindingRecordSchema).max(64).default([])

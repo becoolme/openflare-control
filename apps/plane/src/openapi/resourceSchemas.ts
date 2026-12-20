@@ -21,8 +21,16 @@ export const Op = named(
     status: z.string(),
     result: z.unknown(),
     error: z.string().nullable(),
+    errorCode: z.string().nullable(),
     expiresAt: timestamp,
     createdAt: timestamp,
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Signed D1 session bookmark reported for a DONE D1 EXECUTE operation. Pass it as `session` on a later query to pin that read to at least this commit.'
+      ),
   }),
   'An asynchronous cell or D1 operation. Poll until `status` is terminal.'
 )
@@ -253,6 +261,8 @@ export const Workflow = named(
     success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
     error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
     concurrency_limit: z.number().int().nullable(),
+    admission_mode: z.enum(['reject', 'queue']).nullable(),
+    queue_depth_limit: z.number().int().nullable(),
     created_at: z.string(),
     config_etag: z.string(),
   }),
@@ -562,7 +572,7 @@ export const VersionPreview = named(
     updatedAt: timestamp,
     closedAt: timestamp,
   }),
-  'A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own token-gated URL.'
+  'A saved Worker version preview: a plane-owned Worker pinned to a clone of one saved version at its own URL. TOKEN mode gates the URL; PUBLIC mode makes it unauthenticated while the preview runs with copied production secrets and shared bindings.'
 )
 
 export const OperationRecord = named(
@@ -581,6 +591,18 @@ export const OperationRecord = named(
     createdAt: z.string(),
   }),
   'One asynchronous cell or D1 operation row as listed by the per-resource operation history endpoints.'
+)
+
+export const D1OperationRecord = named(
+  'D1OperationRecord',
+  OperationRecord.extend({
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Signed D1 session bookmark returned by a DONE D1 EXECUTE operation.'),
+  }),
+  'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
 export const Cell = named(

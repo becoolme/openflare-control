@@ -121,6 +121,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
         },
       }
     },
+    STORAGE_PURGE: (op: CellOp): OpReply => {
+      store.delete(String((op.payload as { storageId?: string }).storageId))
+      return { status: 'DONE', result: { complete: true } }
+    },
   }
   // Per-test switchable proxy-probe behaviour.
   let probeReply: (op: CellOp) => OpReply = () => ({
@@ -137,14 +141,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     ).toBe(201)
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
-      [JSON.stringify({ r2: true }), cellId]
+      [JSON.stringify({ r2: true, storagePurge: true }), cellId]
     )
     cell = await startFakeCell(h, cellId, {
       ...r2Handlers,
       R2_PROXY_PROBE: (op) => probeReply(op),
       R2_PROXY_DETACH: () => ({ status: 'DONE', result: { emptyUploads: true } }),
       QUEUE_SEND: () => ({ status: 'DONE', result: { published: 1 } }),
-      DROP: () => ({ status: 'DONE', result: { success: true } }),
+      DROP: () => ({ status: 'DONE', result: { success: true, dropped: true } }),
     })
   }, 60_000)
 
@@ -466,8 +470,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${pubName}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
-    await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count()).toBe(0)
+    await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
+    // The row stays until the cell acks the async purge; the list keeps
+    // refreshing while a bucket this tab deleted is still listed.
+    await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count(), T).toBe(0)
     expect(await bucketRow(pubName)).toBeUndefined()
 
     // Detach: the remote-backed bucket asks the cell to verify no unfinished
@@ -846,8 +852,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await confirm.getByLabel('Bucket name').fill(objBucket)
     await confirmBucket.click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
-    expect(await bucketRow(objBucket)).toBeUndefined()
+    await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
+    await expect.poll(() => bucketRow(objBucket), T).toBeUndefined()
     await page.context().close()
   }, 60_000)
 
@@ -1079,7 +1085,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => dlg.count()).toBe(0)
 
     // delivery delay edit → PATCH
-    const settings = page.locator('section', { hasText: 'Delivery delay' })
+    const settings = page.locator('form', { hasText: 'Delivery delay' })
     await expect.poll(() => settings.textContent()).toContain('0 s')
     await settings.getByRole('button', { name: 'Edit' }).click()
     await settings.locator('input[type=number]').fill('15')

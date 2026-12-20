@@ -13,6 +13,8 @@ import { validationIssueDetail, withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
 import { INTERNAL_LOG_KIND, isInternalPollRecord } from '../logstore/internal.js'
 import { parsePushRecords } from '../logstore/push.js'
+import type { LogWriteRecord } from '../logstore/types.js'
+import { remapExceptionLogRecords } from '../sourceMapIngest.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -38,6 +40,11 @@ const meterBatchSchema = z
             subrequests: z.record(z.string(), z.number().int().min(0)),
             cronInvocations: z.number().int().min(0),
             errors: z.number().int().min(0),
+            // Optional so older cells keep validating. Absent means the
+            // runtime did not measure the field for this entry, which the
+            // usage series exposes as null rather than a fabricated zero.
+            cpuMs: z.number().int().min(0).optional(),
+            coldStarts: z.number().int().min(0).optional(),
           })
           .strict()
       )
@@ -81,6 +88,29 @@ async function ownedMeterWorkers(
   return new Set(rows.map((r) => r.worker_id))
 }
 
+async function logWorkerTeams(
+  pool: Pool,
+  cellId: string,
+  workerIds: string[]
+): Promise<Map<string, string>> {
+  const teams = new Map<string, string>()
+  if (!workerIds.length) return teams
+  const workers = await pool.query<{ id: string; team_id: string }>(
+    'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+    [cellId, workerIds]
+  )
+  for (const row of workers.rows) teams.set(row.id, row.team_id)
+  const containerIds = workerIds.filter((id) => id.startsWith('ctr:')).map((id) => id.slice(4))
+  if (containerIds.length) {
+    const containers = await pool.query<{ container_id: string; team_id: string }>(
+      'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+      [cellId, containerIds]
+    )
+    for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
+  }
+  return teams
+}
+
 export function registerCellTelemetryRoutes(
   app: Hono,
   deps: AppDeps,
@@ -116,24 +146,7 @@ export function registerCellTelemetryRoutes(
               .filter(Boolean)
           ),
         ]
-        const teams = new Map<string, string>()
-        if (workerIds.length) {
-          const workers = await deps.pool.query<{ id: string; team_id: string }>(
-            'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
-            [cellId, workerIds]
-          )
-          for (const row of workers.rows) teams.set(row.id, row.team_id)
-          const containerIds = workerIds
-            .filter((id) => id.startsWith('ctr:'))
-            .map((id) => id.slice(4))
-          if (containerIds.length) {
-            const containers = await deps.pool.query<{ container_id: string; team_id: string }>(
-              'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
-              [cellId, containerIds]
-            )
-            for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
-          }
-        }
+        const teams = await logWorkerTeams(deps.pool, cellId, workerIds)
         const settings = deps.logstore.observabilitySettings()
         const parsed = parsePushRecords(records, (workerId) => teams.get(workerId), {
           requestBodyMode: settings.requestBody,
@@ -152,7 +165,18 @@ export function registerCellTelemetryRoutes(
             `[openflare-plane] log ingest from ${cellId} dropped ${parsed.malformed.length} malformed records: ${JSON.stringify(reasons)}`
           )
         }
-        const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
+        let recordsToWrite: readonly LogWriteRecord[] = parsed.records
+        try {
+          recordsToWrite = await remapExceptionLogRecords(deps.pool, cellId, parsed.records)
+        } catch (error) {
+          // Remapping is best-effort: a lookup or decoder failure must still
+          // persist the event with its raw stack trace.
+          console.warn('[openflare-plane] source map remap failed; storing raw traces', {
+            cellId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        const written = await deps.logstore.writeBatch(cellId, bootId, recordsToWrite)
         // The batch is committed. Live-tail fanout and fast-drain enrichment
         // are best-effort post-commit work: a secondary failure must not turn
         // a stored ingest into a failed push the cell retries forever.
@@ -204,6 +228,18 @@ export function registerCellTelemetryRoutes(
         })
       }
       const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
+      const candidateWorkerIds = [
+        ...new Set(
+          records
+            .filter((raw) => raw && typeof raw === 'object')
+            .map((raw) => (raw as Record<string, unknown>).workerId)
+            .filter(
+              (workerId): workerId is string =>
+                typeof workerId === 'string' && workerId.length > 0 && !workerId.includes('\0')
+            )
+        ),
+      ]
+      const ownedWorkers = await logWorkerTeams(deps.pool, cellId, candidateWorkerIds)
       const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
       const values: string[] = []
       const bind = (value: string | number | boolean | null) => '$' + params.push(value)
@@ -214,7 +250,15 @@ export function registerCellTelemetryRoutes(
         const r = raw as Record<string, unknown>
         const worker = typeof r.workerId === 'string' ? r.workerId : ''
         const seq = Number(r.seq)
-        if (!worker || worker.includes('\0') || !Number.isSafeInteger(seq) || seq < 0) continue
+        if (
+          !worker ||
+          worker.includes('\0') ||
+          !ownedWorkers.has(worker) ||
+          !Number.isSafeInteger(seq) ||
+          seq < 0
+        ) {
+          continue
+        }
         const ts = Math.trunc(Number(r.tsMs))
         const status = Number(r.status)
         const kind = field(String(r.kind ?? ''), 32)

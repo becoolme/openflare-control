@@ -23,10 +23,10 @@
     "openapi:check": "tsx src/openapi/cli.ts --check"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.12",
     "@peculiar/x509": "2.2.0",
     "@simplewebauthn/server": "14.2.0",
-    "hono": "^5.0.2",
+    "hono": "^5.0.3",
     "nodemailer": "^10.6.7",
     "openflare-advisory-feed": "workspace:*",
     "openflare-app-build": "workspace:*",
@@ -41,10 +41,10 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/pg": "^8.11.10",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=26"
