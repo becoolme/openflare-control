@@ -23,6 +23,13 @@ export const Op = named(
     error: z.string().nullable(),
     expiresAt: timestamp,
     createdAt: timestamp,
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Signed D1 session bookmark reported for a DONE D1 EXECUTE operation. Pass it as `session` on a later query to pin that read to at least this commit.'
+      ),
   }),
   'An asynchronous cell or D1 operation. Poll until `status` is terminal.'
 )
@@ -581,6 +588,18 @@ export const OperationRecord = named(
     createdAt: z.string(),
   }),
   'One asynchronous cell or D1 operation row as listed by the per-resource operation history endpoints.'
+)
+
+export const D1OperationRecord = named(
+  'D1OperationRecord',
+  OperationRecord.extend({
+    bookmark: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Signed D1 session bookmark returned by a DONE D1 EXECUTE operation.'),
+  }),
+  'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
 export const Cell = named(

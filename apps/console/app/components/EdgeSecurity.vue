@@ -7,8 +7,9 @@ const props = defineProps<{
   hostname?: string
   domains?: { hostname: string; portName: string }[]
 }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const tr = (key: string) => t('edge.' + key)
+const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
   t('edge.' + key, params)
 const fields = [
@@ -609,7 +610,7 @@ function cancelRemove() {
         <template v-else-if="tab === 'events'">
           <p v-if="!events.length" class="muted">{{ tr('empty') }}</p>
           <div v-for="(e, i) in events" :key="i" class="row line">
-            <span class="muted">{{ new Date(e.time).toLocaleString() }}</span>
+            <span class="muted">{{ fmtTime(e.time) }}</span>
             <strong>{{ data.rules.find((r) => r.id === e.rule)?.name || e.rule }}</strong>
             <span class="grow">{{ e.host }}</span><span
               >{{ e.country }} {{ e.asn ? 'AS' + e.asn : '' }}</span
@@ -640,7 +641,7 @@ function cancelRemove() {
                 )
               }}</UiBadge>
             </template>
-            <span v-else>{{ item.entries.length }} IP / CIDR</span>
+            <span v-else>{{ item.entries.length }} {{ tr('ip') }}</span>
             <template v-if="!resource || ('resource' in item && item.resource === resource)">
               <template v-if="removing === item.id">
                 <UiButton

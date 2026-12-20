@@ -1357,6 +1357,21 @@ export type D1Insight = {
   lastSeenMs: number
 }
 
+export type D1OperationRecord = {
+  id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
+  kind: string
+  status: string
+  result: unknown
+  error: string | null
+  expiresAt: string | null
+  createdAt: string
+  bookmark?: string | null
+}
+
 export type DeployHookParams = {
   env: string | null
   build: 'latest' | 'current'
@@ -1842,6 +1857,7 @@ export type Op = {
   error: string | null
   expiresAt: string | null
   createdAt: string | null
+  bookmark?: string | null
 }
 
 export type OperationRecord = {

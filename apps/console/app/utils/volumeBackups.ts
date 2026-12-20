@@ -94,33 +94,61 @@ export interface BackupSettings {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+export type MessageTranslator = (key: string, params?: Record<string, string | number>) => string
+
 /** One-line policy summary for the table: "every 6h · keep 7 / 30d". */
-export function policySummary(policy: VolumeBackupPolicy | null): string {
-  if (!policy) return 'No policy'
-  if (!policy.enabled) return 'Disabled'
+export function policySummary(policy: VolumeBackupPolicy | null, t?: MessageTranslator): string {
+  if (!policy) return t ? t('volumeBackups.policy.none') : 'No policy'
+  if (!policy.enabled) return t ? t('volumeBackups.policy.disabled') : 'Disabled'
   const cadence =
     policy.dailyAtUtc != null
-      ? `daily ${pad(policy.dailyAtUtc)}:00 UTC`
-      : `every ${policy.intervalHours}h`
+      ? t
+        ? t('volumeBackups.policy.daily', { time: `${pad(policy.dailyAtUtc)}:00` })
+        : `daily ${pad(policy.dailyAtUtc)}:00 UTC`
+      : t
+        ? t('volumeBackups.policy.interval', { hours: policy.intervalHours ?? '' })
+        : `every ${policy.intervalHours}h`
   const keep =
     policy.retentionDays > 0
-      ? `keep ${policy.retentionCount} / ${policy.retentionDays}d`
-      : `keep ${policy.retentionCount}`
+      ? t
+        ? t('volumeBackups.policy.keepDays', {
+            count: policy.retentionCount,
+            days: policy.retentionDays,
+          })
+        : `keep ${policy.retentionCount} / ${policy.retentionDays}d`
+      : t
+        ? t('volumeBackups.policy.keep', { count: policy.retentionCount })
+        : `keep ${policy.retentionCount}`
   const gate = policy.beforeDeploy
-    ? ` · backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
+    ? t
+      ? t(
+          policy.beforeDeployMode === 'image-major'
+            ? 'volumeBackups.policy.summary.beforeMajor'
+            : 'volumeBackups.policy.summary.beforeDeploy'
+        )
+      : ` · backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
     : ''
-  return `${cadence} · ${keep}${policy.stopContainer ? ' · stops container' : ''}${gate}`
+  const stops = policy.stopContainer
+    ? t
+      ? t('volumeBackups.policy.stopsContainer')
+      : ' · stops container'
+    : ''
+  return `${cadence} · ${keep}${stops}${gate}`
 }
 
 /** Why a volume cannot be backed up right now, or null when it can. */
 export function unavailableReason(
   v: BackupableVolume,
-  readiness: VolumeBackupReadiness | null
+  readiness: VolumeBackupReadiness | null,
+  t?: MessageTranslator
 ): string | null {
-  if (v.deleted) return 'Volume deleted'
-  if (!v.capability) return 'Cell does not support volume backups'
-  if (readiness && !readiness.encryption) return 'No age recipients configured'
-  if (readiness && readiness.destinations.length === 0) return 'No S3 destination'
+  if (v.deleted) return t ? t('volumeBackups.unavailable.deleted') : 'Volume deleted'
+  if (!v.capability)
+    return t ? t('volumeBackups.unavailable.capability') : 'Cell does not support volume backups'
+  if (readiness && !readiness.encryption)
+    return t ? t('volumeBackups.unavailable.encryption') : 'No age recipients configured'
+  if (readiness && readiness.destinations.length === 0)
+    return t ? t('volumeBackups.unavailable.destination') : 'No S3 destination'
   return null
 }
 
@@ -179,35 +207,58 @@ function fieldError<K extends string>(
 /** Validate the dialog and build the PUT body, or return the errors. */
 export function policyPayload(
   form: PolicyForm,
-  volumeIds: string[]
+  volumeIds: string[],
+  t?: MessageTranslator
 ): ValidationResult<Record<string, unknown>, PolicyFieldErrorKey> {
   const errors: string[] = []
   const fieldErrors: FieldErrors<PolicyFieldErrorKey> = {}
-  if (volumeIds.length === 0) errors.push('Select at least one volume.')
+  const text = (key: string, fallback: string) => (t ? t(key) : fallback)
+  if (volumeIds.length === 0)
+    errors.push(text('volumeBackups.error.selectVolume', 'Select at least one volume.'))
   if (
     form.cadence === 'interval' &&
     !(int(form.intervalHours) && form.intervalHours >= 1 && form.intervalHours <= 720)
   ) {
-    fieldError(fieldErrors, errors, 'intervalHours', 'Interval must be 1–720 hours.')
+    fieldError(
+      fieldErrors,
+      errors,
+      'intervalHours',
+      text('volumeBackups.error.intervalHours', 'Interval must be 1–720 hours.')
+    )
   }
   if (
     form.cadence === 'daily' &&
     !(int(form.dailyAtUtc) && form.dailyAtUtc >= 0 && form.dailyAtUtc <= 23)
   ) {
-    fieldError(fieldErrors, errors, 'dailyAtUtc', 'Daily hour must be 0–23 (UTC).')
+    fieldError(
+      fieldErrors,
+      errors,
+      'dailyAtUtc',
+      text('volumeBackups.error.dailyHour', 'Daily hour must be 0–23 (UTC).')
+    )
   }
   if (!(int(form.retentionCount) && form.retentionCount >= 1 && form.retentionCount <= 1000)) {
-    fieldError(fieldErrors, errors, 'retentionCount', 'Keep count must be 1–1000.')
+    fieldError(
+      fieldErrors,
+      errors,
+      'retentionCount',
+      text('volumeBackups.error.retentionCount', 'Keep count must be 1–1000.')
+    )
   }
   if (!(int(form.retentionDays) && form.retentionDays >= 0 && form.retentionDays <= 3650)) {
-    fieldError(fieldErrors, errors, 'retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
+    fieldError(
+      fieldErrors,
+      errors,
+      'retentionDays',
+      text('volumeBackups.error.retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
+    )
   }
   if (form.beforeDeployMode !== 'always' && form.beforeDeployMode !== 'image-major') {
     fieldError(
       fieldErrors,
       errors,
       'beforeDeployMode',
-      'Choose when a backup runs before a deploy.'
+      text('volumeBackups.error.beforeDeployMode', 'Choose when a backup runs before a deploy.')
     )
   }
   if (errors.length) return { body: null, errors, fieldErrors }

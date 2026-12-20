@@ -35,6 +35,7 @@ import {
   AppGitBinding,
   AppGitSourceJob,
   Cell,
+  D1OperationRecord,
   LogPage,
   MetricSeries,
   OperationRecord,
@@ -809,7 +810,7 @@ export const containersContracts: Record<string, OperationContract> = {
     query: z.object({ status: opStatusQuery }),
     description:
       '`status` filters to one operation status; at most 200 rows, oldest first. `truncated` is true when more rows match.',
-    response: z.looseObject({ ops: z.array(OperationRecord), truncated: z.boolean() }),
+    response: z.looseObject({ ops: z.array(D1OperationRecord), truncated: z.boolean() }),
   },
   'GET /api/v1/cells/:cellId/cell-ops': {
     summary: 'List cell channel operations of a cell',

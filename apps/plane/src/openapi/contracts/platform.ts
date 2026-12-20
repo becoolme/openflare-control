@@ -442,7 +442,9 @@ export const platformContracts: Record<string, OperationContract> = {
     response: z.looseObject({ teams: z.array(Team) }),
   },
   'POST /api/v1/teams': {
-    summary: 'Create or update a team',
+    summary: 'Create a team',
+    description:
+      'Creates a team and its default quota row. A duplicate `teamId` is rejected with 409 `OF_TEAM_EXISTS`; use `PATCH /api/v1/teams/{teamId}` to update an existing team.',
     body: createTeamInput,
     status: 201,
     response: z.looseObject({ team: Team }),

@@ -244,9 +244,11 @@ const readout = computed(() => {
     </div>
     <template v-else>
       <p v-if="error" role="alert"
-        >Couldn't refresh history — showing the last loaded chart.
+        >{{ t('resourceHistory.refreshError') }}
         {{ error.message }}
-        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Retry</UiButton></p
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
+          t('common.retry')
+        }}</UiButton></p
       >
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span

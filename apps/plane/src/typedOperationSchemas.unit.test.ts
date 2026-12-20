@@ -35,6 +35,7 @@ import {
   d1ImportInput,
   d1MigrationsInput,
   d1PromoteInput,
+  d1QueryInput,
   d1TimeTravelInput,
 } from './admin/services/d1.js'
 import { isValidGitHubOwner } from './gitDeploymentModel.js'
@@ -357,6 +358,23 @@ describe('P1 typed operation input schemas', () => {
     expect(d1ExportInput.safeParse({ mode: 'everything' }).success).toBe(false)
     expect(d1ImportInput.safeParse({ assetId: 'a'.repeat(26) }).success).toBe(true)
     expect(d1ImportInput.safeParse({ assetId: 'not-an-asset' }).success).toBe(false)
+    expect(d1QueryInput.safeParse({ sql: 'select 1' }).success).toBe(true)
+    expect(d1QueryInput.safeParse({ sql: 'select 1', session: 'first-primary' }).success).toBe(true)
+    expect(
+      d1QueryInput.safeParse({
+        sql: 'select 1',
+        session: '0000000000000001-0000000000000002-abcdef0123456789',
+      }).success
+    ).toBe(true)
+    expect(d1QueryInput.safeParse({ sql: 'select 1', session: '' }).success).toBe(false)
+    expect(d1QueryInput.safeParse({ sql: 'select 1', session: 'a'.repeat(513) }).success).toBe(
+      false
+    )
+    expect(d1QueryInput.safeParse({ sql: 'select 1', session: 'bad\nheader' }).success).toBe(false)
+    expect(
+      d1QueryInput.safeParse({ sql: 'select 1', session: 'first-primary\u00e9' }).success
+    ).toBe(false)
+    expect(d1QueryInput.safeParse({ sql: 'select 1', session: 1 }).success).toBe(false)
   })
 })
 

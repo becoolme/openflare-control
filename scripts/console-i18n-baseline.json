@@ -86,12 +86,6 @@
     "components/GitStageLogs.vue": {
       "template": 1
     },
-    "components/MetricChart.vue": {
-      "template": 2
-    },
-    "components/ResourceMetricHistory.vue": {
-      "template": 1
-    },
     "components/RuntimeSettings.vue": {
       "template": 2
     },
@@ -121,9 +115,6 @@
     },
     "components/TeamMonthlyUsage.vue": {
       "template": 11
-    },
-    "components/VolumeBackups.vue": {
-      "template": 67
     },
     "components/WorkerApiTokens.vue": {
       "template": 11
