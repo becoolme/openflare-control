@@ -121,7 +121,7 @@ const cloudMetadataHostnames = new Set([
 ])
 
 function normalizeHostname(hostname) {
-  return unbracketIpLiteral(String(hostname).toLowerCase().replace(/\\.$/, ""))
+  return unbracketIpLiteral(String(hostname).toLowerCase().replace(/(?<!\\.)\\.+$/, ""))
 }
 
 function loopbackOrMetadataHostname(hostname) {

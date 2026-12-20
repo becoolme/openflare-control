@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { browserRunRunnerEgressSource } from './admin/browserRunner.js'
 import { assertBrowserRunQuickActionUrl, browserRunEgressHostBlocked } from './browserRunEgress.js'
-import type { OutboundDnsLookup } from './outboundUrl.js'
+import { normalizeHostname, type OutboundDnsLookup } from './outboundUrl.js'
 
 const runnerEgressEntry = `data:text/javascript;base64,${Buffer.from(
-  `${browserRunRunnerEgressSource}\nexport { browserRunBlockedEgressHost, globallyRoutableIp }`
+  `${browserRunRunnerEgressSource}\nexport { browserRunBlockedEgressHost, globallyRoutableIp, normalizeHostname }`
 ).toString('base64')}`
 
 const loadRunnerEgress = async () =>
   (await import(/* @vite-ignore */ runnerEgressEntry)) as {
     browserRunBlockedEgressHost(hostname: string): boolean
     globallyRoutableIp(address: string): boolean
+    normalizeHostname(hostname: string): string
   }
 
 describe('browser-run egress host policy', () => {
@@ -64,6 +65,26 @@ describe('browser-run egress host policy', () => {
     for (const [hostname, expected] of cases) {
       expect(browserRunEgressHostBlocked(hostname), hostname).toBe(expected)
       expect(runner.browserRunBlockedEgressHost(hostname), hostname).toBe(expected)
+    }
+  })
+
+  it('normalizes trailing root dots before rejecting loopback names', async () => {
+    const runner = await loadRunnerEgress()
+    for (const hostname of ['localhost.', 'localhost..']) {
+      expect(runner.normalizeHostname(hostname), hostname).toBe('localhost')
+      expect(runner.browserRunBlockedEgressHost(hostname), hostname).toBe(true)
+      expect(browserRunEgressHostBlocked(hostname), hostname).toBe(true)
+    }
+  })
+
+  it('normalizes a long run of dots in linear time', async () => {
+    const runner = await loadRunnerEgress()
+    const hostname = `${'.'.repeat(200_000)}a`
+    for (const normalize of [runner.normalizeHostname, normalizeHostname]) {
+      const started = performance.now()
+      expect(normalize(hostname) === hostname).toBe(true)
+      expect(normalize(`a${'.'.repeat(200_000)}`)).toBe('a')
+      expect(performance.now() - started).toBeLessThan(1000)
     }
   })
 

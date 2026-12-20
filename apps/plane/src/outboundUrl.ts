@@ -133,9 +133,12 @@ export const CLOUD_METADATA_HOSTNAMES: ReadonlySet<string> = new Set([
   'instance-data.ec2.internal',
 ])
 
-/** Lower-case, drop one trailing root dot and IPv6 brackets. */
+/**
+ * Lower-case, drop trailing root dots and IPv6 brackets.
+ * The lookbehind keeps a long run of dots linear to scan.
+ */
 export function normalizeHostname(hostname: string): string {
-  return unbracketIpLiteral(hostname.toLowerCase().replace(/\.$/, ''))
+  return unbracketIpLiteral(hostname.toLowerCase().replace(/(?<!\.)\.+$/, ''))
 }
 
 /** Loopback names and cloud metadata hostnames: blocked under every policy. */
