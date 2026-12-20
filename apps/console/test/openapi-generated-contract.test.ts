@@ -3,7 +3,8 @@
  * Plane OpenAPI schemas.
  *
  * The Console talks to the Plane through its own same-origin proxy, so the
- * response shapes pages consume are declared in `useConsoleApi.ts`. The
+ * response shapes pages consume are declared in `useConsoleApi.ts` (or in a
+ * type module split out of it). The
  * generated `plane-openapi.v1.ts` is the published Plane contract. These tests
  * keep the schema-backed part of that surface mapped and checked, and require
  * every other exported Console API type to be listed explicitly as
@@ -19,7 +20,12 @@ import { describe, expect, it } from 'vitest'
 import { consoleOpenApiContract } from '~/types/console-openapi-contract'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
-const consoleApiSource = read('app/composables/useConsoleApi.ts')
+// useConsoleApi.ts is the Console API surface; types split out of it under
+// the shrink-only file-size budget are scanned with it.
+const consoleApiSource = [
+  read('app/composables/useConsoleApi.ts'),
+  read('app/composables/queueApiTypes.ts'),
+].join('\n')
 const generatedSource = read('app/types/generated/plane-openapi.v1.ts')
 
 const exportedConsoleApiTypes = [
@@ -160,6 +166,7 @@ const recordedFixtures = [
       'cluster_id',
       'name',
       'delivery_delay_seconds',
+      'message_retention_period_seconds',
       'http_pull',
       'http_max_retries',
       'http_dead_letter_queue',
@@ -257,6 +264,7 @@ describe('generated Console/OpenAPI contract types', () => {
       'cluster_id: string',
       'name: string',
       'delivery_delay_seconds: number | null',
+      'message_retention_period_seconds: number | null',
       'http_pull: boolean',
       'http_max_retries: number',
       'http_dead_letter_queue: string | null',

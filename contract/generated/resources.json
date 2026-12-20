@@ -8736,6 +8736,11 @@
               "coveredBy": "metrics.queue.durable-ack-counter"
             },
             {
+              "path": "messageRetentionMs",
+              "status": "runtime-gap",
+              "coveredBy": null
+            },
+            {
               "path": "nextExpectedSampleAt",
               "status": "covered-observation",
               "coveredBy": "metrics.queue.actual-use-stats"
@@ -8816,6 +8821,11 @@
         },
         {
           "repo": "control",
+          "id": "queue-retention",
+          "source": "contract/definitions/queue-retention.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "storage-lifecycle-typed",
           "source": "contract/definitions/storage-lifecycle-typed.v1.json"
         },
@@ -8877,6 +8887,13 @@
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.null",
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.omit",
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.wrong-type",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.above-max",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.below-min",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.max",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.min",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.null",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.omit",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.above-max",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.below-min",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.max",
@@ -8884,6 +8901,13 @@
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.null",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.omit",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.above-max",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.below-min",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.max",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.min",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.null",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.omit",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.null",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.omit",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.pattern-negative",

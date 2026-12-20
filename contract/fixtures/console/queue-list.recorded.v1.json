@@ -15,6 +15,7 @@
             "cluster_id": "ce2e-4e90b8",
             "name": "e2e-queue",
             "delivery_delay_seconds": null,
+            "message_retention_period_seconds": null,
             "http_pull": false,
             "http_max_retries": 3,
             "http_dead_letter_queue": null,

@@ -16,6 +16,7 @@ interface CaseDef {
   kind: string
   layer: string
   operationId?: string | null
+  path: string
   input: { kind: string; value?: unknown }
   expect: { outcome: string; presence?: string; value?: unknown }
   value?: number
@@ -61,6 +62,12 @@ maybe('contract matrix plane HTTP queue cases', () => {
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
       [cell]
     )
+    // Valid retention writes refuse with 409 without the cell bit; the
+    // incapable-cell refusal itself is covered in queueRetention.e2e.test.ts.
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ queue: true, queueMessageRetention: true }),
+    ])
     const created = await call('POST', '/api/v1/teams', { teamId: team, name: 'Contract matrix' })
     expect(created.status).toBe(201)
   })
@@ -78,10 +85,20 @@ maybe('contract matrix plane HTTP queue cases', () => {
     return { status: response.status, body: text ? JSON.parse(text) : null }
   }
 
+  const columnFor = (path: string): string => {
+    const columns: Record<string, string> = {
+      deliveryDelaySeconds: 'delivery_delay_seconds',
+      messageRetentionPeriodSeconds: 'message_retention_period_seconds',
+    }
+    const column = columns[path]
+    if (!column) throw new Error(`contract matrix plane HTTP executor does not know ${path}`)
+    return column
+  }
+
   function fieldInput(testCase: CaseDef): Record<string, unknown> {
     if (testCase.input.kind === 'omit') return {}
-    if (testCase.input.kind === 'null') return { deliveryDelaySeconds: null }
-    return { deliveryDelaySeconds: testCase.input.value }
+    if (testCase.input.kind === 'null') return { [testCase.path]: null }
+    return { [testCase.path]: testCase.input.value }
   }
 
   async function createQueue(name: string, value?: number) {
@@ -120,8 +137,9 @@ maybe('contract matrix plane HTTP queue cases', () => {
           name,
           ...fieldInput(testCase),
         })
+        const column = columnFor(testCase.path)
         if (testCase.expect.outcome === 'reject') {
-          expectValidationError(response, 'deliveryDelaySeconds')
+          expectValidationError(response, testCase.path)
         } else {
           expect(response.status).toBe(201)
           const queue = response.body.data.queue
@@ -131,10 +149,11 @@ maybe('contract matrix plane HTTP queue cases', () => {
             http_dead_letter_queue: null,
             http_dead_letter_queue_id: null,
           })
+          expect(Object.keys(queue)).toContain('message_retention_period_seconds')
           if (testCase.expect.presence === 'store-null') {
-            expect(queue.delivery_delay_seconds).toBeNull()
+            expect(queue[column]).toBeNull()
           } else {
-            expect(queue.delivery_delay_seconds).toBe(testCase.input.value)
+            expect(queue[column]).toBe(testCase.input.value)
           }
         }
         const after = await pool.query(
@@ -150,9 +169,15 @@ maybe('contract matrix plane HTTP queue cases', () => {
       const created = await createQueue(name, 17)
       expect(created.status).toBe(201)
       const id = created.body.data.queue.queue_id
+      const column = columnFor(testCase.path)
+      // The queue starts with delivery delay 17 and no retention; a rejected
+      // patch must leave the addressed column untouched.
+      const beforePatch: Record<string, unknown> = {
+        delivery_delay_seconds: 17,
+        message_retention_period_seconds: null,
+      }
       const response = await call('PATCH', `${base}/queues/${id}`, fieldInput(testCase))
-      if (testCase.expect.outcome === 'reject')
-        expectValidationError(response, 'deliveryDelaySeconds')
+      if (testCase.expect.outcome === 'reject') expectValidationError(response, testCase.path)
       else {
         expect(response.status).toBe(200)
         expect(response.body.data.queue).toMatchObject({
@@ -161,13 +186,14 @@ maybe('contract matrix plane HTTP queue cases', () => {
           http_dead_letter_queue: null,
           http_dead_letter_queue_id: null,
         })
+        expect(Object.keys(response.body.data.queue)).toContain('message_retention_period_seconds')
       }
       const readback = await pool.query(
-        'select delivery_delay_seconds from plane_queues where queue_id=$1',
+        'select delivery_delay_seconds, message_retention_period_seconds from plane_queues where queue_id=$1',
         [id]
       )
-      expect(readback.rows[0].delivery_delay_seconds).toBe(
-        testCase.expect.outcome === 'reject' ? 17 : testCase.input.value
+      expect(readback.rows[0][column]).toBe(
+        testCase.expect.outcome === 'reject' ? beforePatch[column] : testCase.input.value
       )
     })
   }
@@ -203,7 +229,7 @@ maybe('contract matrix plane HTTP queue cases', () => {
       expect(testCase.kind).toBe('queue-patch-missing-resource')
       const missing = `9`.repeat(26)
       const response = await call('PATCH', `${base}/queues/${missing}`, {
-        deliveryDelaySeconds: testCase.value,
+        [testCase.path ?? 'deliveryDelaySeconds']: testCase.value,
       })
       expect(response.status).toBe(testCase.expectStatus)
       if (testCase.expectStatus === 400)

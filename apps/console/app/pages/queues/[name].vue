@@ -31,6 +31,7 @@ const route = useRoute()
 const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
 const { activeCell } = useCellSelection()
+const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
 
@@ -194,6 +195,78 @@ async function saveDelay() {
   )
   if (done !== undefined) {
     editing.value = false
+    await load(true)
+  }
+}
+
+/* ---- message retention: desired catalog value plus ordered QUEUE_CONFIG op ---- */
+const DEFAULT_RETENTION_SECONDS = 345_600
+const retentionEditing = ref(false)
+const retentionInput = ref<number | ''>(DEFAULT_RETENTION_SECONDS)
+const configuredRetentionSeconds = computed(
+  () => queue.value?.message_retention_period_seconds ?? DEFAULT_RETENTION_SECONDS
+)
+const effectiveRetentionSeconds = computed(() =>
+  stats.value?.messageRetentionMs == null ? null : Math.round(stats.value.messageRetentionMs / 1000)
+)
+const retentionValid = computed(() => intInRange(retentionInput.value, 60, 1_209_600))
+const retentionDirty = computed(
+  () => retentionEditing.value && retentionInput.value !== configuredRetentionSeconds.value
+)
+const retentionSupported = computed(() => cellHasCapability('queueMessageRetention'))
+const retentionUnsupported = computed(() => !capsResolving.value && !retentionSupported.value)
+const effectiveRetentionDiffers = computed(
+  () =>
+    effectiveRetentionSeconds.value != null &&
+    effectiveRetentionSeconds.value !== configuredRetentionSeconds.value
+)
+function startRetentionEdit() {
+  retentionInput.value = configuredRetentionSeconds.value
+  retentionEditing.value = true
+}
+async function saveRetention() {
+  const target = queue.value
+  if (!target || !retentionValid.value || retentionUnsupported.value) return
+  const seconds = retentionInput.value as number
+  const cell = activeCell.value
+  const done = await action.run(
+    async () => {
+      const updated = await consoleApi<{ configOp?: { opId: string } }>(
+        base() + '/' + encodeURIComponent(target.queue_id),
+        {
+          method: 'PATCH',
+          body: { messageRetentionPeriodSeconds: seconds },
+        }
+      )
+      const opId = updated.configOp?.opId
+      if (!opId) throw new Error(t('queueDetail.retention.opMissing'))
+      let op
+      try {
+        op = await waitForOp(cell, opId, 8000)
+      } catch (e) {
+        if (e instanceof OpOutcomeUnknownError)
+          throw new Error(t('queueDetail.operationOutcomeUnknown', { op: e.opId }))
+        throw e
+      }
+      if (op.status !== 'DONE' && op.status !== 'PENDING') {
+        throw new Error(
+          t('queueDetail.retention.failed', {
+            error: op.error ?? op.status,
+            op: op.id,
+          })
+        )
+      }
+      return op.status
+    },
+    {
+      success: (status) =>
+        status === 'DONE'
+          ? t('queueDetail.retention.saved', { seconds })
+          : t('queueDetail.retention.pending', { seconds }),
+    }
+  )
+  if (done !== undefined) {
+    retentionEditing.value = false
     await load(true)
   }
 }
@@ -432,7 +505,9 @@ const pullConfigDirty = computed(
     (maxRetries.value !== configBaseline.value.maxRetries ||
       deadLetterQueue.value !== configBaseline.value.deadLetterQueue)
 )
-useDirtyGuard(computed(() => delayDirty.value || pullConfigDirty.value || sendDirty.value))
+useDirtyGuard(
+  computed(() => delayDirty.value || retentionDirty.value || pullConfigDirty.value || sendDirty.value)
+)
 const dlqName = computed(() => deadLetterQueue.value.trim())
 const dlqError = computed(() => {
   if (!dlqName.value) return ''
@@ -740,6 +815,20 @@ watch(
             ><UiNum v-else :value="stats?.delivered" /></template
           ><UiMetricFoot>{{ statsLoading ? t('common.loading') : sampledLabel }}</UiMetricFoot></UiMetricCard
         >
+        <UiMetricCard :label="t('queueDetail.retention.metric')"
+          ><template #value
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.messageRetentionMs == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
+            ><UiNum v-else :value="stats?.messageRetentionMs" kind="duration" /></template
+          ><UiMetricFoot
+            >{{ t('queueDetail.retention.configured') }}
+            {{ localizedSecondsHint(configuredRetentionSeconds) }}<template v-if="queue.message_retention_period_seconds == null">
+              ({{ t('queueDetail.retention.default') }})</template
+            ><template v-if="effectiveRetentionDiffers">
+              · {{ t('queueDetail.retention.effective') }}
+              {{ localizedSecondsHint(effectiveRetentionSeconds) }}</template
+            ></UiMetricFoot
+          ></UiMetricCard
+        >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{
         stats.note
@@ -787,6 +876,61 @@ watch(
           <template v-else>
             <span class="num">{{ localizedSecondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
             <UiButton variant="secondary" size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
+          </template>
+        </form>
+        <UiBanner v-if="retentionUnsupported" tone="info" icon="info" style="margin-top: 12px">
+          {{ t('queueDetail.retention.unsupported') }}</UiBanner
+        >
+        <form class="q-row" style="font-size: 13px; margin-top: 10px" @submit.prevent="saveRetention">
+          <span class="muted">{{ t('queueDetail.retention.label') }}</span>
+          <template v-if="retentionEditing">
+            <input
+              v-model.number="retentionInput"
+              class="inp"
+              type="number"
+              min="60"
+              max="1209600"
+              step="1"
+              required
+              :aria-label="t('queueDetail.retention.aria')"
+              style="width: 110px"
+              :aria-invalid="!retentionValid"
+            />
+            <span class="muted"
+              >{{ t('queueDetail.seconds') }}{{
+                retentionValid && (retentionInput as number) >= 60
+                  ? ' · ' + localizedSecondsHint(retentionInput as number)
+                  : ''
+              }}</span
+            >
+            <UiButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              :disabled="action.pending.value || !retentionValid || retentionUnsupported"
+              >{{ t('common.save') }}</UiButton
+            >
+            <UiButton variant="secondary" size="sm" @click="retentionEditing = false">{{ t('common.cancel') }}</UiButton>
+            <span v-if="!retentionValid" class="q-err">{{ t('queueDetail.retention.range') }}</span>
+          </template>
+          <template v-else>
+            <span class="num">{{ localizedSecondsHint(configuredRetentionSeconds) }}</span>
+            <span v-if="queue.message_retention_period_seconds == null" class="muted"
+              >({{ t('queueDetail.retention.default') }})</span
+            >
+            <span v-if="effectiveRetentionDiffers" class="muted"
+              >· {{ t('queueDetail.retention.effective') }}
+              {{ localizedSecondsHint(effectiveRetentionSeconds) }}</span
+            >
+            <UiSkeleton v-if="capsResolving" width="64px" height="22px" />
+            <UiButton
+              v-else
+              variant="secondary"
+              size="sm"
+              :disabled="retentionUnsupported"
+              @click="startRetentionEdit"
+              >{{ t('common.edit') }}</UiButton
+            >
           </template>
         </form>
       </section>
