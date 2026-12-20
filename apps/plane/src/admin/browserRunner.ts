@@ -15,10 +15,16 @@ export const BROWSER_RUN_TOKEN_VAR = 'BROWSER_RUN_TOKEN'
  * unqualified/cluster-name denial; workerd cannot import the plane module, so
  * browserRunner.test.ts pins the behavioral parity instead.
  */
-export const browserRunRunnerEgressSource = `class PublicBrowserRunError extends Error {}
+export const browserRunRunnerEgressSource = `class PublicBrowserRunError extends Error {
+  constructor(message, logDetail) {
+    super(message)
+    this.logDetail = logDetail
+  }
+}
 
-function publicBrowserRunError(message) {
-  return new PublicBrowserRunError(message)
+// message is returned to the caller; logDetail only ever reaches the runner log.
+function publicBrowserRunError(message, logDetail) {
+  return new PublicBrowserRunError(message, logDetail)
 }
 
 function unbracketIpLiteral(hostname) {
@@ -483,10 +489,12 @@ async function waitForReady(cdp, sessionId, timeoutMs, expectNavigation = false)
       state = undefined
     }
     const [href, ready] = typeof state === "string" ? state.split("\\n") : ["", ""]
-    if (href.startsWith("chrome-error://")) throw publicBrowserRunError("navigation failed")
+    if (href.startsWith("chrome-error://")) throw publicBrowserRunError("navigation failed", href)
     const committed = !expectNavigation || (href && href !== "about:blank")
     if (committed && ready === "complete") return
-    if (Date.now() > deadline) throw publicBrowserRunError("page load timed out")
+    if (Date.now() > deadline) {
+      throw publicBrowserRunError("page load timed out", "ready=" + (ready || "unknown") + " committed=" + Boolean(committed))
+    }
     await sleep(100)
   }
 }
@@ -505,7 +513,7 @@ async function preparePage(cdp, sessionId, input) {
   await installEgressGuard(cdp, sessionId, input)
   if (input.url) {
     const navigation = await cdp.send("Page.navigate", { url: input.url }, sessionId)
-    if (navigation.errorText) throw publicBrowserRunError("navigation failed")
+    if (navigation.errorText) throw publicBrowserRunError("navigation failed", navigation.errorText)
   } else {
     const tree = await cdp.send("Page.getFrameTree", {}, sessionId)
     const frameId = tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id
@@ -630,7 +638,10 @@ export default {
       const result = await runAction(env, body.action, body.input || {})
       return json(result)
     } catch (error) {
-      if (error instanceof PublicBrowserRunError) return json({ error: error.message }, 502)
+      if (error instanceof PublicBrowserRunError) {
+        if (error.logDetail) console.error("browser-run action failed: " + error.message + ": " + error.logDetail)
+        return json({ error: error.message }, 502)
+      }
       const detail = error instanceof Error ? error.stack || error.message : String(error)
       console.error("browser-run action failed: " + detail)
       return json({ error: "browser run failed" }, 502)

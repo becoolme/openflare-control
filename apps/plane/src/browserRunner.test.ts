@@ -118,6 +118,7 @@ class FakeCdpSocket {
       screenshot?: string
       pdf?: string
       cdpError?: { method: string; message: string }
+      navigationError?: string
     } = {}
   ) {}
 
@@ -162,6 +163,9 @@ class FakeCdpSocket {
   private resultFor(message: FakeCdpMessage): Record<string, unknown> {
     if (message.method === 'Target.createTarget') return { targetId: 'target-1' }
     if (message.method === 'Target.attachToTarget') return { sessionId: 'session-1' }
+    if (message.method === 'Page.navigate' && this.output.navigationError) {
+      return { errorText: this.output.navigationError }
+    }
     if (message.method === 'Page.getFrameTree') {
       return { frameTree: { frame: { id: 'frame-1' } } }
     }
@@ -196,6 +200,7 @@ async function runEmbeddedQuickAction(
     screenshot?: string
     pdf?: string
     cdpError?: { method: string; message: string }
+    navigationError?: string
   } = {}
 ) {
   const token = 'browser-run-token-0123456789abcdef'
@@ -326,6 +331,29 @@ describe('browser-run runner error boundary', () => {
     expect(result.response.status).toBe(502)
     expect(result.payload).toEqual({ error: 'browser run failed' })
     expect(JSON.stringify(result.payload)).not.toContain('10.23.4.5')
+  })
+
+  it('logs the browser error code of a failed navigation without returning it', async () => {
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let result
+    let logged
+    try {
+      result = await runEmbeddedQuickAction(
+        { url: 'https://public.example/' },
+        undefined,
+        'content',
+        { navigationError: 'net::ERR_NAME_NOT_RESOLVED' }
+      )
+      logged = logSpy.mock.calls.map((call) => String(call[0]))
+    } finally {
+      logSpy.mockRestore()
+    }
+
+    expect(result.response.status).toBe(502)
+    expect(result.payload).toEqual({ error: 'navigation failed' })
+    expect(logged).toEqual([
+      'browser-run action failed: navigation failed: net::ERR_NAME_NOT_RESOLVED',
+    ])
   })
 })
 
