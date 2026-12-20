@@ -117,7 +117,16 @@ describe('git source discovery routes', () => {
             nextPage,
           }
         : {
-            repositories: [{ id: 42, name: 'site', defaultBranch: 'main' }],
+            repositories: [
+              {
+                id: 42,
+                name: 'site',
+                defaultBranch: 'main',
+                pushedAt: '2026-12-01T10:00:00Z',
+              },
+              // A runner older than the plane omits pushedAt.
+              { id: 43, name: 'docs', defaultBranch: 'main' },
+            ],
             nextPage,
           }
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -206,7 +215,10 @@ describe('git source discovery routes', () => {
     const res = await app.request(scope('team-a') + '/101/catalog?page=1')
     expect(res.status).toBe(200)
     const body = (await res.json()) as any
-    expect(body.data.repositories).toEqual([{ id: 42, name: 'site', defaultBranch: 'main' }])
+    expect(body.data.repositories).toEqual([
+      { id: 42, name: 'site', defaultBranch: 'main', pushedAt: '2026-12-01T10:00:00Z' },
+      { id: 43, name: 'docs', defaultBranch: 'main' },
+    ])
     expect(body.data.nextPage).toBe(2)
     expect(catalogCalls).toHaveLength(1)
     expect(catalogCalls[0]!.params).toMatchObject({

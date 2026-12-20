@@ -103,6 +103,7 @@ export const GitSourceRepository = named(
     id: z.number().int().positive(),
     name: z.string(),
     defaultBranch: z.string(),
+    pushedAt: z.string().nullable().optional(),
   })
 )
 export const GitSourceBranch = named(

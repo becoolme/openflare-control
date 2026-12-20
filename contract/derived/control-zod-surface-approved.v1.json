@@ -21066,6 +21066,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "repositories[].pushedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },
@@ -28481,6 +28488,13 @@
                 "type": "string",
                 "optional": false,
                 "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "repositories[].pushedAt",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
                 "defaulted": false
               },
               {

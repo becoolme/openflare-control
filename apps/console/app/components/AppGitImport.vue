@@ -26,6 +26,7 @@ import {
 } from '~/utils/formValidation'
 import { isValidGitRootDirectory } from '~/utils/gitDeploy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
 import {
   APPS_PAGE,
@@ -45,9 +46,13 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
+const { t } = useI18n()
 const DETECTION_DEBOUNCE_MS = 300
 
-/* ---------- installation and repository selection ---------- */
+/* ---------- account (installation) and repository selection ----------
+ * Each active installation this team may use is one GitHub user or
+ * organization, so the picker is labelled by account login. The numeric
+ * installation id only appears when two installations share a login. */
 const installations = ref<GitSourceInstallation[]>([])
 const installationId = ref('')
 const installationsLoading = ref(false)
@@ -56,6 +61,15 @@ const installationsPage = ref(1)
 const nextInstallationsPage = ref<number | null>(null)
 const selectedSource = ref<GitSource | null>(null)
 let installationSeq = 0
+
+function accountLabel(installation: GitSourceInstallation): string {
+  const login = installation.accountLogin
+  const duplicated = installations.value.filter((row) => row.accountLogin === login).length > 1
+  if (duplicated) return t('gitSource.accountDuplicate', { login, id: installation.installationId })
+  return installation.accountType === 'Organization'
+    ? t('gitSource.accountOrganization', { login })
+    : login
+}
 
 function discoveryPath(): string {
   return `${standaloneApiPath(props.cell, props.teamId)}/git-deploy/installations`
@@ -307,7 +321,7 @@ watch(submitting, (busy) => emit('busy-change', busy), { immediate: true, flush:
 const submitError = ref<string | null>(null)
 
 function validateForm(): boolean {
-  fieldErrors.installation = installationId.value ? '' : 'Choose a GitHub installation.'
+  fieldErrors.installation = installationId.value ? '' : t('gitSource.accountRequired')
   fieldErrors.source = selectedSource.value ? '' : 'Choose a repository and branch.'
   const name = appName.value.trim()
   fieldErrors.name = ''
@@ -442,10 +456,10 @@ async function submit() {
       <div class="agi-title">Repository</div>
       <div class="csf-row csf-row-top agi-install-row">
         <label class="csf-f">
-          <span class="csf-l">GitHub installation</span>
+          <span class="csf-l">{{ t('gitSource.account') }}</span>
           <UiSelect
             v-model="installationId"
-            aria-label="GitHub installation"
+            :aria-label="t('gitSource.account')"
             data-git-installation
             :disabled="disabled || installationsLoading"
             :aria-invalid="fieldErrors.installation ? 'true' : undefined"
@@ -454,13 +468,13 @@ async function submit() {
             "
             @change="fieldErrors.installation = ''"
           >
-            <option value="" disabled>Select installation</option>
+            <option value="" disabled>{{ t('gitSource.selectAccount') }}</option>
             <option
               v-for="installation in installations"
               :key="installation.installationId"
               :value="installation.installationId"
             >
-              {{ installation.accountLogin }} · {{ installation.installationId }}
+              {{ accountLabel(installation) }}
             </option>
           </UiSelect>
           <span
@@ -470,9 +484,7 @@ async function submit() {
             role="alert"
             >{{ fieldErrors.installation }}</span
           >
-          <span v-else class="csf-hint"
-            >Only active installations this team may use are listed.</span
-          >
+          <span v-else class="csf-hint">{{ t('gitSource.accountHint') }}</span>
         </label>
         <div class="agi-install-actions">
           <UiButton
@@ -484,12 +496,12 @@ async function submit() {
             data-git-more-installations
             @click="loadInstallations(nextInstallationsPage)"
           >
-            {{ installationsLoading ? 'Loading…' : 'More installations' }}
+            {{ installationsLoading ? t('common.loading') : t('gitSource.moreAccounts') }}
           </UiButton>
         </div>
       </div>
       <p v-if="installationsLoading && !installations.length" data-git-installations-loading>
-        <UiSkeleton :lines="2" label="Loading GitHub installations…" />
+        <UiSkeleton :lines="2" :label="t('gitSource.accountsLoading')" />
       </p>
       <UiBanner
         v-else-if="installationsError"
@@ -500,7 +512,7 @@ async function submit() {
       >
         <div class="agi-detection-error">
           <div>
-            <strong>Could not load GitHub installations.</strong>
+            <strong>{{ t('gitSource.accountsLoadFailed') }}</strong>
             <span>{{ installationsError }}</span>
           </div>
           <div>
@@ -512,14 +524,14 @@ async function submit() {
               data-git-installations-retry
               @click="loadInstallations(installationsPage)"
             >
-              Retry
+              {{ t('common.retry') }}
             </UiButton>
           </div>
         </div>
       </UiBanner>
       <p v-else-if="!installations.length" class="csf-hint" data-git-no-installations>
-        No active GitHub installation is available to this team.
-        <NuxtLink to="/settings#github">Manage installations</NuxtLink>
+        {{ t('gitSource.noAccounts') }}
+        <NuxtLink to="/settings#github">{{ t('gitSource.manageAccounts') }}</NuxtLink>
       </p>
 
       <GitSourcePicker
