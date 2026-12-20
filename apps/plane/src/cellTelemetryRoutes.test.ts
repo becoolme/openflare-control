@@ -609,10 +609,14 @@ describe('cell log ingest accounting and post-commit failures', () => {
     const query = vi.fn(async (text: string, values: unknown[] = []) => {
       if (text.includes('plane_bundle_source_maps')) {
         if (options.sourceMapQueryFails) throw new Error('source map lookup failed')
-        const ids = values[0] as string[]
+        const workerIds = values[0] as string[]
+        const versionIds = values[1] as string[]
+        const pairs = new Set(
+          workerIds.map((workerId, index) => `${workerId}\u0000${versionIds[index]}`)
+        )
         return {
           rows: (options.sourceMaps ?? [])
-            .filter((row) => ids.includes(row.versionId))
+            .filter((row) => pairs.has(`${row.workerId}\u0000${row.versionId}`))
             .map((row) => ({
               version_id: row.versionId,
               worker_id: row.workerId,
