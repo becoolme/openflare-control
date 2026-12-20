@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -249,6 +251,17 @@ describe('MetricChart', () => {
     expect(Math.min(...xs)).toBeLessThan(10)
     expect(Math.max(...xs)).toBeGreaterThan(590)
     expect(w.get('[data-since]').text()).toMatch(/^since /)
+  })
+
+  it('clamps the tooltip inside the plot and lets it wrap on narrow screens', () => {
+    const source = readFileSync(join(process.cwd(), 'app/components/MetricChart.vue'), 'utf8')
+    expect(source).toMatch(
+      /@media \(max-width: 520px\) \{[\s\S]*?\.mc-tip,\s*\.mc-tip\.flip \{[\s\S]*?min-width: 0;[\s\S]*?max-width: 100%;[\s\S]*?white-space: normal;/
+    )
+    expect(source).toMatch(/\.mc-tip\.flip \{\s*left: auto;\s*right: 0;/)
+    expect(source).toContain("'--mc-tip-x': `${hover.pct}%`")
+    expect(source).toContain('left: var(--mc-tip-x);')
+    expect(source).not.toContain(':style="{ left: `${hover.pct}%` }"')
   })
 
   it('shows a crosshair and every series value at the hovered bucket', async () => {

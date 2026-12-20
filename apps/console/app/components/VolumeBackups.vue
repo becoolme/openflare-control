@@ -484,131 +484,136 @@ async function applyRestore() {
         >Set backup policy{{ selected.length ? ` (${selected.length})` : '' }}</UiButton
       >
     </div>
-    <table class="tbl vb-tbl">
-      <thead>
-        <tr>
-          <th style="width: 32px">
-            <input
-              type="checkbox"
-              aria-label="Select all volumes"
-              :checked="allSelected"
-              :disabled="selectableIds.length === 0"
-              @change="toggleAll(($event.target as HTMLInputElement).checked)"
-            />
-          </th>
-          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
-          ><th title="Allocated quota">Capacity</th
-          ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
-          ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
-        </tr>
-      </thead>
-      <tbody>
-        <UiSkeletonRows v-if="pending && !data" :cols="11" />
-        <tr v-else-if="error">
-          <td colspan="12" style="padding: 18px; color: var(--err)"
-            ><span role="alert">{{ error.message }}</span
-            ><UiButton
-              variant="secondary"
-              size="sm"
-              style="margin-left: 10px"
-              :disabled="pending"
-              @click="refresh()"
-              >Retry</UiButton
-            ></td
-          >
-        </tr>
-        <tr v-else-if="volumes.length === 0">
-          <td colspan="12" class="muted" style="padding: 18px">
-            No container volumes. Volumes are declared when a container is created.
-          </td>
-        </tr>
-        <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
-          <td>
-            <input
-              type="checkbox"
-              :aria-label="`Select ${v.containerName}/${v.name}`"
-              :checked="selected.includes(v.volumeId)"
-              :disabled="!selectable(v)"
-              @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
-            />
-          </td>
-          <td class="sm mono">{{ v.teamId }}</td>
-          <td
-            ><span class="nm">{{ v.containerName }}</span></td
-          >
-          <td class="mono">
-            {{ v.name }}
-            <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
-              ><i></i>Volume deleted</span
+    <div style="overflow-x: auto">
+      <table class="tbl vb-tbl">
+        <thead>
+          <tr>
+            <th style="width: 32px">
+              <input
+                type="checkbox"
+                aria-label="Select all volumes"
+                :checked="allSelected"
+                :disabled="selectableIds.length === 0"
+                @change="toggleAll(($event.target as HTMLInputElement).checked)"
+              />
+            </th>
+            <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
+            ><th title="Allocated quota">Capacity</th
+            ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
+            ><th>Capability</th><th>Policy</th><th>Last backup</th
+            ><th style="text-align: right"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="11" />
+          <tr v-else-if="error">
+            <td colspan="12" style="padding: 18px; color: var(--err)"
+              ><span role="alert">{{ error.message }}</span
+              ><UiButton
+                variant="secondary"
+                size="sm"
+                style="margin-left: 10px"
+                :disabled="pending"
+                @click="refresh()"
+                >Retry</UiButton
+              ></td
             >
-          </td>
-          <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-          <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
-            v.sizeGb ? `${v.sizeGb} GB` : '—'
-          }}</td>
-          <td
-            class="num"
-            data-used
-            :title="
-              v.usedBytesAt
-                ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
-                : 'Not reported yet'
-            "
-          >
-            {{ fmtUsed(v) }}
-          </td>
-          <td class="sm mono">{{ v.cellId }}</td>
-          <td class="sm">
-            <span v-if="v.capability" style="color: var(--ok)">supported</span>
-            <span
-              v-else
-              class="muted"
-              title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
-              >unsupported</span
+          </tr>
+          <tr v-else-if="volumes.length === 0">
+            <td colspan="12" class="muted" style="padding: 18px">
+              No container volumes. Volumes are declared when a container is created.
+            </td>
+          </tr>
+          <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
+            <td>
+              <input
+                type="checkbox"
+                :aria-label="`Select ${v.containerName}/${v.name}`"
+                :checked="selected.includes(v.volumeId)"
+                :disabled="!selectable(v)"
+                @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
+              />
+            </td>
+            <td class="sm mono">{{ v.teamId }}</td>
+            <td
+              ><span class="nm">{{ v.containerName }}</span></td
             >
-          </td>
-          <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
-          <td class="sm" data-last>
-            <template v-if="v.lastBackup">
-              <span
-                class="st"
-                :class="backupStatusTone(v.lastBackup.status)"
-                style="font-size: 12px"
-                ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+            <td class="mono">
+              {{ v.name }}
+              <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
+                ><i></i>Volume deleted</span
               >
-              <div class="muted">{{
-                fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
-              }}</div>
-              <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
-                archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
-              </div>
-              <div
-                v-if="backupFailure(v.lastBackup)"
-                class="vb-err"
-                :title="v.lastBackup.error ?? ''"
-              >
-                <span v-if="v.lastBackup.errorCode" class="mono">{{ v.lastBackup.errorCode }}</span>
-                {{ backupFailure(v.lastBackup)!.message }}
-              </div>
-            </template>
-            <span v-else class="muted">never</span>
-          </td>
-          <td style="text-align: right; white-space: nowrap">
-            <UiButton
-              size="sm"
-              :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+            </td>
+            <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
+            <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
+              v.sizeGb ? `${v.sizeGb} GB` : '—'
+            }}</td>
+            <td
+              class="num"
+              data-used
               :title="
-                unavailableReason(v, readiness) ??
-                (v.active ? 'A backup is running' : 'Back up now')
+                v.usedBytesAt
+                  ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
+                  : 'Not reported yet'
               "
-              @click="runNow(v)"
-              >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
             >
-            <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              {{ fmtUsed(v) }}
+            </td>
+            <td class="sm mono">{{ v.cellId }}</td>
+            <td class="sm">
+              <span v-if="v.capability" style="color: var(--ok)">supported</span>
+              <span
+                v-else
+                class="muted"
+                title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
+                >unsupported</span
+              >
+            </td>
+            <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
+            <td class="sm" data-last>
+              <template v-if="v.lastBackup">
+                <span
+                  class="st"
+                  :class="backupStatusTone(v.lastBackup.status)"
+                  style="font-size: 12px"
+                  ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+                >
+                <div class="muted">{{
+                  fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
+                }}</div>
+                <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
+                  archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+                </div>
+                <div
+                  v-if="backupFailure(v.lastBackup)"
+                  class="vb-err"
+                  :title="v.lastBackup.error ?? ''"
+                >
+                  <span v-if="v.lastBackup.errorCode" class="mono">{{
+                    v.lastBackup.errorCode
+                  }}</span>
+                  {{ backupFailure(v.lastBackup)!.message }}
+                </div>
+              </template>
+              <span v-else class="muted">never</span>
+            </td>
+            <td style="text-align: right; white-space: nowrap">
+              <UiButton
+                size="sm"
+                :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+                :title="
+                  unavailableReason(v, readiness) ??
+                  (v.active ? 'A backup is running' : 'Back up now')
+                "
+                @click="runNow(v)"
+                >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
+              >
+              <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <UiDialog
@@ -1193,9 +1198,6 @@ async function applyRestore() {
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--b1);
-}
-.vb-tbl {
-  overflow-x: auto;
 }
 .vb-deleted {
   margin-left: 6px;
