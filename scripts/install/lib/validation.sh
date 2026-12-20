@@ -893,6 +893,14 @@ validate_updater_url_or_die() {
 
 validate_builds_inputs_or_die() {
   [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+  # An operator who never chose a registry host gets the canonical one, the
+  # same default the interactive prompt offers: a bare non-interactive
+  # `--reconfigure --enable-builds` (the enablement command the console
+  # documents) must bootstrap end to end, and the DNS preflight either
+  # provisions the record or stops the run before anything changes.
+  if [[ -z ${PLANE_BUILD_REGISTRY_HOST:-} && -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then
+    PLANE_BUILD_REGISTRY_HOST="registry.${OPENFLARE_WORKER_BASE_DOMAIN}"
+  fi
   [[ -n ${PLANE_BUILD_REGISTRY_HOST:-} ]] || \
     die_input 'E_BUILDS_INPUT' '--enable-builds requires --build-registry-host (or a stored PLANE_BUILD_REGISTRY_HOST on reconfigure)'
   normalize_hostname_or_die "$PLANE_BUILD_REGISTRY_HOST" PLANE_BUILD_REGISTRY_HOST

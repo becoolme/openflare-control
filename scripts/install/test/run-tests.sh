@@ -1660,11 +1660,22 @@ test_builds_bootstrap_inputs_and_validation() {
   installer_parse_args --enable-builds --build-registry-host=registry2.example.com --
   assert_eq registry2.example.com "$PLANE_BUILD_REGISTRY_HOST" 'equals-form registry host parsing' || return 1
 
-  # Missing host is a hard input error only while builds are enabled.
+  # A missing host derives the canonical registry.<worker-base-domain> name —
+  # the same default the interactive prompt offers — so the bare
+  # `--reconfigure --enable-builds` the console documents works end to end.
   set_valid_inputs
   use_isolated_install_paths builds-inputs
   OPENFLARE_ENABLE_BUILDS=1
-  expect_failure_with '--enable-builds requires --build-registry-host' validate_input_configuration || return 1
+  validate_input_configuration
+  assert_eq registry.example.com "$PLANE_BUILD_REGISTRY_HOST" 'registry host derives from the worker base domain' || return 1
+  case ,$PLANE_RESERVED_WORKER_LABELS, in
+    *,registry,*) ;;
+    *)
+      test_fail "derived registry host was not reserved from the tenant wildcard: $PLANE_RESERVED_WORKER_LABELS"
+      return 1
+      ;;
+  esac
+  PLANE_BUILD_REGISTRY_HOST=''
   OPENFLARE_ENABLE_BUILDS=0
   validate_input_configuration
   OPENFLARE_ENABLE_BUILDS=1

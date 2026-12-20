@@ -113,7 +113,7 @@ These apply only with `--enable-builds`.
 
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--build-registry-host HOST` | `PLANE_BUILD_REGISTRY_HOST` | bare hostname | none (the interactive prompt suggests `registry.<worker-base-domain>`) | Public hostname of the image-build registry. Must differ from the base domain apex, worker base domain and the console, API and webhook hosts. No port: remote cells reach the registry through the HTTPS edge on port 443, while the local build-runner uses the same name on the internal network. On `--reconfigure` the stored value is kept. |
+| `--build-registry-host HOST` | `PLANE_BUILD_REGISTRY_HOST` | bare hostname | `registry.<worker-base-domain>` | Public hostname of the image-build registry. Must differ from the base domain apex, worker base domain and the console, API and webhook hosts. No port: remote cells reach the registry through the HTTPS edge on port 443, while the local build-runner uses the same name on the internal network. On `--reconfigure` the stored value is kept. |
 
 The registry host gets its own exact-host certificate and edge route serving only the `/v2` registry API. Builds are off by default; [`--disable-builds`](#optional-features) turns them off again and leaves the generated secrets in place so re-enabling keeps the same credentials.
 

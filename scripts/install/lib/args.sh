@@ -1167,10 +1167,6 @@ installer_prompt_missing_inputs() {
     [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || missing+=(OPENFLARE_ACME_EMAIL)
     [[ -n ${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN)
     [[ -n ${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_DNS_API_TOKEN)
-    if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 && -z ${PLANE_BUILD_REGISTRY_HOST:-} ]]; then
-      missing+=(PLANE_BUILD_REGISTRY_HOST)
-    fi
-
     if ((${#missing[@]})); then
       local joined
       joined=$(printf '%s ' "${missing[@]}")
