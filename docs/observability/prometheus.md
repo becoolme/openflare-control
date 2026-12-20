@@ -74,7 +74,7 @@ normal 404.
   `openflare_ingest_reader_pending`, `openflare_ingest_reader_active`,
   `openflare_ingest_reader_max_pending`, `openflare_ingest_reader_crashes` and
   `openflare_ingest_reader_rejected_overflow` gauges report the log
-  reader/delete worker separately from the ingest writer series.
+  read/delete worker separately from the ingest writer series.
 - `openflare_metrics_truncated` is `1` only when a scrape hit
   `PLANE_PROMETHEUS_MAX_SERIES`.
 

@@ -4,7 +4,7 @@
 
 `GET /healthz` is unauthenticated. Alongside `ok`, it exposes the embedded
 log and metrics ingest writer state under `ingestWriters` and the log
-reader/delete worker state under `ingestReaders.logs`, with pending/active
+read/delete worker state under `ingestReaders.logs`, with pending/active
 queue depth, crash count and rejected-overflow count so a stuck, restarting or
 overloaded worker is visible without access to plane internals. When the
 optional Prometheus exporter is enabled, the same writer state is exported as
