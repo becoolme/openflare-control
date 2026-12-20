@@ -171,7 +171,11 @@ describe('S3 SigV4 verification', () => {
 })
 
 describe('S3 authentication before request-body buffering', () => {
-  function largeCountedStream(): { stream: ReadableStream<Uint8Array>; pulls: () => number } {
+  function largeCountedStream(): {
+    stream: ReadableStream<Uint8Array>
+    pulls: () => number
+    reset: () => void
+  } {
     let pulls = 0
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -180,7 +184,13 @@ describe('S3 authentication before request-body buffering', () => {
         if (pulls >= 8) controller.close()
       },
     })
-    return { stream, pulls: () => pulls }
+    return {
+      stream,
+      pulls: () => pulls,
+      reset: () => {
+        pulls = 0
+      },
+    }
   }
 
   function s3TestApp(): Hono {
@@ -198,13 +208,16 @@ describe('S3 authentication before request-body buffering', () => {
     headers: Record<string, string> = {}
   ): Promise<{ response: Response; pulls: number }> {
     const body = largeCountedStream()
-    const response = await s3TestApp().request(path, {
+    const request = new Request(`http://s3.test${path}`, {
       method: 'PUT',
       headers,
       body: body.stream,
       // @ts-expect-error — RequestInit.duplex is required for stream bodies
       duplex: 'half',
     })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    body.reset()
+    const response = await s3TestApp().request(request)
     return { response, pulls: body.pulls() }
   }
 
@@ -226,7 +239,7 @@ describe('S3 authentication before request-body buffering', () => {
     const { response, pulls } = await sendLargePut('/s3/bucket/key')
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('<Code>AccessDenied</Code>')
-    expect(pulls).toBeLessThan(4)
+    expect(pulls).toBe(0)
   })
 
   it('rejects a PUT with an unknown access key before draining a large streaming body', async () => {
@@ -234,7 +247,7 @@ describe('S3 authentication before request-body buffering', () => {
     const { response, pulls } = await sendLargePut(signed.path, signed.headers)
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('<Code>InvalidAccessKeyId</Code>')
-    expect(pulls).toBeLessThan(4)
+    expect(pulls).toBe(0)
   })
 
   it('rejects a skewed PUT before draining a large streaming body', async () => {
@@ -242,7 +255,7 @@ describe('S3 authentication before request-body buffering', () => {
     const { response, pulls } = await sendLargePut(signed.path, signed.headers)
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('<Code>RequestTimeTooSkewed</Code>')
-    expect(pulls).toBeLessThan(4)
+    expect(pulls).toBe(0)
   })
 
   it('rejects an expired presigned PUT before draining a large streaming body', async () => {
@@ -262,6 +275,42 @@ describe('S3 authentication before request-body buffering', () => {
     })
     expect(response.status).toBe(403)
     expect(await response.text()).toContain('Request has expired')
-    expect(pulls).toBeLessThan(4)
+    expect(pulls).toBe(0)
+  })
+
+  it('accepts a valid signed request through the split authentication phases', async () => {
+    const token = {
+      id: 'token-id',
+      team_id: 'team-a',
+      label: 'test token',
+      access_key_id: ACCESS,
+      bucket_id: null,
+      bucket_name: null,
+      secret_enc: 'sealed-secret',
+    }
+    const queries: string[] = []
+    const app = new Hono()
+    registerR2S3(app, {
+      pool: {
+        query: async (text: string) => {
+          queries.push(text)
+          if (text.includes('from plane_r2_s3_tokens')) return { rows: [token] }
+          return { rows: [] }
+        },
+      },
+      secrets: { decrypt: () => SECRET },
+    } as unknown as AppDeps)
+    const signed = signRequest({
+      method: 'GET',
+      url: 'http://s3.test/s3',
+      region: 'auto',
+      accessKey: ACCESS,
+      secretKey: SECRET,
+      now: new Date(),
+    })
+    const response = await app.request(signed.url, { method: 'GET', headers: signed.headers })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('<ListAllMyBucketsResult')
+    expect(queries.some((query) => query.includes('update plane_r2_s3_tokens'))).toBe(true)
   })
 })
