@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { pipeline } from 'node:stream/promises'
 
 const gitRevisionPattern = /^[0-9a-fA-F]{7,40}$/
 const stderrTailLength = 4_000
@@ -18,6 +17,36 @@ function waitForClose(child) {
     child.once('close', (code, signal) => {
       resolve({ error, code, signal })
     })
+  })
+}
+
+/**
+ * Feed `source` to `sink` and resolve to an unexpected stream error, or null.
+ *
+ * GNU tar exits at the end-of-archive marker without waiting for end of file,
+ * so it can close its input before git has closed the other end. That early
+ * close is normal: the rest of the source is drained instead of failing (or
+ * killing git with SIGPIPE). Whether the extraction worked is decided by the
+ * two exit statuses.
+ */
+function feed(source, sink) {
+  return new Promise((resolve) => {
+    let error = null
+    sink.on('error', (sinkError) => {
+      if (sinkError.code !== 'EPIPE' && sinkError.code !== 'ECONNRESET') error ??= sinkError
+    })
+    sink.once('close', () => {
+      source.unpipe(sink)
+      source.resume()
+    })
+    source.once('error', (sourceError) => {
+      error ??= sourceError
+    })
+    source.once('close', () => {
+      sink.end()
+      resolve(error)
+    })
+    source.pipe(sink)
   })
 }
 
@@ -55,12 +84,8 @@ export async function extractGitArchive(repo, revision, destination) {
     tarStderr = appendTail(tarStderr, chunk)
   })
 
-  const archivePipe = pipeline(git.stdout, tar.stdin).then(
-    () => null,
-    (error) => error
-  )
   const [pipeError, gitResult, tarResult] = await Promise.all([
-    archivePipe,
+    feed(git.stdout, tar.stdin),
     waitForClose(git),
     waitForClose(tar),
   ])

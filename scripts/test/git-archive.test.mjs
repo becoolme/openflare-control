@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -70,6 +78,67 @@ test('extractGitArchive reports a missing commit without hanging the archive pip
     await assert.rejects(
       extractGitArchive(repo, '0'.repeat(40), path.join(root, 'extracted')),
       /failed to extract git archive/
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/** Run `body` with one command on PATH replaced by a shell script. */
+async function withFakeCommand(root, name, script, body) {
+  const bin = path.join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`)
+  chmodSync(path.join(bin, name), 0o755)
+  const previous = process.env.PATH
+  process.env.PATH = `${bin}${path.delimiter}${previous}`
+  try {
+    await body()
+  } finally {
+    process.env.PATH = previous
+  }
+}
+
+test('extractGitArchive accepts a tar that stops reading before the end of the stream', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'git-archive-test-'))
+  try {
+    // Larger than any pipe buffer, so git is still writing when tar exits.
+    const { repo, revision } = createRepository(root, 'x'.repeat(4_000_000))
+    await withFakeCommand(root, 'tar', 'exit 0', () =>
+      extractGitArchive(repo, revision, path.join(root, 'extracted'))
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('extractGitArchive accepts a tar that exits before git closes its output', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'git-archive-test-'))
+  try {
+    const { repo, revision } = createRepository(root)
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    const destination = path.join(root, 'extracted')
+    await withFakeCommand(root, 'git', `'${realGit}' "$@"\nsleep 0.2`, () =>
+      extractGitArchive(repo, revision, destination)
+    )
+    assert.equal(
+      readFileSync(path.join(destination, 'nested', 'payload.txt'), 'utf8'),
+      'archived payload\n'
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('extractGitArchive reports a failing tar that stops reading early', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'git-archive-test-'))
+  try {
+    const { repo, revision } = createRepository(root, 'x'.repeat(4_000_000))
+    await withFakeCommand(root, 'tar', 'echo broken >&2; exit 2', () =>
+      assert.rejects(
+        extractGitArchive(repo, revision, path.join(root, 'extracted')),
+        /tar extraction exited with status 2[\s\S]*tar stderr: broken/
+      )
     )
   } finally {
     rmSync(root, { recursive: true, force: true })
