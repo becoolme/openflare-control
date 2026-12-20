@@ -199,7 +199,6 @@ async function saveDelay() {
   }
 }
 
-
 /* ---- message retention: desired catalog value plus ordered QUEUE_CONFIG op ---- */
 const DEFAULT_RETENTION_SECONDS = 345_600
 const retentionEditing = ref(false)

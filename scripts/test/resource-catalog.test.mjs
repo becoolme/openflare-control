@@ -4,6 +4,7 @@ import {
   compileResources,
   discoverRuntimeBindings,
   discoverRuntimeSchemas,
+  discoverRuntimeSchemaSources,
 } from '../../contract/lib/resources.mjs'
 
 const endpoint = 'GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats'
@@ -239,5 +240,34 @@ test('Runtime struct discovery includes generic, tuple and unit declarations', (
       'pub struct New<T> { value: T }\npub struct Tuple(String);\npub struct Unit;'
     ),
     ['New', 'Tuple', 'Unit']
+  )
+})
+
+test('Runtime struct discovery follows payload re-exports to their declaring module', () => {
+  const modules = {
+    compute_desired: [
+      'pub use crate::split::SplitDesired;',
+      'pub use crate::extra::{ExtraBinding, EXTRA_LIMIT};',
+      'use crate::private::Hidden;',
+      'pub struct ComputeDesired {}',
+    ].join('\n'),
+    split: 'pub struct SplitDesired {}\npub struct NotReExported {}',
+    extra: 'pub struct ExtraBinding {}\npub const EXTRA_LIMIT: usize = 1;',
+  }
+  const sources = discoverRuntimeSchemaSources((name) => modules[name])
+  assert.deepEqual(
+    [...sources],
+    [
+      ['ComputeDesired', 'snapshot-protocol/src/compute_desired.rs'],
+      ['SplitDesired', 'snapshot-protocol/src/split.rs'],
+      ['ExtraBinding', 'snapshot-protocol/src/extra.rs'],
+    ]
+  )
+
+  const input = fixture()
+  input.runtimeSchemaSources = new Map([['D1Binding', 'snapshot-protocol/src/d1_binding.rs']])
+  assert.equal(
+    compileResources(input).index.resources[0].runtime[0].schema,
+    'openflare:snapshot-protocol/src/d1_binding.rs#D1Binding'
   )
 })

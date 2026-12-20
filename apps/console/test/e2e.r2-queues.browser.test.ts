@@ -1085,7 +1085,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => dlg.count()).toBe(0)
 
     // delivery delay edit → PATCH
-    const settings = page.locator('section', { hasText: 'Delivery delay' })
+    const settings = page.locator('form', { hasText: 'Delivery delay' })
     await expect.poll(() => settings.textContent()).toContain('0 s')
     await settings.getByRole('button', { name: 'Edit' }).click()
     await settings.locator('input[type=number]').fill('15')

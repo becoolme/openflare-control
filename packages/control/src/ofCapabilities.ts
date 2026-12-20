@@ -51,6 +51,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'serviceProps',
   /** Queue-level `deliveryDelaySeconds` is understood by this cell generation. */
   'queueDeliveryDelay',
+  /** `QUEUE_CONFIG` queue message-retention ops execute on this cell. An older
+   * cell does not know the op, so retention changes are refused unless the cell
+   * reports this bit. */
+  'queueMessageRetention',
   // Runtime generations may understand features this control plane does not
   // emit yet. They MUST still be accepted in an ACK: a strict schema that
   // rejects a newer cell's capability bit would fail the whole publication
@@ -94,8 +98,6 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'cachePurge',
   'queueHttpPull',
   'queueHttpDlq',
-  /** `QUEUE_CONFIG` queue message-retention ops execute on this cell. */
-  'queueMessageRetention',
   /** Workers Cache serving — the `cache` per-worker desired field renders
    * on this cell generation. A pre-cache cell rejects the unknown worker
    * field via `deny_unknown_fields`, so cache-enabled workers are admitted

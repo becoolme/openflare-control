@@ -650,8 +650,8 @@
         "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
       ],
       "bindings": [],
-      "runtime": [],
-      "inventory": [],
+      "runtime": ["MtlsCertificate"],
+      "inventory": ["mtls-certificates"],
       "runtimeSchemas": []
     },
     {
@@ -1111,7 +1111,8 @@
         "VersionDesired",
         "BindingPermissions",
         "RouteDesired",
-        "WorkerQuotas"
+        "WorkerQuotas",
+        "TrafficSplitDesired"
       ]
     },
     {
@@ -1285,7 +1286,8 @@
       "runtime.logs.fastDrain": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
-      "runtime-queue-delay": ["queues"]
+      "runtime-queue-delay": ["queues"],
+      "runtime.ack.queueMessageRetention": ["cells", "queues"]
     }
   }
 }

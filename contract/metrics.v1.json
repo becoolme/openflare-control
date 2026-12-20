@@ -608,7 +608,7 @@
           "path": "messageRetentionMs",
           "status": "runtime-gap",
           "owner": "queues",
-          "reason": "the runtime cell report does not forward of-sql's per-queue messageRetentionMs: becoolme/openflare#1222 landed the executor and capability without the report field, so a further runtime change must add it and the pin must move past it before this entry can be promoted with real evidence",
+          "reason": "the runtime cell report does not forward of-sql's per-queue messageRetentionMs yet; becoolme/openflare#1294 tracks the report field, and the pin must move past it before this entry can be promoted with real evidence",
           "sourceAnchor": "c.json"
         },
         {

@@ -4166,7 +4166,7 @@
             },
             {
               "path": "points[].coldStarts",
-              "op": "gteOrNull",
+              "op": "someGte",
               "value": 0,
               "proof": "observation"
             }
@@ -4210,7 +4210,7 @@
         {
           "endpoint": "usageSeries",
           "path": "points[].coldStarts",
-          "op": "gteOrNull",
+          "op": "someGte",
           "value": 0,
           "proof": "observation"
         }
