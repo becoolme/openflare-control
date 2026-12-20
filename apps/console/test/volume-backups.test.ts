@@ -23,6 +23,7 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
@@ -410,6 +411,19 @@ async function closeHistory(w: ReturnType<typeof mountIt>) {
 }
 
 describe('Backups → Apps', () => {
+  it('renders the loading skeleton with all 12 table columns', async () => {
+    api.mockReturnValue(new Promise(() => {}))
+    const w = mount(VolumeBackups, {
+      global: {
+        components: { UiBanner, UiButton, UiIcon, UiIconButton, UiSkeletonRows },
+        stubs: { teleport: true },
+      },
+    })
+    const rows = w.findAll('tr.sk-row')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0]!.findAll('td')).toHaveLength(12)
+  })
+
   it('scrolls the volumes table inside a wrapper instead of on the table', async () => {
     api.mockResolvedValue(listing([volume()]))
     const w = mountIt(VolumeBackups)

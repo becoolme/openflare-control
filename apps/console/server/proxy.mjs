@@ -97,7 +97,11 @@ export function createProxy({
     }
     const out = {}
     upstream.headers.forEach((value, key) => {
-      if (!HOP_BY_HOP.has(key)) out[key] = value
+      // Console sessions own every cookie on this origin. Headers.forEach
+      // would also collapse multiple Set-Cookie values with ", " into one
+      // invalid header, so never relay an upstream cookie.
+      if (HOP_BY_HOP.has(key) || key === 'set-cookie') return
+      out[key] = value
     })
     // The streamed body no longer matches a negotiated length/encoding —
     // forwarding either desyncs the client's framing.

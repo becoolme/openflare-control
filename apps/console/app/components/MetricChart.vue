@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 
 /**
@@ -152,7 +153,7 @@ function when(t: number): string {
 // ---- hover / keyboard inspection ----
 const plot = ref<HTMLElement | null>(null)
 const hoverT = ref<number | null>(null)
-const valuesId = `mc-values-${Math.random().toString(36).slice(2, 9)}`
+const valuesId = `mc-values-${useId()}`
 const instructionsId = `${valuesId}-instructions`
 const keyboardInspect = ref(false)
 function onMove(e: PointerEvent) {
@@ -288,15 +289,6 @@ const bucketText = computed(() => {
             vector-effect="non-scaling-stroke"
             :stroke-dasharray="s.dashed ? '5 4' : undefined"
           />
-          <circle
-            v-for="p in s.dots"
-            :key="p.t"
-            data-dot
-            :cx="x(p.t)"
-            :cy="y(p.v as number)"
-            r="2"
-            :fill="s.color"
-          />
         </template>
         <line
           v-if="hover"
@@ -309,6 +301,19 @@ const bucketText = computed(() => {
           vector-effect="non-scaling-stroke"
         />
       </svg>
+      <template v-for="s in shaped" :key="`dots-${s.label}`">
+        <i
+          v-for="p in s.dots"
+          :key="p.t"
+          data-dot
+          class="mc-dot"
+          :style="{
+            left: `${(x(p.t) / W) * 100}%`,
+            top: `${(y(p.v as number) / H) * 100}%`,
+            background: s.color,
+          }"
+        />
+      </template>
       <template v-if="hover">
         <i
           v-for="r in hover.rows.filter((r) => r.v !== null)"
@@ -396,6 +401,14 @@ const bucketText = computed(() => {
   height: 7px;
   margin: -3.5px 0 0 -3.5px;
   border: 1.5px solid var(--s1, #fff);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.mc-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
   border-radius: 50%;
   pointer-events: none;
 }

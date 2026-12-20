@@ -443,6 +443,41 @@ describe('ResourceMetricHistory keyboard inspection', () => {
   })
 })
 
+describe('ResourceMetricHistory single bucket and zero-width plot', () => {
+  it('centers a single-bucket dot and ignores pointer moves on a collapsed plot', async () => {
+    stubVueAutoImports()
+    const base = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const data = ref({
+      points: [
+        {
+          startMs: base,
+          sampledAtMs: base + 1_000,
+          values: { sizeBytes: 10 },
+          partial: false,
+        },
+      ],
+    })
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data,
+      status: ref('success'),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    const w = mount(ResourceMetricHistory, {
+      props: { kind: 'd1', path: '/api/v1/d1/db/stats' },
+    })
+    await flushPromises()
+    const dot = w.get('.rh-dot')
+    expect((dot.element as HTMLElement).style.left).toBe('50%')
+    const plot = w.get('.rh-plot')
+    expect(plot.attributes('aria-describedby')).toBeTruthy()
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 0 }) as DOMRect
+    await plot.trigger('pointermove', { clientX: 100 })
+    expect(w.find('.rh-tip').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
 describe('D1 table cell inspection', () => {
   function mockD1Op() {
     d1Mocks.consoleApi.mockImplementation(
