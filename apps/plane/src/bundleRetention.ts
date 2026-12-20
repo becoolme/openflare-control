@@ -111,6 +111,11 @@ export async function pruneVersions(
                   where w.id = v.worker_id and w.active_version_id = v.version_id
                )
                and not exists (
+                 select 1 from plane_workers w
+                  where w.id = v.worker_id
+                    and w.traffic_split @> jsonb_build_array(jsonb_build_object('versionId', v.version_id))
+               )
+               and not exists (
                  select 1 from plane_publications p
                   where p.version_id = v.version_id
                     and p.ack_status not in ('APPLIED','REJECTED')
@@ -123,6 +128,11 @@ export async function pruneVersions(
           and not exists (
             select 1 from plane_workers w
              where w.id = v.worker_id and w.active_version_id = v.version_id
+          )
+          and not exists (
+            select 1 from plane_workers w
+             where w.id = v.worker_id
+               and w.traffic_split @> jsonb_build_array(jsonb_build_object('versionId', v.version_id))
           )
           and not exists (
             select 1 from plane_publications p

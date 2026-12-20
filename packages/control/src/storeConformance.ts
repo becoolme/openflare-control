@@ -156,6 +156,68 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
     },
   },
   {
+    name: 'weighted activation activates every member and plain activation clears the split',
+    async run(h) {
+      const worker = await h.seedWorker({ teamId: h.teamId, name: `split-${uniq()}` })
+      const first = (await h.store.createVersionWithBindings(versionInput(worker, h.createdById)))
+        .version
+      const second = (await h.store.createVersionWithBindings(versionInput(worker, h.createdById)))
+        .version
+      const third = (await h.store.createVersionWithBindings(versionInput(worker, h.createdById)))
+        .version
+
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersionSet(worker.id, [
+          { versionId: first.versionId, percentage: 90 },
+          { versionId: second.versionId, percentage: 10 },
+        ])
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, first.versionId))?.status === 'ACTIVE',
+        'the primary split member must be active'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, second.versionId))?.status === 'ACTIVE',
+        'the canary split member must be active'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, third.versionId))?.status !== 'ACTIVE',
+        'a version outside the split must not be active'
+      )
+
+      // Moving the weights keeps both members active; superseding only ever
+      // applies to versions outside the weighted set.
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersionSet(worker.id, [
+          { versionId: first.versionId, percentage: 50 },
+          { versionId: third.versionId, percentage: 50 },
+        ])
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, second.versionId))?.status === 'SUPERSEDED',
+        'leaving the split supersedes the former canary'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, third.versionId))?.status === 'ACTIVE',
+        'joining the split activates the new member'
+      )
+
+      // Rollback semantics: one plain activation restores 100% stable and
+      // supersedes every split member.
+      await h.store.runCellTransaction(h.clusterId, (tx) =>
+        tx.activateVersion(worker.id, first.versionId)
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, first.versionId))?.status === 'ACTIVE',
+        'the rollback target must be active'
+      )
+      assert(
+        (await h.store.getVersionByVersionId(worker.id, third.versionId))?.status === 'SUPERSEDED',
+        'plain activation supersedes the remaining split member'
+      )
+    },
+  },
+  {
     name: 'publications allocate monotonic revisions and latestPublication mirrors the write',
     async run(h) {
       const now = new Date()

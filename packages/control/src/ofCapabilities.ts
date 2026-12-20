@@ -148,6 +148,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * plane omits the field for cells that do not report it and the cell
    * default grace applies instead. */
   'containerStopTimeout',
+  /** Gradual/percentage deployments: the cell router understands
+   * `WorkerDesired.trafficSplit` and picks a version per request by weight.
+   * Absent ⇒ only the single `activeVersion` model is safe to publish. */
+  'versionTrafficSplits',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

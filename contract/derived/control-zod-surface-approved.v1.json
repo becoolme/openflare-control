@@ -22261,6 +22261,28 @@
           "defaulted": false
         },
         {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.workerId",
           "type": "string",
           "optional": false,
@@ -27284,6 +27306,28 @@
         },
         {
           "path": "workers[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "workers[].trafficSplit[].versionId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -36646,6 +36690,28 @@
         },
         {
           "path": "worker.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -66114,7 +66180,45 @@
     {
       "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
       "typed": true,
-      "bodyFields": [],
+      "bodyFields": [
+        {
+          "path": "strategy",
+          "type": "literal",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["percentage"]
+          },
+          "values": ["percentage"]
+        },
+        {
+          "path": "versions[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "versions[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      ],
       "queryFields": [],
       "responseFields": [
         {
@@ -66198,6 +66302,28 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "trafficSplit[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "versionId",
@@ -67373,6 +67499,28 @@
         },
         {
           "path": "worker.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
           "type": "string",
           "optional": false,
           "nullable": false,

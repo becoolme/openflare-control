@@ -2352,6 +2352,10 @@ export type Worker = {
   runtime: string
   status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
+  trafficSplit: Array<{
+    versionId: string
+    percentage: number
+  }> | null
   projectName: string | null
   environmentName: string | null
   entrypoint: string

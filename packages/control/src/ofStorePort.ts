@@ -341,8 +341,22 @@ export interface OfCellTx {
    * omits it. */
   recordContainerDeletionDelivery?(revision: number, deletionIds: readonly number[]): Promise<void>
   /** Activate `versionId` for `workerId`: supersede the worker's other ACTIVE
-   * versions and point `workers.activeOfVersionId` at it. */
+   * versions and point `workers.activeOfVersionId` at it. Single-version
+   * activation always clears any weighted traffic split — rollback from a
+   * mid-rollout split is this one operation. */
   activateVersion(workerId: string, versionId: string): Promise<void>
+  /** Gradual deployment: activate a weighted set of versions (percentages
+   * already validated to total 100, 2+ entries) for `workerId`. Every
+   * member version becomes ACTIVE, the worker's other ACTIVE versions are
+   * superseded, the persisted split is stored on the worker row and
+   * `workers.activeOfVersionId` points at the primary member (the
+   * highest-percentage entry, input order breaking ties) — the version
+   * whose worker-level config the snapshot renders, which is
+   * configuration-identical across the set by admission rule. */
+  activateVersionSet(
+    workerId: string,
+    entries: readonly { versionId: string; percentage: number }[]
+  ): Promise<void>
   /** P3c-1: apply DO class migrations to `workerId`'s rowset inside
    * the cell transaction — atomic with activation; a failed publish
    * mutates nothing (the old version keeps its exact class set). */
