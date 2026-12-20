@@ -82,6 +82,13 @@ import {
 } from './shared.js'
 import { z } from 'zod'
 
+const queueWriteResponse = z.looseObject({
+  queue: Queue,
+  configOp: cellAsyncOp
+    .optional()
+    .describe('QUEUE_CONFIG operation present when messageRetentionPeriodSeconds was requested.'),
+})
+
 export const storageContracts: Record<string, OperationContract> = {
   // -------------------------------------------------------------- storage
   'GET /api/v1/cells/:cellId/kv/namespaces': {
@@ -389,16 +396,22 @@ export const storageContracts: Record<string, OperationContract> = {
   },
   'POST /api/v1/cells/:cellId/queues': {
     summary: 'Create a queue',
-    description: 'Idempotent on `(teamId, name)`: an existing queue returns 200.',
+    description:
+      'Idempotent on `(teamId, name)`: an existing queue returns 200 when the requested settings do not conflict. ' +
+      '`messageRetentionPeriodSeconds` is a whole number of seconds from 60 through 1,209,600 (14 days); absent keeps the runtime default of four days. ' +
+      'A requested retention is applied asynchronously through a `QUEUE_CONFIG` cell operation and is refused with 409 when the cell does not advertise `queueMessageRetention`.',
     body: createQueueInput,
     status: 201,
     alsoStatus: [200],
-    response: z.looseObject({ queue: Queue }),
+    response: queueWriteResponse,
   },
   'PATCH /api/v1/cells/:cellId/queues/:queueId': {
     summary: 'Update queue settings',
+    description:
+      'At least one setting is required. `messageRetentionPeriodSeconds` is a whole number of seconds from 60 through 1,209,600 (14 days); ' +
+      'the catalog update and its ordered `QUEUE_CONFIG` operation commit together, and the request is refused with 409 when the cell does not advertise `queueMessageRetention`.',
     body: patchQueueInput,
-    response: z.looseObject({ queue: Queue }),
+    response: queueWriteResponse,
   },
   'PATCH /api/v1/cells/:cellId/k2/streams/:streamId': {
     summary: 'Rename a K2 stream',
@@ -1011,6 +1024,7 @@ export const storageContracts: Record<string, OperationContract> = {
     response: z.looseObject({
       queueId: z.string().optional(),
       deliveryDelaySeconds: z.number().nullable().optional(),
+      messageRetentionMs: z.number().nullable().optional(),
       consumers: z.number().optional(),
       producers: z.number().optional(),
       consumerWorkers: z

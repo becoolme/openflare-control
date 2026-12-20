@@ -26,6 +26,8 @@ Accepted and ignored (safe to leave): `account_id`, `workers_dev`, `send_metrics
 
 Restricted: `limits` accepts only `cpu_ms` and `subrequests`; `unsafe` accepts only `unsafe_eval`; R2 `jurisdiction` and `storage_class` are rejected; D1 `migrations_table` is unsupported; `transferred_classes` in Durable Object migrations is rejected.
 
+Queue message retention is source resource state, not wrangler configuration. Inventory it for every queue. OpenFlare keeps the four-day default when unset and accepts whole seconds from 60 through 1,209,600 (14 days); a custom value also requires the target cell's `queueMessageRetention` capability. Report a requested retention outside that range, or one whose target cell lacks the capability, as a blocker. Never silently migrate a queue with different expiry behavior.
+
 Support level by binding:
 
 | Level | Features |
@@ -61,7 +63,7 @@ OpenFlare mints resource ids. The `id`, `database_id` or `bucket_name` in config
 | KV | `kv_namespaces` | `of kv namespace create <title>` |
 | D1 | `d1_databases` | `of d1 create <name>` |
 | R2 | `r2_buckets` | `of r2 bucket create <name>` (or a proxy bucket to Cloudflare R2/S3, created in the console or API) |
-| Queues | `queues` | `of queues create <name>` |
+| Queues | `queues` | `of queues create <name>`; when a custom retention was inventoried and the target cell supports it, set it through the console or plane API after creation |
 | Hyperdrive | `hyperdrive` | `of hyperdrive create` (credential-less `postgres://host[:port]/db` origin, password on stdin) |
 | Secrets Store | `secrets_store_secrets` | `of secrets-store put` (needs the `secretsStore` cell capability) |
 | Durable Objects, Workflows, Cron, Analytics Engine, Static assets, Service bindings | respective keys | Declared and upserted by `of deploy`; deploy target workers of service bindings first |

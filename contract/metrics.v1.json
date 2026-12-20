@@ -605,6 +605,13 @@
           "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
+          "path": "messageRetentionMs",
+          "status": "runtime-gap",
+          "owner": "queues",
+          "reason": "the runtime cell report does not forward of-sql's per-queue messageRetentionMs yet; becoolme/openflare#1294 tracks the report field, and the pin must move past it before this entry can be promoted with real evidence",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "nextExpectedSampleAt",
           "status": "covered-observation",
           "owner": "queues",

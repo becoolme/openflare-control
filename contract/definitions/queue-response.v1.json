@@ -12,9 +12,13 @@
         "queue.http_pull",
         "queue.http_max_retries",
         "queue.http_dead_letter_queue",
-        "queue.http_dead_letter_queue_id"
+        "queue.http_dead_letter_queue_id",
+        "queue.message_retention_period_seconds",
+        "configOp.opId",
+        "configOp.channel",
+        "configOp.statusUrl"
       ],
-      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape",
+      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape; apps/plane/src/queueRetention.e2e.test.ts asserts the configOp envelope and payload on creates that request retention",
       "basis": { "kind": "status-quo" },
       "owner": "queues"
     },
@@ -26,9 +30,13 @@
         "queue.http_pull",
         "queue.http_max_retries",
         "queue.http_dead_letter_queue",
-        "queue.http_dead_letter_queue_id"
+        "queue.http_dead_letter_queue_id",
+        "queue.message_retention_period_seconds",
+        "configOp.opId",
+        "configOp.channel",
+        "configOp.statusUrl"
       ],
-      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches",
+      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches; apps/plane/src/queueRetention.e2e.test.ts asserts the configOp envelope and payload on patches that request retention",
       "basis": { "kind": "status-quo" },
       "owner": "queues"
     },
@@ -40,7 +48,8 @@
         "queues[].http_pull",
         "queues[].http_max_retries",
         "queues[].http_dead_letter_queue",
-        "queues[].http_dead_letter_queue_id"
+        "queues[].http_dead_letter_queue_id",
+        "queues[].message_retention_period_seconds"
       ],
       "evidence": "apps/console/test/e2e.backend.test.ts validates and records the real queue list response consumed through the Console proxy",
       "basis": { "kind": "status-quo" },

@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, type OfCellCapabilities } from 'openflare-control'
 import {
   type AdminDeps,
   generatedId,
@@ -20,17 +21,84 @@ import {
 } from '../context.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 
+const messageRetentionPeriodSeconds = z.number().int().min(60).max(1_209_600)
+const deliveryDelaySeconds = z.number().int().min(0).max(86_400)
+
 export const createQueueInput = z
   .object({
     teamId,
     name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-    deliveryDelaySeconds: z.number().int().min(0).max(86_400).optional(),
+    deliveryDelaySeconds: deliveryDelaySeconds.optional(),
+    messageRetentionPeriodSeconds: messageRetentionPeriodSeconds.optional(),
   })
   .strict()
 
 export const patchQueueInput = z
-  .object({ deliveryDelaySeconds: z.number().int().min(0).max(86_400) })
+  .object({
+    deliveryDelaySeconds: deliveryDelaySeconds.optional(),
+    messageRetentionPeriodSeconds: messageRetentionPeriodSeconds.optional(),
+  })
   .strict()
+  .refine(
+    (body) =>
+      body.deliveryDelaySeconds !== undefined || body.messageRetentionPeriodSeconds !== undefined,
+    { message: 'at least one of deliveryDelaySeconds or messageRetentionPeriodSeconds is required' }
+  )
+
+interface QueueConfigOpRef {
+  opId: string
+  channel: 'cell'
+  statusUrl: string
+}
+
+async function requireQueueMessageRetentionCapability(
+  client: PoolClient,
+  cell: string
+): Promise<void> {
+  const [row] = await rows(client, 'select capabilities from plane_cells where cluster_id=$1', [
+    cell,
+  ])
+  const capabilities = (row?.capabilities as OfCellCapabilities | null) ?? null
+  if (!capabilities?.queueMessageRetention) {
+    throw new OfControlError(
+      409,
+      'Cell does not support queue message retention',
+      'OF_CELL_CAPABILITY_MISSING'
+    )
+  }
+}
+
+/** Mint the runtime retention mutation in the same transaction as its desired
+ * catalog value. The op carries no `requestId`: the cell executor derives it
+ * from the op id before posting to of-sql, making replays idempotent there. */
+async function insertQueueConfigOp(
+  client: PoolClient,
+  input: {
+    cell: string
+    queue: Record<string, unknown>
+    messageRetentionPeriodSeconds: number
+    submitter: ReturnType<typeof opSubmitter>
+  }
+): Promise<QueueConfigOpRef> {
+  const opId = randomUUID()
+  await client.query(
+    `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at, team_id, submitter_kind, submitter_id, submitter_label)
+     values ($1,$2,null,$3,'QUEUE_CONFIG',$4,now() + interval '1 hour',$5,$6,$7,$8)`,
+    [
+      opId,
+      input.cell,
+      input.queue.queue_id,
+      {
+        tenantId: input.queue.team_id,
+        queueId: input.queue.queue_id,
+        messageRetentionPeriodSeconds: input.messageRetentionPeriodSeconds,
+      },
+      input.queue.team_id,
+      ...opSubmitterValues(input.submitter),
+    ]
+  )
+  return { opId, channel: 'cell', statusUrl: opStatusUrl(input.cell, opId) }
+}
 
 export const sendQueueMessagesInput = z
   .object({
@@ -151,7 +219,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, http_pull, http_max_retries, http_dead_letter_queue, http_dead_letter_queue_id, created_at
+      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, message_retention_period_seconds, http_pull, http_max_retries, http_dead_letter_queue, http_dead_letter_queue_id, created_at
          from plane_queues where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, name`,
       [c.req.param('cellId'), team ?? null]
@@ -163,46 +231,135 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const body = parse(createQueueInput, await readJson(c))
     await requireTeam(deps, body.teamId)
-    const [existing] = await rows(
-      deps,
-      `select * from plane_queues
-        where team_id=$1 and cluster_id=$2 and name=$3`,
-      [body.teamId, cell, body.name]
-    )
-    if (existing) return c.json({ data: { queue: existing } }, 200)
-    // Random per-incarnation ids: delete + re-create must not reopen a
-    // dropped physical queue while its purge is still converging.
-    const queueId = generatedId(
-      `${cell}:${body.teamId}:queue:${body.name}:${randomBytes(8).toString('hex')}`
-    )
-    const inserted = await deps.pool.query(
-      `insert into plane_queues (queue_id, team_id, cluster_id, name, delivery_delay_seconds)
-       values ($1,$2,$3,$4,$5)
-       on conflict (team_id, cluster_id, name) do nothing
-       returning *`,
-      [queueId, body.teamId, cell, body.name, body.deliveryDelaySeconds ?? null]
-    )
-    if (inserted.rows.length > 0) return c.json({ data: { queue: inserted.rows[0] } }, 201)
-    const [raced] = await rows(
-      deps,
-      `select * from plane_queues
-        where team_id=$1 and cluster_id=$2 and name=$3`,
-      [body.teamId, cell, body.name]
-    )
-    if (!raced) throw new OfControlError(409, 'Queue id collision; retry create')
-    return c.json({ data: { queue: raced } }, 200)
+    const retention = body.messageRetentionPeriodSeconds
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      const existingRows = await rows(
+        client,
+        `select * from plane_queues
+          where team_id=$1 and cluster_id=$2 and name=$3
+          for update`,
+        [body.teamId, cell, body.name]
+      )
+      const existing = existingRows[0]
+      if (existing) {
+        if (
+          retention !== undefined &&
+          Number(existing.message_retention_period_seconds ?? 0) !== retention
+        ) {
+          throw new OfControlError(
+            409,
+            'Queue already exists with a different messageRetentionPeriodSeconds; use PATCH to change it'
+          )
+        }
+        await client.query('commit')
+        return c.json({ data: { queue: existing } }, 200)
+      }
+      if (retention !== undefined) await requireQueueMessageRetentionCapability(client, cell)
+      // Random per-incarnation ids: delete + re-create must not reopen a
+      // dropped physical queue while its purge is still converging.
+      const queueId = generatedId(
+        `${cell}:${body.teamId}:queue:${body.name}:${randomBytes(8).toString('hex')}`
+      )
+      const inserted = await client.query(
+        `insert into plane_queues (queue_id, team_id, cluster_id, name, delivery_delay_seconds, message_retention_period_seconds)
+         values ($1,$2,$3,$4,$5,$6)
+         on conflict (team_id, cluster_id, name) do nothing
+         returning *`,
+        [
+          queueId,
+          body.teamId,
+          cell,
+          body.name,
+          body.deliveryDelaySeconds ?? null,
+          retention ?? null,
+        ]
+      )
+      if (inserted.rows.length > 0) {
+        const queue = inserted.rows[0] as Record<string, unknown>
+        const configOp =
+          retention === undefined
+            ? undefined
+            : await insertQueueConfigOp(client, {
+                cell,
+                queue,
+                messageRetentionPeriodSeconds: retention,
+                submitter: opSubmitter(c),
+              })
+        await client.query('commit')
+        return c.json({ data: { queue, ...(configOp ? { configOp } : {}) } }, 201)
+      }
+      const racedRows = await rows(
+        client,
+        `select * from plane_queues
+          where team_id=$1 and cluster_id=$2 and name=$3
+          for update`,
+        [body.teamId, cell, body.name]
+      )
+      const raced = racedRows[0]
+      if (!raced) throw new OfControlError(409, 'Queue id collision; retry create')
+      if (
+        retention !== undefined &&
+        Number(raced.message_retention_period_seconds ?? 0) !== retention
+      ) {
+        throw new OfControlError(
+          409,
+          'Queue already exists with a different messageRetentionPeriodSeconds; use PATCH to change it'
+        )
+      }
+      await client.query('commit')
+      return c.json({ data: { queue: raced } }, 200)
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
   })
 
   app.patch('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
     const body = parse(patchQueueInput, await readJson(c))
-    const [queue] = await rows(
-      deps,
-      `update plane_queues set delivery_delay_seconds=$3
-        where queue_id=$1 and cluster_id=$2 returning *`,
-      [parse(resourceId, c.req.param('queueId')), c.req.param('cellId'), body.deliveryDelaySeconds]
-    )
-    if (!queue) throw new OfControlError(404, 'Queue not found')
-    return c.json({ data: { queue } })
+    const cell = c.req.param('cellId')
+    const id = parse(resourceId, c.req.param('queueId'))
+    return withAdvisoryLocks(deps, [`queue:${id}`], async (client) => {
+      try {
+        await client.query('begin')
+        const existingRows = await rows(
+          client,
+          'select * from plane_queues where queue_id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+        const existing = existingRows[0]
+        if (!existing) throw new OfControlError(404, 'Queue not found')
+        const retention = body.messageRetentionPeriodSeconds
+        if (retention !== undefined) await requireQueueMessageRetentionCapability(client, cell)
+        const updated = await client.query(
+          `update plane_queues
+             set delivery_delay_seconds=coalesce($3::integer, delivery_delay_seconds),
+                 message_retention_period_seconds=coalesce($4::integer, message_retention_period_seconds)
+           where queue_id=$1 and cluster_id=$2
+           returning *`,
+          [id, cell, body.deliveryDelaySeconds ?? null, retention ?? null]
+        )
+        const queue = updated.rows[0] as Record<string, unknown> | undefined
+        if (!queue) throw new OfControlError(404, 'Queue not found')
+        const configOp =
+          retention === undefined
+            ? undefined
+            : await insertQueueConfigOp(client, {
+                cell,
+                queue,
+                messageRetentionPeriodSeconds: retention,
+                submitter: opSubmitter(c),
+              })
+        await client.query('commit')
+        return c.json({ data: { queue, ...(configOp ? { configOp } : {}) } })
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      }
+    })
   })
 
   /**

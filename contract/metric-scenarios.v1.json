@@ -152,6 +152,12 @@
         },
         {
           "endpoint": "queueStats",
+          "path": "messageRetentionMs",
+          "op": "numberOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
           "path": "consumers",
           "op": "one",
           "proof": "observation"

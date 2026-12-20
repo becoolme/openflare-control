@@ -1410,7 +1410,7 @@ create index if not exists plane_cell_ops_pending_group_seq
 -- bounded by the resource key instead of scanning the cell's whole op history.
 create index if not exists plane_cell_ops_queue_state
   on plane_cell_ops (cell_id, resource_key, seq)
-  where kind in ('QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG');
+  where kind in ('QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG', 'QUEUE_CONFIG');
 
 -- Management-operation observability attribution and completion timing. These
 -- columns are deliberately nullable: rows minted before this migration have no
@@ -2361,6 +2361,13 @@ alter table plane_r2_mounts add column if not exists last_probe text;
 create index if not exists plane_r2_mount_namespace on plane_r2_mounts(namespace);
 alter table plane_r2_mounts add column if not exists detach_op text;
 alter table plane_r2_mounts add column if not exists temporary_until timestamptz;
+
+-- Per-queue message retention desired by the control plane. NULL means the
+-- runtime default (four days); a present value is whole seconds in the
+-- runtime-supported 60 second to 14 day range and is applied through a
+-- QUEUE_CONFIG cell op.
+alter table plane_queues add column if not exists message_retention_period_seconds integer
+  check (message_retention_period_seconds between 60 and 1209600);
 
 alter table plane_queues add column if not exists http_pull boolean not null default false;
 

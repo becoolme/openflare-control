@@ -16329,7 +16329,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_queues",
         "summary": "Create a queue",
-        "description": "Idempotent on `(teamId, name)`: an existing queue returns 200.",
+        "description": "Idempotent on `(teamId, name)`: an existing queue returns 200 when the requested settings do not conflict. `messageRetentionPeriodSeconds` is a whole number of seconds from 60 through 1,209,600 (14 days); absent keeps the runtime default of four days. A requested retention is applied asynchronously through a `QUEUE_CONFIG` cell operation and is refused with 409 when the cell does not advertise `queueMessageRetention`.",
         "tags": [
           "cells",
           "queues"
@@ -16363,6 +16363,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 86400
+                  },
+                  "messageRetentionPeriodSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 1209600
                   }
                 },
                 "required": [
@@ -16387,6 +16392,26 @@
                       "properties": {
                         "queue": {
                           "$ref": "#/components/schemas/Queue"
+                        },
+                        "configOp": {
+                          "type": "object",
+                          "properties": {
+                            "opId": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "statusUrl": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "opId",
+                            "channel",
+                            "statusUrl"
+                          ]
                         }
                       },
                       "required": [
@@ -16413,6 +16438,26 @@
                       "properties": {
                         "queue": {
                           "$ref": "#/components/schemas/Queue"
+                        },
+                        "configOp": {
+                          "type": "object",
+                          "properties": {
+                            "opId": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "statusUrl": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "opId",
+                            "channel",
+                            "statusUrl"
+                          ]
                         }
                       },
                       "required": [
@@ -16545,6 +16590,7 @@
       "patch": {
         "operationId": "patch_cells_by_cellId_queues_by_queueId",
         "summary": "Update queue settings",
+        "description": "At least one setting is required. `messageRetentionPeriodSeconds` is a whole number of seconds from 60 through 1,209,600 (14 days); the catalog update and its ordered `QUEUE_CONFIG` operation commit together, and the request is refused with 409 when the cell does not advertise `queueMessageRetention`.",
         "tags": [
           "cells",
           "queues"
@@ -16578,11 +16624,13 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 86400
+                  },
+                  "messageRetentionPeriodSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 1209600
                   }
                 },
-                "required": [
-                  "deliveryDelaySeconds"
-                ],
                 "additionalProperties": false
               }
             }
@@ -16601,6 +16649,26 @@
                       "properties": {
                         "queue": {
                           "$ref": "#/components/schemas/Queue"
+                        },
+                        "configOp": {
+                          "type": "object",
+                          "properties": {
+                            "opId": {
+                              "type": "string"
+                            },
+                            "channel": {
+                              "type": "string",
+                              "const": "cell"
+                            },
+                            "statusUrl": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "opId",
+                            "channel",
+                            "statusUrl"
+                          ]
                         }
                       },
                       "required": [
@@ -17227,6 +17295,12 @@
                           "type": "string"
                         },
                         "deliveryDelaySeconds": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "messageRetentionMs": {
                           "type": [
                             "number",
                             "null"
@@ -53651,7 +53725,8 @@
                 "QUEUE_SEND",
                 "QUEUE_PULL",
                 "QUEUE_ACK",
-                "QUEUE_HTTP_CONFIG"
+                "QUEUE_HTTP_CONFIG",
+                "QUEUE_CONFIG"
               ]
             }
           },
@@ -72244,6 +72319,18 @@
               }
             ]
           },
+          "message_retention_period_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "http_pull": {
             "type": "boolean"
           },
@@ -72274,6 +72361,7 @@
           "cluster_id",
           "name",
           "delivery_delay_seconds",
+          "message_retention_period_seconds",
           "http_pull",
           "http_max_retries",
           "http_dead_letter_queue",

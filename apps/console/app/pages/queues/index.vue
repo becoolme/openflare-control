@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
+import { intInRange } from '~/utils/queueMessage'
 
 definePageMeta({
   nav: 'Queues',
@@ -31,6 +32,10 @@ const filtered = computed(() => {
 
 const createOpen = ref(false)
 const createName = ref('')
+const createRetention = ref<number | ''>('')
+const createRetentionValid = computed(
+  () => createRetention.value === '' || intInRange(createRetention.value, 60, 1_209_600)
+)
 
 const createError = ref<string | null>(null)
 async function submitCreate() {
@@ -40,13 +45,25 @@ async function submitCreate() {
     createError.value = 'Lowercase letters, digits and dashes.'
     return
   }
-  const done = await action.run(() => apiCreateQueue(activeCell.value, activeTeam.value, name), { success: `queue created` })
+  if (!createRetentionValid.value) {
+    createError.value = t('queues.retentionRange')
+    return
+  }
+  const retention = createRetention.value
+  const done = await action.run(
+    () =>
+      apiCreateQueue(activeCell.value, activeTeam.value, name, {
+        ...(retention === '' ? {} : { messageRetentionPeriodSeconds: retention }),
+      }),
+    { success: `queue created` }
+  )
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
+    createRetention.value = ''
 
     await refresh()
-  } else createError.value = 'Create failed — the name may already exist in this team.'
+  } else createError.value = action.error.value ?? t('queues.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: QueueInfo | null }>({ open: false, x: 0, y: 0, item: null })
@@ -122,6 +139,20 @@ async function submitDelete() {
       <template #title>{{ t('queues.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('queues.queueName') }} <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
+            <label
+              >{{ t('queues.retention') }}
+              <input
+                v-model.number="createRetention"
+                class="inp mono"
+                type="number"
+                min="60"
+                max="1209600"
+                step="1"
+                :placeholder="t('queues.retentionDefault')"
+                :aria-invalid="!createRetentionValid"
+            /></label>
+            <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
+            <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>

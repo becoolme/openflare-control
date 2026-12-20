@@ -48,9 +48,8 @@ function record(id, ok, detail) {
   }
 }
 
-// Negative control 2: narrowing the production PATCH upper bound in a copy
-// must make discovery fail on that schema, even though the create schema
-// still carries the correct bound.
+// Negative control 2: narrowing the production queue delay upper bound in a
+// copy must make discovery fail on the shared write schema bound.
 {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-sensitivity-tree-'))
   try {
@@ -66,11 +65,10 @@ function record(id, ok, detail) {
     )
     const queueFile = path.join(temp, 'apps/plane/src/admin/services/queues.ts')
     const source = fs.readFileSync(queueFile, 'utf8')
-    const needle =
-      'export const patchQueueInput = z\n  .object({ deliveryDelaySeconds: z.number().int().min(0).max(86_400) })'
+    const needle = 'const deliveryDelaySeconds = z.number().int().min(0).max(86_400)'
     const mutated = source.replace(
       needle,
-      'export const patchQueueInput = z\n  .object({ deliveryDelaySeconds: z.number().int().min(0).max(86_399) })'
+      'const deliveryDelaySeconds = z.number().int().min(0).max(86_399)'
     )
     if (mutated === source) throw new Error('sensitivity mutation did not apply')
     // Execute the actual generated legal-upper-bound row through the production

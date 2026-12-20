@@ -78,6 +78,10 @@ describe('queue send op-id handling', () => {
     vi.stubGlobal('useRoute', () => ({ params: { name: 'q1' }, query: { id: 'q1-id' } }))
     vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
     vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+    vi.stubGlobal('useCellCapabilities', () => ({
+      has: () => true,
+      resolving: ref(false),
+    }))
     vi.stubGlobal('useToasts', () => ({ ok, err: vi.fn() }))
     vi.stubGlobal('useAction', () => ({
       pending: ref(false),

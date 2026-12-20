@@ -21,7 +21,7 @@
     },
     {
       "file": "apps/console/app/composables/useConsoleApi.ts",
-      "lines": 1965
+      "lines": 1939
     },
     {
       "file": "apps/console/app/utils/standaloneContainers.ts",
@@ -29,7 +29,7 @@
     },
     {
       "file": "apps/console/test/e2e.backend.test.ts",
-      "lines": 1853
+      "lines": 1818
     },
     {
       "file": "apps/console/test/e2e.browser.test.ts",
@@ -109,7 +109,7 @@
     },
     {
       "file": "apps/plane/src/openapi/schemas.ts",
-      "lines": 1833
+      "lines": 1819
     },
     {
       "file": "apps/plane/src/r2S3.ts",

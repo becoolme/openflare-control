@@ -42,6 +42,48 @@ for (const producer of ['pinned', 'main']) {
   expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
 
+const isObject = (value) => value !== null && typeof value === 'object'
+
+/**
+ * Object keys the runtime main fixture carries that the pinned one does not, as
+ * a map from the parent path (dot-joined, like the reported issues) to the keys.
+ * Runtime main may gain such a key at any time, and the immutable control
+ * generations reject every key they predate, so those rejections follow from
+ * the two fixtures and need no entry above. The key has to be classified when a
+ * pin bump brings it into the pinned fixture.
+ */
+export function addedKeys(mainFixture, pinnedFixture, path = [], found = new Map()) {
+  if (!isObject(mainFixture) || !isObject(pinnedFixture)) return found
+  if (Array.isArray(mainFixture) !== Array.isArray(pinnedFixture)) return found
+  for (const key of Object.keys(mainFixture)) {
+    if (Object.hasOwn(pinnedFixture, key)) {
+      addedKeys(mainFixture[key], pinnedFixture[key], [...path, key], found)
+    } else if (!Array.isArray(mainFixture)) {
+      const parent = path.join('.')
+      found.set(parent, [...(found.get(parent) ?? []), key])
+    }
+  }
+  return found
+}
+
+/**
+ * Drop the given keys from the unknown-key issues reported at their exact path.
+ * Every other issue, and every other key of the same issue, stays as reported.
+ */
+export function withoutAddedKeys(issues, added) {
+  if (!Array.isArray(issues)) return issues
+  return issues.flatMap((issue) => {
+    if (issue?.code !== 'unrecognized_keys' || !added.has(issue.path)) return [issue]
+    const ignored = new Set(added.get(issue.path))
+    const reported = [...String(issue.message).matchAll(/"([^"]+)"/g)].map((match) => match[1])
+    const kept = reported.filter((key) => !ignored.has(key))
+    if (kept.length === reported.length) return [issue]
+    if (kept.length === 0) return []
+    const label = kept.length === 1 ? 'Unrecognized key' : 'Unrecognized keys'
+    return [{ ...issue, message: `${label}: ${kept.map((key) => `"${key}"`).join(', ')}` }]
+  })
+}
+
 export function issueIdentity(issue) {
   return JSON.stringify([issue?.code, issue?.path, issue?.message])
 }

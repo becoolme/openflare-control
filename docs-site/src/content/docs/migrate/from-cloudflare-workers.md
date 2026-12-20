@@ -67,6 +67,10 @@ Search the source for the things that behave differently:
 
 For each binding, find its row in the [mapping table](#binding-mapping) below. Anything in the Unsupported column blocks the migration of that worker.
 
+### Queue message retention
+
+Queue retention is account/resource state rather than wrangler configuration. Inventory each source queue's message retention before cutover. OpenFlare keeps the four-day default when no retention is configured and accepts whole-second values from 60 seconds through 14 days; a custom value also requires the target cell's `queueMessageRetention` capability. Report a requested retention outside that range, or one targeted at a cell without the capability, as a migration blocker instead of silently moving the queue with different expiry behavior.
+
 ## 2. Prepare the target
 
 1. Bring up OpenFlare with the [Quickstart](/getting-started/quickstart/) or [Docker deployment](/docker/overview/).
