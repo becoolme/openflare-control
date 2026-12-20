@@ -2,6 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import LogsExplorer from '~/components/observability/LogsExplorer.vue'
+import { translate, useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
 vi.stubGlobal('computed', computed)
@@ -262,7 +263,7 @@ describe('observability logs URL state', () => {
     await flush()
     await wrapper.find('tbody tr').trigger('click')
     await flush()
-    return wrapper.find('[aria-label="Invocation detail"]')
+    return wrapper.find('.inv-drawer')
   }
 
   it('renders a captured JSON body with masked values marked and summarized', async () => {
@@ -307,6 +308,34 @@ describe('observability logs URL state', () => {
     expect(text).toContain('user')
     expect(text).toContain('amy')
     expect(drawer.findAll('mark.rb-redacted')).toHaveLength(1)
+  })
+
+  it('localizes a request body copy failure in the active locale', async () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const drawer = await mountDrawer({
+        contentType: 'application/json',
+        size: 64,
+        truncated: false,
+        captured: true,
+        body: JSON.stringify({ user: 'amy' }),
+      })
+      expect(drawer.exists()).toBe(true)
+      const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
+      Object.defineProperty(window.navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      })
+      await buttonByText(drawer, translate('zh-CN', 'logsExplorer.requestBody.copyBody'))!.trigger(
+        'click'
+      )
+      await flush()
+      expect(writeText).toHaveBeenCalled()
+      expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
+      expect(drawer.text()).not.toContain('Copy failed')
+    } finally {
+      useI18n().setLocale('en')
+    }
   })
 
   it('explains each not-captured reason with a worker settings link', async () => {

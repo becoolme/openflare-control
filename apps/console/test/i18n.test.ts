@@ -365,6 +365,11 @@ const LOCALIZED_SOURCES = [
   'app/components/GitSourceBindingForm.vue',
   'app/components/GitSourceBindingSummary.vue',
   'app/components/AppSourceSettings.vue',
+  'app/components/VolumeBackups.vue',
+  'app/components/MetricChart.vue',
+  'app/components/ResourceMetricHistory.vue',
+  'app/components/observability/LogsExplorer.vue',
+  'app/components/EdgeSecurity.vue',
   'app/pages/apps/[name]/domains.vue',
   'app/components/HyperdriveConnectionDialog.vue',
   'app/utils/passkeys.ts',
@@ -388,7 +393,9 @@ describe('localized page sources', () => {
     for (const rel of LOCALIZED_SOURCES) {
       const source = readFileSync(join(process.cwd(), rel), 'utf8')
       for (const [, key] of source.matchAll(/\bt\(\s*'([^']+)'/g)) {
-        if (!(key in en)) missing.push(`${rel}: ${key}`)
+        const dynamicPrefix =
+          key.endsWith('.') && Object.keys(en).some((candidate) => candidate.startsWith(key))
+        if (!(key in en) && !dynamicPrefix) missing.push(`${rel}: ${key}`)
       }
       for (const [, prefix] of source.matchAll(/\bt\(\s*`([^`$]+)\$\{/g)) {
         if (!Object.keys(en).some((candidate) => candidate.startsWith(prefix)))

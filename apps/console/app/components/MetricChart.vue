@@ -18,7 +18,7 @@ interface ChartSeries {
   points: ChartPoint[]
   dashed?: boolean
 }
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const props = defineProps<{
   title: string
   series: ChartSeries[]
@@ -37,7 +37,7 @@ const COLORS = [
   'var(--warn, #d9822b)',
   'var(--sky)',
 ]
-const fmt = (v: number) => (props.format ? props.format(v) : v.toLocaleString())
+const fmt = (v: number) => (props.format ? props.format(v) : v.toLocaleString(locale.value))
 
 const sampled = computed(() => props.series.flatMap((s) => s.points.filter((p) => p.v !== null)))
 const hasData = computed(() => sampled.value.length > 0)
@@ -146,7 +146,7 @@ function when(t: number): string {
     domain.value.span > 86_400_000
       ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
       : { hour: '2-digit', minute: '2-digit' }
-  return new Date(t).toLocaleString(undefined, opts)
+  return new Date(t).toLocaleString(locale.value, opts)
 }
 
 // ---- hover / keyboard inspection ----
@@ -225,7 +225,7 @@ const bucketText = computed(() => {
   const current = hover.value
   if (!keyboardInspect.value || !current) return ''
   const values = current.rows
-    .map((row) => `${row.label}: ${row.v === null ? 'no sample' : fmt(row.v)}`)
+    .map((row) => `${row.label}: ${row.v === null ? t('chart.noSample') : fmt(row.v)}`)
     .join('; ')
   return `${when(current.t)} — ${values}`
 })
@@ -249,7 +249,7 @@ const bucketText = computed(() => {
       class="mc-plot"
       data-plot
       tabindex="0"
-      :aria-label="`${title}. Interactive chart values.`"
+      :aria-label="t('chart.plotAria', { title })"
       :aria-describedby="`${instructionsId} ${valuesId}`"
       @pointermove="onMove"
       @pointerdown="onMove"
@@ -257,9 +257,7 @@ const bucketText = computed(() => {
       @blur="onLeave"
       @keydown="onKeydown"
     >
-      <span :id="instructionsId" class="sr-only"
-        >Use the arrow keys to inspect values; Home and End move to the ends.</span
-      >
+      <span :id="instructionsId" class="sr-only">{{ t('chart.keyboardInstructions') }}</span>
       <span :id="valuesId" class="sr-only" aria-live="polite">{{ bucketText }}</span>
       <!-- A fixed ceiling (100% for ratios) is implied by the unit; only an
            auto-scaled axis needs its top labelled. -->
