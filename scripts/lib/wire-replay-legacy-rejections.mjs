@@ -42,27 +42,39 @@ for (const producer of ['pinned', 'main']) {
   expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
 
+const isObject = (value) => value !== null && typeof value === 'object'
+
 /**
- * Capability bits the runtime main fixture advertises that the pinned one does
- * not. Runtime main may gain such a bit at any time, and the immutable control
- * generations reject every bit they predate, so those rejections follow from
- * the two fixtures and need no entry above. The bit has to be classified when a
+ * Object keys the runtime main fixture carries that the pinned one does not, as
+ * a map from the parent path (dot-joined, like the reported issues) to the keys.
+ * Runtime main may gain such a key at any time, and the immutable control
+ * generations reject every key they predate, so those rejections follow from
+ * the two fixtures and need no entry above. The key has to be classified when a
  * pin bump brings it into the pinned fixture.
  */
-export function addedCapabilities(mainAck, pinnedAck) {
-  const pinned = new Set(Object.keys(pinnedAck?.capabilities ?? {}))
-  return Object.keys(mainAck?.capabilities ?? {}).filter((key) => !pinned.has(key))
+export function addedKeys(mainFixture, pinnedFixture, path = [], found = new Map()) {
+  if (!isObject(mainFixture) || !isObject(pinnedFixture)) return found
+  if (Array.isArray(mainFixture) !== Array.isArray(pinnedFixture)) return found
+  for (const key of Object.keys(mainFixture)) {
+    if (Object.hasOwn(pinnedFixture, key)) {
+      addedKeys(mainFixture[key], pinnedFixture[key], [...path, key], found)
+    } else if (!Array.isArray(mainFixture)) {
+      const parent = path.join('.')
+      found.set(parent, [...(found.get(parent) ?? []), key])
+    }
+  }
+  return found
 }
 
 /**
- * Drop the given bits from the unknown-capability issue of an ACK rejection.
- * Every other issue, and every other key of that issue, stays as reported.
+ * Drop the given keys from the unknown-key issues reported at their exact path.
+ * Every other issue, and every other key of the same issue, stays as reported.
  */
-export function withoutCapabilities(issues, capabilities) {
+export function withoutAddedKeys(issues, added) {
   if (!Array.isArray(issues)) return issues
-  const ignored = new Set(capabilities)
   return issues.flatMap((issue) => {
-    if (issue?.code !== 'unrecognized_keys' || issue.path !== 'capabilities') return [issue]
+    if (issue?.code !== 'unrecognized_keys' || !added.has(issue.path)) return [issue]
+    const ignored = new Set(added.get(issue.path))
     const reported = [...String(issue.message).matchAll(/"([^"]+)"/g)].map((match) => match[1])
     const kept = reported.filter((key) => !ignored.has(key))
     if (kept.length === reported.length) return [issue]
