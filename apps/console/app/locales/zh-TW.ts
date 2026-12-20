@@ -3024,6 +3024,16 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appsNew.validation.mountDuplicate': '另一個磁碟區已掛載到此處。',
   'appsNew.validation.catalogHostnameDuplicate': '此主機名稱已用於另一個連接埠。',
   'appsNew.validation.settingRequired': '此設定為必填項。',
+  'appSettings.restartTitle': '重新啟動 {name}？',
+  'appSettings.restartBody':
+    '重新啟動會以目前部署取代所有複本。在取代複本就緒之前，應用程式可能無法使用。',
+  'appSettings.restartConfirm': '重新啟動應用程式',
+  'appSettings.restarting': '重新啟動中…',
+  'appSettings.stopTitle': '停止 {name}？',
+  'appSettings.stopBody':
+    '停止會立即讓所有複本離線。磁碟區、部署歷史和路由會保留，但在你再次啟動之前，應用程式會一直無法使用。',
+  'appSettings.stopConfirm': '停止應用程式',
+  'appSettings.stopping': '停止中…',
   'resourceHistory.noSamples': '此時間段內沒有樣本。',
   'resourceHistory.tryLongerPeriod': '請嘗試更長的時間段。',
   'resourceHistory.show7Days': '顯示 7 天',
