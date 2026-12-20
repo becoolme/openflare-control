@@ -133,7 +133,9 @@ const runBusy = (target: string) => {
  * closing cron log lands asynchronously. Clear the one-shot timer on unmount
  * so leaving the tab cancels the pending request. */
 let lastRunRefresh: ReturnType<typeof setTimeout> | null = null
+let unmounted = false
 function scheduleLastRunRefresh() {
+  if (unmounted) return
   if (lastRunRefresh) clearTimeout(lastRunRefresh)
   lastRunRefresh = setTimeout(() => {
     lastRunRefresh = null
@@ -141,6 +143,7 @@ function scheduleLastRunRefresh() {
   }, 2_000)
 }
 onBeforeUnmount(() => {
+  unmounted = true
   if (lastRunRefresh) clearTimeout(lastRunRefresh)
   lastRunRefresh = null
 })

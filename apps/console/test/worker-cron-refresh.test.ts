@@ -105,4 +105,25 @@ describe('worker cron manual run refresh', () => {
       vi.useRealTimers()
     }
   })
+
+  it('does not refresh when a manual run finishes after unmount', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(CronPage, { global: { stubs } })
+      await flushPromises()
+      const logCalls = () => api.mock.calls.filter(([url]) => String(url).includes('/logs')).length
+      expect(logCalls()).toBe(1)
+
+      await buttonWith(wrapper, 'Run now')!.trigger('click')
+      await flushPromises()
+      wrapper.unmount()
+      releaseOp({ status: 'DONE', result: { outcome: 'ok' } })
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(logCalls()).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
