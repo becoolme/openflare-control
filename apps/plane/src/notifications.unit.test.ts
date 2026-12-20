@@ -6,6 +6,7 @@ import {
   blockedEgressHost,
   globallyRoutableIp,
   internalHostname,
+  normalizeHostname,
   resolvesGloballyRoutable,
 } from './outboundUrl.js'
 import { REDACTED, looksLikeCredential, redactJson, redactText } from './redaction.js'
@@ -103,6 +104,14 @@ describe('outbound address policy', () => {
     expect(await resolvesGloballyRoutable('example.com', privateDns)).toBe(false)
     expect(internalHostname('LOCALHOST.')).toBe(true)
     expect(internalHostname('instance-data')).toBe(true)
+  })
+
+  it('normalizes trailing root dots before rejecting loopback names', () => {
+    for (const hostname of ['localhost.', 'localhost..']) {
+      expect(normalizeHostname(hostname), hostname).toBe('localhost')
+      expect(blockedEgressHost(hostname, 'public'), hostname).toBe(true)
+      expect(blockedEgressHost(hostname, 'private-network'), hostname).toBe(true)
+    }
   })
 
   it('applies one shared module with a public and a private-network policy', () => {
