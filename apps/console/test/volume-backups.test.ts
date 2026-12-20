@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   computed,
@@ -420,6 +422,19 @@ describe('Backups → Apps', () => {
     const rows = w.findAll('tr.sk-row')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows[0]!.findAll('td')).toHaveLength(12)
+  })
+
+  it('scrolls the volumes table inside a wrapper instead of on the table', async () => {
+    api.mockResolvedValue(listing([volume()]))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const wrap = w
+      .findAll('div')
+      .find((el) => (el.element as HTMLElement).style.overflowX === 'auto')
+    expect(wrap).toBeDefined()
+    expect(wrap!.find('table.vb-tbl').exists()).toBe(true)
+    const source = readFileSync(join(process.cwd(), 'app/components/VolumeBackups.vue'), 'utf8')
+    expect(source).not.toMatch(/\.vb-tbl\s*\{[^}]*overflow-x/)
   })
 
   it('lists volumes with policy, capability, deleted label and failure code', async () => {

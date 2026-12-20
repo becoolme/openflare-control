@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -1140,5 +1142,29 @@ describe('observability logs loading states', () => {
     route.query = { since: '1700000000000', until: '1700604800000' }
     await flush()
     expect(calls('/logs/stats').at(-1)).toContain('interval=7200000')
+  })
+})
+
+describe('observability logs narrow filter grid', () => {
+  it('spans the where clause across two columns only at 420px and wider', async () => {
+    route.query = {}
+    api.mockReset()
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      return Promise.resolve({ logs: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    const where = wrapper.get('input.logs-where')
+    expect(where.attributes('style')).toBeUndefined()
+    const source = readFileSync(
+      join(process.cwd(), 'app/components/observability/LogsExplorer.vue'),
+      'utf8'
+    )
+    expect(source).not.toMatch(/style="grid-column: span 2"/)
+    expect(source).toMatch(
+      /@media \(min-width: 420px\) \{\s*\.logs-where \{\s*grid-column: span 2;/
+    )
   })
 })
