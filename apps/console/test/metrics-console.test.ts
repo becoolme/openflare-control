@@ -259,6 +259,9 @@ describe('MetricChart', () => {
       /@media \(max-width: 520px\) \{[\s\S]*?\.mc-tip,\s*\.mc-tip\.flip \{[\s\S]*?min-width: 0;[\s\S]*?max-width: 100%;[\s\S]*?white-space: normal;/
     )
     expect(source).toMatch(/\.mc-tip\.flip \{\s*left: auto;\s*right: 0;/)
+    expect(source).toContain("'--mc-tip-x': `${hover.pct}%`")
+    expect(source).toContain('left: var(--mc-tip-x);')
+    expect(source).not.toContain(':style="{ left: `${hover.pct}%` }"')
   })
 
   it('shows a crosshair and every series value at the hovered bucket', async () => {

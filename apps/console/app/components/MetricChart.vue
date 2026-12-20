@@ -426,6 +426,7 @@ const bucketText = computed(() => {
     margin-left: 0;
     transform: none;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .mc-tip {
     left: 0;

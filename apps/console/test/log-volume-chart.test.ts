@@ -67,6 +67,9 @@ describe('log volume chart', () => {
       /@media \(max-width: 520px\) \{[\s\S]*?\.lv-tip,\s*\.lv-tip\.flip \{[\s\S]*?min-width: 0;[\s\S]*?max-width: 100%;[\s\S]*?white-space: normal;/
     )
     expect(source).toMatch(/\.lv-tip\.flip \{\s*left: auto;\s*right: 0;/)
+    expect(source).toContain("'--lv-tip-x': `${activeCenter}%`")
+    expect(source).toContain('left: var(--lv-tip-x);')
+    expect(source).not.toContain(':style="{ left: `${activeCenter}%` }"')
   })
 
   it('separates loading, unavailable, empty and refreshing', async () => {

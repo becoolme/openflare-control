@@ -423,6 +423,7 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
     margin-left: 0;
     transform: none;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .lv-tip {
     left: 0;
