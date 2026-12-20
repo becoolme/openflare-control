@@ -73,7 +73,11 @@ export async function remapExceptionLogRecords(
   }
 
   if (selectedVersion.size === 0) return records
-  const versionIds = [...new Set(selectedVersion.values())]
+  const targets = new Map<string, { workerId: string; versionId: string }>()
+  for (const [record, versionId] of selectedVersion) {
+    targets.set(keyOf(record.workerId, versionId), { workerId: record.workerId, versionId })
+  }
+  const pairs = [...targets.values()]
   const resolved = await pool.query<{
     version_id: string
     worker_id: string
@@ -81,11 +85,12 @@ export async function remapExceptionLogRecords(
     sha256: string
   }>(
     `select v.version_id, v.worker_id, s.source_map, s.sha256
-       from plane_versions v
+       from unnest($1::text[], $2::text[]) as p(worker_id, version_id)
+       join plane_versions v
+         on v.worker_id = p.worker_id and v.version_id = p.version_id
        join plane_bundle_source_maps s
-         on s.worker_id = v.worker_id and s.bundle_sha256 = v.bundle_sha256
-      where v.version_id = any($1::text[])`,
-    [versionIds]
+         on s.worker_id = v.worker_id and s.bundle_sha256 = v.bundle_sha256`,
+    [pairs.map((pair) => pair.workerId), pairs.map((pair) => pair.versionId)]
   )
   const maps = new Map<string, { sourceMap: string; sha256: string }>()
   for (const row of resolved.rows) {
