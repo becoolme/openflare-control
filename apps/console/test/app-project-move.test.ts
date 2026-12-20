@@ -172,6 +172,44 @@ describe('AppProjectMove', () => {
     expect(projectValues()).not.toContain('stale-team-project')
   })
 
+  it('clears project options when the team becomes empty', async () => {
+    const second = deferred<unknown>()
+    api.mockImplementation((path: string) => {
+      if (path === '/api/v1/teams/team/projects')
+        return Promise.resolve({
+          projects: [{ name: 'old-team-project', environments: [{ name: 'production' }] }],
+        })
+      if (path === '/api/v1/teams/other/projects') return second.promise
+      return Promise.resolve({})
+    })
+    const panel = mount(AppProjectMove, {
+      props,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    const projectValues = () =>
+      panel
+        .findAll('form select')[0]!
+        .findAll('option')
+        .map((option) => option.attributes('value'))
+    expect(projectValues()).toContain('old-team-project')
+
+    await panel.setProps({ teamId: 'other' })
+    await flushPromises()
+    expect(panel.find('[role="status"]').exists()).toBe(true)
+    await panel.setProps({ teamId: '' })
+    await flushPromises()
+
+    expect(panel.find('[role="status"]').exists()).toBe(false)
+    expect(projectValues()).toEqual(['source'])
+
+    second.resolve({
+      projects: [{ name: 'stale-team-project', environments: [{ name: 'production' }] }],
+    })
+    await flushPromises()
+    expect(projectValues()).toEqual(['source'])
+  })
+
   it('ignores a late project list failure for a previous team', async () => {
     const first = deferred<unknown>()
     api.mockImplementation((path: string) => {
