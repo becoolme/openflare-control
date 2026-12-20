@@ -7,7 +7,11 @@ import { secretContexts } from './secretContexts.js'
 import { FailureBudget, insertAuditEvent, requestIdOf, requestIp } from './audit.js'
 import { r2CellPayload } from './admin/services/r2.js'
 import { rfc3986 } from './s3Client.js'
-import { xmlEscape, xmlUnescape } from './r2S3Xml.js'
+import { parseDeleteObjectsXml } from './r2S3DeleteXml.js'
+import { S3Error } from './r2S3Error.js'
+import { xmlEscape } from './r2S3Xml.js'
+
+export { S3Error }
 
 /**
  * S3-compatible data endpoint for R2 buckets (path style).
@@ -44,18 +48,6 @@ const RESERVED_TOP_LEVEL = new Set([
 ])
 
 const authFailureBudget = new FailureBudget(1000, 60_000, 'r2-s3-auth-failure')
-
-export class S3Error extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly headers: Record<string, string> = {}
-  ) {
-    super(message)
-    this.name = 'S3Error'
-  }
-}
 
 export interface R2S3Token {
   id: string
@@ -1380,30 +1372,8 @@ async function deleteObjects(
   body: Buffer,
   requestId: string
 ): Promise<Response> {
-  const xml = body.toString('utf8')
-  if (!/<Delete[\s>]/.test(xml)) {
-    throw new S3Error(
-      400,
-      'MalformedXML',
-      'The XML you provided was not well-formed or did not validate against our published schema.'
-    )
-  }
-  const keys: string[] = []
-  for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
-    const key = xmlUnescape(match[1] ?? '')
-    if (!key || Buffer.byteLength(key, 'utf8') > 1024) {
-      throw new S3Error(400, 'InvalidArgument', 'One or more object keys are invalid')
-    }
-    keys.push(key)
-  }
-  if (keys.length === 0) {
-    throw new S3Error(400, 'MalformedXML', 'The Delete request did not include any Key elements.')
-  }
-  if (keys.length > 1000) {
-    throw new S3Error(400, 'MalformedXML', 'A Delete request may contain at most 1000 keys.')
-  }
+  const { keys, quiet } = parseDeleteObjectsXml(body.toString('utf8'))
   await callR2Op(c, deps, token, bucket, 'R2_DELETE', { keys })
-  const quiet = /<Quiet>\s*true\s*<\/Quiet>/i.test(xml)
   const deleted = quiet
     ? ''
     : keys.map((key) => `<Deleted><Key>${xmlEscape(key)}</Key></Deleted>`).join('')
