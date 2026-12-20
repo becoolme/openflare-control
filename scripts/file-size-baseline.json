@@ -145,7 +145,7 @@
     },
     {
       "file": "scripts/all-in-one-reconcile.mjs",
-      "lines": 1703
+      "lines": 1666
     },
     {
       "file": "scripts/of-k8s-check.mjs",
@@ -157,7 +157,7 @@
     },
     {
       "file": "scripts/test/all-in-one-reconcile.test.mjs",
-      "lines": 1583
+      "lines": 1429
     }
   ]
 }
