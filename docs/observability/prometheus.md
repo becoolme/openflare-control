@@ -70,6 +70,11 @@ normal 404.
   `openflare_ingest_writer_rejected_overflow` gauges expose queue depth,
   the bounded queue size and process-local writer failure counters; those
   counters reset when the plane process restarts.
+- `openflare_ingest_reader_state{reader="...",state="..."}` and the matching
+  `openflare_ingest_reader_pending`, `openflare_ingest_reader_active`,
+  `openflare_ingest_reader_max_pending`, `openflare_ingest_reader_crashes` and
+  `openflare_ingest_reader_rejected_overflow` gauges report the log
+  reader/delete worker separately from the ingest writer series.
 - `openflare_metrics_truncated` is `1` only when a scrape hit
   `PLANE_PROMETHEUS_MAX_SERIES`.
 

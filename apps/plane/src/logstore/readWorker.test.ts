@@ -66,6 +66,81 @@ async function waitFor(condition: () => boolean, label: string): Promise<void> {
 }
 
 describe('LogStore reader worker', () => {
+  it('reports an idle reader status before the first read starts', async () => {
+    const f = fixture({ readQueueMax: 5 })
+    try {
+      expect(f.store.readerStatus()).toEqual({
+        state: 'idle',
+        pending: 0,
+        active: 0,
+        maxPending: 5,
+        crashes: 0,
+        rejectedOverflow: 0,
+        lastCrashAtMs: null,
+      })
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  it('reports a running reader after a read', async () => {
+    const f = fixture()
+    try {
+      await f.store.query({ limit: 10 })
+      expect(f.store.readerStatus()).toMatchObject({
+        state: 'running',
+        pending: 0,
+        active: 0,
+        maxPending: LOG_READER_QUEUE_MAX,
+        crashes: 0,
+        rejectedOverflow: 0,
+      })
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  it('counts rejected overflow on the reader queue', async () => {
+    const f = fixture({ readQueueMax: 2 })
+    const blocker = new DatabaseSync(join(f.dir, `${dayForTs(NOW)}.db`))
+    try {
+      f.store.writeBatchInline('cell-a', 'boot-1', [record({ seq: 1 })])
+      blocker.exec('pragma busy_timeout = 0')
+      blocker.exec('begin immediate')
+
+      const first = f.store.deleteTeamRows('team-a')
+      const second = f.store.query({ cellId: 'cell-a', since: NOW - 1000, limit: 10 })
+      await expect(f.store.query({ cellId: 'cell-a', limit: 10 })).rejects.toMatchObject({
+        status: 503,
+        errorCode: 'OF_RESOURCE_BUSY',
+      })
+      await waitFor(() => f.store.readerStatus().state === 'running', 'reader running')
+      expect(f.store.readerStatus()).toMatchObject({
+        pending: 2,
+        active: expect.any(Number),
+        maxPending: 2,
+        rejectedOverflow: 1,
+      })
+
+      blocker.exec('rollback')
+      blocker.close()
+      expect(await first).toBe(1)
+      expect((await second).logs).toEqual([])
+    } finally {
+      try {
+        blocker.exec('rollback')
+      } catch {
+        // ignore: already rolled back
+      }
+      try {
+        blocker.close()
+      } catch {
+        // ignore: already closed
+      }
+      await f.cleanup()
+    }
+  })
+
   it('runs all read and delete operations off the main thread and keeps typed errors', async () => {
     const f = fixture()
     try {
