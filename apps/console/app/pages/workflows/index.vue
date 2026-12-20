@@ -288,12 +288,12 @@ async function submitDelete() {
         <span v-if="!listLoading" class="muted" style="font-size: 12.5px">{{ t('hyperdrive.ofCount', { from: filtered.length, total: workflows.length }) }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>{{ t('workflows.table.workflow') }}</th><th>{{ t('workers.table.worker') }}</th><th>{{ t('workflows.table.class') }}</th><th style="text-align: right">{{ t('workflows.instances') }}</th><th style="text-align: right">{{ t('workflows.table.storage') }}</th><th style="text-align: right">{{ t('workflows.ops') }}</th><th style="text-align: right">{{ t('workflows.table.pending') }}</th><th>{{ t('workflows.table.sampled') }}</th><th></th></tr></thead>
+        <thead><tr><th>{{ t('workflows.table.workflow') }}</th><th>{{ t('workers.table.worker') }}</th><th>{{ t('workflows.table.class') }}</th><th style="text-align: right">{{ t('workflows.instances') }}</th><th style="text-align: right">{{ t('workflows.table.storage') }}</th><th style="text-align: right">{{ t('workflows.ops') }}</th><th style="text-align: right">{{ t('workflows.table.pending') }}</th><th>{{ t('workflows.table.sampled') }}</th><th>{{ t('workflows.table.admission') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="listLoading" :cols="9" :label="t('workflows.loading')" />
-          <tr v-else-if="error"><td colspan="9" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="workflows.length === 0"><td colspan="9" class="muted" style="padding: 18px">{{ t('workflows.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="9" @clear="query = ''" />
+          <UiSkeletonRows v-if="listLoading" :cols="10" :label="t('workflows.loading')" />
+          <tr v-else-if="error"><td colspan="10" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="workflows.length === 0"><td colspan="10" class="muted" style="padding: 18px">{{ t('workflows.empty') }}</td></tr>
+          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="10" @clear="query = ''" />
           <tr v-for="w in filtered" :key="w.workflowId" @contextmenu="openRowMenu($event, w)">
             <td><div class="nm"><NuxtLink :to="`/workflows/${encodeURIComponent(w.name)}?workerId=${encodeURIComponent(w.workerId)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workflowId }}</div></td>
             <td><span class="wk">{{ w.workerId }}</span></td>
@@ -303,6 +303,7 @@ async function submitDelete() {
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.ops ?? '—') }}</template></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.pendingOps ?? '—') }}</template></td>
             <td class="num muted"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : t('workflows.waiting')) }}</template></td>
+            <td class="sm"><span class="mono">{{ w.admissionMode ?? 'reject' }}</span><div v-if="w.queueDepthLimit != null" class="sm muted">{{ t('workflows.table.queueDepth', { depth: w.queueDepthLimit }) }}</div></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: w.name })" @click.stop="openRowMenu($event, w)" /></td>
           </tr>
         </tbody>

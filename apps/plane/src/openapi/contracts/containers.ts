@@ -1025,6 +1025,8 @@ export const containersContracts: Record<string, OperationContract> = {
           successRetentionMs: z.number().nullable(),
           errorRetentionMs: z.number().nullable(),
           concurrencyLimit: z.number().nullable(),
+          admissionMode: z.enum(['reject', 'queue']).nullable(),
+          queueDepthLimit: z.number().nullable(),
         })
       ),
       hyperdrive: z.array(

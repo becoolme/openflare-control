@@ -28,7 +28,7 @@ Some features depend on what the cell advertises. A request for an unadvertised 
 | --- | --- |
 | `cachePurge` | Cache purge |
 | `secretsStore` | Secrets Store |
-| `workflows`, `workflowsCrossWorker` | Workflows, and cross-worker workflows |
+| `workflows`, `workflowsCrossWorker`, `workflowsQueueAdmission` | Workflows, cross-worker workflows, and queued admission with queue depth limits |
 | `quotas`, `quotasOutboundConnections` | Execution limits, and the outbound connections limit |
 | `storagePurge`, `vectorizePurge` | Storage purge and Vectorize purge operations |
 | `jsonBindings` | Typed JSON variables served to the worker |

@@ -159,6 +159,15 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
+    // Queued workflow admission landed in the runtime desired contract
+    // without an ACK capability bit (becoolme/openflare#1240). Older cells
+    // reject the unknown workflow fields and refuse the whole snapshot, so
+    // the control plane gates publication on `workflowsQueueAdmission`;
+    // remove this entry and gate on the runtime bit once reported.
+    name: 'workflowsQueueAdmission',
+    issue: 'becoolme/openflare#1240',
+  },
+  {
     // The pinned runtime does not report `versionTrafficSplits` yet: the
     // cell-side weighted routing of `trafficSplit` on `WorkerDesired`
     // (becoolme/openflare#1234) is merged but newer than the pin. Remove this

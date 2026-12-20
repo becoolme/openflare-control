@@ -1855,6 +1855,7 @@ export type Op = {
   status: string
   result: unknown
   error: string | null
+  errorCode: string | null
   expiresAt: string | null
   createdAt: string | null
   bookmark?: string | null
@@ -2718,6 +2719,8 @@ export type Workflow = {
   success_retention_ms: string | number | null
   error_retention_ms: string | number | null
   concurrency_limit: number | null
+  admission_mode: 'reject' | 'queue' | null
+  queue_depth_limit: number | null
   created_at: string
   config_etag: string
 }

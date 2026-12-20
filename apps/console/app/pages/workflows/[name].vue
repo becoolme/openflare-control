@@ -26,6 +26,8 @@ interface WfRow {
   name: string
   className: string
   teamId: string
+  admissionMode: 'reject' | 'queue' | null
+  queueDepthLimit: number | null
 }
 const wf = ref<WfRow | null>(null)
 const notFound = ref(false)
@@ -347,7 +349,7 @@ async function confirmTerminate() {
       <div style="min-width: 0; overflow-wrap: anywhere">
         <div class="gl" style="margin-bottom: 6px">{{ t('workflowDetail.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ wf.name }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink></p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink> · {{ t('workflowDetail.admissionMode') }} <span class="mono" style="color: var(--t2)">{{ wf.admissionMode ?? 'reject' }}</span><template v-if="wf.queueDepthLimit != null"> · {{ t('workflowDetail.queueDepthLimit') }} <span class="mono" style="color: var(--t2)">{{ wf.queueDepthLimit }}</span></template></p>
       </div>
       <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('workflowDetail.newInstance') }}</UiButton>
     </div>

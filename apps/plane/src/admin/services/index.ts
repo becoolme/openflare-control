@@ -60,7 +60,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
     )
     const workflows = await rows(
       deps,
-      'select workflow_id, binding, config_etag, limits_steps, service_worker_id, worker_id, name, class_name, team_id, success_retention_ms, error_retention_ms, concurrency_limit from plane_workflows where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
+      'select workflow_id, binding, config_etag, limits_steps, service_worker_id, worker_id, name, class_name, team_id, success_retention_ms, error_retention_ms, concurrency_limit, admission_mode, queue_depth_limit from plane_workflows where cluster_id=$1 and ($2::text is null or team_id=$2) order by name',
       scope
     )
     const hyperdrive = await rows(
@@ -147,6 +147,8 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
             r.success_retention_ms == null ? null : Number(r.success_retention_ms),
           errorRetentionMs: r.error_retention_ms == null ? null : Number(r.error_retention_ms),
           concurrencyLimit: r.concurrency_limit == null ? null : Number(r.concurrency_limit),
+          admissionMode: r.admission_mode == null ? null : String(r.admission_mode),
+          queueDepthLimit: r.queue_depth_limit == null ? null : Number(r.queue_depth_limit),
         })),
         vectorize: vectorize.map((r) => ({
           indexId: r.index_id,

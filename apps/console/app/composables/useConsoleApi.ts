@@ -320,6 +320,8 @@ export interface WorkflowInfo {
   name: string
   class_name: string
   created_at: string
+  admission_mode: 'reject' | 'queue' | null
+  queue_depth_limit: number | null
 }
 
 export interface ServiceCatalog {
@@ -347,6 +349,8 @@ export interface ServiceCatalog {
     successRetentionMs: number | null
     errorRetentionMs: number | null
     concurrencyLimit: number | null
+    admissionMode: 'reject' | 'queue' | null
+    queueDepthLimit: number | null
     workerId: string
     name: string
     className: string

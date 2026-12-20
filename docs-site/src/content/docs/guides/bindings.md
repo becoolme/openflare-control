@@ -130,7 +130,7 @@ Status: **Partial**. Secrets Store is implemented (a `SECRETS_STORE` binding typ
 
 - **Config:** `[[workflows]]`; `of deploy` upserts declarations.
 - **Manage:** `of workflows list|upsert|delete|stats|instances`, `of wfop`.
-- **Limits:** `limits.steps` at most 100,000. Workflow tenants never freeze.
+- **Limits:** `limits.steps` at most 100,000. `admission_mode = "queue"` (default `reject`) queues instances over `concurrency_limit` up to `queue_depth_limit` (1–100,000; default 10,000); queue-full creates fail with `workflow.queue_full`. Cells must report `workflowsQueueAdmission` for either admission field. Workflow tenants never freeze.
 
 ## Other bindings
 

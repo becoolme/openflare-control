@@ -21,6 +21,7 @@ export const Op = named(
     status: z.string(),
     result: z.unknown(),
     error: z.string().nullable(),
+    errorCode: z.string().nullable(),
     expiresAt: timestamp,
     createdAt: timestamp,
     bookmark: z
@@ -260,6 +261,8 @@ export const Workflow = named(
     success_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
     error_retention_ms: z.union([z.string(), z.number().int()]).nullable(),
     concurrency_limit: z.number().int().nullable(),
+    admission_mode: z.enum(['reject', 'queue']).nullable(),
+    queue_depth_limit: z.number().int().nullable(),
     created_at: z.string(),
     config_etag: z.string(),
   }),
