@@ -17,17 +17,26 @@ const action = useAction()
 const projects = ref<ProjectInfo[]>([])
 const projectsPending = ref(false)
 const projectsError = ref<string | null>(null)
+let projectsSeq = 0
 async function loadProjects() {
-  if (!props.teamId) return
+  const seq = ++projectsSeq
+  if (!props.teamId) {
+    projects.value = []
+    projectsPending.value = false
+    projectsError.value = null
+    return
+  }
   projectsPending.value = true
   projectsError.value = null
   try {
     const result = await consoleApi<{ projects?: ProjectInfo[] }>(projectsApiPath(props.teamId))
+    if (seq !== projectsSeq) return
     projects.value = result.projects ?? []
   } catch (error) {
-    projectsError.value = error instanceof Error ? error.message : String(error)
+    if (seq === projectsSeq)
+      projectsError.value = error instanceof Error ? error.message : String(error)
   } finally {
-    projectsPending.value = false
+    if (seq === projectsSeq) projectsPending.value = false
   }
 }
 watch(

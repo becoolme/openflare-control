@@ -127,4 +127,40 @@ describe('AppProjectMove', () => {
     await flushPromises()
     expect(panel.get('.dlg').find('[role="alert"]').exists()).toBe(false)
   })
+  it('ignores a late project list response for a previous team', async () => {
+    let resolveFirst!: (value: unknown) => void
+    api.mockImplementation((path: string) => {
+      if (path === '/api/v1/teams/team/projects')
+        return new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+      if (path === '/api/v1/teams/other/projects')
+        return Promise.resolve({
+          projects: [{ name: 'new-team-project', environments: [{ name: 'production' }] }],
+        })
+      return Promise.resolve({})
+    })
+    const panel = mount(AppProjectMove, {
+      props,
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+
+    await panel.setProps({ teamId: 'other' })
+    await flushPromises()
+
+    const projectValues = () =>
+      panel
+        .findAll('form select')[0]!
+        .findAll('option')
+        .map((option) => option.attributes('value'))
+    expect(projectValues()).toContain('new-team-project')
+
+    resolveFirst({
+      projects: [{ name: 'stale-team-project', environments: [{ name: 'production' }] }],
+    })
+    await flushPromises()
+    expect(projectValues()).toContain('new-team-project')
+    expect(projectValues()).not.toContain('stale-team-project')
+  })
 })
