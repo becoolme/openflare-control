@@ -92,6 +92,9 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Expired-row pruning (admin/cliAuth.ts) scans by expiry.
+create index if not exists plane_cli_auth_codes_expiry
+  on plane_cli_auth_codes(expires_at);
 -- Approver identity for revocation-aware exchange: a code approved through
 -- an admin console session dies with that session; one approved directly
 -- with the master token dies when the master credential family (admin
@@ -463,6 +466,9 @@ alter table plane_mfa_challenges add column if not exists action text;
 alter table plane_mfa_challenges add column if not exists resource text;
 create index if not exists plane_mfa_challenges_principal
   on plane_mfa_challenges(principal_kind, login);
+-- Retention drops unanswered challenges by expiry.
+create index if not exists plane_mfa_challenges_expiry
+  on plane_mfa_challenges(expires_at);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
 -- code check is counted here before it is evaluated, so concurrent requests
 -- and other plane instances share one budget. `bucket` is 'addr:<client
@@ -1491,6 +1497,12 @@ create table if not exists plane_r2_buckets (
   cluster_id text not null,
   created_at timestamptz not null default now()
 );
+-- Cell-scoped catalog reads and team-scoped cleanup both need to find buckets
+-- without scanning every cell's rows.
+create index if not exists plane_r2_buckets_cluster_team
+  on plane_r2_buckets(cluster_id, team_id);
+create index if not exists plane_r2_buckets_team
+  on plane_r2_buckets(team_id);
 
 create table if not exists plane_kv_namespaces (
   namespace_id text primary key,
@@ -2368,6 +2380,9 @@ create table if not exists plane_oauth_authorization_codes (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_plane_oauth_codes_client on plane_oauth_authorization_codes(client_id);
+-- Credential-scrubbing and client-cleanup retention queries filter by expiry.
+create index if not exists idx_plane_oauth_codes_expires_at
+  on plane_oauth_authorization_codes(expires_at);
 
 create table if not exists plane_oauth_tokens (
   access_token_hash text primary key,
