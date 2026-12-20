@@ -66,6 +66,7 @@ maybe('worker vars merge and revision', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('worker-vars-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('worker-vars-secrets-key-0001'),
+      activationAckTimeoutMs: 0,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -300,6 +301,101 @@ maybe('worker vars merge and revision', () => {
     })
     expect(jsonWrite.status).toBe(201)
     expect((await call('GET', workerPath)).body.data.varsRevision).toBe(6)
+  })
+
+  it('enforces expectedVarsRevision at activation of a staged version', async () => {
+    const workerPath = await createWorker(`staged-${suffix}`)
+    expect((await deploy(workerPath, `st1-${suffix}`, { KEEP: 'base' })).status).toBe(201)
+    expect((await call('PUT', `${workerPath}/vars/LIVE`, { value: 'one' })).status).toBe(200)
+    const revision = (await call('GET', workerPath)).body.data.varsRevision as number
+
+    const versionId = `st2-${suffix}`
+    const staged = await call('POST', `${workerPath}/versions`, {
+      versionId,
+      bundleSha256: bundleDigest,
+      bundleBytes: bundle.byteLength,
+      vars: { REPLACED: 'new' },
+      keepVars: false,
+      expectedVarsRevision: revision,
+    })
+    expect(staged.status).toBe(201)
+    expect((await call('PUT', `${workerPath}/vars/LIVE`, { value: 'two' })).status).toBe(200)
+
+    const activate = await call('POST', `${workerPath}/versions/${versionId}/activate`, {})
+    expect(activate.status).toBe(409)
+    expect(activate.body.error.code).toBe('OF_WORKER_VARS_REVISION_CONFLICT')
+    const detail = await call('GET', workerPath)
+    expect(detail.body.data.varsRevision).toBe(revision + 1)
+    expect(detail.body.data.vars).toEqual([
+      { key: 'KEEP', value: 'base' },
+      { key: 'LIVE', value: 'two' },
+    ])
+    expect(detail.body.data.worker.activeVersionId).toBe(`st1-${suffix}`)
+  })
+
+  it('allows activation at the recorded revision and clears the precondition afterward', async () => {
+    const workerPath = await createWorker(`staged-ok-${suffix}`)
+    expect((await deploy(workerPath, `so1-${suffix}`, { KEEP: 'base' })).status).toBe(201)
+    const revision = (await call('GET', workerPath)).body.data.varsRevision as number
+
+    const versionId = `so2-${suffix}`
+    expect(
+      (
+        await call('POST', `${workerPath}/versions`, {
+          versionId,
+          bundleSha256: bundleDigest,
+          bundleBytes: bundle.byteLength,
+          vars: { REPLACED: 'new' },
+          keepVars: false,
+          expectedVarsRevision: revision,
+        })
+      ).status
+    ).toBe(201)
+
+    const activate = await call('POST', `${workerPath}/versions/${versionId}/activate`, {})
+    expect(activate.status).toBe(202)
+    let detail = await call('GET', workerPath)
+    expect(detail.body.data.worker.activeVersionId).toBe(versionId)
+    expect(await textVars(workerPath)).toEqual({ REPLACED: 'new' })
+    expect(detail.body.data.varsRevision).toBe(revision + 1)
+
+    expect((await call('PUT', `${workerPath}/vars/LIVE`, { value: 'later' })).status).toBe(200)
+    const rollback = await call('POST', `${workerPath}/versions/${versionId}/activate`, {})
+    expect(rollback.status).toBe(202)
+    detail = await call('GET', workerPath)
+    expect(detail.body.data.varsRevision).toBe(revision + 3)
+    expect(await textVars(workerPath)).toEqual({ REPLACED: 'new' })
+  })
+
+  it('does not pin expectedVarsRevision when keepVars is true', async () => {
+    const workerPath = await createWorker(`staged-merge-${suffix}`)
+    expect((await deploy(workerPath, `sm1-${suffix}`, { KEEP: 'base' })).status).toBe(201)
+    const revision = (await call('GET', workerPath)).body.data.varsRevision as number
+
+    const versionId = `sm2-${suffix}`
+    expect(
+      (
+        await call('POST', `${workerPath}/versions`, {
+          versionId,
+          bundleSha256: bundleDigest,
+          bundleBytes: bundle.byteLength,
+          vars: { DEPLOYED: 'new' },
+          keepVars: true,
+          expectedVarsRevision: revision,
+        })
+      ).status
+    ).toBe(201)
+    expect((await call('PUT', `${workerPath}/vars/LIVE`, { value: 'kept' })).status).toBe(200)
+
+    const activate = await call('POST', `${workerPath}/versions/${versionId}/activate`, {})
+    expect(activate.status).toBe(202)
+    const detail = await call('GET', workerPath)
+    expect(detail.body.data.worker.activeVersionId).toBe(versionId)
+    expect(await textVars(workerPath)).toEqual({
+      DEPLOYED: 'new',
+      KEEP: 'base',
+      LIVE: 'kept',
+    })
   })
 
   it('validates merged env name collisions and the merged env budget at activation', async () => {

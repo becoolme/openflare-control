@@ -875,8 +875,14 @@ variable state. Direct text-var writes and version activation increment it;
 secret writes do not. Version creation accepts `expectedVarsRevision`. When it
 is present, the stored revision is checked before the version write and a
 mismatch returns 409 `OF_WORKER_VARS_REVISION_CONFLICT` without creating or
-activating anything. Clients that render a remote-vars diff can reread the
-worker detail and retry with the new revision.
+activating anything. For versions created with `keepVars: false`, the
+expected revision is recorded with the version and re-checked at activation
+before the version's text variables replace the worker's variable table, so a
+concurrent `PUT /vars/{key}` between creation and activation returns the same
+409 instead of being overwritten. `keepVars: true` versions merge live text
+variables at activation and do not pin the creation-time revision. Clients
+that render a remote-vars diff can reread the worker detail and retry with the
+new revision.
 
 `cache` opts the serving version into the Workers Cache (entrypoint response
 cache). `enabled` is the master switch — absent or `false` keeps the snapshot

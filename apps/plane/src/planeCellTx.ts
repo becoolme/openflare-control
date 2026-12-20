@@ -23,7 +23,7 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
-import { bumpWorkerVarsRevision } from './workerVarsRevision.js'
+import { assertVersionVarsRevision, bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
   createPlaneCellPublication,
   type CreatePlaneCellPublicationInput,
@@ -185,6 +185,10 @@ class PlaneCellTx {
 
   async bumpVarsRevision(workerId: string): Promise<number> {
     return bumpWorkerVarsRevision(this.client, workerId)
+  }
+
+  async assertVersionVarsRevision(workerId: string, versionId: string): Promise<void> {
+    return assertVersionVarsRevision(this.client, workerId, versionId)
   }
 
   /** Reference-plane-only: replace the worker's render-input vars with the
